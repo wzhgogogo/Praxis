@@ -1,6 +1,15 @@
 import {recoverablePhotoFailure} from '../integrations/restaurant-photos/website-photos.js';
 import { workspaceAsset } from "../web/workspace-assets.js";
 import { GooglePlacesPhotos } from "../integrations/restaurant-photos/google-photos.js";
+import { createHash } from "node:crypto";
+import { isIP } from "node:net";
+import { PilotAuthentication } from "../application/pilot-authentication.js";
+import { PilotReadQuota } from "../application/pilot-read-quota.js";
+import { WorkspaceRequestError } from "../application/workspace-request-error.js";
+import { PostgresPilotStore } from "../infrastructure/postgres/postgres-pilot-store.js";
+import { googleVerifiedEmail, sendResendCode } from "../infrastructure/auth/pilot-auth-transports.js";
+import { pilotLoginPage } from "./pilot-login-page.js";
+import { pilotObservability } from "./pilot-observability.js";
 import { withBookingHandoffs } from "../application/restaurant-booking-handoff.js";
 import { workspaceViewContext } from "../application/agent-workspace.js";
 import { readFile } from "node:fs/promises";
@@ -36,8 +45,10 @@ import { persistWebReadArtifact } from "../eval/restaurant/agent-loop/web-read-a
 
 const MAX_BODY_BYTES = 16 * 1024;
 const SESSION_COOKIE = "praxis_session";
+const OAUTH_COOKIE = "praxis_oauth";
+const EMAIL_COOKIE = "praxis_email";
 const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
-const PORT = Number.parseInt(process.env.PORT ?? "3000", 10);
+const SHUTDOWN_TIMEOUT_MS = 20_000;
 
 export const DEFAULT_FIXTURE_PILOT_ACCESS: PilotAccessEntry[] = [
   { accessToken: "praxis-fixture-a", id: "pilot-a", displayName: "Pilot A" },
@@ -106,11 +117,11 @@ class CaseEventHub {
 }
 
 function sendJson(response: ServerResponse, statusCode: number, payload: unknown, headers = {}): void {
-  response.writeHead(statusCode, { "content-type": "application/json; charset=utf-8", ...headers });
+  response.writeHead(statusCode, { "content-type": "application/json; charset=utf-8", "cache-control":"no-store", ...headers });
   response.end(JSON.stringify(payload));
 }
 
-async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
+async function readBody(request: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request) {
@@ -119,7 +130,11 @@ async function readJson(request: IncomingMessage): Promise<Record<string, unknow
     if (size > MAX_BODY_BYTES) throw new Error("Request body is too large");
     chunks.push(buffer);
   }
-  const value: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
+  const value: unknown = JSON.parse(await readBody(request));
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error("Request body must be a JSON object");
   }
@@ -158,29 +173,71 @@ function cookies(request: IncomingMessage): Map<string, string> {
   for (const part of (request.headers.cookie ?? "").split(";")) {
     const separator = part.indexOf("=");
     if (separator < 0) continue;
-    result.set(part.slice(0, separator).trim(), decodeURIComponent(part.slice(separator + 1).trim()));
+    try { result.set(part.slice(0, separator).trim(), decodeURIComponent(part.slice(separator + 1).trim())); } catch { /* Invalid cookie */ }
   }
   return result;
 }
 
-function sessionCookie(token: string, maxAge = SESSION_MAX_AGE_SECONDS): string {
-  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
+function sessionCookie(token: string, secure: boolean, maxAge = SESSION_MAX_AGE_SECONDS, name = SESSION_COOKIE): string {
+  return `${name}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
+}
+
+function redirect(response: ServerResponse, location: string, cookies?: string[]): void {
+  response.writeHead(303, { location, "cache-control":"no-store", "referrer-policy":"no-referrer",
+    ...(cookies ? {"set-cookie":cookies} : {}) });
+  response.end();
+}
+
+function isForm(request: IncomingMessage): boolean {
+  return request.headers["content-type"]?.split(";")[0] === "application/x-www-form-urlencoded";
+}
+
+async function authBody(request: IncomingMessage): Promise<Record<string, unknown>> {
+  return isForm(request) ? Object.fromEntries(new URLSearchParams(await readBody(request))) : readJson(request);
+}
+
+function optionalInvite(body: Record<string, unknown>): string | undefined {
+  if (typeof body.invite !== "string" || !body.invite.trim()) return;
+  if (body.invite.length > 128) throw new WorkspaceRequestError(400,"INVALID_INVITE","Enter a valid invitation code.");
+  return body.invite.trim();
+}
+
+function publicOrigin(raw: string, production: boolean): string {
+  const url = new URL(raw);
+  if (url.origin !== raw || (url.protocol !== "https:" && (production || url.protocol !== "http:" || !["127.0.0.1","localhost","[::1]"].includes(url.hostname))))
+    throw new Error("PRAXIS_PUBLIC_ORIGIN must be an exact HTTPS origin or a local development origin");
+  return url.origin;
+}
+
+function mustEnv(key: string): string {
+  const value = process.env[key]?.trim();
+  if (!value) throw new Error(`${key} is required`);
+  return value;
 }
 
 function writeCaseEvent(response: ServerResponse, view: RestaurantCaseView): void {
   response.write(`id: ${view.case.taskVersion}\nevent: case\ndata: ${JSON.stringify(view)}\n\n`);
 }
 
-function errorStatus(error: unknown): number {
-  if (error instanceof WorkspaceAuthenticationError) return 401;
-  if (error instanceof WorkspaceCaseNotFoundError) return 404;
-  if (error instanceof StaleTaskVersionError) return 409;
-  return 400;
+function publicError(error: unknown): { status: number; code: string; error: string } {
+  if (error instanceof WorkspaceRequestError) return { status:error.status, code:error.code, error:error.message };
+  if (error instanceof WorkspaceAuthenticationError) return {status:401,code:"SIGN_IN_REQUIRED",error:"Sign in to continue."};
+  if (error instanceof WorkspaceCaseNotFoundError) return {status:404,code:"CASE_NOT_FOUND",error:"Case not found."};
+  if (error instanceof StaleTaskVersionError) return {status:409,code:"STALE_VERSION",error:"This plan changed. Refresh and try again."};
+  if (error && typeof error === "object" && "code" in error) return {status:500,code:"HTTP_INTERNAL_ERROR",error:"The request could not be completed."};
+  return {status:400,code:"REQUEST_FAILED",error:"The request could not be completed."};
 }
 
 export interface LocalWebServerOptions {
   application: PersistentRestaurantAgentApplication;
   sessions: PilotSessionService;
+  checkReady?: () => Promise<void>;
+  secureCookies?: boolean;
+  publicOrigin?: string;
+  pilotAuth?: PilotAuthentication;
+  pilotStore?: PostgresPilotStore;
+  trustCloudflareClientIp?: boolean;
+  log?: ReturnType<typeof pilotObservability>;
   /** Optional diagnostic root. Omitting it keeps the server usable without filesystem output. */
   artifactDirectory?: string;
   /** The same production read assembly used by the persistent application. */
@@ -192,7 +249,24 @@ export interface LocalWebServerOptions {
   };
 }
 
-export function createLocalWebServer(options: LocalWebServerOptions): Server {
+export function createLocalWebServer(options: LocalWebServerOptions): Server & { beginShutdown(): void } {
+  let draining = false;
+  const streams = new Set<ServerResponse>();
+  const fixtureLoginLimits = new Map<string,{window:number;attempts:number}>();
+  const secureCookies = options.secureCookies === true || options.publicOrigin?.startsWith("https:") === true;
+  const sessionForRequest = (request: IncomingMessage) => cookies(request).get(SESSION_COOKIE);
+  const allowedOrigin = (request: IncomingMessage) => options.publicOrigin ?? `http://${request.headers.host ?? ""}`;
+  const clientIp = (request: IncomingMessage) => {
+    const edge = request.headers["x-praxis-client-ip"];
+    return options.trustCloudflareClientIp && typeof edge === "string" && isIP(edge) ? edge : request.socket.remoteAddress ?? "unknown";
+  };
+  const loginPage = (response: ServerResponse, code: boolean, failure: boolean, status = 200) => {
+    response.writeHead(status, {
+      "content-type":"text/html; charset=utf-8", "cache-control":"no-store", "referrer-policy":"no-referrer",
+      "x-content-type-options":"nosniff", "content-security-policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'",
+    });
+    response.end(pilotLoginPage(code ? "code" : "start",failure));
+  };
   const photos = options.readAssembly?.photos;
   // Local failed-img classification; HEAD never downloads from a photo source.
   const photoStatuses = new Map<string, number>();
@@ -217,9 +291,76 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server {
     writtenArtifacts.add(key);
   });
   const server = createServer(async (request, response) => {
+    const start = performance.now();
+    let stage = "HTTP";
     try {
       const method = request.method ?? "GET";
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (draining) {
+        json(response, 503, { status: "draining" });
+        return;
+      }
+      if (method === "GET" && url.pathname === "/healthz") {
+        json(response, 200, { status: "ok" }, { "cache-control": "no-store" });
+        return;
+      }
+      if (method === "GET" && url.pathname === "/readyz") {
+        let ready = false;
+        try {
+          if (options.checkReady) {
+            await options.checkReady();
+            ready = !draining;
+          }
+        } catch { /* Health responses never contain connection details. */ }
+        json(response, ready ? 200 : 503, { status: ready ? "ready" : "unavailable" }, { "cache-control": "no-store" });
+        return;
+      }
+      if (!["GET","HEAD","OPTIONS"].includes(method)) {
+        const origin = request.headers.origin;
+        const loopbackFixture = !options.pilotAuth && !options.publicOrigin
+          && ["127.0.0.1","::1","::ffff:127.0.0.1"].includes(request.socket.remoteAddress ?? "");
+        if (origin === undefined ? !loopbackFixture : origin !== allowedOrigin(request))
+          throw new WorkspaceRequestError(403,"ORIGIN_REJECTED","This request origin is not allowed.");
+      }
+      const auth = options.pilotAuth;
+      if (auth && method === "GET" && url.pathname === "/login") {
+        loginPage(response,url.searchParams.get("step")==="code",false);
+        return;
+      }
+      if (auth && url.pathname.startsWith("/api/auth/")) {
+        stage = "AUTH";
+        const ip = clientIp(request);
+        await auth.limit("auth-ip",ip,25);
+        if (method === "POST" && url.pathname === "/api/auth/email/start") {
+          const body = await authBody(request);
+          const id = await auth.startEmail(requireString(body,"email"),optionalInvite(body));
+          const headers = [sessionCookie(id,secureCookies,600,EMAIL_COOKIE)];
+          if (isForm(request)) redirect(response,"/login?step=code",headers);
+          else json(response,202,{status:"pending"},{"set-cookie":headers,"cache-control":"no-store"});
+          return;
+        }
+        if (method === "POST" && url.pathname === "/api/auth/email/verify") {
+          const body = await authBody(request);
+          const login = await auth.finishEmail(cookies(request).get(EMAIL_COOKIE),requireString(body,"code"));
+          const headers = [sessionCookie(login.sessionToken,secureCookies),sessionCookie("",secureCookies,0,EMAIL_COOKIE)];
+          if (isForm(request)) redirect(response,"/",headers);
+          else json(response,201,{user:login.user},{"set-cookie":headers,"cache-control":"no-store"});
+          return;
+        }
+        if (method === "POST" && url.pathname === "/api/auth/google/start") {
+          const body = await authBody(request);
+          const pending = await auth.startGoogle(optionalInvite(body));
+          redirect(response,pending.url,[sessionCookie(pending.state,secureCookies,600,OAUTH_COOKIE)]);
+          return;
+        }
+        if (method === "GET" && url.pathname === "/api/auth/google/callback") {
+          const login = await auth.finishGoogle(cookies(request).get(OAUTH_COOKIE),url.searchParams.get("state"),url.searchParams.get("code"));
+          redirect(response,"/",[sessionCookie(login.sessionToken,secureCookies),sessionCookie("",secureCookies,0,OAUTH_COOKIE)]);
+          return;
+        }
+        json(response,404,{error:"Not found",code:"NOT_FOUND"});
+        return;
+      }
       const script = workspaceAsset(url.pathname);
       if(method === "GET" && script !== undefined){
         response.writeHead(200,{"content-type":"text/javascript; charset=utf-8","x-content-type-options":"nosniff","cache-control":"no-store"});
@@ -233,6 +374,10 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server {
         response.writeHead(200, {"content-type":"font/woff2", "cache-control":"public, max-age=3600"}); response.end(font); return;
       }
       if (method === "GET" && url.pathname === "/") {
+        if (auth && !await options.sessions.authenticate(sessionForRequest(request))) {
+          redirect(response,"/login");
+          return;
+        }
         response.writeHead(200, {
           "content-type": "text/html; charset=utf-8",
           "cache-control": "no-store",
@@ -243,17 +388,26 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server {
         return;
       }
       if (method === "POST" && url.pathname === "/api/session") {
+        stage = "AUTH";
+        if (auth) throw new WorkspaceRequestError(404,"NOT_FOUND","Use the pilot sign-in page.");
+        const ip = clientIp(request);
+        const window = Math.floor(Date.now()/900_000);
+        const key = createHash("sha256").update(ip).digest("hex");
+        const attempt = fixtureLoginLimits.get(key);
+        if (attempt?.window !== window) fixtureLoginLimits.set(key,{window,attempts:1});
+        else if (++attempt.attempts > 25) throw new WorkspaceRequestError(429,"AUTH_THROTTLED","Too many sign-in attempts.");
         const body = await readJson(request);
         const login = await options.sessions.login(requireString(body, "accessToken"));
-        json(response, 201, { user: login.user }, { "set-cookie": sessionCookie(login.sessionToken) });
+        json(response, 201, { user: login.user }, { "set-cookie": sessionCookie(login.sessionToken, secureCookies) });
         return;
       }
       if (method === "DELETE" && url.pathname === "/api/session") {
-        json(response, 200, { ok: true }, { "set-cookie": sessionCookie("", 0) });
+        await options.sessions.logout(sessionForRequest(request));
+        json(response, 200, { ok: true }, { "set-cookie": sessionCookie("", secureCookies, 0), "cache-control":"no-store" });
         return;
       }
 
-      const user = await options.sessions.authenticate(cookies(request).get(SESSION_COOKIE));
+      const user = await options.sessions.authenticate(sessionForRequest(request));
       if (!user) throw new WorkspaceAuthenticationError();
 
       if (method === "GET" && url.pathname === "/api/session") {
@@ -262,6 +416,16 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server {
       }
       if (method === "GET" && url.pathname === "/api/cases") {
         json(response, 200, { cases: await options.application.listCases(user.id) });
+        return;
+      }
+      if (method === "POST" && url.pathname === "/api/pilot-feedback" && options.pilotStore) {
+        stage = "FEEDBACK";
+        const body = await readJson(request);
+        const comment = body.comment === undefined || body.comment === "" ? null : requireString(body,"comment");
+        if (comment && comment.length > 500) throw new WorkspaceRequestError(400,"INVALID_FEEDBACK","Feedback is limited to 500 characters.");
+        const saved = await options.pilotStore.recordUsefulness(user.id,requireString(body,"caseId"),requireBoolean(body,"useful"),comment,new Date());
+        if (!saved) throw new WorkspaceCaseNotFoundError();
+        json(response,200,{ok:true});
         return;
       }
       if (method === "POST" && url.pathname === "/api/cases") {
@@ -322,7 +486,7 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server {
         if(view.case.taskVersion!==requireVersion(body))throw new StaleTaskVersionError(requireVersion(body),view.case.taskVersion);
         const candidateId=requireString(body,"candidateId"),offerId=requireString(body,"offerId");
         const handoff=view.restaurant.bookingHandoffs?.find(item=>item.candidateId===candidateId&&item.offerId===offerId);
-        if(!handoff)throw new Error("No current verified source handoff");
+        if(!handoff)throw new WorkspaceRequestError(400,"HANDOFF_UNAVAILABLE","No current verified source handoff");
         const departure=await options.application.recordBookingDeparture({userId:user.id,caseId,expectedVersion:view.case.taskVersion,requestId:requireString(body,"requestId"),handoff});
         json(response,201,{departure,url:handoff.url});return;
       }
@@ -433,7 +597,13 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server {
       if (method === "GET" && eventMatch) {
         const caseId = decodeURIComponent(eventMatch[1]!);
         const view = await options.application.getCase(user.id, caseId);
+        if (draining) {
+          json(response, 503, { status: "draining" });
+          return;
+        }
+        streams.add(response);
         response.writeHead(200, {
+          "x-accel-buffering": "no",
           "content-type": "text/event-stream; charset=utf-8",
           "cache-control": "no-cache, no-transform",
           connection: "keep-alive",
@@ -441,7 +611,8 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server {
         emitCase(response, view);
         const unsubscribe = hub.subscribe(caseId, (updated) => emitCase(response, updated));
         const heartbeat = setInterval(() => response.write(": keep-alive\n\n"), 15_000);
-        request.on("close", () => {
+        response.once("close", () => {
+          streams.delete(response);
           clearInterval(heartbeat);
           unsubscribe();
         });
@@ -449,21 +620,27 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server {
       }
       json(response, 404, { error: "Not found" });
     } catch (error) {
+      const mapped = publicError(error);
+      options.log?.({ event:"HTTP_FAILURE",stage,code:mapped.code,status:mapped.status,durationMs:Math.round(performance.now()-start) });
       if (!response.headersSent) {
-        json(response, errorStatus(error), {
-          error: error instanceof Error ? error.message : "Request failed",
-          ...(error instanceof StaleTaskVersionError ? { actualVersion: error.actualVersion } : {}),
-        });
-      } else {
-        response.end();
-      }
+        if (stage === "AUTH" && options.pilotAuth && (isForm(request) || request.method === "GET")) {
+          loginPage(response,request.url === "/api/auth/email/verify",true,mapped.status);
+        } else {
+          json(response,mapped.status,{error:mapped.error,code:mapped.code, ...(error instanceof StaleTaskVersionError ? {actualVersion:error.actualVersion} : {})},{"cache-control":"no-store"});
+        }
+      } else response.end();
     }
   });
   server.once("close", () => {
     unsubscribeUpdates();
     unsubscribeReadFinished();
   });
-  return server;
+  return Object.assign(server, {
+    beginShutdown() {
+      draining = true;
+      for (const stream of streams) stream.end();
+    },
+  });
 }
 
 function pilotEntriesFromEnvironment(): PilotAccessEntry[] {
@@ -486,12 +663,23 @@ function pilotEntriesFromEnvironment(): PilotAccessEntry[] {
 
 async function start(): Promise<void> {
   const connectionString = localPostgresConnectionString();
-  const database = new NodePostgresDatabase({ connectionString });
-  await applyPostgresMigrations(database);
+  const production = process.env.NODE_ENV === "production";
+  const host = process.env.HOST ?? "127.0.0.1";
+  const port = Number(process.env.PORT ?? 3000);
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("PORT must be a valid TCP port");
   const providerMode = localRestaurantProviderMode();
   const fixtureMode = providerMode === "FIXTURE";
   const fixtureSearch = fixtureMode ? new FixtureRestaurantSearch() : undefined;
   if (!fixtureMode) assertLocalLiveReadEnvironment(process.env);
+  if (production && (fixtureMode || process.env.PRAXIS_BROWSER_ENGINE === "LOCAL_CHROMIUM")) {
+    throw new Error("Production requires LIVE_READ with Cloudflare Browser Run");
+  }
+  const authMode = process.env.PRAXIS_AUTH_MODE ?? (production ? "PILOT" : "FIXTURE");
+  if (!["FIXTURE","PILOT"].includes(authMode) || production && authMode !== "PILOT") throw new Error("Invalid PRAXIS_AUTH_MODE for this environment");
+  const pilotMode = authMode === "PILOT";
+  const origin = pilotMode ? publicOrigin(mustEnv("PRAXIS_PUBLIC_ORIGIN"),production) : undefined;
+  const log = pilotObservability(pilotMode ? process.env.PRAXIS_ALERT_WEBHOOK_URL : undefined);
+  const pilotEntries = pilotMode ? [] : pilotEntriesFromEnvironment();
   const providerModel = fixtureMode ? new FixtureModelGateway() : DeepSeekModelGateway.fromEnvironment();
   // The wrapper scope begins in PersistentRestaurantAgentApplication before
   // semantic interpretation and propagates through its async read lifecycle.
@@ -507,50 +695,114 @@ async function start(): Promise<void> {
       timeoutMs: LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxStructuredReadMs,
     }),
     browser: browserRuntimeFromEnvironment(),
+    ...(production ? { onBrowserDiagnostic: event => {
+      if (event.lifecycle.failureCode === "RATE_LIMITED") {
+        log({ event:"SOURCE_RATE_LIMITED",source:event.source,stage:event.stage,code:"RATE_LIMITED",durationMs:event.elapsedMs });
+      }
+    } } : {}),
     ...(modelRunBudget?.remainingCalls ? { remainingModelCalls: (taskId: string) => modelRunBudget.remainingCalls(taskId) } : {}),
     ...(modelRunBudget ? { currentTaskId: () => modelRunBudget.currentTaskId() } : {}),
   });
   const restaurantSearch = fixtureSearch ?? readAssembly!.search;
   const restaurantAvailability = fixtureSearch ?? readAssembly!.availability;
-  const application = new PersistentRestaurantAgentApplication({
-    database,
-    semanticInterpreter: new RestaurantSemanticInterpreter(model),
-    partySizeSupplementResolver: new RestaurantPartySizeSupplementResolver(model),
-    agentDecision: new RestaurantAgentDecision(model),
-    restaurantSearch,
-    restaurantAvailability,
-    restaurantFacts: fixtureSearch ?? readAssembly!.facts,
-    ...(readAssembly ? {restaurantQuestions:readAssembly.questions} : {}),
-    executionRouterOptions: readAssembly?.router ?? { structuredReadTimeoutMs: LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxStructuredReadMs, browserReadTimeoutMs: LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxAutomaticBrowserMs },
-    agentLoopOptions: readAssembly?.loop ?? { maxSteps: LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxAgentSteps, maxRejectedActions: LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxRejectedActions, timeoutMs: LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxAutomaticBrowserMs },
-    workspaceMode: providerMode,
-    ...(fixtureMode ? {} : {
-      liveReadLimits: readAssembly!.runCeilings,
-      ...(modelRunBudget ? { modelRunBudget } : {}),
-    }),
-  });
-  const sessions = new PilotSessionService(application.store, pilotEntriesFromEnvironment(), {
-    now: () => new Date(),
-  });
-  const server = createLocalWebServer({
-    application,
-    sessions,
-    artifactDirectory: resolve(".eval-artifacts", "restaurant-web-read"),
-    ...(readAssembly ? { readAssembly } : {}),
-  });
-  server.listen(PORT, "127.0.0.1", () => {
-    console.log(`Praxis ${providerMode === "FIXTURE" ? "fixture" : "Live read-only"} workspace is running at http://127.0.0.1:${PORT}`);
-  });
-  const shutdown = () => {
-    void application.stopActiveReads().finally(() => server.close(() => void database.close()));
-  };
-  process.once("SIGINT", shutdown);
-  process.once("SIGTERM", shutdown);
+  const database = new NodePostgresDatabase({ connectionString, connectionTimeoutMillis: 5_000 });
+  database.pool.on("error", () => console.error("Idle PostgreSQL connection lost"));
+  try {
+    await applyPostgresMigrations(database);
+    const pilotStore = pilotMode ? new PostgresPilotStore(database) : undefined;
+    const pilotAuth = pilotStore && origin ? (() => {
+      const clientId = mustEnv("GOOGLE_OAUTH_CLIENT_ID");
+      const clientSecret = mustEnv("GOOGLE_OAUTH_CLIENT_SECRET");
+      const redirectUri = origin + "/api/auth/google/callback";
+      const proofSecret = mustEnv("PRAXIS_AUTH_SECRET");
+      if (proofSecret.length < 32) throw new Error("PRAXIS_AUTH_SECRET must contain at least 32 characters");
+      const resend = { apiKey:mustEnv("RESEND_API_KEY"),from:mustEnv("RESEND_FROM") };
+      return new PilotAuthentication(pilotStore,{
+        clientId,redirectUri,proofSecret,
+        exchange:(code,verifier) => googleVerifiedEmail({clientId,clientSecret,redirectUri},code,verifier),
+        send: input => sendResendCode(resend,input),
+        onFailure: code => log({event:"AUTH_PROVIDER_FAILURE",stage:"AUTH",code}),
+      });
+    })() : undefined;
+    const application = new PersistentRestaurantAgentApplication({
+      database,
+      ...(pilotStore ? {readQuota:new PilotReadQuota(pilotStore,()=>new Date(),log),redactProviderErrors:true} : {}),
+      semanticInterpreter: new RestaurantSemanticInterpreter(model),
+      partySizeSupplementResolver: new RestaurantPartySizeSupplementResolver(model),
+      agentDecision: new RestaurantAgentDecision(model),
+      restaurantSearch,
+      restaurantAvailability,
+      restaurantFacts: fixtureSearch ?? readAssembly!.facts,
+      ...(readAssembly ? {restaurantQuestions:readAssembly.questions} : {}),
+      executionRouterOptions: readAssembly?.router ?? { structuredReadTimeoutMs: LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxStructuredReadMs, browserReadTimeoutMs: LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxAutomaticBrowserMs },
+      agentLoopOptions: readAssembly?.loop ?? { maxSteps: LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxAgentSteps, maxRejectedActions: LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxRejectedActions, timeoutMs: LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxAutomaticBrowserMs },
+      workspaceMode: providerMode,
+      ...(fixtureMode ? {} : {
+        liveReadLimits: readAssembly!.runCeilings,
+        ...(modelRunBudget ? { modelRunBudget } : {}),
+      }),
+    });
+    const sessions = new PilotSessionService(application.store, pilotEntries, {
+      now: () => new Date(),
+    }, SESSION_MAX_AGE_SECONDS*1000,pilotMode);
+    await application.recoverInterruptedReads();
+    await pilotStore?.finishInterruptedReads(new Date());
+    await pilotStore?.cleanup(new Date());
+    const artifactsEnabled = (process.env.PRAXIS_WRITE_READ_ARTIFACTS ?? (production ? "0" : "1")) === "1";
+    const server = createLocalWebServer({
+      application,
+      sessions,
+      checkReady: async () => {
+        await database.pool.query({ text: "SELECT 1", query_timeout: 3_000 } as import("pg").QueryConfig);
+      },
+      secureCookies: production,
+      ...(origin && pilotAuth && pilotStore ? {publicOrigin:origin,pilotAuth,pilotStore,log,
+        trustCloudflareClientIp:process.env.PRAXIS_TRUST_CLOUDFLARE_CLIENT_IP==="1"} : {}),
+      ...(artifactsEnabled ? { artifactDirectory: resolve(".eval-artifacts", "restaurant-web-read") } : {}),
+      ...(readAssembly ? { readAssembly } : {}),
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(port, host, resolve);
+    });
+    console.log(`Praxis ${fixtureMode ? "fixture" : "Live read-only"} workspace listening on ${host}:${port}`);
+    let shuttingDown = false;
+    const shutdown = () => {
+      if (shuttingDown) return;
+      shuttingDown = true;
+      server.beginShutdown();
+      const deadline = setTimeout(() => {
+        console.error("Workspace shutdown deadline exceeded");
+        server.closeAllConnections();
+        process.exit(1);
+      }, SHUTDOWN_TIMEOUT_MS);
+      deadline.unref();
+      const drained = new Promise<void>(resolve => server.close(() => resolve()));
+      void (async () => {
+        try {
+          await Promise.all([drained, application.stopActiveReads()]);
+          // An HTTP handler already in progress can finish preparing a read during drain.
+          await application.stopActiveReads();
+          await database.close();
+        } catch {
+          console.error("Workspace shutdown failed");
+          process.exitCode = 1;
+        } finally {
+          clearTimeout(deadline);
+        }
+      })();
+    };
+    process.once("SIGINT", shutdown);
+    process.once("SIGTERM", shutdown);
+  } catch (error) {
+    await database.close();
+    throw error;
+  }
 }
 
 if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
-  void start().catch((error) => {
-    console.error(error instanceof Error ? error.message : error);
+  void start().catch(() => {
+    console.error(JSON.stringify({event:"WORKSPACE_START_FAILED",code:"WORKSPACE_START_FAILED"}));
     process.exitCode = 1;
   });
 }

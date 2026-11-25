@@ -40,10 +40,10 @@ export class CloudflareBrowserRun implements BrowserRuntime {
 
   protected openEngine(engine: BrowserEngine, input: Parameters<BrowserRuntime['openSession']>[0]): Promise<BrowserSession> {
     return IsolatedCloudflareSession.open({endpoint:this.connectionEndpoint(engine),apiToken:this.config.apiToken,engine,
-      timeoutMs:this.connectTimeoutMs,...(input.networkPolicy?{networkPolicy:input.networkPolicy}:{})},input.signal,input.recordResponse);
+      timeoutMs:this.connectTimeoutMs,...(input.networkPolicy?{networkPolicy:input.networkPolicy}:{})},input.signal,input.recordResponse,input.onResponseHeaders);
   }
 
-  async openSession(input: { signal: AbortSignal; engineMode?: BrowserEngineMode; networkPolicy?: BrowserReadNetworkPolicy; recordResponse?: (response: { url: string; method: string; resourceType: string; status: number; contentType: string; body: Uint8Array; redirectLocation?: string }) => Promise<void> | void; replayHarPath?: string }): Promise<BrowserSession> {
+  async openSession(input: Parameters<BrowserRuntime['openSession']>[0]): Promise<BrowserSession> {
     if (input.signal.aborted) throw new BrowserRuntimeError("BROWSER_ABORTED", "Browser session creation was aborted");
     // routeFromHAR is a local Playwright capability.  A remote CDP session
     // cannot promise that a missing replay entry stays off the remote network,

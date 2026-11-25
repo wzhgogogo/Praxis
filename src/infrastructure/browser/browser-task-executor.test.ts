@@ -398,12 +398,18 @@ test("BrowserTaskExecutor aborts session acquisition immediately and closes a la
   const diagnostics: import("./browser-task-executor.js").BrowserExecutionDiagnostic[] = [];
   const late = new FixtureSession([{ url: "https://www.tablecheck.com/en/japan", title: "late", text: "", html: "" }]);
   let resolveLate: ((session: BrowserSession) => void) | undefined;
+  let markOpening!: () => void;
+  const opening = new Promise<void>(resolve => { markOpening = resolve; });
   const executor = new BrowserTaskExecutor({
-    openSession: async () => new Promise<BrowserSession>((resolve) => { resolveLate = resolve; }),
+    openSession: async () => new Promise<BrowserSession>((resolve) => {
+      resolveLate = resolve;
+      markOpening();
+    }),
   }, { maxAutomaticElapsedMs: 300_000, maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24,  onDiagnostic: (diagnostic) => diagnostics.push(diagnostic) });
   executor.beginProvider("candidate-1", "TABLECHECK");
   const controller = new AbortController();
   const acquisition = executor.acquire(controller.signal, "TABLECHECK", "DISCOVERY");
+  await opening;
   controller.abort();
   await assert.rejects(acquisition, { code: "BROWSER_ABORTED" });
   resolveLate!(late);

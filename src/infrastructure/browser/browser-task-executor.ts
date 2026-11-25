@@ -1,3 +1,7 @@
+import {
+  acquireSourceRead, assertSourceNotCooling, isRateLimitedSource, isSourceResponse,
+  MAX_RATE_LIMIT_RETRY_MS, recordSourceRateLimit, sourceCooldownRemaining, type RateLimitedSource,
+} from "./source-rate-limit.js";
 import {BrowserVisibleProgress, visibleProgressKey, visibleActionKey, filledAuthoritativeField} from "./browser-visible-progress.js";
 import {createHash} from "node:crypto";
 import {isBrowserReadPathProhibited} from "./browser-read-policy.js";
@@ -316,7 +320,7 @@ function toObservedTargets(controls: BrowserPageControl[], revision: number, exp
  */
 export class BrowserTaskExecutor {
   private sessionSource: BrowserExecutionDiagnostic["source"] | undefined;
-  private readonly parkedSessions = new Map<BrowserExecutionDiagnostic["source"], {session:BrowserSession;signal:AbortSignal|undefined;cleanup:(()=>void)|undefined;unsettled:boolean}>();
+  private readonly parkedSessions = new Map<BrowserExecutionDiagnostic["source"], {session:BrowserSession;signal:AbortSignal|undefined;cleanup:(()=>void)|undefined;unsettled:boolean; responseScope?: object | undefined}>();
   private readonly startedSessions = new WeakSet<BrowserSession>();
   private session: BrowserSession | undefined;
   private sessionSignal: AbortSignal | undefined;
@@ -363,11 +367,9 @@ export class BrowserTaskExecutor {
   ): void {
     if (this.candidateId !== candidateId) this.beginCandidate(candidateId);
     this.finishProvider("ABANDONED", "SOURCE_SCOPE_REPLACED");
-    this.providerStartedAt = Date.now();
-    this.providerModelCallsAtStart = this.modelCalls;
-    this.providerOperationCountAtStart = this.operationCount;
+    this.observedRateLimit = false;
     this.activeLifecycle = { source, stage };
-    this.ensureLifecycle(source, stage);
+    this.ensureLifecycle(source, stage, this.retryingRateLimit);
   }
 
   /** Adapters finish their own source attempt; this never asserts an availability result. */
@@ -393,22 +395,72 @@ export class BrowserTaskExecutor {
       detail: JSON.stringify({ ...(Number.isFinite(observedAt) ? { observedAt: new Date(observedAt).toISOString() } : {}), ...input.issue }) });
   }
 
+  private sourceLease: { source: RateLimitedSource; release: () => void } | undefined;
+  private observedRateLimit = false;
+  private retryingRateLimit = false;
+  private activeResponseScope: object | undefined;
+
+  /** At most one replay of the same read-only candidate through the same Guard. */
+  async readWithRateLimitRetry<Result extends { check: { reasonCode?: string } }>(
+    source: RateLimitedSource, signal: AbortSignal, read: () => Promise<Result>,
+  ): Promise<Result> {
+    this.observedRateLimit = false;
+    const result = await read();
+    if (result.check.reasonCode !== "RATE_LIMITED" || !this.observedRateLimit) return result;
+    if (this.session) await this.close("RUNTIME_FAILURE");
+    const delay = sourceCooldownRemaining(source);
+    if (delay > MAX_RATE_LIMIT_RETRY_MS || delay + 3_000 >= this.remaining(Number.MAX_SAFE_INTEGER)) return result;
+    await wait(delay, undefined, { signal });
+    if (sourceCooldownRemaining(source) > 0) return result;
+    this.retryingRateLimit = true;
+    try {
+      const retried = await read();
+      if (retried.check.reasonCode === "RATE_LIMITED" && this.session) await this.close("RUNTIME_FAILURE");
+      const budgetStop = retried.check.reasonCode;
+      return budgetStop && ["READ_BUDGET_EXCEEDED", "BROWSER_BUDGET_EXHAUSTED", "BROWSER_OPERATION_BUDGET_EXCEEDED"].includes(budgetStop)
+        ? result : retried;
+    } finally {
+      this.retryingRateLimit = false;
+    }
+  }
+
+  private checkSourceRateLimit(source: string): void {
+    if (this.observedRateLimit && this.sourceLease?.source === source) {
+      throw new BrowserRuntimeError("RATE_LIMITED", `${source} public read returned HTTP 429`);
+    }
+    if (isRateLimitedSource(source)) assertSourceNotCooling(source);
+  }
+
   private networkPolicy: BrowserReadNetworkPolicy | undefined;
 
   async acquire(signal: AbortSignal, source: BrowserExecutionDiagnostic["source"], stage: BrowserExecutionDiagnostic["stage"], networkPolicy?: BrowserReadNetworkPolicy, preserveProviderWindow = false): Promise<BrowserSession> {
     if (this.options.reuseSourceSessions && this.sessionSource !== source) {
       if (this.session && this.sessionSource) this.parkedSessions.set(this.sessionSource, {
-        session:this.session,signal:this.sessionSignal,cleanup:this.sessionAbortCleanup,unsettled:this.pageUnsettled,
+        session:this.session,signal:this.sessionSignal,cleanup:this.sessionAbortCleanup,unsettled:this.pageUnsettled,responseScope:this.activeResponseScope,
       });
       const parked=this.parkedSessions.get(source);
       this.parkedSessions.delete(source);
       this.session=parked?.session;this.sessionSignal=parked?.signal;this.sessionAbortCleanup=parked?.cleanup;
       this.pageUnsettled=parked?.unsettled??false;
+      this.activeResponseScope=parked?.responseScope;
       this.sessionSource=source;
     }
-    this.ensureLifecycle(source, stage, preserveProviderWindow);
+    this.ensureLifecycle(source, stage, preserveProviderWindow || this.retryingRateLimit);
     try {
       this.assertActive(signal);
+      this.checkSourceRateLimit(source);
+      if (isRateLimitedSource(source) && !this.sourceLease) {
+        const deadline = AbortSignal.timeout(Math.max(1, this.remaining(Number.MAX_SAFE_INTEGER)));
+        try {
+          const release = await acquireSourceRead(source, AbortSignal.any([signal, deadline]));
+          this.sourceLease = { source, release };
+          this.assertActive(signal);
+          this.checkSourceRateLimit(source);
+        } catch (error) {
+          this.assertActive(signal);
+          throw deadline.aborted ? this.timeoutError("SOURCE_QUEUE") : error;
+        }
+      }
     } catch (error) {
       this.recordLifecycleFailure(source, stage, "SESSION_OPEN_FAILED", error);
       this.finishProvider(error instanceof BrowserRuntimeError && error.code === "BROWSER_ABORTED" ? "ABANDONED" : "FAILED", this.reasonForFailure(error));
@@ -425,7 +477,24 @@ export class BrowserTaskExecutor {
     let timedOut = false;
     let rejectAbort: ((reason: BrowserRuntimeError) => void) | undefined;
     this.record({ source, stage, event: "SESSION_OPENING", detail: "OPEN_SESSION" });
-    const opening = Promise.resolve().then(() => this.runtime.openSession({ signal, ...(networkPolicy ? { networkPolicy } : {}) }));
+    const scope = {};
+    this.activeResponseScope = scope;
+    const opening = Promise.resolve().then(() => this.runtime.openSession({
+      signal,
+      ...(networkPolicy ? { networkPolicy } : {}),
+      ...(isRateLimitedSource(source) ? {
+        onResponseHeaders: (response) => {
+          if (this.activeResponseScope !== scope || this.sourceLease?.source !== source || response.status !== 429
+            || !isSourceResponse(source, response.url)) return;
+          const background = response.resourceType === "xhr" || response.resourceType === "fetch";
+          // POST can only reach a source through a reviewed read-only Guard rule.
+          if (!(response.method === "GET" && response.mainDocument)
+            && !(background && (response.method === "GET" || response.method === "POST"))) return;
+          recordSourceRateLimit(source, response.retryAfter);
+          this.observedRateLimit = true;
+        },
+      } : {}),
+    }));
     const deadline = new Promise<never>((_resolve, reject) => {
       timeoutHandle = setTimeout(() => {
         timedOut = true;
@@ -636,7 +705,17 @@ export class BrowserTaskExecutor {
 
   async snapshot(input: Pick<BrowserSkillReadInput, "source" | "stage" | "signal"> & { session: BrowserSession }): Promise<BrowserSnapshot> {
     const snapshot = await this.operation(input, "SNAPSHOT", () => input.session.snapshot());
-    this.record({ source: input.source, stage: input.stage, event: "OBSERVED", url: snapshot.url });
+    const source = input.source;
+    if (isRateLimitedSource(source) && isSourceResponse(source, snapshot.url)
+      && (/^(?:(?:http )?error\s*)?(?:429(?:\s+too many requests)?|too many requests)(?:\s*[-|:].*)?$/i.test(snapshot.title.trim())
+        || snapshot.responses?.some(response => response.status === 429 && isSourceResponse(source, response.url)))) {
+      recordSourceRateLimit(source);
+      this.observedRateLimit = true;
+      const error = new BrowserRuntimeError("RATE_LIMITED", `${source} public read returned HTTP 429`);
+      this.recordLifecycleFailure(source, input.stage, "OPERATION_FAILED", error);
+      throw error;
+    }
+    this.record({ source, stage: input.stage, event: "OBSERVED", url: snapshot.url });
     return this.pageUnsettled ? { ...snapshot, settlement: "PENDING" } : snapshot;
   }
 
@@ -970,6 +1049,7 @@ export class BrowserTaskExecutor {
         await this.applyGenericAction(input, observation, target, action);
         visibleProgress.executed(visibleBefore, stateActionKey);
       } catch (error) {
+        if (error instanceof BrowserRuntimeError && error.code === "RATE_LIMITED") throw error;
         const obstruction = target !== undefined && pointerObstruction(error);
         remember({ action: action.type, ...(target ? { targetLabel: safeText(target.label, 160), targetKind: target.kind } : {}),
           ...("field" in action ? { field: action.field } : {}), outcome: "REJECTED", reason: safeErrorDetail(error, 240), urlChanged: false });
@@ -985,6 +1065,7 @@ export class BrowserTaskExecutor {
             this.record({ source: input.source, stage: input.stage, event: "METHOD_INCOMPLETE", url: snapshot.url, detail: `ACTION_OBSTRUCTION_RECOVERED:${recovery.occluder}` });
             continue;
           } catch (recoveryError) {
+            if (recoveryError instanceof BrowserRuntimeError && recoveryError.code === "RATE_LIMITED") throw recoveryError;
             if (recoveryError instanceof BrowserRuntimeError && (recoveryError.code === "BROWSER_ABORTED" || recoveryError.code === "BROWSER_TIMEOUT")) throw recoveryError;
             this.record({ source: input.source, stage: input.stage, event: "METHOD_INCOMPLETE", url: snapshot.url, detail: "ACTION_OBSTRUCTION_RECOVERY_FAILED" });
           }
@@ -1134,6 +1215,7 @@ export class BrowserTaskExecutor {
     }
     const session = this.session;
     this.session = undefined;
+    this.activeResponseScope = undefined;
     this.sessionSignal = undefined;
     this.sessionAbortCleanup?.();
     this.sessionAbortCleanup = undefined;
@@ -1663,7 +1745,9 @@ export class BrowserTaskExecutor {
     this.operationCount += 1;
     this.record({ source: input.source, stage: input.stage, event: "OPERATION_STARTED", detail: label });
     try {
+      this.checkSourceRateLimit(input.source);
       const value = await this.bounded(input, label, operation);
+      this.checkSourceRateLimit(input.source);
       this.assertActive(input.signal);
       this.record({ source: input.source, stage: input.stage, event: "OPERATION_FINISHED", detail: label });
       return value;
@@ -1673,6 +1757,8 @@ export class BrowserTaskExecutor {
         && error.cause instanceof Error && error.cause.name === "TimeoutError";
       const failure = input.signal.aborted
         ? new BrowserRuntimeError("BROWSER_ABORTED", "Browser operation was aborted", error)
+        : this.observedRateLimit && this.sourceLease?.source === input.source
+          ? new BrowserRuntimeError("RATE_LIMITED", `${input.source} public read returned HTTP 429`)
         : timedNavigation ? new BrowserRuntimeError("BROWSER_TIMEOUT", "Browser navigation exceeded its bounded navigation timeout", error) : error;
       this.recordLifecycleFailure(input.source, input.stage, "OPERATION_FAILED", failure);
       const invalidSession = this.options.reuseSourceSessions && this.session?.isClosed?.() === true;
@@ -1803,14 +1889,18 @@ export class BrowserTaskExecutor {
     if (!this.providerLifecycleOpen) {
       this.providerLifecycleOpen = true;
       this.activeLifecycle = { source, stage };
-      if (!preserveProviderWindow) this.providerStartedAt = Date.now();
-      this.providerModelCallsAtStart = this.modelCalls;
-      this.providerOperationCountAtStart = this.operationCount;
+      if (!preserveProviderWindow) {
+        this.providerStartedAt = Date.now();
+        this.providerModelCallsAtStart = this.modelCalls;
+        this.providerOperationCountAtStart = this.operationCount;
+      }
       this.record({ source, stage, event: "PROVIDER_STARTED", detail: "PROVIDER_SCOPE" });
     }
   }
 
   private finishProvider(outcome: "FINISHED" | "FAILED" | "ABANDONED", reason: BrowserExecutionReason): void {
+    this.sourceLease?.release();
+    this.sourceLease = undefined;
     if (!this.providerLifecycleOpen || !this.activeLifecycle) return;
     this.record({ ...this.activeLifecycle, event: "PROVIDER_FINISHED", detail: "PROVIDER_SCOPE", lifecycle: { outcome, reason } });
     this.providerLifecycleOpen = false;

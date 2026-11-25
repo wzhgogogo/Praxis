@@ -20,7 +20,15 @@ export async function loopbackCdp(){
  const folder=await mkdtemp(join(tmpdir(),'praxis-cdp-fault-')),child=spawn(chromium.executablePath(),['--headless','--no-sandbox','--no-proxy-server','--disable-background-networking','--disable-component-update','--remote-debugging-port=0','--remote-debugging-address=127.0.0.1','--user-data-dir='+folder,'about:blank'],{stdio:['ignore','ignore','pipe']});
  let stderr='';const endpoint=await new Promise<string>((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Local Chromium CDP startup timed out')),10000);child.once('exit',()=>{clearTimeout(timer);reject(Error('Local Chromium exited'));});child.stderr.on('data',b=>{stderr+=String(b);const match=stderr.match(/DevTools listening on (ws:\/\/127\.0\.0\.1:[^\s]+)/);if(match){clearTimeout(timer);resolve(match[1]!);}});});
  const queue:Mode[]=[],sockets=new Set<Duplex>(),upstreams=new Set<WebSocket>(),events:Array<{connection:number;mode:Mode;event:string;sessionId?:string;targetId?:string}>=[];let count=0,held:(()=>void)|undefined,waiting=latch();
- const server=createServer((_q,r)=>{r.setHeader('content-type','text/html');r.end('<title>Healthy CDP source</title><h1>Controlled read succeeded</h1>');});
+ const server=createServer((request,response)=>{
+  response.setHeader('content-type','text/html');
+  if(request.url==='/rate-limited'){
+   response.writeHead(429,{'retry-after':'60'});
+   response.end('<title>Too Many Requests</title>');
+   return;
+  }
+  response.end('<title>Healthy CDP source</title><h1>Controlled read succeeded</h1>');
+ });
  server.on('upgrade',(request,socket,head)=>{
   sockets.add(socket);socket.on('close',()=>sockets.delete(socket));const key=request.headers['sec-websocket-key']!;socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: '+createHash('sha1').update(key+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')+'\r\n\r\n');
   const connection=++count,mode=queue.shift()??'HEALTHY';events.push({connection,mode,event:'CONNECTED'});const upstream=new WebSocket(endpoint);upstreams.add(upstream);const attachments=new Map<string,{text:string;targetId:string}>();let faulted=false,navigated=false;const pending:string[]=[];

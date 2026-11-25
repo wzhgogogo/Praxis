@@ -70,6 +70,8 @@ Accepted G1 supplement: [ADR-0036 supplement](0036-tablecheck-reserve-read-suppl
 | [0048](0048-tabelog-calendar-response-evidence.md) | Accepted；独立复核2026-10-28、用户批准 | Tabelog日期状态只取自绑定的数据响应，class仅导航提示，无响应未知；A修订日历基线，B继续其它组 |
 | [0049](0049-source-bound-b1-booking-handoff.md) | Accepted, user 2026-10-29. Hint presentation updated by ADR-0050 and prompt scope updated by ADR-0054 | B1 source-bound departure, parallel bilingual cancellation evidence, dated English fee policy and durable USER_REPORTED return feedback |
 | [0050](0050-two-line-handoff-presentation.md) | Accepted; user2026-10-29 | 最多两行出发提示：选择项、核对项；取消冲突确认提醒靠近推荐卡片取消规定，B1链接/证据/自报规则不变 |
+| [0055](0055-single-container-deployment.md) | Accepted for 3d slice | Cloudflare 单协调容器、Browser Run CDP 和东京 Postgres |
+| [0056](0056-pilot-identity-and-read-quota.md) | Accepted for 3d slice | 受邀身份、Postgres 读取配额与内测数据生命周期 |
 
 ## 规则
 

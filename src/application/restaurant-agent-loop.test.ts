@@ -174,11 +174,11 @@ test("P2-0 failure classification is exhaustive across typed model/browser/Googl
   const {RESTAURANT_FAILURE_CLASSIFICATION: classes,restaurantFailureCode}=await import("../domains/restaurant/failure-codes.js");
   const checked: Record<import("../core/model/errors.js").ModelGatewayErrorCode
     | import("../infrastructure/browser/browser-runtime-errors.js").BrowserRuntimeFailureCode
-    | import("../integrations/google/google-places-contracts.js").GooglePlacesError["code"],"SYSTEM"|"BUSINESS">=classes;
+    | import("../integrations/google/google-places-contracts.js").GooglePlacesError["code"],"SYSTEM"|"BUSINESS"|"ENVIRONMENT">=classes;
   assert.equal(checked.BROWSER_GLOBAL_MODEL_BUDGET_EXCEEDED,"BUSINESS");
   assert.equal(checked.PROVIDER_REJECTED,"SYSTEM");
   // @ts-expect-error Adding a code without classifying it must not compile.
-  const missing: Record<import("../domains/restaurant/failure-codes.js").RestaurantFailureCode|"NEW_UNCLASSIFIED_FAILURE","SYSTEM"|"BUSINESS">=classes;
+  const missing: Record<import("../domains/restaurant/failure-codes.js").RestaurantFailureCode|"NEW_UNCLASSIFIED_FAILURE","SYSTEM"|"BUSINESS"|"ENVIRONMENT">=classes;
   void missing;
   assert.equal(restaurantFailureCode("arbitrary provider code","SEARCH_FAILED"),"AGENT_EXECUTION_FAILED");
 });

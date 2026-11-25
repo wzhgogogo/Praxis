@@ -1771,3 +1771,46 @@ test("TableCheck identity retrieval uses authoritative full wording then advance
   }finally{await executor.closeAll();}
  }
 });
+
+for (const surface of ["document", "json"] as const) {
+  test("TableCheck reports a " + surface + " 429 as rate limited", async (t) => {
+    const realNow = Date.now.bind(Date);
+    const offset = surface === "json" ? 120_000 : 0;
+    t.mock.method(Date, "now", () => realNow() + offset);
+    const url = "https://www.tablecheck.com/en/japan/search?search_text=Restaurant+1";
+    const backendUrl = "https://production.tablecheck.com/v2/hub/availability_calendar_v2";
+    const newSession = () => new FixtureBrowserSession([{
+      url, html: "<main>Source fixture</main>", text: "Source fixture",
+      title: surface === "document" ? "429 Too Many Requests" : "Source fixture",
+      ...(surface === "json" ? { responses: [{ url: backendUrl, status: 429, observedAt: new Date().toISOString(), sequence: 1, body: {} }] } : {}),
+    }]);
+    let opens = 0;
+    const runtime: import("../../infrastructure/browser/browser-runtime.js").BrowserRuntime = {
+      async openSession({ onResponseHeaders }) {
+        opens += 1;
+        const session = newSession();
+        if (surface === "json") {
+          const navigate = session.navigate.bind(session);
+          session.navigate = async target => {
+            await navigate(target);
+            onResponseHeaders?.({ url: backendUrl, status: 429, resourceType: "xhr", method: "POST",
+              mainDocument: false, retryAfter: "60" });
+          };
+        }
+        return session;
+      },
+    };
+    const input = request;
+    const signal = new AbortController().signal;
+    const start = performance.now();
+    const first = await new TableCheckBrowserAvailability(runtime).check(input, signal);
+    const second = await new TableCheckBrowserAvailability(runtime).check(input, signal);
+    assert.equal(first.availabilityChecks[candidate.restaurant.id]?.reasonCode, "RATE_LIMITED");
+    assert.equal(first.availabilityChecks[candidate.restaurant.id]?.status, "UNKNOWN");
+    assert.equal(first.offers.length, 0);
+    assert.equal(second.metadata.failureCode, "RATE_LIMITED");
+    assert.equal(opens, surface === "document" ? 2 : 1,
+      "short cooldown allows one retry; long Retry-After blocks retry and new reads");
+    if (surface === "document") assert.ok(performance.now() - start >= 1_000);
+  });
+}

@@ -2,12 +2,12 @@ import {AsyncLocalStorage} from 'node:async_hooks';
 import {channel} from 'node:diagnostics_channel';
 import type {ClientRequest,IncomingMessage} from 'node:http';
 
-export interface NodeReadProgress {tracked:boolean;receivedBodyBytes:number;status?:number;finished:boolean;}
+export interface NodeReadProgress {tracked:boolean;receivedBodyBytes:number;status?:number;retryAfter?:string;finished:boolean;}
 interface Scope {url:URL;signal:AbortSignal;progress:NodeReadProgress;observe:(value:NodeReadProgress)=>void;headersTimeoutMs?:number;}
 const scopes=new AsyncLocalStorage<Scope>();
 
-// Passive Node HTTP observations: no headers/body values are retained or
-// altered. Async scope AND the actual ClientRequest identify one route.fetch;
+// Passive Node HTTP observations. Only Retry-After on a 429 is projected.
+// Body bytes are counted without consuming the stream. Async scope AND the actual ClientRequest identify one route.fetch;
 // CDP request ids are never guessed from URLs or arrival order.
 channel('http.client.request.start').subscribe(value=>{
  const scope=scopes.getStore(),request=(value as {request:ClientRequest}).request;
@@ -21,7 +21,10 @@ channel('http.client.request.start').subscribe(value=>{
  request.once('close',()=>{clearTimeout(timer);scope.signal.removeEventListener('abort',abort);});
  request.once('response',(response:IncomingMessage)=>{
   clearTimeout(timer);
-  if(response.statusCode!==undefined)scope.progress.status=response.statusCode;publish();
+  if(response.statusCode!==undefined)scope.progress.status=response.statusCode;
+  const retryAfter = response.headers['retry-after'];
+  if (response.statusCode === 429 && typeof retryAfter === 'string') scope.progress.retryAfter = retryAfter.slice(0, 128);
+  publish();
   // A data listener would start flowing before cookie/redirect handling. Tap
   // the parser's existing push instead: count even buffered, unread body bytes,
   // consume nothing and preserve the original backpressure/return value.

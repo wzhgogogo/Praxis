@@ -48,3 +48,27 @@ test('Round25 C1: failed CDP operation rejects while a parallel session and next
   assert.match((await next.snapshot()).text,/Controlled read succeeded/);
  }finally{await Promise.all(sessions.map(s=>s.close()));await cdp.close();}
 });
+
+test("isolated CDP forwards 429 status and Retry-After to the host", { timeout: 20_000 }, async () => {
+  const cdp = await loopbackCdp();
+  const url = new URL("/rate-limited", cdp.page).href;
+  const runtime = new CloudflareBrowserRun({ accountId: "fixture", apiToken: "fixture", engineMode: "CHROMIUM_ONLY", cdpEndpoint: cdp.endpoint });
+  const observed: import("../../infrastructure/browser/browser-runtime.js").BrowserResponseHeaders[] = [];
+  const origin = new URL(url).origin;
+  let session: Awaited<ReturnType<typeof runtime.openSession>> | undefined;
+  try {
+    session = await runtime.openSession({
+      signal: new AbortController().signal,
+      networkPolicy: { documentOrigins: [origin], startupDocuments: [url], staticResources: [], dynamicReads: [] },
+      onResponseHeaders: event => observed.push(event),
+    });
+    await session.prepareNavigation?.(url, { timeoutMs: 3000 });
+    await session.navigate(url, { timeoutMs: 3000 });
+    assert.deepEqual(observed.find(event => event.status === 429), {
+      url, status: 429, retryAfter: "60", method: "GET", resourceType: "document", mainDocument: true,
+    });
+  } finally {
+    await session?.close();
+    await cdp.close();
+  }
+});

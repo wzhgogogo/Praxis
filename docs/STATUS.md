@@ -1,3 +1,7 @@
+<a id="phase-3d-release-integration-20261126"></a>
+
+2026-11-26 — 3d 本地整合候选（draft / not integrated）。在已包含 3c 的 `6391688c5` 上整合部署、来源限流、受邀认证和 uid 配额。容器规格为 basic，12 分钟空闲停机。无 devDependencies 的生产 dist 已通过本机 PostgreSQL、前端 ES modules 和 DM Sans 验证。生产依赖审计报告 `undici@7.25.0` 一项 high，待发版处理。实际 Linux 镜像、云部署、真实来源和供应商仍待验证。[部署说明](architecture/CLOUDFLARE-DEPLOYMENT.md) · [内测账号运维](architecture/PILOT-ACCOUNTS.md)。
+
 # Praxis 当前状态
 
 - Status: Accepted

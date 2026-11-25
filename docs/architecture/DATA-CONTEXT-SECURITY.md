@@ -29,6 +29,9 @@ praxis_schema_migrations
 
 `domain_state`、Event、Command、Trace和Outcome使用版本化JSONB；Task、Version、Lifecycle、Command Category、Status、Lease与时间保留独立列。数据库写入使用参数化SQL，Task State、Event与Outbox Command在同一事务提交。Stage 2B的原始Pilot Access Token只存在服务端配置，Session只持久化SHA-256 Hash；Conversation通过`root_task_id`引用Task，不复制Domain State。
 
+
+3d 正式内测的邮箱、邀请、验证码、每日额度、在途读取、实用性反馈与埋点归属见[内测账号与数据运维](PILOT-ACCOUNTS.md)。在途读取由单协调实例接纳和恢复，用户删除通过维护 CLI 按 uid 执行。
+
 后续计划保存：
 
 ```text

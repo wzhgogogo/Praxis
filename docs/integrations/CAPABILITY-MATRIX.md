@@ -281,6 +281,17 @@ Per display hard dispatch ceilings, including redirects: Details 1, Google media
 
 2026-10-23 named-location offline repair: any nonempty named AREA except the unanchored `nearby` enters the existing bounded Google geographic resolver, whether it is written as `near X` or `X`. Existing relation-word cleanup, source types/ranking, ambiguity/context distance, exact circle, request budget and coordinate-only routing are unchanged; no new location alias list. Saved h-06 input and raw source geography plus Native→Google-pack composition pass offline. This proves the location handoff only, not current source availability, inventory or full-task delivery. [Evidence](../../.eval-artifacts/near-and-condition-display-20261023/plan.md).
 
+## 2026-11-18 3d 受邀认证（离线，draft / not integrated）
+
+| 平台 | 已实现的入口 | Harness 与边界 |
+|---|---|---|
+| Google OpenID Connect | 授权码、浏览器绑定 state、S256 PKCE、UserInfo 严格已验证邮箱 | HTTP Fixture 核对 scope、verifier、state 消费、不可信邮箱拒绝和双入口 uid。Token 只用于登录，权限不延伸到来源或 Google API 写入。 |
+| Resend | 面向符合邀请资格邮箱的验证码邮件 | HTTP Fixture 核对收件人、一次性授权、发送幂等键和不重放。真实交付待部署后审核。 |
+
+## 2026-11-18 3d 来源 429（离线，draft / not integrated）
+
+Tabelog 与 TableCheck 的主文档 429、Guard 已准入的只读后台 429 均触发各自进程级冷却。等待队列在冷却开始时返回 `RATE_LIMITED`，默认每来源最多两个活跃读取。查位在现有时间与操作预算内最多重试一次，秒值/HTTP 日期形式的 `Retry-After` 超出 5 秒时结束当前读取，并保留来源冷却到约定时间。来源结果为 UNKNOWN，原因和已有 `sourceAttempts` 可由工作区 API/SSE 取用。已录制的身份/库存证据仍按原合同接纳。部署后的来源状态和耗时待[独立探针](../architecture/CLOUDFLARE-DEPLOYMENT.md)记录。
+
 ## 2026-10-08 source-stage renewal evidence
 
 - Current executable／exposed development evidence；[本轮原始运行与独立评价](../history/TEST-LOG.md#test-2026-10-08-playbook-phase3-renewal)。不是Clean Baseline或完整H001验收；所有外部操作为Live Read-only。

@@ -26,3 +26,15 @@
 ## 2026-11-26 · Post-change Verify 1.2 合入主线
 
 采用原本地暂存的 Post-change Verify 1.2（2026-11-16 修订，原 stash `4e4691549`）。核对全部相对链接与锚点（`../arch-guard/SKILL.md`、`../test/SKILL.md#验证矩阵`、`../eval/SKILL.md`、`../../INDEX.md#文档治理`、`../../REPOSITORY-CONVENTIONS.md#交付检查`），`git diff --check`、`npm run arch:check` 与 `npm run check:worktree` 通过。纯文档规程更新，不涉及代码或测试改动。
+
+<a id="phase-3d-release-integration-20261126"></a>
+
+## 2026-11-26 — 3d 合入候选验证
+
+- 稀疏树以 `6391688c5` 首次展开 544 个白名单样本，省略 44,336 个历史文件。逐项核对 19 个重叠文件。主线 Migration 0011、ADR-0052/0053/0054、工作树和构建脚本、package-lock、前端与照片模块保留。已提交的历史评测材料无差异。
+- `npm run typecheck`、`npm run arch:check`、`npm run build` 和 `npm test` 通过。默认测试 2007/2007。
+- `npm run test:browser:fixture` 通过，Chromium 615/615，G6 159/159，均无跳过。
+- Chromium 回环新增用例首轮捕获 429，暴露隔离 Worker 早期 Node 文档响应仍缺 GET 和 Retry-After。补齐早期观察后，定向用例通过，保留首轮日志。
+- 按 Docker 编译和裁剪顺序在本机隔离运行目录验证。无 typescript 或 tsx 时，已编译生产服务以临时 PostgreSQL 启动，执行主线 Migration 0011 和新增 0012。18 个浏览器 ES modules 提供原始内容，DM Sans 返回正确 WOFF2，未认证照片接口返回 401，生产入口跳转受邀登录，SIGTERM 正常退出。本机无 Docker，未实建 Linux 镜像。
+- `npm audit --omit=dev --json` 通过 npm 官方漏洞库完成扫描，退出码 1。汇总为 1 个 high（1 个受影响的直接依赖 `undici@7.25.0`）、0 critical。该依赖的报告列出 29 条公告。锁文件与主线一致，整合切片未做依赖升级。
+- 验证范围为 Mock、回环 Chromium、既有 Replay 和本机 PostgreSQL。没有云部署、付费 Live 或 Controlled Live-write。

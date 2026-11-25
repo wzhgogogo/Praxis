@@ -273,7 +273,7 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
     const candidateFactUpdates: NonNullable<import("../../domains/restaurant/contracts.js").RestaurantAvailabilityRead["candidateFactUpdates"]> = [];
     let lastMetadata: import("../../domains/restaurant/contracts.js").RestaurantReadExecutionMetadata["browser"];
     for (const candidate of request.candidates) {
-      const result = await this.checkCandidate(candidate, request, signal);
+      const result = await this.executor.readWithRateLimitRetry("TABELOG", signal, () => this.checkCandidate(candidate, request, signal));
       offers.push(...result.offers);
       evidence.push(...result.evidence);
       if (result.candidateFactUpdate) candidateFactUpdates.push(result.candidateFactUpdate);

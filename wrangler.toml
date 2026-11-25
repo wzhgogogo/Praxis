@@ -1,0 +1,48 @@
+name = "praxis-3d"
+main = "deploy/cloudflare-worker.mjs"
+compatibility_date = "2026-11-18"
+workers_dev = false
+preview_urls = false
+
+# Enable the actual HTTPS custom domain when the pilot ingress is ready.
+# [[routes]]
+# pattern = "praxis.example.com"
+# custom_domain = true
+
+[placement]
+region = "aws:ap-northeast-1"
+
+[observability]
+enabled = true
+
+[observability.logs]
+invocation_logs = false
+
+[[containers]]
+class_name = "PraxisContainer"
+image = "./Dockerfile"
+instance_type = "basic"
+max_instances = 1
+
+[containers.constraints]
+regions = ["APAC"]
+
+[[durable_objects.bindings]]
+name = "PRAXIS_CONTAINER"
+class_name = "PraxisContainer"
+
+[[migrations]]
+tag = "initial"
+new_sqlite_classes = ["PraxisContainer"]
+
+[vars]
+# Set DEEPSEEK_MODEL to the model used by the approved Live configuration.
+# Set PRAXIS_PUBLIC_ORIGIN to the exact HTTPS pilot origin.
+PRAXIS_AUTH_MODE = "PILOT"
+PRAXIS_TRUST_CLOUDFLARE_CLIENT_IP = "1"
+PRAXIS_RESTAURANT_PROVIDER_MODE = "LIVE_READ"
+PRAXIS_ALLOW_LIVE_RESTAURANT_READ = "1"
+PRAXIS_ALLOW_BROWSER_RUN = "1"
+PRAXIS_BROWSER_ENGINE = "CHROMIUM"
+PRAXIS_TABELOG_MAX_CONCURRENT_READS = "2"
+PRAXIS_TABLECHECK_MAX_CONCURRENT_READS = "2"

@@ -3,6 +3,11 @@ import type { RestaurantEvent } from "../domains/restaurant/contracts.js";
 import { projectRestaurantAgentContext } from "../domains/restaurant/agent-context.js";
 import { validateRestaurantAction } from "../domains/restaurant/action-validator.js";
 import { assessRestaurantRead } from "../domains/restaurant/read-assessment.js";
+import { createHash } from "node:crypto";
+import { PilotAuthentication, hashPilotToken } from "../application/pilot-authentication.js";
+import { PilotReadQuota } from "../application/pilot-read-quota.js";
+import { PostgresPilotStore } from "../infrastructure/postgres/postgres-pilot-store.js";
+import { googleVerifiedEmail, sendResendCode } from "../infrastructure/auth/pilot-auth-transports.js";
 import {fixtureGetRuntime} from "../harness/fixtures/observed-get-session.js";
 import {scriptedBrowserObservation} from "../harness/fixtures/restaurant-observation-model.js";
 import { prepareBookingHandoff, type BookingHandoffContext, type BookingHandoffSource, type PreparedBookingHandoff } from "../domains/restaurant/booking-handoff.js";
@@ -93,6 +98,7 @@ interface TestServer {
   baseUrl: string;
   application: PersistentRestaurantAgentApplication;
   close(): Promise<void>;
+  beginShutdown(): void;
 }
 
 interface StartServerOptions {
@@ -104,6 +110,9 @@ interface StartServerOptions {
   restaurant?: RestaurantSearchPort & RestaurantAvailabilityPort & RestaurantCandidateFactPort;
   model?: ModelGateway;
   artifactDirectory?: string;
+  checkReady?: () => Promise<void>;
+  readQuota?: PilotReadQuota;
+  pilot?: { auth: PilotAuthentication; store: PostgresPilotStore; origin: string };
   liveReadLimits?: Readonly<Record<string, number>>;
   semanticInterpreter?: RestaurantSemanticInterpreterPort;
   partySizeSupplementResolver?: RestaurantPartySizeSupplementResolverPort;
@@ -117,6 +126,8 @@ async function startServer(database: SqlDatabase, clock: FakeClock, options: Sta
   const application = new PersistentRestaurantAgentApplication({
     database,
     clock,
+    ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+    redactProviderErrors: !!options.pilot,
     semanticInterpreter: options.semanticInterpreter ?? new RestaurantSemanticInterpreter(model),
     ...(options.partySizeSupplementResolver ? { partySizeSupplementResolver: options.partySizeSupplementResolver } : {}),
     agentDecision: options.agentDecision ?? new RestaurantAgentDecision(model),
@@ -130,10 +141,13 @@ async function startServer(database: SqlDatabase, clock: FakeClock, options: Sta
     ...(options.mode ? { workspaceMode: options.mode } : {}),
     ...(options.modelRunBudget ? { modelRunBudget: options.modelRunBudget } : {}),
   });
-  const sessions = new PilotSessionService(application.store, ACCESS, clock);
+  const sessions = new PilotSessionService(application.store, ACCESS, clock, undefined, !!options.pilot);
+  await application.recoverInterruptedReads();
   const server = createLocalWebServer({
     application,
     sessions,
+    ...(options.pilot ? {pilotAuth:options.pilot.auth,pilotStore:options.pilot.store,publicOrigin:options.pilot.origin} : {}),
+    ...(options.checkReady ? { checkReady: options.checkReady } : {}),
     ...(options.readAssembly ? {readAssembly:options.readAssembly} : {}),
     ...(options.bookingHandoffs ? {bookingHandoffs:options.bookingHandoffs} : {}),
     ...(options.artifactDirectory ? { artifactDirectory: options.artifactDirectory } : {}),
@@ -144,6 +158,7 @@ async function startServer(database: SqlDatabase, clock: FakeClock, options: Sta
   return {
     baseUrl: `http://127.0.0.1:${address.port}`,
     application,
+    beginShutdown: () => server.beginShutdown(),
     async close() {
       server.close();
       // A cancelled SSE client may leave a keep-alive socket until Node's
@@ -810,7 +825,8 @@ test("H002 persistent duplicate message delivery invokes the supplement once; co
 test("selection-session browse and shortlist use the persistent Web entry without new model or source work", async () => {
   await withDatabase(async ({ database, clock }) => {
     const calls = { model: 0, search: 0, facts: 0, availability: 0 };
-    const running = await startServer(database, clock, { restaurant: selectionSessionFixture(calls), model: selectionSessionModel(calls) });
+    const quota = new PilotReadQuota(new PostgresPilotStore(database),()=>clock.now());
+    const running = await startServer(database, clock, { readQuota:quota, restaurant: selectionSessionFixture(calls), model: selectionSessionModel(calls) });
     try {
       const cookie = await login(running.baseUrl, "token-a");
       const created = await createCase(running.baseUrl, cookie, "selection-session", "Recommend restaurants in Shinjuku.");
@@ -851,6 +867,7 @@ test("selection-session browse and shortlist use the persistent Web entry withou
       assert.equal(viaNaturalMessage.response.status, 200, String(viaNaturalMessage.payload.error));
       assert.deepEqual((viaNaturalMessage.payload.view as RestaurantCaseView).restaurant.viewedCandidateIds, ["a", "d"]);
       assert.deepEqual(calls, { model: 3, search: 1, facts: 0, availability: 0 });
+      assert.equal((await database.query<{count:number}>("SELECT count FROM pilot_daily_quota WHERE uid='user-a'")).rows[0]?.count,1);
     } finally { await running.close(); }
   });
 });
@@ -878,7 +895,8 @@ test("selection-session fills an open-ended result target with candidate fact re
 test("selection-session replenishes an inadequate same-condition pool through its durable cursor", async () => {
   await withDatabase(async ({ database, clock }) => {
     const calls = { model: 0, search: 0, facts: 0, availability: 0 };
-    const running = await startServer(database, clock, { restaurant: selectionSessionFixture(calls, true), model: selectionSessionModel(calls) });
+    const quota = new PilotReadQuota(new PostgresPilotStore(database),()=>clock.now());
+    const running = await startServer(database, clock, { readQuota:quota, restaurant: selectionSessionFixture(calls, true), model: selectionSessionModel(calls) });
     try {
       const cookie = await login(running.baseUrl, "token-a");
       const created = await createCase(running.baseUrl, cookie, "selection-replenishment", "Recommend restaurants in Shinjuku.");
@@ -892,6 +910,7 @@ test("selection-session replenishes an inadequate same-condition pool through it
       assert.deepEqual(view.restaurant.presentedCandidateIds, ["d", "e", "f"]);
       assert.equal(view.activities.some((activity) => activity.type === "NEXT_BATCH_REPLENISHMENT_REQUESTED"), true);
       assert.deepEqual(calls, { model: 5, search: 2, facts: 0, availability: 0 });
+      assert.equal((await database.query<{count:number}>("SELECT count FROM pilot_daily_quota WHERE uid='user-a'")).rows[0]?.count,2);
     } finally { await running.close(); }
   });
 });
@@ -899,7 +918,8 @@ test("selection-session replenishes an inadequate same-condition pool through it
 test("selection-session condition revision preserves shortlist memory but performs a fresh authoritative read", async () => {
   await withDatabase(async ({ database, clock }) => {
     const calls = { model: 0, search: 0, facts: 0, availability: 0 };
-    const running = await startServer(database, clock, { restaurant: selectionSessionFixture(calls), model: selectionSessionModel(calls, true) });
+    const quota = new PilotReadQuota(new PostgresPilotStore(database),()=>clock.now());
+    const running = await startServer(database, clock, { readQuota:quota, restaurant: selectionSessionFixture(calls), model: selectionSessionModel(calls, true) });
     try {
       const cookie = await login(running.baseUrl, "token-a");
       const created = await createCase(running.baseUrl, cookie, "selection-revision", "Recommend restaurants in Shinjuku.");
@@ -917,6 +937,7 @@ test("selection-session condition revision preserves shortlist memory but perfor
       assert.deepEqual(view.restaurant.presentedCandidateIds, ["a", "b", "c"]);
       assert.equal(view.activities.filter((activity) => activity.type === "SEARCH_COMPLETED").length, 2);
       assert.deepEqual(calls, { model: 6, search: 2, facts: 0, availability: 0 });
+      assert.equal((await database.query<{count:number}>("SELECT count FROM pilot_daily_quota WHERE uid='user-a'")).rows[0]?.count,2);
     } finally { await running.close(); }
   });
 });
@@ -1030,6 +1051,37 @@ test("W03 denies cross-user case and event-stream access", async () => {
         { headers: { cookie: otherCookie } },
       );
       assert.equal(streamResponse.status, 404);
+    } finally {
+      await running.close();
+    }
+  });
+});
+
+test("Web liveness, DB readiness and SSE drain work without a session on the probe routes", async () => {
+  await withDatabase(async ({ database, clock }) => {
+    let dbAvailable = true;
+    const running = await startServer(database, clock, { async checkReady() {
+      if (!dbAvailable) throw Error("sensitive connection detail");
+      await database.query("SELECT 1");
+    } });
+    try {
+      assert.equal((await fetch(running.baseUrl + "/healthz")).status, 200);
+      assert.equal((await fetch(running.baseUrl + "/readyz")).status, 200);
+      dbAvailable = false;
+      const unavailable = await fetch(running.baseUrl + "/readyz");
+      assert.equal(unavailable.status, 503);
+      assert.deepEqual(await unavailable.json(), { status: "unavailable" });
+      assert.equal((await fetch(running.baseUrl + "/healthz")).status, 200);
+
+      const cookie = await login(running.baseUrl, "token-a");
+      const created = await createCase(running.baseUrl, cookie);
+      const stream = await fetch(running.baseUrl + `/api/cases/${encodeURIComponent(created.case.caseId)}/events`, {
+        headers: { cookie },
+      });
+      assert.equal(stream.headers.get("x-accel-buffering"), "no");
+      running.beginShutdown();
+      assert.match(await withinTestTimeout(stream.text(), "SSE to end on drain"), /event: case/);
+      assert.equal((await fetch(running.baseUrl + "/readyz")).status, 503);
     } finally {
       await running.close();
     }
@@ -1462,6 +1514,10 @@ test("W07 a Live Case left without an in-process owner is ended explicitly after
       const created = await createCase(first.baseUrl, cookie, "live-interrupted");
       await withinTestTimeout(restaurant.started, "W07 pre-restart source search to start");
       second = await startServer(database, clock, { mode: "LIVE_READ" });
+      const startup = await second.application.exportReadArtifact(created.case.caseId);
+      assert.equal((startup.finalSnapshot as { domainState: RestaurantTaskState }).domainState.phase, "FAILED",
+        "startup must reconcile before a case request can trigger lazy recovery");
+      await second.application.recoverInterruptedReads();
       const restored = await api(second.baseUrl, cookie, `/api/cases/${encodeURIComponent(created.case.caseId)}`);
       assert.equal(restored.response.status, 200);
       const view = restored.payload.view as RestaurantCaseView;
@@ -2314,5 +2370,198 @@ for (const finishNaturally of [true,false]) test(`HTTP next G1 question continue
       await running.application.stopActiveReads();
       await running.close();
     }
+  });
+});
+
+test("3d pilot HTTP combines Resend and verified Google into one uid, consumes proof once, and revokes logout", async () => {
+  await withDatabase(async ({database,clock}) => {
+    const store = new PostgresPilotStore(database);
+    const origin = "https://praxis.example.test";
+    const redirectUri = origin+"/api/auth/google/callback";
+    const email = "invited@gmail.com";
+    const invite = "fixture-invite-for-one-recipient";
+    await database.query("INSERT INTO pilot_invite_codes (code_hash,email,expires_at) VALUES ($1,$2,$3)",
+      [hashPilotToken(invite),email,"2026-08-09T00:00:00Z"]);
+    let authorizationUrl: URL | undefined;
+    let verified: unknown = "true";
+    let exchangeCalls = 0;
+    const sent: string[] = [];
+    const auth = new PilotAuthentication(store,{
+      clientId:"fixture",redirectUri,proofSecret:"offline-test-secret-that-is-long-enough",
+      send: input => sendResendCode({apiKey:"fixture",from:"pilot@example.test"},input,async (url,init) => {
+        assert.equal(url,"https://api.resend.com/emails");
+        assert.ok(new Headers(init?.headers).get("idempotency-key"));
+        const body = JSON.parse(String(init?.body));
+        assert.deepEqual(body.to,[email]);
+        sent.push(body.text.match(/\b\d{8}\b/)[0]);
+        return new Response("{}",{status:200});
+      }),
+      exchange: (code,verifier) => googleVerifiedEmail({clientId:"fixture",clientSecret:"fixture",redirectUri},code,verifier,async (url,init) => {
+        if (url === "https://oauth2.googleapis.com/token") {
+          exchangeCalls++;
+          const body = init?.body as URLSearchParams;
+          assert.equal(body.get("redirect_uri"),redirectUri);
+          assert.equal(createHash("sha256").update(body.get("code_verifier")!).digest("base64url"),
+            authorizationUrl?.searchParams.get("code_challenge"));
+          return Response.json({access_token:"fixture",token_type:"Bearer"});
+        }
+        assert.equal(url,"https://openidconnect.googleapis.com/v1/userinfo");
+        return Response.json({email:"INVITED@GMAIL.COM",email_verified:verified,sub:"google-fixture"});
+      }),
+    },()=>clock.now());
+    const running = await startServer(database,clock,{pilot:{store,auth,origin},readQuota:new PilotReadQuota(store,()=>clock.now())});
+    const call = (path:string, method:string, payload?:object, cookie="", requestOrigin:string|null=origin) =>
+      fetch(running.baseUrl+path,{method,redirect:"manual",headers:{cookie,
+        ...(requestOrigin ? {origin:requestOrigin} : {}),...(payload ? {"content-type":"application/json"} : {})},
+        ...(payload ? {body:JSON.stringify(payload)} : {})});
+    try {
+      assert.equal((await call("/","GET")).headers.get("location"),"/login");
+      assert.equal((await call("/api/session","POST",{accessToken:"token-a"})).status,404);
+      const crossSite = await call("/api/auth/email/start","POST",{email,invite},"","https://evil.example.test");
+      assert.equal(crossSite.status,403);
+      assert.equal((await crossSite.json()).code,"ORIGIN_REJECTED");
+      assert.equal((await call("/api/auth/email/start","POST",{email,invite},"",null)).status,403);
+      const denied = await call("/api/auth/email/start","POST",{email:"other@gmail.com",invite});
+      assert.equal(denied.status,202);
+      assert.equal(sent.length,0);
+      const start = await call("/api/auth/email/start","POST",{email:" Invited@GMail.COM ",invite});
+      assert.equal(start.status,202);
+      assert.match(start.headers.get("set-cookie")!,/; Secure/);
+      const challenge = cookieFrom(start);
+      const proof = await call("/api/auth/email/verify","POST",{code:sent[0]},challenge);
+      assert.equal(proof.status,201);
+      const emailUser = (await proof.json()).user;
+      assert.equal((await call("/api/auth/email/verify","POST",{code:sent[0]},challenge)).status,401);
+      const row = (await database.query<{email:string;used_at:unknown;proof_hash:string}>(
+        "SELECT c.email,i.used_at,c.proof_hash FROM pilot_invite_codes i JOIN pilot_email_challenges c ON c.email=i.email")).rows[0]!;
+      assert.equal(row.email,email);
+      assert.ok(row.used_at);
+      assert.notEqual(row.proof_hash,sent[0]);
+
+      async function startGoogle() {
+        const result = await call("/api/auth/google/start","POST",{});
+        assert.equal(result.status,303);
+        authorizationUrl = new URL(result.headers.get("location")!);
+        assert.equal(authorizationUrl.searchParams.get("scope"),"openid email profile");
+        assert.equal(authorizationUrl.searchParams.get("code_challenge_method"),"S256");
+        return {cookie:cookieFrom(result), state:authorizationUrl.searchParams.get("state")!};
+      }
+      let google = await startGoogle();
+      const callback = (state:string, cookie:string) =>
+        call("/api/auth/google/callback?"+new URLSearchParams({state,code:"fixture"}),"GET",undefined,cookie,null);
+      assert.equal((await callback("x".repeat(43),google.cookie)).status,401);
+      assert.equal(exchangeCalls,0);
+      assert.equal((await callback(google.state,google.cookie)).status,401);
+      verified = true;
+      assert.equal((await callback(google.state,google.cookie)).status,401,"used state cannot be replayed");
+      google = await startGoogle();
+      const success = await callback(google.state,google.cookie);
+      assert.equal(success.status,303);
+      const googleCookie = cookieFrom(success);
+      assert.deepEqual((await (await call("/api/session","GET",undefined,googleCookie)).json()).user,emailUser);
+      assert.equal((await database.query("SELECT id FROM workspace_users WHERE email=$1",[email])).rows.length,1);
+      const blockedLogout = await call("/api/session","DELETE",undefined,googleCookie,"https://evil.example.test");
+      assert.equal(blockedLogout.status,403);
+      const logout = await call("/api/session","DELETE",undefined,googleCookie);
+      assert.equal(logout.status,200);
+      assert.match(logout.headers.get("set-cookie")!,/Max-Age=0; Secure/);
+      assert.equal((await call("/api/session","GET",undefined,googleCookie)).status,401);
+      assert.equal((await call("/api/session","GET",undefined,cookieFrom(proof))).status,200,"other verified sessions remain active");
+      const accountCookie = cookieFrom(proof);
+      const created = await call("/api/cases","POST",{
+        message:COMPLETE_REQUEST,requestId:"pilot-owned-case",viewContext:{view:"HOME",comparedCandidateIds:[]},
+      },accountCookie);
+      assert.equal(created.status,201);
+      const caseId = (await created.json()).view.case.caseId;
+      const useful = {caseId,useful:true,comment:"Helpful"};
+      assert.equal((await call("/api/pilot-feedback","POST",useful)).status,401);
+      assert.equal((await call("/api/pilot-feedback","POST",useful,accountCookie)).status,200);
+      assert.equal((await call("/api/pilot-feedback","POST",useful,accountCookie)).status,200);
+      assert.equal((await database.query("SELECT 1 FROM pilot_usefulness_feedback WHERE case_id=$1",[caseId])).rows.length,1);
+      assert.equal((await database.query<{count:number}>("SELECT count FROM pilot_daily_quota WHERE uid=$1",[emailUser.id])).rows[0]?.count,1);
+      assert.equal(await store.deleteUser(emailUser.id),true);
+      assert.equal((await database.query("SELECT 1 FROM tasks WHERE id=$1",[caseId])).rows.length,0);
+      assert.equal((await database.query("SELECT 1 FROM pilot_analytics_events WHERE uid=$1",[emailUser.id])).rows.length,0);
+      assert.equal((await call("/api/session","GET",undefined,cookieFrom(proof))).status,401);
+      assert.equal((await database.query("SELECT 1 FROM pilot_email_challenges WHERE email=$1",[email])).rows.length,0);
+    } finally { await running.close(); }
+  });
+});
+
+test("3d email challenges enforce attempts, expiry, and recipient throttle", async () => {
+  await withDatabase(async ({database,clock}) => {
+    const store = new PostgresPilotStore(database);
+    let now = clock.now();
+    let code = "";
+    const email = "pilot@example.test";
+    await database.query("INSERT INTO pilot_invited_emails VALUES ($1)",[email]);
+    const auth = new PilotAuthentication(store,{
+      clientId:"fixture",redirectUri:"https://example.test/callback",proofSecret:"only-used-for-local-fixture-code-signing",
+      async exchange(){ return null; },
+      async send(input){ code=input.code; },
+    },()=>now);
+    const first = await auth.startEmail(email,undefined);
+    const wrong = (code[0]==="0" ? "1" : "0") + code.slice(1);
+    for (let index=0;index<5;index++) await assert.rejects(auth.finishEmail(first,wrong),{code:"SIGN_IN_FAILED"});
+    await assert.rejects(auth.finishEmail(first,code),{code:"SIGN_IN_FAILED"});
+    const second = await auth.startEmail(email,undefined);
+    const secondCode = code;
+    await auth.startEmail(email,undefined);
+    await assert.rejects(auth.startEmail(email.toUpperCase(),undefined),{code:"AUTH_THROTTLED"});
+    now = new Date(now.valueOf()+11*60_000);
+    await assert.rejects(auth.finishEmail(second,secondCode),{code:"SIGN_IN_FAILED"});
+    await store.cleanup(now);
+    assert.equal((await database.query("SELECT id FROM pilot_email_challenges")).rows.length,0);
+  });
+});
+
+test("3d live HTTP quota rejects the sixth active read and eleventh Tokyo-day query without charging history or retries", async () => {
+  await withDatabase(async ({database,clock}) => {
+    const store = new PostgresPilotStore(database);
+    let now = new Date("2026-08-08T14:59:00Z");
+    const restaurant = new BlockingRestaurantSearch();
+    const running = await startServer(database,clock,{
+      mode:"LIVE_READ",restaurant,readQuota:new PilotReadQuota(store,()=>now),
+    });
+    const create = (cookie:string, index:number) => api(running.baseUrl,cookie,"/api/cases",{
+      method:"POST",body:JSON.stringify({message:COMPLETE_REQUEST,requestId:"quota-"+index}),
+    });
+    try {
+      const cookie = await login(running.baseUrl,"token-a");
+      assert.equal((await create(cookie,0)).response.status,201);
+      await restaurant.started;
+      const starts = await Promise.all([1,2,3,4,5].map(i=>create(cookie,i)));
+      assert.equal(starts.filter(r=>r.response.status===201).length,4);
+      const sixth = starts.find(r=>r.response.status===429);
+      assert.equal(sixth?.payload.code,"CONCURRENT_QUOTA");
+      assert.equal((await create(cookie,0)).response.status,201,"same create request resolves existing case");
+      assert.equal((await api(running.baseUrl,cookie,"/api/cases")).response.status,200);
+      await running.application.stopActiveReads();
+      for (let i=6;i<11;i++) {
+        assert.equal((await create(cookie,i)).response.status,201);
+        await running.application.stopActiveReads();
+      }
+      assert.equal((await create(cookie,11)).payload.code,"DAILY_QUOTA");
+      now = new Date("2026-08-08T15:00:00Z");
+      assert.equal((await create(cookie,11)).response.status,201);
+      await running.application.stopActiveReads();
+      assert.deepEqual((await database.query<{count:number}>("SELECT count FROM pilot_daily_quota ORDER BY tokyo_date")).rows.map(row=>row.count),[10,1]);
+      assert.equal((await database.query("SELECT uid FROM pilot_read_requests WHERE finished_at IS NULL")).rows.length,0);
+    } finally { await running.application.stopActiveReads(); await running.close(); }
+  });
+});
+
+test("3d HTTP strips upstream and database details from errors", async () => {
+  await withDatabase(async ({database,clock}) => {
+    const running = await startServer(database,clock);
+    try {
+      const cookie = await login(running.baseUrl,"token-a");
+      const original = running.application.listCases;
+      running.application.listCases = async () => { throw Object.assign(new Error("password=private token@example.test"),{code:"XX000"}); };
+      const response = await api(running.baseUrl,cookie,"/api/cases");
+      assert.equal(response.response.status,500);
+      assert.deepEqual(response.payload,{error:"The request could not be completed.",code:"HTTP_INTERNAL_ERROR"});
+      running.application.listCases = original;
+    } finally { await running.close(); }
   });
 });

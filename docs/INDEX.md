@@ -57,6 +57,10 @@ Accepted ADR
 - [Interfaces & Schemas](architecture/INTERFACES-AND-SCHEMAS.md)：Proposed API、DTO、事件和 Tool Contract。
 - [Data, Context & Security](architecture/DATA-CONTEXT-SECURITY.md)：数据归属、Context、PII、Secret 和合规。
 
+- [3d Cloudflare 部署与来源探针](architecture/CLOUDFLARE-DEPLOYMENT.md)：单协调容器、Postgres readiness 及部署后公开入口实测。
+
+- [3d 内测账号、配额与数据运维](architecture/PILOT-ACCOUNTS.md)
+
 ## Domain 与平台
 
 - [Restaurant Booking](domains/RESTAURANT-BOOKING.md)：首个生产 Domain。

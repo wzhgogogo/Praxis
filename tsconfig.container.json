@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.build.json",
+  "compilerOptions": {
+    "declaration": false,
+    "sourceMap": false
+  },
+  "include": ["src/server/local-web-server.ts", "src/server/source-connectivity-probe.ts", "src/server/pilot-admin.ts", "src/infrastructure/browser/cloudflare-browser-worker.ts"]
+}

@@ -81,6 +81,9 @@ Stage 2A/2B覆盖完整/缺失Intent、最多3个Fixture候选，以及由Agent�
 
 当前TableCheck本地Chromium场景从多条同查询搜索链接进入：一条错店、一条有HIGH身份和请求绑定slot的目标店；断言在本地候选预算内得到目标店可用结论，未执行模型动作或外写。配套Adapter Fixture将“先选中目标又浏览别店”恢复目标页、历史入口只复用身份资料、旧查询链接拒绝、同店预约页绑定和无位UNKNOWN边界分开检错。浏览器动作Fixture另覆盖相同状态下两次被拒提议的有界停止及一次纠正后合法推进；这不证明真实TableCheck当前DOM或Live库存。
 
+3d 限流场景各向 Tabelog 和 TableCheck 适配器注入标题型 429 文档及后台 429。四例先红后绿，检查 UNKNOWN、RATE_LIMITED、空 offer 和跨适配器实例冷却。短退避最多重读一次，60 秒 Retry-After 结束本次读取。独立组件控制验证并发队列、取消、两个来源的隔离和 HTTP 日期。真实来源的 403/429、延迟和成功率由[部署后只读探针](../architecture/CLOUDFLARE-DEPLOYMENT.md)记录。
+
+
 ### Progressive Decision Eval Harness
 
 当前语义Regression用开发Oracle按`INPUT / MODEL_GATEWAY → SEMANTIC_PROPOSAL_CONTRACT → SEMANTIC_INTERPRETER → COMPILER → REDUCER → RUNTIME`首错归因；上游失败阻断下游。Proposal facts、Patch集合和Draft的开放`criteria`按去重排序后的集合语义比较；Criterion文本只按trim/case等价，polarity/strength与singleton保持精确比较，避免无关数组顺序制造假失败。Clean Holdout只报告`PRODUCT_SEMANTIC_ONLY`层级的最终语义Draft；历史`expectedDecision`字段只为旧标注兼容保留且不参与当前评分。Fixture Regression只验证Evaluator管线；私有Holdout才可产生独立Baseline。Live Read-only仍单独证明真实来源连接与数据质量。
@@ -154,3 +157,8 @@ Record/Replay前删除PII、Cookie、Token、银行卡、验证码和可识别�
 ## F5 临时入口控制（2026-10-24 CEST）
 
 沿用 directory-region-selection、native-discovery-composition 与 browser-read-discovery 既有构造。R1 使用固定 D1 链接和本地构造列表，先在旧谓词得到“详情为0”的有效红灯，再验证两外→方位反馈→集合选择→四页直接替代。真实 Interpreter／Router／Reducer 与独立 evaluator 验证接纳、UNKNOWN 和交接；真实 Chromium 本地 HAR 验证 DOM／strict wire／Guard 接线。N1–N4、无坐标、非法集合与普通 stale ref、一次总上限及原预算边界分别覆盖。合成页面不是网站 Replay，脚本模型不是新模型调用，当前网站结构、真实模型选区和实时库存仅能由批准后的 Live 证明。
+
+
+## 3d 内测账号与成本保护
+
+在普通 HTTP 入口用嵌入式 Postgres 和 Google/Resend HTTP 替身验证双方法唯一 uid、OAuth state 和 PKCE、验证码防重放、过期及试错次数、Origin 拒绝和登出撤销。通过受控挂起的读取观察同 uid 第六个活动读取拒绝、十次后东京日额度拒绝与跨午夜重置。现有工作区 Fixture 用同一配额组件验证缓存翻页、偏好反馈、缓存换批免费和实际重查计费。此证据不包含真实供应商调用。

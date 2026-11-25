@@ -49,6 +49,16 @@ export interface BrowserReadNetworkPolicy {
   staticResources: readonly BrowserReadNetworkRequestRule[];
   dynamicReads: readonly BrowserReadNetworkRequestRule[];
 }
+export interface BrowserResponseHeaders {
+  url: string;
+  resourceType: string;
+  status: number;
+  mainDocument: boolean;
+  method?: string;
+  /** Only available on HTTP 429; consumed by the source cooldown. */
+  retryAfter?: string | undefined;
+}
+
 export interface BrowserCapturedResponse {
   url: string;
   status: number;
@@ -303,7 +313,7 @@ export interface BrowserRuntime {
     /** Receives an in-memory admitted public response for an optional sanitized Record artifact. */
     recordResponse?: (response: { url: string; method: string; resourceType: string; status: number; contentType: string; body: Uint8Array; redirectLocation?: string }) => Promise<void> | void;
     /** Passive status at headers, before body completion; never an admission input. */
-    onResponseHeaders?: (response: {url:string;resourceType:string;status:number;mainDocument:boolean}) => void;
+    onResponseHeaders?: (response: BrowserResponseHeaders) => void;
     /** A caller-provided, already sanitized HAR. Local replay never falls back to live network. */
     replayHarPath?: string;
   }): Promise<BrowserSession>;

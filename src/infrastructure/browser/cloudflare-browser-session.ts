@@ -55,12 +55,12 @@ export class CloudflareBrowserSession implements BrowserSession {
     return created;
   }
 
-  static async create(browser: Browser, engine: BrowserEngine, networkPolicy?: BrowserReadNetworkPolicy, recordResponse?: (response: { url: string; method: string; resourceType: string; status: number; contentType: string; body: Uint8Array; redirectLocation?: string }) => Promise<void> | void): Promise<CloudflareBrowserSession> {
+  static async create(browser: Browser, engine: BrowserEngine, networkPolicy?: BrowserReadNetworkPolicy, recordResponse?: (response: { url: string; method: string; resourceType: string; status: number; contentType: string; body: Uint8Array; redirectLocation?: string }) => Promise<void> | void, onResponseHeaders?: (response: import("./browser-runtime.js").BrowserResponseHeaders) => void): Promise<CloudflareBrowserSession> {
     let context: BrowserContext | undefined;
     try {
       context = networkPolicy ? await browser.newContext({ serviceWorkers: "block" }) : browser.contexts()[0];
       if (!context) throw new BrowserRuntimeError("BROWSER_RUNTIME_FAILED", "Browser Run did not create a browser context");
-      const networkGuard = networkPolicy ? new PlaywrightReadNetworkGuard(networkPolicy, 5_000, recordResponse,"REVIEWED_STATIC_BROWSER") : undefined;
+      const networkGuard = networkPolicy ? new PlaywrightReadNetworkGuard(networkPolicy, 5_000, recordResponse,"REVIEWED_STATIC_BROWSER",onResponseHeaders) : undefined;
       if (networkGuard) await networkGuard.install(context);
       const page = networkPolicy ? await context.newPage() : context.pages()[0] ?? await context.newPage();
       if (networkGuard) await networkGuard.preparePage(context, page);

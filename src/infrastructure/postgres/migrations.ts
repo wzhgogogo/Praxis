@@ -303,6 +303,54 @@ export const POSTGRES_MIGRATIONS: PostgresMigration[] = [
     id: "0011-per-departure-booking-feedback",
     statements: ["DROP INDEX restaurant_booking_feedback_once_per_case_idx"],
   },
+  {
+    id: "0012-pilot-auth-quota-and-telemetry",
+    statements: [
+      `ALTER TABLE workspace_users ADD COLUMN email TEXT UNIQUE CHECK (email = lower(email)),
+         ADD COLUMN status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','DISABLED')),
+         ADD COLUMN google_subject TEXT UNIQUE`,
+      `CREATE TABLE pilot_invited_emails (
+         email TEXT PRIMARY KEY CHECK (email = lower(email))
+       )`,
+      `CREATE TABLE pilot_invite_codes (
+         code_hash TEXT PRIMARY KEY, email TEXT NOT NULL CHECK (email = lower(email)),
+         expires_at TIMESTAMPTZ NOT NULL, used_at TIMESTAMPTZ
+       )`,
+      `CREATE TABLE pilot_email_challenges (
+         id TEXT PRIMARY KEY, email TEXT NOT NULL, proof_hash TEXT NOT NULL, invite_hash TEXT,
+         expires_at TIMESTAMPTZ NOT NULL, attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),
+         used_at TIMESTAMPTZ
+       )`,
+      `CREATE TABLE pilot_oauth_states (
+         state_hash TEXT PRIMARY KEY, verifier TEXT NOT NULL, invite_hash TEXT, expires_at TIMESTAMPTZ NOT NULL
+       )`,
+      `CREATE TABLE pilot_auth_limits (
+         bucket_key TEXT NOT NULL, window_start BIGINT NOT NULL, attempts INTEGER NOT NULL CHECK (attempts > 0),
+         PRIMARY KEY (bucket_key, window_start)
+       )`,
+      `CREATE TABLE pilot_daily_quota (
+         uid TEXT REFERENCES workspace_users(id) ON DELETE CASCADE,
+         tokyo_date DATE, count INTEGER NOT NULL CHECK (count BETWEEN 1 AND 10),
+         PRIMARY KEY (uid, tokyo_date)
+       )`,
+      `CREATE TABLE pilot_read_requests (
+         uid TEXT REFERENCES workspace_users(id) ON DELETE CASCADE, request_key TEXT,
+         started_at TIMESTAMPTZ NOT NULL, finished_at TIMESTAMPTZ,
+         PRIMARY KEY (uid, request_key)
+       )`,
+      `CREATE INDEX pilot_read_active_idx ON pilot_read_requests (uid) WHERE finished_at IS NULL`,
+      `CREATE TABLE pilot_usefulness_feedback (
+         id TEXT PRIMARY KEY, uid TEXT NOT NULL REFERENCES workspace_users(id) ON DELETE CASCADE,
+         case_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, useful BOOLEAN NOT NULL,
+         comment TEXT CHECK (length(comment) <= 500), created_at TIMESTAMPTZ NOT NULL,
+         UNIQUE (uid, case_id)
+       )`,
+      `CREATE TABLE pilot_analytics_events (
+         id TEXT PRIMARY KEY, uid TEXT NOT NULL REFERENCES workspace_users(id) ON DELETE CASCADE,
+         event_type TEXT NOT NULL, stage TEXT, duration_ms INTEGER, failure_code TEXT, occurred_at TIMESTAMPTZ NOT NULL
+       )`,
+    ],
+  },
 ];
 
 export async function applyPostgresMigrations(database: SqlDatabase): Promise<void> {

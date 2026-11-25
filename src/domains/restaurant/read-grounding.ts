@@ -551,8 +551,8 @@ function checkForFailure(
   )) {
     return { status: "UNKNOWN", checkedAt, evidenceIds: [], reasonCode: observation.failureCode };
   }
-  if (observation.pageState === "EXTRACTION_FAILED" && observation.failureCode === "SOURCE_BUSY") {
-    return { status: "UNKNOWN", checkedAt, evidenceIds: [], reasonCode: "SOURCE_BUSY" };
+  if (observation.pageState === "EXTRACTION_FAILED" && (observation.failureCode === "SOURCE_BUSY" || observation.failureCode === "RATE_LIMITED")) {
+    return { status: "UNKNOWN", checkedAt, evidenceIds: [], reasonCode: observation.failureCode };
   }
   // A bot challenge is an observed page-level failure, not an outlet identity claim.
   if (observation.pageState === "BOT_CHALLENGE") {

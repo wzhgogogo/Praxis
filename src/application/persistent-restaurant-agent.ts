@@ -1,4 +1,8 @@
 import {canAskPageQuestion,canSettlePageQuestion,restaurantInvestigationReadRunId,restaurantReadyCandidateIds} from '../domains/restaurant/read-assessment.js';
+import type { PilotReadQuota } from "./pilot-read-quota.js";
+import type { ReadStage } from "../infrastructure/postgres/postgres-pilot-store.js";
+import { WorkspaceRequestError } from "./workspace-request-error.js";
+import { isRestaurantFailureCode } from "../domains/restaurant/failure-codes.js";
 import type { BookingHandoffView } from "../domains/restaurant/booking-handoff.js";
 import type { BookingFeedbackAnswer, BookingFeedbackPrompt } from "../domains/restaurant/booking-feedback.js";
 import { projectWorkspaceRead } from "./workspace-read-projection.js";
@@ -101,6 +105,7 @@ function selectionFeedback(message: string): string | undefined {
 function eventActivity(
   caseId: string,
   event: RecordedEventEnvelope<RestaurantEvent>,
+  publicView: boolean,
 ): ActivityItem {
   const display: ActivityItem["display"] = (() => {
     switch (event.event.type) {
@@ -112,15 +117,17 @@ function eventActivity(
       case "SEMANTIC_CONFLICT_RECORDED":
         return { title: "Clarification needed", detail: event.event.conflict.message };
       case "SEMANTIC_INTERPRETATION_FAILED":
-        return { title: "Request interpretation failed", detail: event.event.reason };
+        return { title: "Request interpretation failed", detail: publicView ? "The read could not complete this step." : event.event.reason };
       case "AGENT_ASKED_USER":
         return { title: "Agent asks for input", detail: event.event.question };
       case "AGENT_DECISION_FAILED":
-        return { title: "Agent model decision failed", detail: event.event.reason };
+        return { title: "Agent model decision failed", detail: publicView ? "The read could not complete this step." : event.event.reason };
       case "AGENT_EXECUTION_FAILED":
-        return { title: "Agent execution failed", detail: event.event.reason };
+        return { title: "Agent execution failed", detail: publicView ? "The read could not complete this step." : event.event.reason };
       case "AGENT_LOOP_TERMINATED":
-        return { title: "Agent loop stopped", detail: `${event.event.termination}: ${event.event.reason}` };
+        return { title: "Agent loop stopped", detail: publicView
+          ? event.event.reasonCode === "RATE_LIMITED" ? "A source limited requests." : event.event.termination
+          : `${event.event.termination}: ${event.event.reason}` };
       case "CANDIDATE_FACTS_REFRESH_REQUESTED":
         return { title: "Refresh recommendation facts", detail: `${event.event.candidateIds.length} displayed candidate(s) will be re-read.` };
       case "SEARCH_COMPLETED":
@@ -151,9 +158,9 @@ function eventActivity(
       case "SELECTION_FEEDBACK_RECORDED":
         return { title: "Selection feedback recorded", detail: "The preference will guide later comparison without changing conditions." };
       case "SEARCH_FAILED":
-        return { title: "Search failed", detail: event.event.reason };
+        return { title: "Search failed", detail: publicView ? "The read could not complete this step." : event.event.reason };
       case "AVAILABILITY_FAILED":
-        return { title: "Availability check failed", detail: event.event.reason };
+        return { title: "Availability check failed", detail: publicView ? "The read could not complete this step." : event.event.reason };
       case "BOOKING_PROPOSED":
         return { title: "Authorization requested", detail: "A deterministic booking proposal is ready." };
       case "AUTHORIZE":
@@ -192,7 +199,7 @@ function pageQuestionSummary(result: RestaurantPageAnswer): string {
     + (result.confirmationRequired ? " Please confirm with the restaurant." : "");
 }
 
-function assistantSummary(state: RestaurantTaskState): string {
+function assistantSummary(state: RestaurantTaskState, publicView: boolean): string {
   const location = state.searchContinuation?.locationContext;
   const prefix = location?.areaMatchBasis === "NAMED_PLACE_RADIUS" ? `Searching around ${location.label}.\n` : "";
   return prefix + (() => {
@@ -229,9 +236,9 @@ function assistantSummary(state: RestaurantTaskState): string {
         const visit=[draft.date,draft.timeWindow?`${draft.timeWindow.earliest}${draft.timeWindow.latest!==draft.timeWindow.earliest?`–${draft.timeWindow.latest}`:""}`:undefined,
           draft.partySize?`for ${draft.partySize} guests`:undefined].filter(Boolean).join(" ");
         return [`I couldn't verify ${draft.target!.goal==="AVAILABILITY"?"availability":"a result"} for ${draft.target!.query}${visit?` on ${visit}`:""}.`,
-          ...(state.noVerifiedResult?.remainingGaps??[]),"Would you like me to look for other nearby restaurants?"].join("\n");
+          ...(publicView ? [] : state.noVerifiedResult?.remainingGaps??[]),"Would you like me to look for other nearby restaurants?"].join("\n");
       }
-      return ["This bounded read-only investigation found no result with evidence strong enough to present. It does not mean every restaurant is unavailable.", ...(state.noVerifiedResult?.remainingGaps ?? []), "You can refine the request to start a new investigation."].join("\n");
+      return ["This bounded read-only investigation found no result with evidence strong enough to present. It does not mean every restaurant is unavailable.", ...(publicView ? [] : state.noVerifiedResult?.remainingGaps ?? []), "You can refine the request to start a new investigation."].join("\n");
     case "FAILED":
       {
         const resultKind = state.intentDraft?.target?.goal === "RECOMMENDATION"
@@ -240,7 +247,7 @@ function assistantSummary(state: RestaurantTaskState): string {
       if (state.failure?.code === "AGENT_LOOP_CANCELLED") {
         return "This read-only investigation was cancelled. No result was presented; you can change the request and start a new investigation.";
       }
-      return state.failure
+      return state.failure && !publicView
         ? `The read-only investigation stopped: ${state.failure.message} No ${resultKind} was presented.`
         : `The read-only investigation stopped. No ${resultKind} was presented.`;
       }
@@ -276,6 +283,7 @@ export class PilotSessionService {
     entries: PilotAccessEntry[],
     private readonly clock: RuntimeClock,
     private readonly sessionDurationMs = 7 * 24 * 60 * 60 * 1_000,
+    private readonly requireEmail = false,
   ) {
     this.accessByToken = new Map(
       entries.map(({ accessToken, id, displayName }) => [accessToken, { id, displayName }]),
@@ -297,14 +305,20 @@ export class PilotSessionService {
     return { sessionToken, user };
   }
 
+  async logout(sessionToken: string | undefined): Promise<void> {
+    if (sessionToken) await this.store.deleteSession(hash(sessionToken));
+  }
+
   authenticate(sessionToken: string | undefined): Promise<WorkspaceUser | null> {
     if (!sessionToken) return Promise.resolve(null);
-    return this.store.findSessionUser(hash(sessionToken), this.clock.now().toISOString());
+    return this.store.findSessionUser(hash(sessionToken), this.clock.now().toISOString(), this.requireEmail);
   }
 }
 
 export interface PersistentRestaurantAgentOptions {
   database: SqlDatabase;
+  readQuota?: PilotReadQuota;
+  redactProviderErrors?: boolean;
   clock?: RuntimeClock;
   createId?: IdFactory;
   semanticInterpreter: RestaurantSemanticInterpreterPort;
@@ -353,6 +367,8 @@ interface ActiveRead {
 
 export class PersistentRestaurantAgentApplication {
   readonly store: PostgresAgentWorkspaceStore;
+  private readonly readQuota: PilotReadQuota | undefined;
+  private readonly redactProviderErrors: boolean;
   private readonly runtime: RestaurantRuntime;
   private readonly committingReads = new Map<string, ActiveRead>();
   private readonly database: SqlDatabase;
@@ -389,6 +405,8 @@ export class PersistentRestaurantAgentApplication {
     this.interpreter = options.semanticInterpreter;
     this.partySizeSupplementResolver = options.partySizeSupplementResolver;
     this.database = options.database;
+    this.readQuota = options.readQuota;
+    this.redactProviderErrors = options.redactProviderErrors ?? false;
     this.store = new PostgresAgentWorkspaceStore(options.database);
     this.runtime = new PostgresTaskRuntime(
       options.database,
@@ -508,38 +526,40 @@ export class PersistentRestaurantAgentApplication {
     const stable = hash(`${userId}:${requestId}`).slice(0, 24);
     const taskId = `restaurant:${stable}`;
     const conversationId = `conversation:${stable}`;
-    const now = this.clock.now().toISOString();
-    try {
-      await this.runtime.createTask(taskId, {}, { runId: `run:${taskId}` });
-    } catch (error) {
+    return this.withReadQuota(userId, taskId, requestId, "SEARCH", async () => {
+      const now = this.clock.now().toISOString();
       try {
-        await this.runtime.snapshot(taskId);
-      } catch {
-        throw error;
-      }
-    }
-
-    // Register before publishing the conversation to list/get requests. Nested
-    // and duplicate deliveries release only their own ownership reference.
-    return this.withPreparingRead(taskId, async () => {
-      let record: ConversationRecord;
-      try {
-        record = await this.store.createConversation({
-          id: conversationId,
-          userId,
-          rootTaskId: taskId,
-          createRequestId: requestId,
-          title: titleFor(message),
-          now,
-        });
+        await this.runtime.createTask(taskId, {}, { runId: `run:${taskId}` });
       } catch (error) {
-        const raced = await this.store.findConversationByCreateRequest(userId, requestId);
-        if (!raced) throw error;
-        return this.project(raced);
+        try {
+          await this.runtime.snapshot(taskId);
+        } catch {
+          throw error;
+        }
       }
 
-      await this.applyMessage(record, message, requestId, 0);
-      return this.project(record);
+      // Register before publishing the conversation to list/get requests. Nested
+      // and duplicate deliveries release only their own ownership reference.
+      return this.withPreparingRead(taskId, async () => {
+        let record: ConversationRecord;
+        try {
+          record = await this.store.createConversation({
+            id: conversationId,
+            userId,
+            rootTaskId: taskId,
+            createRequestId: requestId,
+            title: titleFor(message),
+            now,
+          });
+        } catch (error) {
+          const raced = await this.store.findConversationByCreateRequest(userId, requestId);
+          if (!raced) throw error;
+          return this.project(raced);
+        }
+
+        await this.applyMessage(record, message, requestId, 0);
+        return this.project(record);
+      });
     });
   }
 
@@ -621,53 +641,55 @@ export class PersistentRestaurantAgentApplication {
         feedback,
       });
     }
-    const pendingQuestion = beforeCancellation.domainState.pageQuestion;
-    if (pendingQuestion && !pendingQuestion.result) {
-      return this.withPreparingRead(record.rootTaskId, async () => {
-        // Keep the accepted question's handle until the successor transaction commits.
-        const work=async (signal?:AbortSignal) => {
-          const interpretedEvent = await restaurantEventForMessage(this.interpreter, {
-            taskId: record.rootTaskId, message: input.message, referenceTime: this.clock.now().toISOString(),
-            timezone: "Asia/Tokyo", ...(beforeCancellation.domainState.intentDraft ? {currentDraft:beforeCancellation.domainState.intentDraft} : {}),
-            ...(viewingContext ? {viewingContext} : {}),
-          }, this.partySizeSupplementResolver);
-          const event=interpretedEvent.type==="SEMANTIC_PROPOSAL_COMPILED"
-            ? bindUserBookingSelection(interpretedEvent,beforeCancellation.domainState):interpretedEvent;
-          const sourced=event.type==="SEMANTIC_PROPOSAL_COMPILED"&&event.patch.partySizeSource
-            ? {...event,partySizeSourceMessageRequestId:"user:"+input.requestId}:event;
-          const envelope=this.userEvent(beforeCancellation,input.requestId,sourced);
-          const replacing = !(event.type === "SEMANTIC_PROPOSAL_COMPILED" && !restaurantIntentPatchHasChanges(event.patch));
-          const handle = replacing ? this.prepareRead(record, beforeCancellation, input.requestId, undefined, false) : undefined;
-          if (handle) this.committingReads.set(envelope.id, handle);
-          let result: Awaited<ReturnType<RestaurantRuntime['dispatch']>>;
-          try { result = await this.runtime.dispatch(envelope, input.expectedVersion); }
-          finally { this.committingReads.delete(envelope.id); }
+    return this.withReadQuota(record.userId, record.rootTaskId, input.requestId, "EDIT", async () => {
+      const pendingQuestion = beforeCancellation.domainState.pageQuestion;
+      if (pendingQuestion && !pendingQuestion.result) {
+        return this.withPreparingRead(record.rootTaskId, async () => {
+          // Keep the accepted question's handle until the successor transaction commits.
+          const work=async (signal?:AbortSignal) => {
+            const interpretedEvent = await restaurantEventForMessage(this.interpreter, {
+              taskId: record.rootTaskId, message: input.message, referenceTime: this.clock.now().toISOString(),
+              timezone: "Asia/Tokyo", ...(beforeCancellation.domainState.intentDraft ? {currentDraft:beforeCancellation.domainState.intentDraft} : {}),
+              ...(viewingContext ? {viewingContext} : {}),
+            }, this.partySizeSupplementResolver);
+            const event=interpretedEvent.type==="SEMANTIC_PROPOSAL_COMPILED"
+              ? bindUserBookingSelection(interpretedEvent,beforeCancellation.domainState):interpretedEvent;
+            const sourced=event.type==="SEMANTIC_PROPOSAL_COMPILED"&&event.patch.partySizeSource
+              ? {...event,partySizeSourceMessageRequestId:"user:"+input.requestId}:event;
+            const envelope=this.userEvent(beforeCancellation,input.requestId,sourced);
+            const replacing = !(event.type === "SEMANTIC_PROPOSAL_COMPILED" && !restaurantIntentPatchHasChanges(event.patch));
+            const handle = replacing ? this.prepareRead(record, beforeCancellation, input.requestId, undefined, false) : undefined;
+            if (handle) this.committingReads.set(envelope.id, handle);
+            let result: Awaited<ReturnType<RestaurantRuntime['dispatch']>>;
+            try { result = await this.runtime.dispatch(envelope, input.expectedVersion); }
+            finally { this.committingReads.delete(envelope.id); }
 
-          if (!result.duplicateEvent) {
-            await this.store.appendMessage({
-              id: "message:0:" + hash(record.id + ":" + input.requestId).slice(0,24), conversationId:record.id,
-              role:"USER",content:input.message,requestId:"user:"+input.requestId,createdAt:this.clock.now().toISOString(),
-            });
-            if (result.snapshot.domainState.phase==="FAILED") {
-              await this.notifyReadFinished(record.rootTaskId);
-              await this.appendAssistant(record,input.requestId);
-            } else if (result.snapshot.domainState.phase!=="NEEDS_INPUT"
-              && !(event.type === "SEMANTIC_PROPOSAL_COMPILED" && !restaurantIntentPatchHasChanges(event.patch))) {
-              await this.runAfterUserInput(record,input.requestId,result.snapshot,handle!,signal,undefined,
-                userBookingSelectionRequest([...events,envelope]));
+            if (!result.duplicateEvent) {
+              await this.store.appendMessage({
+                id: "message:0:" + hash(record.id + ":" + input.requestId).slice(0,24), conversationId:record.id,
+                role:"USER",content:input.message,requestId:"user:"+input.requestId,createdAt:this.clock.now().toISOString(),
+              });
+              if (result.snapshot.domainState.phase==="FAILED") {
+                await this.notifyReadFinished(record.rootTaskId);
+                await this.appendAssistant(record,input.requestId);
+              } else if (result.snapshot.domainState.phase!=="NEEDS_INPUT"
+                && !(event.type === "SEMANTIC_PROPOSAL_COMPILED" && !restaurantIntentPatchHasChanges(event.patch))) {
+                await this.runAfterUserInput(record,input.requestId,result.snapshot,handle!,signal,undefined,
+                  userBookingSelectionRequest([...events,envelope]));
+              }
+              await this.notifyCaseUpdate(record);
             }
-            await this.notifyCaseUpdate(record);
-          }
-          return this.project(record);
-        };
-        return this.modelRunBudget ? this.modelRunBudget.run(record.rootTaskId,work,undefined,false):work();
+            return this.project(record);
+          };
+          return this.modelRunBudget ? this.modelRunBudget.run(record.rootTaskId,work,undefined,false):work();
+        });
+      }
+      return this.withPreparingRead(record.rootTaskId, async () => {
+        const validated = await this.cancelAndRecheck(record, input, priorActive,
+          "The user changed the request, so the earlier read-only investigation was cancelled.");
+        if (validated) await this.applyMessage(record, input.message, input.requestId, validated.version, viewingContext);
+        return this.project(record);
       });
-    }
-    return this.withPreparingRead(record.rootTaskId, async () => {
-      const validated = await this.cancelAndRecheck(record, input, priorActive,
-        "The user changed the request, so the earlier read-only investigation was cancelled.");
-      if (validated) await this.applyMessage(record, input.message, input.requestId, validated.version, viewingContext);
-      return this.project(record);
     });
   }
 
@@ -689,33 +711,35 @@ export class PersistentRestaurantAgentApplication {
       if (!scope(before.domainState) || !input.question.trim() || input.question.length > 2000)
         throw new Error("Question requires a displayed restaurant and 1–2000 characters");
       if (priorEvents.filter(event => event.event.type === "PAGE_QUESTION_REQUESTED").length >= this.pageQuestionLimits.maxQuestionsPerConversation)
-        throw new Error("Restaurant question limit reached. Please start a new search.");
-      const snapshot = await this.cancelAndRecheck(record, input, priorActive,
-        "A newer displayed-restaurant question superseded the previous read", scope);
-      if (!snapshot) return;
-      const deadline = new Date(submittedAt.valueOf()+this.pageQuestionLimits.maxElapsedMs);
-      const question = {requestId:input.requestId,question:input.question.trim(),candidateId:input.candidateId,
-        readRunId:restaurantInvestigationReadRunId(snapshot.domainState, snapshot.runId),
-        readStartedAt:snapshot.createdAt,deadlineAt:deadline.toISOString(),requestedAt:submittedAt.toISOString()};
-      const result = await this.runtime.dispatch(this.userEvent(snapshot,input.requestId,{type:"PAGE_QUESTION_REQUESTED",question}),snapshot.version);
-      if (result.duplicateEvent) return;
-      // Admission may have committed before this continuation resumed. Serialize
-      // registration with successors so an old question cannot claim their slot.
-      const handle = await this.database.transaction(async transaction => {
-        await transaction.query("SELECT id FROM tasks WHERE id = $1 FOR UPDATE", [record.rootTaskId]);
-        const runtime = new PostgresTaskRuntime({
-          query: transaction.query.bind(transaction), transaction: async work => work(transaction),
-        }, restaurantBookingTaskDefinition, this.clock, this.createId);
-        const current = await runtime.snapshot(record.rootTaskId);
-        const pending = current.domainState.pageQuestion;
-        if (!pending || pending.result || pending.requestId !== input.requestId
-          || pending.readRunId !== question.readRunId || pending.candidateId !== input.candidateId) return;
-        return this.prepareRead(record, result.snapshot, undefined, input.requestId);
+        throw new WorkspaceRequestError(400,"QUESTION_LIMIT","Restaurant question limit reached. Please start a new search.");
+      return this.withReadQuota(record.userId, record.rootTaskId, input.requestId, "QUESTION", async () => {
+        const snapshot = await this.cancelAndRecheck(record, input, priorActive,
+          "A newer displayed-restaurant question superseded the previous read", scope);
+        if (!snapshot) return;
+        const deadline = new Date(submittedAt.valueOf()+this.pageQuestionLimits.maxElapsedMs);
+        const question = {requestId:input.requestId,question:input.question.trim(),candidateId:input.candidateId,
+          readRunId:restaurantInvestigationReadRunId(snapshot.domainState, snapshot.runId),
+          readStartedAt:snapshot.createdAt,deadlineAt:deadline.toISOString(),requestedAt:submittedAt.toISOString()};
+        const result = await this.runtime.dispatch(this.userEvent(snapshot,input.requestId,{type:"PAGE_QUESTION_REQUESTED",question}),snapshot.version);
+        if (result.duplicateEvent) return;
+        // Admission may have committed before this continuation resumed. Serialize
+        // registration with successors so an old question cannot claim their slot.
+        const handle = await this.database.transaction(async transaction => {
+          await transaction.query("SELECT id FROM tasks WHERE id = $1 FOR UPDATE", [record.rootTaskId]);
+          const runtime = new PostgresTaskRuntime({
+            query: transaction.query.bind(transaction), transaction: async work => work(transaction),
+          }, restaurantBookingTaskDefinition, this.clock, this.createId);
+          const current = await runtime.snapshot(record.rootTaskId);
+          const pending = current.domainState.pageQuestion;
+          if (!pending || pending.result || pending.requestId !== input.requestId
+            || pending.readRunId !== question.readRunId || pending.candidateId !== input.candidateId) return;
+          return this.prepareRead(record, result.snapshot, undefined, input.requestId);
+        });
+        await this.notifyCaseUpdate(record);
+        await this.store.appendMessage({id:"message:0:"+hash(record.id+":"+input.requestId).slice(0,24),conversationId:record.id,
+          role:"USER",content:input.question,requestId:"user:"+input.requestId,createdAt:this.clock.now().toISOString()});
+        if (handle) await this.runAfterUserInput(record,input.requestId,result.snapshot,handle,undefined,deadline);
       });
-      await this.notifyCaseUpdate(record);
-      await this.store.appendMessage({id:"message:0:"+hash(record.id+":"+input.requestId).slice(0,24),conversationId:record.id,
-        role:"USER",content:input.question,requestId:"user:"+input.requestId,createdAt:this.clock.now().toISOString()});
-      if (handle) await this.runAfterUserInput(record,input.requestId,result.snapshot,handle,undefined,deadline);
     };
     const pending = this.withPreparingRead(record.rootTaskId,work); this.applyingUserMessages.set(key,pending);
     try { await pending; } finally { this.applyingUserMessages.delete(key); }
@@ -856,19 +880,21 @@ export class PersistentRestaurantAgentApplication {
           && restaurantPresentationEvidenceIds(validated.domainState, candidateId, this.clock.now().toISOString()) !== undefined);
       const candidates = distinctDiscoveryResultCandidateIds(validated.domainState, unshownEligible, delivered).slice(0, 3);
       if (candidates.length < 3) {
-        const result = await this.runtime.dispatch(this.userEvent(validated, input.requestId, { type: "NEXT_BATCH_REPLENISHMENT_REQUESTED", targetCandidateCount: 3 }), validated.version);
-        if (result.duplicateEvent) return this.project(record);
-        const handle = this.prepareRead(record, result.snapshot);
-        await this.store.appendMessage({
-          id: `message:0:${hash(`${record.id}:${input.requestId}`).slice(0, 24)}`,
-          conversationId: record.id,
-          role: "USER",
-          content: input.message ?? "Show another restaurant batch",
-          requestId: `user:${input.requestId}`,
-          createdAt: this.clock.now().toISOString(),
+        return this.withReadQuota(record.userId, record.rootTaskId, input.requestId, "ANOTHER_BATCH", async () => {
+          const result = await this.runtime.dispatch(this.userEvent(validated, input.requestId, { type: "NEXT_BATCH_REPLENISHMENT_REQUESTED", targetCandidateCount: 3 }), validated.version);
+          if (result.duplicateEvent) return this.project(record);
+          const handle = this.prepareRead(record, result.snapshot);
+          await this.store.appendMessage({
+            id: `message:0:${hash(`${record.id}:${input.requestId}`).slice(0, 24)}`,
+            conversationId: record.id,
+            role: "USER",
+            content: input.message ?? "Show another restaurant batch",
+            requestId: `user:${input.requestId}`,
+            createdAt: this.clock.now().toISOString(),
+          });
+          await this.runUserInitiatedRead(record, input.requestId, result.snapshot, handle);
+          return this.project(record);
         });
-        await this.runUserInitiatedRead(record, input.requestId, result.snapshot, handle);
-        return this.project(record);
       }
       const evidenceIds = candidates.flatMap((candidateId) => restaurantPresentationEvidenceIds(validated.domainState, candidateId, this.clock.now().toISOString()) ?? []);
       const result = await this.runtime.dispatch(this.userEvent(validated, input.requestId, { type: "RESULTS_PRESENTED", candidateIds: candidates, evidenceIds }), validated.version);
@@ -908,7 +934,7 @@ export class PersistentRestaurantAgentApplication {
     const originalTarget = target(snapshot.domainState);
     const { retry, presented } = originalTarget;
     if (!retry.length && !presented?.length) throw new Error("Refresh requires currently presented read-only results");
-    return this.withPreparingRead(record.rootTaskId, async () => {
+    return this.withReadQuota(record.userId, record.rootTaskId, input.requestId, "REFRESH", () => this.withPreparingRead(record.rootTaskId, async () => {
       const validated = await this.cancelAndRecheck(record, input, priorActive, "A refresh superseded the earlier read for this Case.",
         state => JSON.stringify(target(state)) === JSON.stringify(originalTarget));
       if (!validated) return this.project(record);
@@ -940,7 +966,7 @@ export class PersistentRestaurantAgentApplication {
       });
       await this.runUserInitiatedRead(record, input.requestId, result.snapshot, handle);
       return this.project(record);
-    });
+    }));
   }
 
   /** A browser-supplied, one-shot location is user input, not a server lookup. */
@@ -960,10 +986,10 @@ export class PersistentRestaurantAgentApplication {
     const originalArea = snapshot.domainState.intentDraft?.area;
     if (!originalArea) throw new Error("Location can be recorded after a location request is understood");
     if (originalArea.query.trim().toLocaleLowerCase("en-US") !== "nearby") {
-      throw new Error("Device location is accepted only for a nearby request; enter a place name to change an explicit area");
+      throw new WorkspaceRequestError(400,"LOCATION_NOT_NEARBY","Device location is accepted only for a nearby request; enter a place name to change an explicit area");
     }
     const originalScope = JSON.stringify(originalArea);
-    return this.withPreparingRead(record.rootTaskId, async () => {
+    return this.withReadQuota(record.userId, record.rootTaskId, input.requestId, "LOCATION", () => this.withPreparingRead(record.rootTaskId, async () => {
       const validated = await this.cancelAndRecheck(record, input, priorActive, "New device location superseded the earlier read for this Case.",
         state => JSON.stringify(state.intentDraft?.area) === originalScope);
       if (!validated) return this.project(record);
@@ -980,7 +1006,7 @@ export class PersistentRestaurantAgentApplication {
       await this.store.appendMessage({ id: `message:0:${hash(`${record.id}:${input.requestId}`).slice(0, 24)}`, conversationId: record.id, role: "USER", content: "Device location shared for this search", requestId: `user:${input.requestId}`, createdAt: now });
       await this.runUserInitiatedRead(record, input.requestId, result.snapshot, handle);
       return this.project(record);
-    });
+    }));
   }
 
   async listCases(userId: string): Promise<RestaurantCaseSummary[]> {
@@ -1035,6 +1061,14 @@ export class PersistentRestaurantAgentApplication {
       }
     } else await active.completion;
     return this.project(record);
+  }
+
+  /** The single serving process reconciles orphaned reads before accepting requests. */
+  async recoverInterruptedReads(): Promise<void> {
+    if (this.workspaceMode !== "LIVE_READ") return;
+    for (const record of await this.store.listInterruptedRestaurantReads()) {
+      await this.finishInterruptedLiveRead(record);
+    }
   }
 
   /** Graceful local shutdown records a safe end state instead of leaving an invisible run. */
@@ -1130,6 +1164,10 @@ export class PersistentRestaurantAgentApplication {
       if (this.modelRunBudget) await this.modelRunBudget.run(record.rootTaskId, (signal) => work(signal), undefined, false);
       else await work();
     });
+  }
+
+  private withReadQuota<T>(uid: string, taskId: string, requestId: string, stage: ReadStage, work: () => Promise<T>): Promise<T> {
+    return this.readQuota ? this.readQuota.run(uid,taskId,requestId,stage,work) : work();
   }
 
   private async withPreparingRead<T>(taskId: string, work: () => Promise<T>): Promise<T> {
@@ -1298,25 +1336,33 @@ export class PersistentRestaurantAgentApplication {
     const {controller, completion} = handle;
     if (controller.signal.aborted) { handle.finish(); releaseBudget?.(); return; }
     this.activeReads.set(record.rootTaskId, handle);
+    const finishQuota = this.readQuota?.retain();
     void (async () => {
+      let failureCode: string | undefined;
       try {
         const signal = runDeadlineSignal ? AbortSignal.any([controller.signal, runDeadlineSignal]) : controller.signal;
         const read = async () => {
-          await this.agentLoop.run(record.rootTaskId, signal, readDeadline, userSelection);
+          const result = await this.agentLoop.run(record.rootTaskId, signal, readDeadline, userSelection);
+          if (result.status !== "TERMINAL" && result.status !== "WAITING_USER") failureCode = "READ_" + result.status;
           // Keep B1 enrichment in the same browser budget/session ownership as the loop.
           if(!questionDeadline)await this.bookingTerms?.readBookingTerms?.(await this.project(record), readDeadline.toISOString(), signal);
         };
         await (questionDeadline ? read() : this.agentLoop.withReadRun(read, record.rootTaskId));
       } catch (error) {
+        failureCode = "READ_EXECUTION_FAILED";
         await this.recordUnexpectedRunFailure(record, handle, error);
       } finally {
         if (this.activeReads.get(record.rootTaskId) === handle) this.activeReads.delete(record.rootTaskId);
         try {
           await this.notifyReadFinished(record.rootTaskId);
-          await this.appendAssistant(record, requestId);
+          const persistedFailure = await this.appendAssistant(record, requestId);
+          failureCode = persistedFailure ?? failureCode;
           await this.notifyCaseUpdate(record);
         } finally {
-          try { handle.finish(); } finally { releaseBudget?.(); }
+          try { await finishQuota?.(failureCode); }
+          finally {
+            try { handle.finish(); } finally { releaseBudget?.(); }
+          }
         }
       }
     })();
@@ -1399,7 +1445,7 @@ export class PersistentRestaurantAgentApplication {
     }
     if (["PRESENT_RESULTS", "NO_VERIFIED_RESULT", "FAILED", "OUTCOME_UNKNOWN", "BOOKED_VERIFIED"].includes(snapshot.domainState.phase)) return;
     if (snapshot.version < handle.startedVersion) return;
-    const reason = error instanceof Error ? error.message : "The local read process failed unexpectedly";
+    const reason = !this.redactProviderErrors && error instanceof Error ? error.message : "The read service could not complete this investigation";
     const id = this.createId("event:restaurant-agent-runtime");
     try {
       await this.runtime.dispatch({
@@ -1427,17 +1473,19 @@ export class PersistentRestaurantAgentApplication {
     }));
   }
 
-  private async appendAssistant(record: ConversationRecord, requestId: string): Promise<void> {
+  private async appendAssistant(record: ConversationRecord, requestId: string): Promise<string | undefined> {
     const snapshot = await this.runtime.snapshot(record.rootTaskId);
     await this.store.appendMessage({
       id: `message:1:${hash(`${record.id}:${requestId}`).slice(0, 24)}`,
       conversationId: record.id,
       role: "ASSISTANT",
       content: snapshot.domainState.pageQuestion?.requestId === requestId && snapshot.domainState.pageQuestion.result
-        ? pageQuestionSummary(snapshot.domainState.pageQuestion.result) : assistantSummary(snapshot.domainState),
+        ? pageQuestionSummary(snapshot.domainState.pageQuestion.result) : assistantSummary(snapshot.domainState,this.redactProviderErrors),
       requestId: `assistant:${requestId}`,
       createdAt: this.clock.now().toISOString(),
     });
+    const failure = snapshot.domainState.failure?.code;
+    return isRestaurantFailureCode(failure) ? failure : undefined;
   }
 
   private userEventId(taskId: string, requestId: string): string {
@@ -1554,13 +1602,18 @@ export class PersistentRestaurantAgentApplication {
       });
     }
     if (snapshot.outcome) {
+      const outcome = structuredClone(snapshot.outcome);
+      if (this.redactProviderErrors) {
+        if (outcome.status === "FAILED") outcome.reason = "The read could not be completed.";
+        if (outcome.status === "NO_VERIFIED_RESULT") outcome.remainingGaps = [];
+      }
       artifacts.push({
         artifactId: `artifact:outcome:${snapshot.id}:${snapshot.version}`,
         caseId: snapshot.id,
         domain: "restaurant",
         type: "OUTCOME",
         sourceVersion: snapshot.version,
-        data: { outcome: structuredClone(snapshot.outcome) },
+        data: { outcome },
       });
     }
     return {
@@ -1569,7 +1622,7 @@ export class PersistentRestaurantAgentApplication {
       conversation: { id: record.id, messages },
       restaurant: {
         ...workspaceRead,
-        ...(state.phase === "NEEDS_INPUT" ? { clarificationQuestion: assistantSummary(state) } : {}),
+        ...(state.phase === "NEEDS_INPUT" ? { clarificationQuestion: assistantSummary(state,this.redactProviderErrors) } : {}),
         ...(state.intentDraft ? { intentDraft: structuredClone(state.intentDraft) } : {}),
         ...(state.searchContinuation?.locationContext ? { searchLocation: structuredClone(state.searchContinuation.locationContext) } : {}),
         missingRequiredFields: missingBlockingFields(state.intentDraft ?? {}),
@@ -1597,7 +1650,7 @@ export class PersistentRestaurantAgentApplication {
         ...(state.selectedCandidateId ? { selectedCandidateId: state.selectedCandidateId } : {}),
       },
       artifacts,
-      activities: events.map((event) => eventActivity(snapshot.id, event)),
+      activities: events.map((event) => eventActivity(snapshot.id, event, this.redactProviderErrors)),
       note: this.workspaceMode === "FIXTURE"
         ? "Fixture mode only. No real model, live availability, authorization, notification, or reservation is performed."
         : "Live read-only mode. Results require current source evidence; no authorization, booking, payment, cancellation, or personal-data submission is available.",

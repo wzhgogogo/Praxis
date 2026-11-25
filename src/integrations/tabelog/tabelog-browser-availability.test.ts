@@ -1146,3 +1146,47 @@ test('recorded disabled-party executor result retains the specific adapter failu
  executor.runSkill=async()=>{queries++;return{status:'NO_SAFE_ACTION',reasonCode:'PARTY_SIZE_NOT_SELECTABLE',snapshot:after,controls:[]};};
  try{const result=await new ProductionTabelogBrowserAvailability(executor).check({candidateIds:[outlet.restaurant.id],candidates:[outlet],date:meta.goal.date,partySize:meta.goal.partySize,timeWindow:meta.goal.timeWindow,hardCriteria:[]},new AbortController().signal);assert.equal(queries,1,JSON.stringify({metadata:result.metadata,checks:result.availabilityChecks}));assert.equal(result.metadata.failureCode,'PARTY_SIZE_NOT_SELECTABLE');assert.equal(result.availabilityChecks[outlet.restaurant.id]?.reasonCode,'PARTY_SIZE_NOT_SELECTABLE');assert.equal(result.availabilityChecks[outlet.restaurant.id]?.status,'UNKNOWN');assert.equal(records.filter(e=>e.event==='PROVIDER_STARTED').length,1,'direct path has no search-window reset');}finally{await executor.closeAll();}
 });
+
+for (const surface of ["document", "json"] as const) {
+  test("Tabelog reports a " + surface + " 429 as rate limited", async (t) => {
+    const realNow = Date.now.bind(Date);
+    const offset = surface === "json" ? 120_000 : 0;
+    t.mock.method(Date, "now", () => realNow() + offset);
+    const url = "https://tabelog.com/en/tokyo/A1303/A130301/13293469/";
+    const backendUrl = "https://tabelog.com/en/booking/calendar/find_vacancy";
+    const newSession = () => new FixtureBrowserSession([{
+      url, html: "<main>Source fixture</main>", text: "Source fixture",
+      title: surface === "document" ? "429 Too Many Requests" : "Source fixture",
+      ...(surface === "json" ? { responses: [{ url: backendUrl, status: 429, observedAt: new Date().toISOString(), sequence: 1, body: {} }] } : {}),
+    }]);
+    let opens = 0;
+    const runtime: import("../../infrastructure/browser/browser-runtime.js").BrowserRuntime = {
+      async openSession({ onResponseHeaders }) {
+        opens += 1;
+        const session = newSession();
+        if (surface === "json") {
+          const navigate = session.navigate.bind(session);
+          session.navigate = async target => {
+            await navigate(target);
+            onResponseHeaders?.({ url: backendUrl, status: 429, resourceType: "xhr", method: "GET",
+              mainDocument: false, retryAfter: "60" });
+          };
+        }
+        return session;
+      },
+    };
+    const input = { candidateIds: [candidate.restaurant.id], candidates: [candidate], date: fixtureIntent.date,
+      timeWindow: fixtureIntent.timeWindow, partySize: 2, hardCriteria: [] };
+    const signal = new AbortController().signal;
+    const start = performance.now();
+    const first = await new TabelogBrowserAvailability(runtime).check(input, signal);
+    const second = await new TabelogBrowserAvailability(runtime).check(input, signal);
+    assert.equal(first.availabilityChecks[candidate.restaurant.id]?.reasonCode, "RATE_LIMITED");
+    assert.equal(first.availabilityChecks[candidate.restaurant.id]?.status, "UNKNOWN");
+    assert.equal(first.offers.length, 0);
+    assert.equal(second.metadata.failureCode, "RATE_LIMITED");
+    assert.equal(opens, surface === "document" ? 2 : 1,
+      "short cooldown allows one retry; long Retry-After blocks retry and new reads");
+    if (surface === "document") assert.ok(performance.now() - start >= 1_000);
+  });
+}

@@ -99,16 +99,21 @@ export class PostgresAgentWorkspaceStore {
     );
   }
 
-  async findSessionUser(tokenHash: string, now: string): Promise<WorkspaceUser | null> {
+  async findSessionUser(tokenHash: string, now: string, requireEmail = false): Promise<WorkspaceUser | null> {
     const result = await this.database.query<UserRow>(
       `SELECT user_record.id, user_record.display_name
        FROM workspace_sessions AS session
        JOIN workspace_users AS user_record ON user_record.id = session.user_id
-       WHERE session.token_hash = $1 AND session.expires_at > $2`,
-      [tokenHash, now],
+       WHERE session.token_hash = $1 AND session.expires_at > $2 AND user_record.status = 'ACTIVE'
+         AND (NOT $3::boolean OR user_record.email IS NOT NULL)`,
+      [tokenHash, now, requireEmail],
     );
     const row = result.rows[0];
     return row ? { id: row.id, displayName: row.display_name } : null;
+  }
+
+  async deleteSession(tokenHash: string): Promise<void> {
+    await this.database.query("DELETE FROM workspace_sessions WHERE token_hash = $1", [tokenHash]);
   }
 
   async createConversation(input: {
@@ -166,6 +171,19 @@ export class PostgresAgentWorkspaceStore {
       [taskId, userId],
     );
     return result.rows[0] ? conversation(result.rows[0]) : null;
+  }
+
+  async listInterruptedRestaurantReads(): Promise<ConversationRecord[]> {
+    const result = await this.database.query<ConversationRow>(
+      `SELECT c.id, c.user_id, c.root_task_id, c.create_request_id, c.title, c.created_at, c.updated_at
+       FROM conversations c JOIN tasks t ON t.id = c.root_task_id
+       WHERE t.task_type = 'restaurant.booking'
+         AND (t.domain_state->>'phase' IN ('UNDERSTANDING', 'SEARCHING', 'SELECTION_REQUIRED')
+              OR (t.domain_state->'pageQuestion'->>'requestId' IS NOT NULL
+                  AND t.domain_state->'pageQuestion'->>'result' IS NULL))
+       ORDER BY c.id`,
+    );
+    return result.rows.map(conversation);
   }
 
   async listConversationsForUser(userId: string): Promise<ConversationRecord[]> {

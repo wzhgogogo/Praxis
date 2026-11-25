@@ -14,6 +14,7 @@ port.on('message',(message:Call|{kind:'recorded';id:number;failed?:boolean})=>{
 });
 // Default worker uncaught-exception behavior is intentional: malformed protocol kills only this worker.
 const browser=await connectRemoteBrowser(config.endpoint,{headers:{Authorization:'Bearer '+config.apiToken},timeout:config.timeoutMs});
-const session=await CloudflareBrowserSession.create(browser,config.engine,config.networkPolicy,config.record?record:undefined);
+const session=await CloudflareBrowserSession.create(browser,config.engine,config.networkPolicy,config.record?record:undefined,
+  config.observeResponseHeaders ? value => port.postMessage({kind:'response-headers',value}) : undefined);
 const state=()=>({closed:session.isClosed(),entries:session.entryNavigationEvents(),...(session.settlementDiagnostics()?{settlement:session.settlementDiagnostics()}:{} )});
 port.postMessage({kind:'ready',metadata:session.metadata});

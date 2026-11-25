@@ -218,11 +218,24 @@ export class PlaywrightReadNetworkGuard {
   private readonly popupBootstraps = new Set<string>();
   private readonly redirectTimers = new Set<ReturnType<typeof setTimeout>>();
 
-  constructor(private readonly policy: BrowserReadNetworkPolicy, requestTimeoutMs = 5_000, private readonly recordResponse?: (response: { url: string; method: string; resourceType: string; status: number; contentType: string; body: Uint8Array; redirectLocation?: string }) => Promise<void> | void, private readonly admittedGetTransport: BrowserReadTransportProfile = "NODE_FETCH", private readonly onResponseHeaders?: (response:{url:string;resourceType:string;status:number;mainDocument:boolean})=>void) { this.requestTimeoutMs = requestTimeoutMs; }
+  constructor(private readonly policy: BrowserReadNetworkPolicy, requestTimeoutMs = 5_000, private readonly recordResponse?: (response: { url: string; method: string; resourceType: string; status: number; contentType: string; body: Uint8Array; redirectLocation?: string }) => Promise<void> | void, private readonly admittedGetTransport: BrowserReadTransportProfile = "NODE_FETCH", private readonly onResponseHeaders?: Parameters<import("./browser-runtime.js").BrowserRuntime["openSession"]>[0]["onResponseHeaders"]) { this.requestTimeoutMs = requestTimeoutMs; }
 
   async install(context: BrowserContext, options: { replay?: boolean } = {}): Promise<void> {
     this.context = context;
-    context.on?.("response",response=>{const request=response.request();let mainDocument=false;try{mainDocument=request.resourceType()==="document"&&request.frame()===request.frame().page().mainFrame();}catch{/* detached */}this.onResponseHeaders?.({url:response.url(),resourceType:request.resourceType(),status:response.status(),mainDocument});});
+    context.on?.("response", response => {
+      if (!this.onResponseHeaders) return;
+      const request = response.request();
+      const resourceType = request.resourceType();
+      const status = response.status();
+      let mainDocument = false;
+      try {
+        mainDocument = resourceType === "document" && request.frame() === request.frame().page().mainFrame();
+      } catch { /* Detached frames cannot supply document progress. */ }
+      this.onResponseHeaders({
+        url: response.url(), resourceType, status, mainDocument, method: request.method(),
+        ...(status === 429 ? { retryAfter: response.headers()["retry-after"]?.slice(0, 128) } : {}),
+      });
+    });
     context.on?.("response",response=>{const current=this.dynamicReads.get(response.request());if(current)current.status=response.status();try{this.entries.get(response.request().frame().page())?.responseStatus(response.status());}catch{/* worker without an owning frame */}});
     context.on?.("requestfinished",request=>{const current=this.dynamicReads.get(request);if(current?.status===200)current.observation.dynamicRead={...current.receipt,status:current.status,completedAt:Date.now()};this.dynamicReads.delete(request);});
     context.on?.("requestfailed",request=>{this.dynamicReads.delete(request);});
@@ -684,8 +697,12 @@ export class PlaywrightReadNetworkGuard {
       try{
         let mainDocument=false;try{mainDocument=type==="document"&&method==="GET"&&requestPage!==undefined&&request.frame()===requestPage.mainFrame();}catch{/* Detached/unowned frames cannot supply document progress. */}
         if(mainDocument)response=await observeNodeRead(url,controller.signal,progress=>{
-          this.entries.get(requestPage!)?.documentProgress(url.toString(),progress);
-          if(progress.status!==undefined&&progress.receivedBodyBytes===0&&!progress.finished)this.onResponseHeaders?.({url:url.toString(),resourceType:type,status:progress.status,mainDocument:true});
+          const {retryAfter, ...documentProgress} = progress;
+          this.entries.get(requestPage!)?.documentProgress(url.toString(),documentProgress);
+          if (progress.status !== undefined && progress.receivedBodyBytes === 0 && !progress.finished) {
+            this.onResponseHeaders?.({url:url.toString(),resourceType:type,status:progress.status,mainDocument:true,
+              ...(progress.status === 429 ? {method,retryAfter} : {})});
+          }
         },()=>route.fetch({maxRedirects:0,timeout:remainingRequestMs,signal:controller.signal}),documentAttemptMs);
         else response=await route.fetch({maxRedirects:0,timeout:remainingRequestMs,signal:controller.signal});
       }catch(error){if(type==="document"&&requestPage)await this.entries.get(requestPage)?.documentFailure(url.toString(),error);throw error;}

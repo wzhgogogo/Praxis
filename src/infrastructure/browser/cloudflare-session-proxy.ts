@@ -1,5 +1,5 @@
 import {Worker} from 'node:worker_threads';
-import type {BrowserSession,BrowserSessionMetadata} from './browser-runtime.js';
+import type {BrowserSession,BrowserSessionMetadata,BrowserResponseHeaders} from './browser-runtime.js';
 import {BrowserRuntimeError,browserTransportError,type BrowserRuntimeFailureCode} from './browser-runtime-errors.js';
 import type {RemoteStart,RemoteMethod,RemoteState,Reply,Recording} from './cloudflare-session-protocol.js';
 type Methods=Required<Pick<BrowserSession,RemoteMethod>>;
@@ -8,13 +8,17 @@ export class IsolatedCloudflareSession implements BrowserSession {
  private readonly worker:Worker;private sequence=0;private failure:BrowserRuntimeError|undefined;private state:RemoteState={closed:false,entries:[]};
  private readonly pending=new Map<number,{resolve:(value:unknown)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}>();
  private readonly ready:Promise<void>;private readonly abort:()=>void;metadata!:BrowserSessionMetadata;
- private constructor(config:RemoteStart,private signal:AbortSignal,record?:Recording){
+ private constructor(config:RemoteStart,private signal:AbortSignal,record?:Recording,onResponseHeaders?:(response:BrowserResponseHeaders)=>void){
   const source=import.meta.url.endsWith('.ts');
   const bootstrap=`const {workerData}=require('node:worker_threads');(async()=>{if(workerData.source){const {register}=await import(workerData.tsx);register();}await import(workerData.module);})()`;
-  this.worker=new Worker(bootstrap,{eval:true,execArgv:[],workerData:{...config,record:!!record,source,module:new URL(source?'./cloudflare-browser-worker.ts':'./cloudflare-browser-worker.js',import.meta.url).href,...(source?{tsx:import.meta.resolve('tsx/esm/api')}:{})}});
+  this.worker=new Worker(bootstrap,{eval:true,execArgv:[],workerData:{...config,record:!!record,observeResponseHeaders:!!onResponseHeaders,source,module:new URL(source?'./cloudflare-browser-worker.ts':'./cloudflare-browser-worker.js',import.meta.url).href,...(source?{tsx:import.meta.resolve('tsx/esm/api')}:{})}});
   this.ready=new Promise<void>((resolve,reject)=>{const timer=setTimeout(()=>this.fail(new BrowserRuntimeError('BROWSER_TIMEOUT','Remote browser initialization timed out')),config.timeoutMs+5000);this.worker.once('error',error=>{clearTimeout(timer);reject(new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser worker failed',browserTransportError(error)));});this.worker.once('exit',()=>{clearTimeout(timer);if(!this.metadata)reject(this.failure??new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser worker exited'));});
    this.worker.on('message',(message:Reply)=>{
     if(message.kind==='ready'){clearTimeout(timer);this.metadata=message.metadata;resolve();return;}
+    if(message.kind==='response-headers'){
+      try { onResponseHeaders?.(message.value); } catch { /* Passive observation cannot interrupt browser work. */ }
+      return;
+    }
     if(message.kind==='record'){void Promise.resolve().then(()=>record?.(message.value)).then(()=>this.worker.postMessage({kind:'recorded',id:message.id}),()=>this.worker.postMessage({kind:'recorded',id:message.id,failed:true}));return;}
     this.state=message.state;const pending=this.pending.get(message.id);if(!pending)return;this.pending.delete(message.id);clearTimeout(pending.timer);if(message.error)pending.reject(new BrowserRuntimeError(message.error.code as BrowserRuntimeFailureCode,message.error.message,message.error.detail));else pending.resolve(message.value);
    });
@@ -22,7 +26,7 @@ export class IsolatedCloudflareSession implements BrowserSession {
   this.worker.on('error',error=>this.fail(new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser worker failed',browserTransportError(error))));this.worker.on('exit',()=>{if(!this.state.closed)this.fail(new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser worker exited'));});
   this.abort=()=>this.fail(new BrowserRuntimeError('BROWSER_ABORTED','Remote browser session aborted'));signal.addEventListener('abort',this.abort,{once:true});if(signal.aborted)this.abort();
  }
- static async open(config:RemoteStart,signal:AbortSignal,record?:Recording){const session=new IsolatedCloudflareSession(config,signal,record);try{await session.ready;return session;}catch(error){await session.close();throw error;}}
+ static async open(config:RemoteStart,signal:AbortSignal,record?:Recording,onResponseHeaders?:(response:BrowserResponseHeaders)=>void){const session=new IsolatedCloudflareSession(config,signal,record,onResponseHeaders);try{await session.ready;return session;}catch(error){await session.close();throw error;}}
  private fail(error:BrowserRuntimeError){if(this.failure)return;this.failure=error;this.state.closed=true;this.signal.removeEventListener('abort',this.abort);for(const request of this.pending.values()){clearTimeout(request.timer);request.reject(error);}this.pending.clear();void this.worker.terminate();}
  private async call<K extends RemoteMethod>(method:K,args:Parameters<Methods[K]>):Promise<Awaited<ReturnType<Methods[K]>>>{if(this.failure)throw this.failure;const id=++this.sequence;const timeout=args.find(arg=>typeof arg==='object'&&arg!==null&&'timeoutMs'in arg) as {timeoutMs?:number}|undefined;return new Promise<Awaited<ReturnType<Methods[K]>>>((resolve,reject)=>{const timer=setTimeout(()=>this.fail(new BrowserRuntimeError('BROWSER_TIMEOUT','Remote browser operation timed out')),(timeout?.timeoutMs??30000)+2000);this.pending.set(id,{resolve:value=>resolve(value as Awaited<ReturnType<Methods[K]>>),reject,timer});this.worker.postMessage({kind:'call',id,method,args});});}
  entryNavigationEvents(){return this.state.entries;}
