@@ -19,7 +19,8 @@ test("PILOT workspace redirects on an initial 401, then an email session opens a
     assert.match(await page.locator("h1").textContent() ?? "",/Just ask/);
     assert.equal(await page.getByText("Have an invite code?").count(),0);
     await page.getByLabel("Email",{exact:true}).fill("browser-pilot@example.test");
-    await page.getByRole("button",{name:"Continue with email"}).click();
+    await page.getByRole("button",{name:"Continue with email"}).waitFor();
+    await page.getByLabel("Email",{exact:true}).press("Enter");
     await page.waitForURL("**/login?step=code");
     assert.match(host.pilotCode() ?? "",/^\d{8}$/);
     await page.locator('[autocomplete="one-time-code"]').fill(host.pilotCode()!);
@@ -71,8 +72,10 @@ test("PILOT workspace redirects on an initial 401, then an email session opens a
     assert.deepEqual((await host.database.query("SELECT answer,outcome_note FROM restaurant_booking_departures")).rows,
       [{answer:"NO",outcome_note:"I did not finish checking out."}]);
     await page.locator("#brand").click();
+    const opened = page.waitForResponse(response=>response.url().endsWith("/events") && response.status()===200);
     await page.locator(".case-link").first().click();
     await page.locator("#case-workspace").waitFor({state:"visible"});
+    await opened;
     assert.equal(await page.locator("#login-form").count(),0);
     assert.equal(sessionChecks,1);
 
@@ -81,8 +84,13 @@ test("PILOT workspace redirects on an initial 401, then an email session opens a
     host.disconnectStreams();
     await reconnect;
     assert.equal(sessionChecks,1,"ordinary SSE reconnect does not check the session");
-    await host.database.query("DELETE FROM workspace_sessions");
+    // Reject only the stream and its session check. Leave background APIs
+    // authenticated so a competing 401 cannot trigger the result under test.
+    await page.route("**/events",route=>route.fulfill({status:401,json:{code:"UNAUTHORIZED"}}));
+    await page.route("**/api/session",route=>route.fulfill({status:401,json:{code:"UNAUTHORIZED"}}));
+    const sessionRejected = page.waitForResponse(response=>new URL(response.url()).pathname==="/api/session" && response.status()===401);
     host.disconnectStreams();
+    await sessionRejected;
     await page.waitForURL("**/login",{timeout:12_000});
     assert.equal(sessionChecks,2,"a CLOSED SSE connection checks the session once");
   } finally {

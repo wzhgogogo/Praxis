@@ -32,6 +32,7 @@ ${input.code ? `<p>If the address is eligible, we sent an eight-digit code.</p>
 <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required>
 <button>Verify code</button></form><p><a href="/login">Use another sign-in method</a></p>` : `
 <form method="post" action="/api/auth/email/start">
+<button type="submit" hidden></button>
 <button class="secondary" formaction="/api/auth/google/start" formnovalidate>Continue with Google</button>
 ${input.webView ? '<p class="hint">Open in Safari or Chrome for Google sign-in, or use an email code here.</p>' : ""}
 <div class="divider">or</div><label for="email">Email</label>
@@ -49,7 +50,7 @@ export function pilotPrivacyPage(contact: string | undefined): string {
 <h1>Privacy</h1>
 <h2>Sign-in credentials</h2><p>Sessions expire after seven days, email codes and OAuth state after ten minutes, and invitation codes after seven days. Credentials become invalid at expiry. Expired records are deleted on application startup or during administrative cleanup.</p>
 <h2>Account data and deletion</h2><p>We retain your account, acquisition channel, conversations, search inputs, shared location, results, preferences and feedback while your account exists. You can contact the pilot operator at any time for immediate deletion of your account and its data.
-${email ? ` Contact <a href="mailto:${escape(encodeURIComponent(email))}">${escape(email)}</a>.` : " Use the support contact shared through your pilot onboarding or beta announcement."}</p>
+${email ? ` Contact <a href="mailto:${escape(encodeURIComponent(email).replace("%40","@"))}">${escape(email)}</a>.` : " Use the support contact shared through your pilot onboarding or beta announcement."}</p>
 <h2>Diagnostics</h2><p>Detailed run traces are retained short-term for troubleshooting. Before cleanup, we may turn them into anonymous engineering records with personal identifiers and original user input removed. We may use de-identified data to improve Praxis.</p>
 <h2>Service providers</h2><p>Cloudflare hosts Praxis, Supabase Tokyo stores its data, DeepSeek processes model inputs, Google provides sign-in and Maps services, and Resend delivers sign-in codes.</p>`);
 }
