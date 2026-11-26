@@ -24,6 +24,7 @@ export class RestaurantDisplayPhotos implements RestaurantPhotosPort {
   private key(view:RestaurantCaseView,id:string){return JSON.stringify([view.case.rootTaskId,id]);}
   private item(view:RestaurantCaseView,id:string){const item=view.restaurant.candidates.find(c=>c.restaurant.id===id);if(!item)throw new PhotoReadError('CANDIDATE_NOT_FOUND');return item;}
   private signature(view:RestaurantCaseView,id:string){return JSON.stringify(this.item(view,id).restaurant);}
+  observedCount(view:RestaurantCaseView,ids:readonly string[]):number{return this.website.observedCount(view,ids);}
   async read(view:RestaurantCaseView,id:string,scope:'cover'|'gallery',signal:AbortSignal,failedCoverId?:string):Promise<RestaurantPhotos>{
     const item=this.item(view,id),key=this.key(view,id),signature=this.signature(view,id);let display=this.displays.get(key);
     if(!display||display.signature!==signature||display.expires<=Date.parse(this.now())){

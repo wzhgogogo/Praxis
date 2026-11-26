@@ -1,17 +1,28 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
-import type { PostgresPilotStore, ReadDenial, ReadStage } from "../infrastructure/postgres/postgres-pilot-store.js";
+import type { ModelInvocationRecord } from "../core/model/contracts.js";
+import type { BrowserExecutionDiagnostic } from "../infrastructure/browser/browser-task-executor.js";
+import type { BrowserRuntime, BrowserSession } from "../infrastructure/browser/browser-runtime.js";
+import type { PostgresPilotStore, ReadDenial, ReadStage, PilotProperties } from "../infrastructure/postgres/postgres-pilot-store.js";
 import { WorkspaceRequestError } from "./workspace-request-error.js";
 
 const errors: Record<ReadDenial, [number, string]> = {
   DAILY_QUOTA: [429, "You have used today's 10 queries. Your quota resets at midnight in Tokyo."],
+  GLOBAL_DAILY_QUOTA: [429, "Today's beta capacity is full. Quota resets at midnight in Tokyo."],
   CONCURRENT_QUOTA: [429, "You already have five reads in progress."],
   REQUEST_ALREADY_ACCEPTED: [409, "This read request has already been accepted."],
   ACCOUNT_DISABLED: [401, "Your session is unavailable."],
 };
 
-type Reading = { retained: boolean; finish: (failure?: string) => Promise<void> };
+type ReadPhase = "UNDERSTANDING" | "FINDING" | "CHECKING" | "ABOUT";
+type Reading = {
+  uid: string; rootTaskId: string; ready: boolean; retained: boolean;
+  phaseStarted: number; phase: ReadPhase; phaseMs: Partial<Record<ReadPhase,number>>;
+  browserSessionMs: number; openSessions: Set<number>; sourceHealth: Map<string,PilotProperties>;
+  finish: (failure?: string) => Promise<void>; stopped: () => void;
+};
+type ReadSummary = (uid: string, rootTaskId: string, startedAt: Date) => Promise<PilotProperties>;
 export type ReadLog = { event: "READ_STARTED" | "READ_FINISHED" | "READ_QUOTA_DENIED" | "READ_ACCOUNTING_FAILED"; stage: ReadStage; durationMs?: number; code?: string };
 
 export class PilotReadQuota {
@@ -20,9 +31,10 @@ export class PilotReadQuota {
   constructor(private readonly store: PostgresPilotStore, private readonly now: () => Date,
     private readonly log: (event: ReadLog) => void = () => {}) {}
 
-  async run<T>(uid: string, taskId: string, requestId: string, stage: ReadStage, work: () => Promise<T>): Promise<T> {
-    const key = createHash("sha256").update(JSON.stringify([taskId, requestId])).digest("hex");
-    const denial = await this.store.admitRead(uid,key,stage,this.now());
+  async run<T>(uid: string, rootTaskId: string, requestId: string, stage: ReadStage, work: () => Promise<T>, summary?: ReadSummary): Promise<T> {
+    const key = createHash("sha256").update(JSON.stringify([rootTaskId, requestId])).digest("hex");
+    const startedAt = this.now();
+    const denial = await this.store.admitRead(uid,key,stage,startedAt);
     if (denial) {
       this.log({ event:"READ_QUOTA_DENIED",stage,code:denial });
       const [status,message] = errors[denial];
@@ -31,15 +43,34 @@ export class PilotReadQuota {
     this.log({ event:"READ_STARTED",stage });
     const started = performance.now();
     const read: Reading = {
-      retained: false,
+      uid, rootTaskId, ready:stage !== "SEARCH", retained:false, phaseStarted:started,
+      phase:stage === "QUESTION" ? "ABOUT" : "UNDERSTANDING", phaseMs:{}, browserSessionMs:0,
+      openSessions:new Set(),sourceHealth:new Map(),
       finish: async (failure) => {
-        const durationMs = Math.round(performance.now()-started);
+        const end = performance.now();
+        const durationMs = Math.round(end-started);
+        const now = this.now();
+        const phaseMs = {...read.phaseMs};
+        phaseMs[read.phase] = (phaseMs[read.phase] ?? 0) + Math.round(end-read.phaseStarted);
+        const browserSessionMs = read.browserSessionMs + [...read.openSessions].reduce((sum,time)=>sum+end-time,0);
         try {
-          await this.store.finishRead(uid,key,stage,this.now(),durationMs,failure ?? null);
+          await this.store.finishRead(uid,key,stage,now,durationMs,failure ?? null,async () => {
+            const baseline = {goal:stage,phaseMs,browserSessionMs:Math.round(browserSessionMs)};
+            if (!read.ready) return {props:baseline};
+            return {caseId:rootTaskId,props:{...baseline,...await summary?.(uid,rootTaskId,startedAt).catch(() => undefined)}};
+          });
           this.log({ event:"READ_FINISHED",stage,durationMs,...(failure ? {code:failure} : {}) });
         } catch {
           this.log({ event:"READ_ACCOUNTING_FAILED",stage,code:"READ_ACCOUNTING_FAILED" });
         }
+        if (read.ready) for (const props of read.sourceHealth.values()) {
+          this.store.report(() => this.store.recordEvent({uid,caseId:rootTaskId,type:"SOURCE_READ_HEALTH",now,props}));
+        }
+      },
+      stopped: () => {
+        if (!read.ready) return;
+        this.store.report(() => this.store.recordEvent({uid,caseId:rootTaskId,type:"READ_STOPPED_BY_USER",now:this.now(),
+          props:{waited_ms:Math.round(performance.now()-started),stage:read.phase}}));
       },
     };
     let failure: string | undefined;
@@ -53,6 +84,79 @@ export class PilotReadQuota {
     }
   }
 
+  rootPersisted(): void {
+    const read = this.context.getStore();
+    if (read) read.ready = true;
+  }
+
+  phase(rootTaskId: string, phase: ReadPhase | undefined): void {
+    const read = this.context.getStore();
+    if (!read || read.rootTaskId !== rootTaskId || !phase || phase === read.phase || read.phase === "ABOUT") return;
+    const now = performance.now();
+    read.phaseMs[read.phase] = (read.phaseMs[read.phase] ?? 0) + Math.round(now-read.phaseStarted);
+    read.phase = phase;
+    read.phaseStarted = now;
+  }
+
+  stopObserver(): (() => void) | undefined {
+    return this.context.getStore()?.stopped;
+  }
+
+  observeModel(record: ModelInvocationRecord): void {
+    const read = this.context.getStore();
+    if (!read?.ready) return;
+    const now = this.now();
+    this.store.report(() => this.store.recordInvocation(read.uid,read.rootTaskId,record,now));
+  }
+
+  observeSource(event: BrowserExecutionDiagnostic): void {
+    const read = this.context.getStore();
+    if (!read?.ready) return;
+    const failure = event.lifecycle.failureCode;
+    if (!failure && event.event !== "PROVIDER_FINISHED") return;
+    const source = sourceLabel(event.source);
+    const key = [source,event.stage,event.lifecycle.outcome,failure ?? ""].join(":");
+    const prior = read.sourceHealth.get(key);
+    read.sourceHealth.set(key,{
+      source,stage:event.stage,outcome:event.lifecycle.outcome,failure_code:failure ?? null,
+      is_429:failure === "RATE_LIMITED",is_403_or_challenge:failure === "BOT_CHALLENGE",
+      elapsed_ms:Math.round(event.lifecycle.providerElapsedMs),count:Number(prior?.count ?? 0)+1,
+    });
+  }
+
+  measureBrowser(runtime: BrowserRuntime): BrowserRuntime {
+    return {
+      ...(runtime.readNetworkBoundaryCapability ? {readNetworkBoundaryCapability:runtime.readNetworkBoundaryCapability} : {}),
+      openSession:async input => {
+        const read = this.context.getStore();
+        if (!read) return runtime.openSession(input);
+        const session = await runtime.openSession({...input,onResponseHeaders: response => {
+          input.onResponseHeaders?.(response);
+          if (response.status !== 403 && response.status !== 429) return;
+          const source = sourceLabel(URL.parse(response.url)?.hostname ?? "");
+          if (source === "OTHER") return;
+          const key = source+":"+read.phase+":"+response.status;
+          const prior = read.sourceHealth.get(key);
+          read.sourceHealth.set(key,{source,stage:read.phase,outcome:"FAILED",
+            failure_code:response.status === 429 ? "RATE_LIMITED" : "HTTP_403",
+            is_429:response.status === 429,is_403_or_challenge:response.status === 403,
+            elapsed_ms:Math.round(performance.now()-read.phaseStarted),count:Number(prior?.count ?? 0)+1});
+        }});
+        const opened = performance.now();
+        read.openSessions.add(opened);
+        const close = async () => {
+          if (read.openSessions.delete(opened)) read.browserSessionMs += performance.now()-opened;
+          return session.close();
+        };
+        return new Proxy<BrowserSession>(session,{get(target,property) {
+          if (property === "close") return close;
+          const value = Reflect.get(target,property);
+          return typeof value === "function" ? value.bind(target) : value;
+        }});
+      },
+    };
+  }
+
   /** Transfer the lease to the existing background read, including its settlement. */
   retain(): Reading["finish"] | undefined {
     const read = this.context.getStore();
@@ -60,4 +164,11 @@ export class PilotReadQuota {
     read.retained = true;
     return read.finish;
   }
+}
+
+function sourceLabel(value: string): string {
+  if (/(^|\.)(tabelog)(\.com)?$/i.test(value)) return "TABELOG";
+  if (/(^|\.)(tablecheck)(\.com)?$/i.test(value)) return "TABLECHECK";
+  if (/^google[_-]?[a-z]*$/i.test(value)) return "GOOGLE";
+  return "OTHER";
 }

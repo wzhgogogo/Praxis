@@ -102,7 +102,7 @@ function mapFinishReason(value: unknown): ModelFinishReason {
 }
 
 function numberOrUndefined(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 2_147_483_647 ? value : undefined;
 }
 
 function parseUsage(value: unknown): ModelUsage | undefined {
@@ -120,6 +120,8 @@ function parseUsage(value: unknown): ModelUsage | undefined {
       ? undefined
       : numberOrUndefined(completionDetails.reasoning_tokens);
   const usage: ModelUsage = {};
+  const cachedInput = numberOrUndefined(value.prompt_cache_hit_tokens);
+  if (cachedInput !== undefined) usage.cachedInputTokens = cachedInput;
   if (inputTokens !== undefined) {
     usage.inputTokens = inputTokens;
   }
@@ -181,7 +183,6 @@ function parseCompletion(body: unknown, request: ModelRequest): {
   model: string;
   outputText: string;
   finishReason: ModelFinishReason;
-  usage?: ModelUsage;
 } {
   if (!isRecord(body)) {
     throw new ModelGatewayError("Model provider returned a non-object response", "MALFORMED_RESPONSE", false);
@@ -210,7 +211,6 @@ function parseCompletion(body: unknown, request: ModelRequest): {
       false,
     );
   }
-  const usage = parseUsage(response.usage);
   return {
     ...(typeof response.id === "string" && response.id.trim().length > 0
       ? { providerRequestId: response.id }
@@ -218,7 +218,6 @@ function parseCompletion(body: unknown, request: ModelRequest): {
     model: response.model,
     outputText,
     finishReason: mapFinishReason(choice.finish_reason),
-    ...(usage !== undefined ? { usage } : {}),
   };
 }
 
@@ -309,10 +308,11 @@ export class DeepSeekModelGateway implements ModelGateway {
         "INVALID_REQUEST",
         false,
       );
-      await this.recordFailure(invocationId, request, startedAt, error);
+      this.recordFailure(invocationId, request, startedAt, error);
       throw error;
     }
 
+    let usage: ModelUsage | undefined;
     let timedOut = false;
     const abortController = new AbortController();
     const timeout = setTimeout(() => {
@@ -383,6 +383,7 @@ export class DeepSeekModelGateway implements ModelGateway {
           response.status,
         );
       }
+      usage = isRecord(body) ? parseUsage(body.usage) : undefined;
       const completion = parseCompletion(body, request);
       const result: ModelResponse = {
         invocationId,
@@ -394,9 +395,9 @@ export class DeepSeekModelGateway implements ModelGateway {
         ...(completion.providerRequestId !== undefined
           ? { providerRequestId: completion.providerRequestId }
           : {}),
-        ...(completion.usage !== undefined ? { usage: completion.usage } : {}),
+        ...(usage !== undefined ? { usage } : {}),
       };
-      await this.record({
+      this.record({
         invocationId,
         taskId: request.taskId,
         purpose: request.purpose,
@@ -420,7 +421,7 @@ export class DeepSeekModelGateway implements ModelGateway {
       return result;
     } catch (caught) {
       const error = this.normalizeError(caught, timedOut);
-      await this.recordFailure(invocationId, request, startedAt, error);
+      this.recordFailure(invocationId, request, startedAt, error, usage);
       throw error;
     } finally {
       clearTimeout(timeout);
@@ -445,13 +446,14 @@ export class DeepSeekModelGateway implements ModelGateway {
     );
   }
 
-  private async recordFailure(
+  private recordFailure(
     invocationId: string,
     request: ModelRequest,
     startedAt: number,
     error: ModelGatewayError,
-  ): Promise<void> {
-    await this.record({
+    usage?: ModelUsage,
+  ): void {
+    this.record({
       invocationId,
       taskId: request.taskId,
       purpose: request.purpose,
@@ -467,17 +469,17 @@ export class DeepSeekModelGateway implements ModelGateway {
       outcome: "FAILED",
       latencyMs: Math.max(0, this.now() - startedAt),
       errorCode: error.code,
+      ...(usage !== undefined ? { usage } : {}),
       ...(error.providerStatus !== undefined ? { providerStatus: error.providerStatus } : {}),
       ...(error.providerRequestId ? { providerRequestId: error.providerRequestId } : {}),
       ...(error.providerError ? { providerError: error.providerError } : {}),
     });
   }
 
-  private async record(record: ModelInvocationRecord): Promise<void> {
-    try {
-      await this.config.observer?.observe(record);
-    } catch {
-      // Observability failures must not silently turn a provider success into an application failure.
-    }
+  private record(record: ModelInvocationRecord): void {
+    const observer = this.config.observer;
+    if (!observer) return;
+    // Preserve the read's async context without waiting on telemetry I/O.
+    void Promise.resolve().then(() => observer.observe(record)).catch(() => {});
   }
 }

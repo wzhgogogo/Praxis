@@ -7,7 +7,7 @@ export interface GooglePhotoTransport {
   list(placeId:string,signal:AbortSignal,charge:()=>void):Promise<GooglePhotoReference[]>;
   image(photo:GooglePhotoReference,signal:AbortSignal,charge:()=>void):Promise<{body:Uint8Array;contentType:"image/jpeg"|"image/png"|"image/webp";width:number;height:number}>;
 }
-export interface GooglePhotosOptions { apiKey:string; proxyServer?:string|undefined; fetchImplementation?:typeof fetch; }
+export interface GooglePhotosOptions { apiKey:string; proxyServer?:string|undefined; fetchImplementation?:typeof fetch; onBillableRequest?:(kind:"details"|"media")=>void; }
 const API='https://places.googleapis.com';
 function publicLink(value:unknown):string|undefined {
   if(typeof value!=='string')return;
@@ -45,7 +45,7 @@ export class GooglePlacesPhotos implements GooglePhotoTransport {
   }
   async list(placeId:string,signal:AbortSignal,charge:()=>void):Promise<GooglePhotoReference[]> {
     if(!/^[A-Za-z0-9_-]+$/.test(placeId)||!this.options.apiKey)throw new PhotoReadError('GOOGLE_PHOTO_ID_OR_KEY_MISSING');
-    charge();const response=await this.get(API+'/v1/places/'+encodeURIComponent(placeId),{method:'GET',redirect:'manual',credentials:'omit',signal:AbortSignal.any([signal,AbortSignal.timeout(8_000)]),headers:{'X-Goog-Api-Key':this.options.apiKey,'X-Goog-FieldMask':'id,photos'}});
+    charge();this.options.onBillableRequest?.("details");const response=await this.get(API+'/v1/places/'+encodeURIComponent(placeId),{method:'GET',redirect:'manual',credentials:'omit',signal:AbortSignal.any([signal,AbortSignal.timeout(8_000)]),headers:{'X-Goog-Api-Key':this.options.apiKey,'X-Goog-FieldMask':'id,photos'}});
     const value=await json(response);if(value.id!==placeId)throw new PhotoReadError('GOOGLE_PHOTO_PLACE_MISMATCH');
     if(value.photos===undefined)return [];if(!Array.isArray(value.photos))throw new PhotoReadError('GOOGLE_PHOTO_INVALID_LIST');
     const result:GooglePhotoReference[]=[];
@@ -64,7 +64,7 @@ export class GooglePlacesPhotos implements GooglePhotoTransport {
   }
   async image(photo:GooglePhotoReference,signal:AbortSignal,charge:()=>void){
     const bounded=AbortSignal.any([signal,AbortSignal.timeout(8_000)]);
-    charge();let response=await this.get(API+'/v1/'+photo.name+'/media?maxWidthPx=1600&skipHttpRedirect=true',{method:'GET',redirect:'manual',credentials:'omit',signal:bounded,headers:{'X-Goog-Api-Key':this.options.apiKey}});
+    charge();this.options.onBillableRequest?.("media");let response=await this.get(API+'/v1/'+photo.name+'/media?maxWidthPx=1600&skipHttpRedirect=true',{method:'GET',redirect:'manual',credentials:'omit',signal:bounded,headers:{'X-Goog-Api-Key':this.options.apiKey}});
     let location:string;
     if([301,302,303,307,308].includes(response.status)){location=response.headers.get('location')??'';await response.body?.cancel();}
     else{const value=await json(response);if(typeof value.photoUri!=='string')throw new PhotoReadError('GOOGLE_PHOTO_MEDIA_MISSING');location=value.photoUri;}

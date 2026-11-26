@@ -3,6 +3,9 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { PersistentRestaurantAgentApplication, PilotSessionService } from "../../../../application/persistent-restaurant-agent.js";
 import { RunBoundedModelGateway } from "../../../../application/run-bounded-model-gateway.js";
+import { PilotReadQuota } from "../../../../application/pilot-read-quota.js";
+import { PostgresPilotStore } from "../../../../infrastructure/postgres/postgres-pilot-store.js";
+import { DeepSeekModelGateway } from "../../../../infrastructure/deepseek/deepseek-model-gateway.js";
 import { DeliveryReservedModelGateway } from "../../../../application/delivery-reserved-model-gateway.js";
 import { LIVE_READ_DEBUG_INVESTIGATION_BUDGET, type LiveReadInvestigationBudget } from "../../../../application/live-read-investigation-budget.js";
 import type { RestaurantCaseView } from "../../../../application/agent-workspace.js";
@@ -36,14 +39,27 @@ class LocalDatabase implements SqlDatabase {
 
 /** Shared eval/Runner composition. No business Port, State or accepted-evidence override. */
 export async function createG6Session(input:Omit<LiveReadTransports,"currentTaskId"|"remainingModelCalls"> & {
-  packs?:readonly DiscoverySourcePack[];limits?:LiveReadInvestigationBudget;
+  packs?:readonly DiscoverySourcePack[];limits?:LiveReadInvestigationBudget;pilotModelAudit?:boolean;
 }) {
   const clock:RuntimeClock=input.clock,limits=input.limits??G6_LIMITS;
   const raw=await PGlite.create(),database=new LocalDatabase(raw);await applyPostgresMigrations(database);
+  const readQuota = input.pilotModelAudit
+    ? new PilotReadQuota(new PostgresPilotStore(database,{appSha:"offline-g6"}),()=>clock.now()) : undefined;
   const calls:G6ModelCall[]=[];
   const transport:ModelGateway={async complete(request){
     const call:G6ModelCall={request:structuredClone(request),startedAt:clock.now().toISOString(),elapsedMs:0};calls.push(call);
-    const start=performance.now();try{const response=await input.model.complete(request);call.response=structuredClone(response);return response;}
+    const start=performance.now();try{const gateway = readQuota ? new DeepSeekModelGateway({
+      apiKey:"offline-fixture",model:"offline-provider",observer:{observe:record=>readQuota.observeModel(record)},
+      fetchImplementation:async()=>{
+        const fixture=await input.model.complete(request);
+        const message=request.responseFormat==="JSON_SCHEMA"
+          ? {tool_calls:[{type:"function",function:{name:request.outputSchema.name,arguments:fixture.outputText}}]}
+          : {content:fixture.outputText};
+        return Response.json({model:"offline-provider",choices:[{message,finish_reason:request.responseFormat==="JSON_SCHEMA"?"tool_calls":"stop"}],
+          usage:{prompt_tokens:14,prompt_cache_hit_tokens:5,completion_tokens:3,completion_tokens_details:{reasoning_tokens:1}}});
+      },
+    }) : input.model;
+    const response=await gateway.complete(request);call.response=structuredClone(response);return response;}
     catch(error){call.error=error instanceof Error?error.message:"MODEL_TRANSPORT_FAILED";throw error;}
     finally{call.elapsedMs=performance.now()-start;}
   }};
@@ -52,7 +68,7 @@ export async function createG6Session(input:Omit<LiveReadTransports,"currentTask
   const assembly=createLiveReadAssembly({...limits,...(input.packs?{packs:input.packs}:{})}, {
     ...input,model,clock,currentTaskId:()=>budget.currentTaskId(),remainingModelCalls:id=>budget.remainingCalls(id),
   });
-  const application=new PersistentRestaurantAgentApplication({database,clock,
+  const application=new PersistentRestaurantAgentApplication({database,clock,...(readQuota?{readQuota}:{}),
     semanticInterpreter:new RestaurantSemanticInterpreter(model),partySizeSupplementResolver:new RestaurantPartySizeSupplementResolver(model),agentDecision:new RestaurantAgentDecision(model),
     restaurantSearch:assembly.search,restaurantAvailability:assembly.availability,restaurantFacts:assembly.facts,restaurantQuestions:assembly.questions,
     executionRouterOptions:assembly.router,agentLoopOptions:assembly.loop,modelRunBudget:budget,workspaceMode:"LIVE_READ",liveReadLimits:assembly.runCeilings});

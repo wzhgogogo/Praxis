@@ -310,3 +310,30 @@ SOFTWARE.
 <dialog id="photo-viewer" aria-labelledby="photo-place"><header><h2 id="photo-place"></h2><button id="photo-close" aria-label="Close photos">Close</button></header><div class="viewer-image-frame"><img id="large-photo" alt="" decoding="async"><p id="photo-source" class="photo-credit"></p></div><div id="photo-controls" class="photo-controls"><button id="photo-previous" aria-label="Previous photo">←</button><span id="photo-counter"></span><button id="photo-next" aria-label="Next photo">→</button></div></dialog>
 <script src="/assets/landing.js"></script><script type="module" src="/assets/workspace/entry.js"></script>
 </body></html>`;
+
+export const PILOT_WORKSPACE_PAGE = LOCAL_WORKSPACE_PAGE
+  .replace("<body>", '<body data-auth-mode="PILOT">')
+  .replace(/<section id="login" hidden>[\s\S]*?<\/section>/, "")
+  .replace("</style>", `
+.pilot-feedback{margin:16px 0;color:#5F6275;font-size:13px}.pilot-feedback button{margin:4px}.pilot-feedback input,.pilot-feedback select{font:inherit;color:#15172B;background:white;border:1px solid #dce0ee;border-radius:8px;padding:6px;max-width:100%}.pilot-feedback form label{display:block}
+#profile .pilot-feedback{padding:0 8px}#profile .pilot-feedback a{color:#3D5AFE}
+</style>`)
+  .replace('<button id="logout">Sign out</button>', `
+<form id="pilot-preferences" class="pilot-feedback" hidden>
+<label for="pilot-channel">Where would you prefer to get results?</label>
+<select id="pilot-channel" required><option value="">Choose</option><option value="WEB">Web</option><option value="LINE">LINE</option><option value="WHATSAPP">WhatsApp</option><option value="OTHER">Other</option></select>
+<input id="pilot-channel-note" maxlength="200" aria-label="Optional preference note" placeholder="Optional note">
+<button id="pilot-preference-save">Save preference</button></form>
+<p class="pilot-feedback">Beta · Results subject to source websites · <a href="/privacy">Privacy</a></p><button id="logout">Sign out</button>`)
+  .replace('<button data-answer="NO">Not yet</button></div></section>', `
+<button data-answer="NO">Not yet</button></div>
+<form id="pilot-booking-feedback" class="pilot-feedback" hidden>
+<label for="pilot-booking-note">Which place &amp; how did you book (or what got in the way)?</label>
+<input id="pilot-booking-note" maxlength="500" placeholder="Optional note"><button id="pilot-booking-save">Save feedback</button></form></section>`)
+  .replace('<section id="details" class="panel" hidden>', `
+<section id="pilot-usefulness" class="pilot-feedback" hidden>
+<div id="pilot-usefulness-options">Was this helpful? <button id="pilot-useful-yes">Yes</button><button id="pilot-useful-no">No</button></div>
+<form id="pilot-usefulness-form" hidden><label for="pilot-usefulness-note">Anything you’d like to add?</label>
+<input id="pilot-usefulness-note" maxlength="500" placeholder="Optional note"><button id="pilot-usefulness-save">Send feedback</button></form>
+<p id="pilot-usefulness-thanks" role="status" hidden>Thank you for the feedback.</p></section>
+<section id="details" class="panel" hidden>`);

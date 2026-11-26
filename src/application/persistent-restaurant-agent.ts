@@ -318,6 +318,7 @@ export class PilotSessionService {
 export interface PersistentRestaurantAgentOptions {
   database: SqlDatabase;
   readQuota?: PilotReadQuota;
+  pilotPresentationStats?: (view: RestaurantCaseView) => {handoffReadyCount: number; photoCount: number};
   redactProviderErrors?: boolean;
   clock?: RuntimeClock;
   createId?: IdFactory;
@@ -354,6 +355,7 @@ export type RestaurantReadFinishedListener = (caseId: string) => void | Promise<
 
 interface ActiveRead {
   readonly handleId: string;
+  readonly onUserStop?: (() => void) | undefined;
   committed: boolean;
   readonly semanticRequestId?: string;
   readonly questionRequestId?: string;
@@ -368,6 +370,7 @@ interface ActiveRead {
 export class PersistentRestaurantAgentApplication {
   readonly store: PostgresAgentWorkspaceStore;
   private readonly readQuota: PilotReadQuota | undefined;
+  private readonly pilotPresentationStats: PersistentRestaurantAgentOptions["pilotPresentationStats"];
   private readonly redactProviderErrors: boolean;
   private readonly runtime: RestaurantRuntime;
   private readonly committingReads = new Map<string, ActiveRead>();
@@ -406,6 +409,7 @@ export class PersistentRestaurantAgentApplication {
     this.partySizeSupplementResolver = options.partySizeSupplementResolver;
     this.database = options.database;
     this.readQuota = options.readQuota;
+    this.pilotPresentationStats = options.pilotPresentationStats;
     this.redactProviderErrors = options.redactProviderErrors ?? false;
     this.store = new PostgresAgentWorkspaceStore(options.database);
     this.runtime = new PostgresTaskRuntime(
@@ -557,6 +561,7 @@ export class PersistentRestaurantAgentApplication {
           return this.project(raced);
         }
 
+        this.readQuota?.rootPersisted();
         await this.applyMessage(record, message, requestId, 0);
         return this.project(record);
       });
@@ -760,7 +765,7 @@ export class PersistentRestaurantAgentApplication {
     const departure=await this.store.claimBookingFeedback(userId,caseId,this.clock.now().toISOString());
     return departure ? {departure,question:"Did you get the booking?",options:["YES","NO","SKIP"]} : undefined;
   }
-  async answerBookingFeedback(input:{userId:string;caseId:string;departureId:string;answer:BookingFeedbackAnswer}) {
+  async answerBookingFeedback(input:{userId:string;caseId:string;departureId:string;answer:BookingFeedbackAnswer;note?:string | null}) {
     await this.requireCase(input.userId,input.caseId);
     if(!["YES","NO","SKIP"].includes(input.answer))throw new Error("Feedback must be Yes, No or Skip");
     return this.store.answerBookingFeedback({...input,now:this.clock.now().toISOString()});
@@ -1041,6 +1046,7 @@ export class PersistentRestaurantAgentApplication {
       const current = await this.runtime.snapshot(record.rootTaskId);
       throw new StaleTaskVersionError(expected.expectedVersion, current.version);
     }
+    if (!active.controller.signal.aborted) active.onUserStop?.();
     active.controller.abort(new Error("The user cancelled this read-only investigation."));
     if (preparing && this.preparingHandles.get(record.rootTaskId) === active) {
       for (let attempt = 0; attempt < 4; attempt++) {
@@ -1167,7 +1173,19 @@ export class PersistentRestaurantAgentApplication {
   }
 
   private withReadQuota<T>(uid: string, taskId: string, requestId: string, stage: ReadStage, work: () => Promise<T>): Promise<T> {
-    return this.readQuota ? this.readQuota.run(uid,taskId,requestId,stage,work) : work();
+    return this.readQuota ? this.readQuota.run(uid,taskId,requestId,stage,work,async (owner,caseId,startedAt) => {
+      const [view,steps] = await Promise.all([this.getCase(owner,caseId),this.trajectories.list(caseId)]);
+      const delivered = view.restaurant.presentedCandidateIds ?? [];
+      const recent = steps.filter(step => Date.parse(step.occurredAt) >= startedAt.valueOf());
+      const googleRequests = recent.findLast(step => step.executionMetadata?.googleRequests)?.executionMetadata?.googleRequests;
+      return {
+        ...(stage === "QUESTION" ? {} : view.restaurant.intentDraft?.target?.goal ? {goal:view.restaurant.intentDraft.target.goal} : {}),
+        outcomePhase:view.case.phase,deliveredCount:delivered.length,
+        availableCount:delivered.filter(id => view.restaurant.availability[id]?.length).length,
+        ...(this.pilotPresentationStats?.(view) ?? {handoffReadyCount:0,photoCount:0}),
+        googleRequests:googleRequests ?? {total:0,namedPlaceResolution:0,discovery:0,placeDetails:0,reverseAddressObservation:0},
+      };
+    }) : work();
   }
 
   private async withPreparingRead<T>(taskId: string, work: () => Promise<T>): Promise<T> {
@@ -1281,7 +1299,7 @@ export class PersistentRestaurantAgentApplication {
     let finish!: () => void;
     const handle: ActiveRead = {
       committed:!semanticRequestId, handleId:this.createId("read-handle"),...(semanticRequestId?{semanticRequestId}:{}), ...(questionRequestId?{questionRequestId}:{}), record, controller:new AbortController(), completion:new Promise<void>(resolve=>{finish=resolve;}),
-      finish:()=>finish(), startedVersion:snapshot.version,
+      finish:()=>finish(), startedVersion:snapshot.version, onUserStop:this.readQuota?.stopObserver(),
       readRunId:snapshot.runId+":investigation:"+String(snapshot.domainState.investigationRevision??0),
     };
     if (register) this.preparingHandles.set(record.rootTaskId,handle);
@@ -1462,6 +1480,7 @@ export class PersistentRestaurantAgentApplication {
 
   private async notifyCaseUpdate(record: ConversationRecord): Promise<void> {
     const view = await this.project(record);
+    this.readQuota?.phase(record.rootTaskId,view.restaurant.progress.stage);
     await Promise.all([...this.updateListeners].map(async (listener) => {
       try { await listener(view); } catch { /* A disconnected UI must not affect the task. */ }
     }));

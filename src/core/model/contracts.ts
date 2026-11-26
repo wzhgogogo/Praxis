@@ -41,6 +41,7 @@ export interface ModelRequest {
 
 export interface ModelUsage {
   inputTokens?: number;
+  cachedInputTokens?: number;
   outputTokens?: number;
   totalTokens?: number;
   reasoningTokens?: number;

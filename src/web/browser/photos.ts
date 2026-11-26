@@ -1,3 +1,4 @@
+import { pilotUnauthorized } from "./pilot-telemetry.js";
 import type { Photo, PhotoResult } from './view-contracts.js';
 import { $, element, requireUser, requireView, show, state, text } from "./runtime.js";
 import { candidate } from "./queries.js";
@@ -43,6 +44,7 @@ export function renderPhotoImages(key:string,entry:PhotoEntry){
     try{
       // Authenticated local metadata only: HEAD never dispatches an upstream photo request.
       const response=await fetch(photo.contentUrl,{method:'HEAD',cache:'no-store'});
+      if(pilotUnauthorized(response.status))return;
       if(photoKey()!==key||photoCache.get(key)!==entry)return;
       // A server-side200 does not prove the bytes reached this browser.
       // A200 means the proxy retained a validated source image; browser transfer may still fail.

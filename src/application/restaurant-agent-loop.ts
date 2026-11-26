@@ -192,7 +192,7 @@ export class RestaurantAgentLoopCoordinator {
     const legal = context.legalActions;
     const soleQuestionAction = legal.answerPageQuestion && !legal.search && !legal.endRead
       && !legal.investigateCandidateFacts.length && !legal.checkAvailability.length && !legal.presentResults.length;
-    const base = this.base(initial.id, previous.length + 1, initial, context);
+    const base = this.base(initial.id, previous.reduce((max,step)=>Math.max(max,step.stepNumber),0) + 1, initial, context);
     const action: RestaurantAgentAction = {type:"ANSWER_PAGE_QUESTION"};
     let validation: ReturnType<typeof validateRestaurantAction> | undefined;
     let result: RestaurantPageAnswer = {status:"UNVERIFIED",candidateId:q.candidateId,reason:"ACTION_REJECTED",checkedPages:[]};
@@ -230,7 +230,7 @@ export class RestaurantAgentLoopCoordinator {
 
   private async runWithinReadBudget(taskId: string, signal?: AbortSignal, readDeadlineAt?: Date, userSelection?: UserBookingSelectionRequest): Promise<RestaurantAgentLoopResult> {
     const priorSteps = await this.trajectories.list(taskId);
-    let stepNumber = priorSteps.length;
+    let stepNumber = priorSteps.reduce((max,step)=>Math.max(max,step.stepNumber),0);
     let rejectedActions = 0;
     let lastRejection: { code: string; reason: string } | undefined;
     let lastRejectedAction: string | undefined;

@@ -351,6 +351,45 @@ export const POSTGRES_MIGRATIONS: PostgresMigration[] = [
        )`,
     ],
   },
+  {
+    id: "0013-pilot-telemetry-attribution-and-rls",
+    statements: [
+      `ALTER TABLE workspace_users ADD COLUMN acquisition_channel TEXT, ADD COLUMN acquisition JSONB,
+         ADD COLUMN preferred_channel TEXT CHECK (preferred_channel IN ('WEB','LINE','WHATSAPP','OTHER')),
+         ADD COLUMN preferred_channel_note TEXT CHECK (length(preferred_channel_note) <= 200)`,
+      `ALTER TABLE restaurant_booking_departures ADD COLUMN outcome_note TEXT CHECK (length(outcome_note) <= 500)`,
+      `ALTER TABLE pilot_analytics_events ADD COLUMN case_id TEXT REFERENCES tasks(id) ON DELETE CASCADE,
+         ADD COLUMN client_session_id TEXT, ADD COLUMN seq INTEGER, ADD COLUMN app_sha TEXT, ADD COLUMN props JSONB`,
+      `CREATE INDEX pilot_events_time_idx ON pilot_analytics_events (occurred_at)`,
+      `CREATE INDEX pilot_events_user_time_idx ON pilot_analytics_events (uid, occurred_at)`,
+      `CREATE UNIQUE INDEX pilot_events_client_seq_idx ON pilot_analytics_events (uid, client_session_id, seq)
+         WHERE client_session_id IS NOT NULL AND seq IS NOT NULL`,
+      `CREATE TABLE pilot_global_daily_limits (
+         scope TEXT CHECK (scope IN ('READ_TOKYO','EMAIL_UTC')), bucket_date DATE,
+         count INTEGER NOT NULL CHECK (count >= 0), PRIMARY KEY (scope, bucket_date)
+       )`,
+      `CREATE TABLE pilot_model_invocations (
+         invocation_id TEXT PRIMARY KEY, uid TEXT NOT NULL REFERENCES workspace_users(id) ON DELETE CASCADE,
+         case_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, request_task_id TEXT,
+         occurred_at TIMESTAMPTZ NOT NULL, app_sha TEXT, purpose TEXT NOT NULL, prompt_version TEXT NOT NULL,
+         model TEXT NOT NULL, outcome TEXT NOT NULL, latency_ms INTEGER NOT NULL, input_tokens INTEGER,
+         cached_input_tokens INTEGER, output_tokens INTEGER, reasoning_tokens INTEGER, error_code TEXT
+       )`,
+      `CREATE INDEX pilot_invocations_case_time_idx ON pilot_model_invocations (case_id, occurred_at)`,
+      `CREATE INDEX pilot_invocations_time_idx ON pilot_model_invocations (occurred_at)`,
+    ],
+    async apply(tx) {
+      // Scope RLS to application relations, leaving unrelated public tables alone.
+      for (const table of [
+        "praxis_schema_migrations", "tasks", "task_events", "task_commands", "goals", "goal_task_memberships",
+        "task_dependencies", "task_triggers", "workspace_users", "workspace_sessions", "conversations",
+        "conversation_messages", "restaurant_agent_trajectory_steps", "restaurant_booking_departures",
+        "pilot_invited_emails", "pilot_invite_codes", "pilot_email_challenges", "pilot_oauth_states", "pilot_auth_limits",
+        "pilot_daily_quota", "pilot_read_requests", "pilot_usefulness_feedback", "pilot_analytics_events",
+        "pilot_global_daily_limits", "pilot_model_invocations",
+      ]) await tx.query(`ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY`);
+    },
+  },
 ];
 
 export async function applyPostgresMigrations(database: SqlDatabase): Promise<void> {

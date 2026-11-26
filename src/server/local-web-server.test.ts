@@ -20,11 +20,13 @@ import { fixtureGoalBasis } from "../harness/restaurant-read-test-fixtures.js";
 import {scriptedRetrieval} from "../harness/restaurant-read-test-fixtures.js";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, readdir, readFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { gunzipSync } from "node:zlib";
+import { archivePilotTrajectories } from "./pilot-trajectory-archive.js";
 
 import { PGlite, type Results, type Transaction } from "@electric-sql/pglite";
 
@@ -2387,7 +2389,7 @@ test("3d pilot HTTP combines Resend and verified Google into one uid, consumes p
     let exchangeCalls = 0;
     const sent: string[] = [];
     const auth = new PilotAuthentication(store,{
-      clientId:"fixture",redirectUri,proofSecret:"offline-test-secret-that-is-long-enough",
+      signupMode:"INVITE_ONLY",clientId:"fixture",redirectUri,proofSecret:"offline-test-secret-that-is-long-enough",
       send: input => sendResendCode({apiKey:"fixture",from:"pilot@example.test"},input,async (url,init) => {
         assert.equal(url,"https://api.resend.com/emails");
         assert.ok(new Headers(init?.headers).get("idempotency-key"));
@@ -2415,7 +2417,11 @@ test("3d pilot HTTP combines Resend and verified Google into one uid, consumes p
         ...(requestOrigin ? {origin:requestOrigin} : {}),...(payload ? {"content-type":"application/json"} : {})},
         ...(payload ? {body:JSON.stringify(payload)} : {})});
     try {
-      assert.equal((await call("/","GET")).headers.get("location"),"/login");
+      const landing = await call("/?invite="+invite,"GET");
+      assert.equal(landing.status,200);
+      const landingHtml = await landing.text();
+      assert.match(landingHtml,/Have an invite code\?/);
+      assert.match(landingHtml,new RegExp(`value="${invite}"`));
       assert.equal((await call("/api/session","POST",{accessToken:"token-a"})).status,404);
       const crossSite = await call("/api/auth/email/start","POST",{email,invite},"","https://evil.example.test");
       assert.equal(crossSite.status,403);
@@ -2563,5 +2569,205 @@ test("3d HTTP strips upstream and database details from errors", async () => {
       assert.deepEqual(response.payload,{error:"The request could not be completed.",code:"HTTP_INTERNAL_ERROR"});
       running.application.listCases = original;
     } finally { await running.close(); }
+  });
+});
+
+test("3B caps decline atomically, and Tokyo reads and UTC mail roll at their own midnight", async () => {
+  await withDatabase(async ({database,clock}) => {
+    const ten = new PostgresPilotStore(database,{dailyReadLimit:10,dailyEmailLimit:1});
+    const eleven = new PostgresPilotStore(database,{dailyReadLimit:11});
+    for (const uid of ["one","two"]) {
+      await database.query("INSERT INTO workspace_users (id,display_name,created_at,updated_at) VALUES ($1,'Fixture',$2,$2)",[uid,clock.now().toISOString()]);
+    }
+    const beforeTokyo = new Date("2026-08-08T14:59:59.999Z");
+    const afterTokyo = new Date("2026-08-08T15:00:00Z");
+    for (let i=0;i<10;i++) {
+      assert.equal(await ten.admitRead("one","read-"+i,"SEARCH",beforeTokyo),undefined);
+      await ten.finishRead("one","read-"+i,"SEARCH",beforeTokyo,10,null);
+    }
+    assert.equal(await eleven.admitRead("one","personal-full","SEARCH",beforeTokyo),"DAILY_QUOTA");
+    assert.equal(await ten.admitRead("two","global-full","SEARCH",beforeTokyo),"GLOBAL_DAILY_QUOTA");
+    assert.deepEqual((await database.query("SELECT uid,count FROM pilot_daily_quota ORDER BY uid")).rows,[{uid:"one",count:10}]);
+    assert.deepEqual((await database.query("SELECT count FROM pilot_global_daily_limits WHERE scope='READ_TOKYO'")).rows,[{count:10}]);
+    const last = await Promise.all([
+      eleven.admitRead("two","last","SEARCH",beforeTokyo),
+      eleven.admitRead("two","another","SEARCH",beforeTokyo),
+    ]);
+    assert.equal(last.filter(result=>result===undefined).length,1);
+    assert.equal(last.filter(result=>result==="GLOBAL_DAILY_QUOTA").length,1);
+    assert.equal(await ten.admitRead("one","new-day","SEARCH",afterTokyo),undefined);
+    assert.deepEqual((await database.query("SELECT bucket_date::text AS day,count FROM pilot_global_daily_limits ORDER BY bucket_date")).rows,
+      [{day:"2026-08-08",count:11},{day:"2026-08-09",count:1}]);
+    assert.equal(await ten.reserveEmail(beforeTokyo),true);
+    assert.equal(await ten.reserveEmail(afterTokyo),false,"Tokyo midnight does not reset email");
+    assert.equal(await ten.reserveEmail(new Date("2026-08-08T23:59:59.999Z")),false);
+    assert.equal(await ten.reserveEmail(new Date("2026-08-09T00:00:00Z")),true);
+  });
+});
+
+test("3B completion releases an active slot even when telemetry insertion fails, including early failure", {timeout:15_000}, async () => {
+  await withDatabase(async ({database,clock}) => {
+    let failed!: () => void;
+    const failedEvent = new Promise<void>(resolve=>{failed=resolve;});
+    function withFailure(executor: SqlExecutor): SqlExecutor {
+      return {async query<Row>(sql: string, parameters?: readonly unknown[]) {
+        if (sql.includes("INSERT INTO pilot_analytics_events") && parameters?.[7] === "invalid-event-case")
+          throw new Error("Injected finish telemetry failure");
+        return executor.query<Row>(sql,parameters);
+      }};
+    }
+    const failing: SqlDatabase = {
+      ...withFailure(database),
+      transaction: work => database.transaction(tx=>work(withFailure(tx))),
+    };
+    const store = new PostgresPilotStore(failing,{onTelemetryFailure:failed});
+    await database.query("INSERT INTO workspace_users (id,display_name,created_at,updated_at) VALUES ('slot-owner','Fixture',$1,$1)",[clock.now().toISOString()]);
+    for (let i=0;i<5;i++) assert.equal(await store.admitRead("slot-owner","read-"+i,"SEARCH",clock.now()),undefined);
+    await store.finishRead("slot-owner","read-0","SEARCH",clock.now(),1,"READ_REQUEST_FAILED",
+      async()=>({caseId:"invalid-event-case",props:{}}));
+    await withinTestTimeout(failedEvent,"finish telemetry failure to be reported");
+    assert.equal(await store.admitRead("slot-owner","replacement","SEARCH",clock.now()),undefined);
+    await store.finishRead("slot-owner","read-1","SEARCH",clock.now(),1,"READ_REQUEST_FAILED");
+    const rows = await database.query("SELECT case_id,failure_code FROM pilot_analytics_events WHERE event_type='READ_FINISHED'");
+    assert.deepEqual(rows.rows,[{case_id:null,failure_code:"READ_REQUEST_FAILED"}]);
+  });
+});
+
+test("3B open signup persists first touch, requires proof, validates telemetry ownership and stores pilot feedback", async () => {
+  await withDatabase(async ({database,clock}) => {
+    const store = new PostgresPilotStore(database,{appSha:"abc123"});
+    const origin = "https://pilot.example.test";
+    const mail = new Map<string,string>();
+    let authoritative = false;
+    const auth = new PilotAuthentication(store,{
+      clientId:"fixture",redirectUri:origin+"/api/auth/google/callback",proofSecret:"development-fixture-proof-key",
+      async exchange(){return {email:"google@example.test",subject:"google-fixture-open",authoritative};},
+      async send(input){mail.set(input.email,input.code);},
+    },()=>clock.now());
+    const running = await startServer(database,clock,{pilot:{store,auth,origin}});
+    const call = (path:string, method="GET", body?:unknown, cookie?:string, headers:Record<string,string>={}) =>
+      fetch(running.baseUrl+path,{method,redirect:"manual",headers:{origin,...(cookie?{cookie}:{}),...headers,
+        ...(body===undefined?{}:{"content-type":"application/json"})},...(body===undefined?{}:{body:JSON.stringify(body)})});
+    async function signup(email:string, attr:string) {
+      const start = await call("/api/auth/email/start","POST",{email},attr);
+      assert.equal(start.status,202);
+      const response = await call("/api/auth/email/verify","POST",{code:mail.get(email)},cookieFrom(start)+"; "+attr);
+      assert.equal(response.status,201);
+      assert.match(response.headers.get("set-cookie") ?? "",/praxis_attr=;[^,]+Max-Age=0; Secure/);
+      return {cookie:cookieFrom(response),uid:(await response.json()).user.id as string};
+    }
+    try {
+      const landing = await call("/?utm_source=Newsletter&utm_campaign=fall%20beta&unknown=private","GET",undefined,undefined,
+        {referer:"https://www.google.com/search?q=private","user-agent":"Instagram fixture"});
+      assert.equal(landing.status,200);
+      const html = await landing.text();
+      assert.doesNotMatch(html,/Have an invite code\?/);
+      assert.match(html,/Open in Safari or Chrome/);
+      assert.match(landing.headers.get("set-cookie") ?? "",/HttpOnly; SameSite=Lax; Path=\/; Max-Age=604800; Secure/);
+      const attr = cookieFrom(landing);
+      assert.equal((await call("/login?utm_source=second","GET",undefined,attr)).headers.get("set-cookie"),null);
+      assert.equal((await database.query("SELECT id FROM workspace_users")).rows.length,0);
+      const owner = await signup("open@example.test",attr);
+      const owned = await database.query("SELECT acquisition_channel,acquisition FROM workspace_users WHERE id=$1",[owner.uid]);
+      assert.deepEqual(owned.rows,[{acquisition_channel:"newsletter",acquisition:{channel:"newsletter",utm_source:"newsletter",
+        utm_campaign:"fall-beta",referrer_host:"www.google.com"}}]);
+
+      const seo = cookieFrom(await call("/login","GET",undefined,undefined,{referer:"https://www.google.co.jp/search?private=1"}));
+      async function google() {
+        const start = await call("/api/auth/google/start","POST",{});
+        assert.equal(start.status,303);
+        const state = new URL(start.headers.get("location")!).searchParams.get("state");
+        return call("/api/auth/google/callback?state="+state+"&code=fixture","GET",undefined,cookieFrom(start)+"; "+seo);
+      }
+      const rejected = await google();
+      assert.equal(rejected.status,401);
+      assert.match(await rejected.text(),/Use an email sign-in code for this address/);
+      authoritative = true;
+      const verified = await google();
+      assert.equal(verified.status,303);
+      const other = cookieFrom(verified);
+      assert.deepEqual((await database.query("SELECT acquisition_channel,acquisition FROM workspace_users WHERE email='google@example.test'")).rows,
+        [{acquisition_channel:"organic_search",acquisition:{channel:"organic_search",referrer_host:"www.google.co.jp"}}]);
+      await database.query("UPDATE workspace_users SET status='DISABLED' WHERE email='google@example.test'");
+      assert.equal((await google()).status,401);
+      await database.query("UPDATE workspace_users SET status='ACTIVE' WHERE email='google@example.test'");
+
+      const workspace = await call("/","GET",undefined,owner.cookie);
+      const workspaceHtml = await workspace.text();
+      assert.match(workspaceHtml,/data-auth-mode="PILOT"/);
+      assert.doesNotMatch(workspaceHtml,/praxis-fixture-a|id="login(?:-form)?"/);
+      assert.match(workspaceHtml,/href="\/privacy"/);
+      const privacy = await call("/privacy");
+      assert.match(await privacy.text(),/Expired records are deleted on application startup or during administrative cleanup/);
+      assert.match(await (await call("/robots.txt")).text(),/Allow: \/\$\nAllow: \/privacy\nDisallow: \/api\//);
+      for (let n=0;n<2;n++) assert.equal((await call("/api/session","GET",undefined,owner.cookie)).status,200);
+      const created = await call("/api/cases","POST",{message:COMPLETE_REQUEST,requestId:"telemetry-owned",viewContext:{view:"HOME",comparedCandidateIds:[]}},owner.cookie);
+      assert.equal(created.status,201);
+      const view = (await created.json()).view as RestaurantCaseView;
+      const events = {clientSessionId:"b51fb908-d00a-4027-8a96-125d773584a0",events:[{type:"VIEW_ENTER",seq:1,caseId:view.case.caseId,props:{view:"DETAILS"}}]};
+      assert.equal((await call("/api/pilot-events","POST",events,other)).status,403);
+      assert.equal((await call("/api/pilot-events","POST",events,owner.cookie,{origin:"https://cross-site.example"})).status,403);
+      for (let n=0;n<2;n++) assert.equal((await call("/api/pilot-events","POST",events,owner.cookie)).status,200);
+      assert.equal((await call("/api/pilot-events","POST",{...events,events:[{...events.events[0],props:{view:"Private text"}}]},owner.cookie)).status,400);
+      assert.deepEqual((await database.query("SELECT uid,case_id,app_sha,seq FROM pilot_analytics_events WHERE event_type='VIEW_ENTER'")).rows,
+        [{uid:owner.uid,case_id:view.case.caseId,app_sha:"abc123",seq:1}]);
+      assert.equal((await database.query("SELECT uid FROM pilot_analytics_events WHERE event_type='APP_ACTIVE'")).rows.length,1);
+      assert.equal((await database.query("SELECT uid FROM pilot_analytics_events WHERE event_type='LOGIN_SUCCEEDED'")).rows.length,2);
+      assert.equal((await call("/api/pilot-feedback","POST",{caseId:view.case.caseId,useful:true,comment:"Useful options"},owner.cookie)).status,200);
+      assert.equal((await call("/api/pilot-preferences","POST",{channel:"LINE",note:"Notifications"},owner.cookie)).status,200);
+      assert.equal((await call("/api/pilot-preferences","POST",{channel:"WEB"},owner.cookie)).status,200);
+      const status = await call("/api/session","GET",undefined,owner.cookie);
+      assert.equal((await status.json()).preferredChannel,"LINE");
+      assert.equal(await store.deleteUser(owner.uid),true);
+      for (const table of ["pilot_usefulness_feedback","pilot_analytics_events","pilot_model_invocations","pilot_daily_quota","pilot_read_requests"]) {
+        assert.equal((await database.query(`SELECT uid FROM ${table} WHERE uid=$1`,[owner.uid])).rows.length,0,table);
+      }
+      assert.deepEqual((await database.query(
+        `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+         WHERE n.nspname='public' AND c.relkind='r' AND NOT c.relrowsecurity`)).rows,[]);
+    } finally { await running.close(); }
+  });
+});
+
+test("3B anonymous archive removes original inputs and still permits reads on the partially archived plan", async () => {
+  await withDatabase(async ({database,clock}) => {
+    const dir = await mkdtemp(join(tmpdir(),"praxis-pilot-archive-"));
+    const calls = {model:0,search:0,facts:0,availability:0};
+    const running = await startServer(database,clock,{restaurant:selectionSessionFixture(calls),model:selectionSessionModel(calls,true)});
+    try {
+      const cookie = await login(running.baseUrl,"token-a");
+      const view = await createCase(running.baseUrl,cookie,"archive-case","Recommend restaurants in Shinjuku.");
+      const [first,...rest] = await running.application.listAgentTrajectory("user-a",view.case.caseId);
+      assert.ok(first && rest.length>0);
+      const sentinel = "Private user input alice@example.test";
+      const old = new Date(clock.now().valueOf()-86_400_000);
+      await database.query("UPDATE restaurant_agent_trajectory_steps SET occurred_at=$2,decision_summary=$3 WHERE id=$1",
+        [first.id,old.toISOString(),sentinel]);
+      const output = join(dir,"snapshot.jsonl.gz");
+      assert.deepEqual(await archivePilotTrajectories(database,{cutoff:clock.now(),output,prune:false}),{exported:1,pruned:0});
+      await assert.rejects(archivePilotTrajectories(database,{cutoff:clock.now(),output,prune:true}),{code:"EEXIST"});
+      assert.ok((await running.application.listAgentTrajectory("user-a",view.case.caseId)).some(step=>step.id===first.id));
+      const removal = join(dir,"prune.jsonl.gz");
+      assert.deepEqual(await archivePilotTrajectories(database,{cutoff:clock.now(),output:removal,prune:true}),{exported:1,pruned:1});
+      const raw = gunzipSync(await readFile(removal)).toString();
+      for (const sensitive of [sentinel,"alice@example.test","user-a",view.case.caseId,first.id,COMPLETE_REQUEST]) {
+        assert.equal(raw.includes(sensitive),false,sensitive);
+      }
+      const decoded = JSON.parse(raw);
+      assert.match(decoded.plan,/^[a-f0-9]{64}$/);
+      assert.notEqual(decoded.plan,JSON.parse(gunzipSync(await readFile(output)).toString()).plan,"exports cannot be joined by the pseudonym");
+      assert.equal(decoded.step,first.stepNumber);
+      const revised = await api(running.baseUrl,cookie,`/api/conversations/${encodeURIComponent(view.conversation.id)}/messages`,{
+        method:"POST",body:JSON.stringify({requestId:"after-partial-archive",taskVersion:view.case.taskVersion,message:"Make it four on 2026-09-19."}),
+      });
+      assert.equal(revised.response.status,200);
+      assert.equal(calls.search,2);
+      const steps = await running.application.listAgentTrajectory("user-a",view.case.caseId);
+      const priorMax = rest.at(-1)!.stepNumber;
+      assert.ok(steps.some(step=>step.stepNumber===priorMax+1),"a new reading appends after the last persisted step");
+    } finally {
+      await running.close();
+      await rm(dir,{recursive:true,force:true});
+    }
   });
 });

@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdir,writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { scriptedRetrieval } from "../../../../harness/restaurant-read-test-fixtures.js";
+import { PostgresPilotStore } from "../../../../infrastructure/postgres/postgres-pilot-store.js";
+import { GooglePlacesClient } from "../../../../integrations/google/google-places-client.js";
+import { googlePlacesDiscoveryPack } from "../../../../integrations/restaurant-search/source-packs.js";
 import type { RestaurantCaseView } from "../../../../application/agent-workspace.js";
 import { createG6Session, G6_USER, type G6Session } from "./session.js";
 import { g6Fixture,type G6FixtureKind } from "./fixtures.js";
@@ -118,6 +122,85 @@ test("G6 capability B1 fee and feedback: source-acquired handoff survives authen
     }finally{await web.close();}
   }finally{
     if(process.env.PRAXIS_G6_CAPTURE_DIR&&view){await mkdir(process.env.PRAXIS_G6_CAPTURE_DIR,{recursive:true});await writeFile(join(process.env.PRAXIS_G6_CAPTURE_DIR,"B1_FEE_FEEDBACK.json"),JSON.stringify({view:await session.view(view.case.caseId),calls:session.calls,sources:f.events},null,2)+"\n",{flag:"wx"});}
+    await session.close();
+  }
+});
+
+test("3B G6 Web records every real assembly model call against the authenticated root after partial archive", {timeout:30_000}, async()=>{
+  const f = await g6Fixture("NORMAL");
+  const google = new GooglePlacesClient({apiKey:"offline",async fetchImplementation(input,init) {
+    const response = await f.googleFetch(input,init);
+    const body = await response.json();
+    for (const place of body.places ?? [body]) {
+      if (place.id === f.source.outlet.id) place.types = ["restaurant","sushi_restaurant"];
+    }
+    return Response.json(body);
+  }});
+  const session = await createG6Session({...f,google,packs:[googlePlacesDiscoveryPack],pilotModelAudit:true,model:{async complete(request) {
+    const plan = scriptedRetrieval(request);
+    if (plan) return plan;
+    const result = await f.model.complete(request);
+    if (request.purpose !== "restaurant_semantic_interpret") return result;
+    const proposal = JSON.parse(result.outputText);
+    proposal.facts.push({field:"CRITERION",operation:"ASSERT",
+      value:{kind:"CRITERION",text:"sushi restaurant",polarity:"POSITIVE",strength:"HARD"}});
+    return {...result,outputText:JSON.stringify(proposal)};
+  }}});
+  const web = await session.web();
+  try {
+    const login = await api(web.baseUrl,"","/api/session",{accessToken:"g6-local-eval-token"});
+    assert.equal(login.response.status,201);
+    const cookie = login.response.headers.get("set-cookie")!.split(";",1)[0]!;
+    const created = await session.finished(async()=>{
+      const result = await api(web.baseUrl,cookie,"/api/cases",{
+        message:f.request+" It must be a sushi restaurant.",requestId:"3b-g6-search",viewContext:{view:"HOME",comparedCandidateIds:[]},
+      });
+      assert.equal(result.response.status,201,JSON.stringify(result.payload));
+      return result;
+    },15_000);
+    const createdView = created.payload.view as RestaurantCaseView;
+    const root = createdView.case.caseId;
+    const initial = await session.view(root);
+    assert.ok(initial.restaurant.intentDraft?.criteria.some(criterion=>criterion.text==="sushi restaurant" && criterion.strength==="HARD"),JSON.stringify(initial.restaurant.intentDraft));
+    const id = initial.restaurant.presentedCandidateIds?.[0];
+    assert.ok(id);
+    const before = await session.application.listAgentTrajectory(G6_USER,root);
+    assert.ok(before.length>1);
+    await session.database.query("DELETE FROM restaurant_agent_trajectory_steps WHERE task_id=$1 AND step_number=$2",[root,before[0]!.stepNumber]);
+    await session.finished(async()=>{
+      const question = await api(web.baseUrl,cookie,`/api/cases/${encodeURIComponent(root)}/questions`,{
+        candidateId:id,question:f.source.question,requestId:"3b-g6-question",taskVersion:initial.case.taskVersion,
+      });
+      assert.equal(question.response.status,200);
+    },15_000);
+    const after = await session.view(root);
+    assert.equal(after.restaurant.pageQuestion?.result?.status,"ANSWERED");
+    const steps = await session.application.listAgentTrajectory(G6_USER,root);
+    assert.equal(steps.at(-1)?.agentAction?.type,"ANSWER_PAGE_QUESTION");
+    assert.equal(steps.at(-1)?.stepNumber,before.at(-1)!.stepNumber+1);
+    const calls = session.calls;
+    const rows = (await session.database.query<{invocation_id:string;case_id:string;uid:string;purpose:string;request_task_id:string;
+      cached_input_tokens:number;input_tokens:number;output_tokens:number;reasoning_tokens:number;app_sha:string}>(
+      "SELECT * FROM pilot_model_invocations")).rows;
+    assert.equal(rows.length,calls.length,"no provider invocation is lost");
+    assert.ok(rows.some(row=>row.purpose==="restaurant_discovery_retrieval"),"production search calls the retrieval planner: "+rows.map(row=>row.purpose).join(", "));
+    assert.equal(rows.filter(row=>row.purpose==="restaurant_page_question").length,1);
+    assert.ok(rows.some(row=>row.request_task_id!==root),"provider task IDs include a synthetic scope");
+    for (const call of calls) {
+      const row = rows.find(item=>item.invocation_id===call.response?.invocationId);
+      assert.ok(row,call.request.purpose);
+      assert.equal(row.case_id,root);
+      assert.equal(row.uid,G6_USER);
+      assert.equal(row.purpose,call.request.purpose);
+      assert.equal(row.request_task_id,call.request.taskId);
+      assert.deepEqual([row.input_tokens,row.cached_input_tokens,row.output_tokens,row.reasoning_tokens],[14,5,3,1]);
+      assert.equal(row.app_sha,"offline-g6");
+    }
+    const store = new PostgresPilotStore(session.database);
+    assert.equal(await store.deleteUser(G6_USER),true);
+    assert.equal((await session.database.query("SELECT invocation_id FROM pilot_model_invocations")).rows.length,0);
+  } finally {
+    await web.close();
     await session.close();
   }
 });

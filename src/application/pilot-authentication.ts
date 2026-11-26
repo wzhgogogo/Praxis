@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { PolicyEngine } from "../core/policy/policy-engine.js";
-import type { PostgresPilotStore } from "../infrastructure/postgres/postgres-pilot-store.js";
+import type { PilotAcquisition, PostgresPilotStore, SignupMode } from "../infrastructure/postgres/postgres-pilot-store.js";
 import { GOOGLE_AUTHORIZE, type GoogleIdentity } from "../infrastructure/auth/pilot-auth-transports.js";
 import { WorkspaceRequestError } from "./workspace-request-error.js";
 
@@ -29,6 +29,7 @@ export function authorizePilotSend(id: string, targetHash: string, now: Date, ex
 }
 
 type AuthOptions = {
+  signupMode?: SignupMode;
   clientId: string;
   redirectUri: string;
   proofSecret: string;
@@ -39,6 +40,8 @@ type AuthOptions = {
 
 export class PilotAuthentication {
   constructor(private readonly store: PostgresPilotStore, private readonly options: AuthOptions, private readonly now = () => new Date()) {}
+
+  get signupMode(): SignupMode { return this.options.signupMode ?? "OPEN"; }
 
   private proof(label: string, value: string): string {
     return createHmac("sha256",this.options.proofSecret).update(label).update("\0").update(value).digest("hex");
@@ -55,9 +58,12 @@ export class PilotAuthentication {
     const id = token();
     const now = this.now();
     const invite = invitation ? hashPilotToken(invitation) : null;
-    if (!await this.store.eligible(email,invite,now)) return id;
+    if (!await this.store.eligible(email,invite,now,this.signupMode)) return id;
     const code = randomInt(100_000_000).toString().padStart(8,"0");
     const expires = new Date(now.valueOf()+CHALLENGE_MS);
+    if (!await this.store.reserveEmail(now)) {
+      throw new WorkspaceRequestError(429,"GLOBAL_EMAIL_QUOTA","Today's email capacity is full. Try again after midnight UTC.");
+    }
     await this.store.createEmailChallenge({id,email,invite,expires,proof:this.proof(id,code)});
     if (authorizePilotSend(id,this.proof("email-recipient",email),now,expires)) {
       try {
@@ -70,14 +76,14 @@ export class PilotAuthentication {
     return id;
   }
 
-  async finishEmail(id: string | undefined, code: string) {
+  async finishEmail(id: string | undefined, code: string, acquisition?: PilotAcquisition) {
     const sessionToken = token();
     if (!id || !/^[A-Za-z0-9_-]{43}$/.test(id)) throw invalidProof();
     const supplied = Buffer.from(this.proof(id,code),"hex");
     const user = await this.store.useEmailChallenge(id, proof => timingSafeEqual(supplied,Buffer.from(proof,"hex")),
-      this.now(),hashPilotToken(sessionToken));
+      this.now(),hashPilotToken(sessionToken),this.signupMode,acquisition);
     if (!user) throw invalidProof();
-    return { user,sessionToken };
+    return this.signedIn(user,sessionToken,"EMAIL");
   }
 
   async startGoogle(invitation: string | undefined): Promise<{ state: string; url: string }> {
@@ -93,7 +99,7 @@ export class PilotAuthentication {
     return {state,url:url.href};
   }
 
-  async finishGoogle(cookieState: string | undefined, state: string | null, code: string | null) {
+  async finishGoogle(cookieState: string | undefined, state: string | null, code: string | null, acquisition?: PilotAcquisition) {
     if (!state || !/^[A-Za-z0-9_-]{43}$/.test(state) || !cookieState || !/^[A-Za-z0-9_-]{43}$/.test(cookieState)
       || !timingSafeEqual(Buffer.from(state),Buffer.from(cookieState)) || !code || code.length>2048) throw invalidProof();
     const pending = await this.store.useOAuthState(hashPilotToken(state),this.now());
@@ -106,11 +112,19 @@ export class PilotAuthentication {
       throw invalidProof();
     }
     if (!identity) throw invalidProof();
-    if (!identity.authoritative) throw new WorkspaceRequestError(401,"EMAIL_PROOF_REQUIRED","Use the email code to verify this address.");
+    if (!identity.authoritative) throw new WorkspaceRequestError(401,"EMAIL_PROOF_REQUIRED","Use an email sign-in code for this address.");
     const sessionToken = token();
     const user = await this.store.googleLogin(normalizedPilotEmail(identity.email),pending.invite_hash,this.now(),
-      hashPilotToken(sessionToken),identity.subject);
+      hashPilotToken(sessionToken),identity.subject,this.signupMode,acquisition);
     if (!user) throw invalidProof();
+    return this.signedIn(user,sessionToken,"GOOGLE");
+  }
+
+  private signedIn({isNewUser,...user}: {id: string; displayName: string; isNewUser: boolean},
+    sessionToken: string, authMethod: "GOOGLE" | "EMAIL") {
+    this.store.report(() => this.store.recordEvent({
+      uid:user.id,type:"LOGIN_SUCCEEDED",now:this.now(),props:{authMethod,isNewUser},
+    }));
     return {user,sessionToken};
   }
 }

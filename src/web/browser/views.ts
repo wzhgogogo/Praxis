@@ -1,3 +1,5 @@
+import { pilotView } from "./pilot-telemetry.js";
+import { renderPilotFeedback } from "./pilot-feedback.js";
 import {citationFooter,renderCitations} from './citations.js';
 import {questionCitations,type SourceExcerpt} from './citation-groups.js';
 import type { Answer, Condition, Evidence, IntentDraft, Offer } from './view-contracts.js';
@@ -294,8 +296,9 @@ export function render(){
   const waiting=state.asking||questionPending();
   $('send').setAttribute('aria-busy',String(Boolean(state.sending||waiting)));
   $('send').disabled=state.blocked||waiting||(asking&&!canAskCurrentPlace());
-  if(!has){$('brand').classList.remove('working');show('progress',false);show('feedback',false);renderPhotos();syncComposerPlaceholder();return;}
+  if(!has){pilotView("HOME");renderPilotFeedback(undefined,false);$('brand').classList.remove('working');show('progress',false);show('feedback',false);renderPhotos();syncComposerPlaceholder();return;}
   if(pending){
+   pilotView("READING");renderPilotFeedback(undefined,false);
    caseScroller.scrollTop=0;delete caseScroller.dataset.caseId;
    reconcileSlot();
   text('case-title',displayTitle(pending.title));$('case-title').title=pending.title;
@@ -319,7 +322,11 @@ export function render(){
   show('candidate-panel',mode==='CANDIDATES'&&!!candidate()&&!end&&(!state.preview||state.preview.phase==='card'));show('batch-end',!!end);show('details',mode==='DETAILS'&&!!candidate());show('saved-panel',mode==='SAVED');show('saved',mode!=='SAVED');conditionRow.hidden=['SAVED','HANDOFF'].includes(mode);conditionRow.style.visibility=mode==='CANDIDATES'&&(state.preview&&state.preview.phase==='understanding'||!candidate()&&!$('request-conditions').childElementCount&&(r.progress.active||requireView().case.phase==='UNDERSTANDING'))?'hidden':'';show('handoff',mode==='HANDOFF'&&!!candidate());
   $('find-more').disabled=state.blocked;
   if(mode==='CANDIDATES'&&!end)renderCard();if(mode==='DETAILS')renderDetails();if(mode==='SAVED')renderSaved();if(mode==='HANDOFF')renderHandoff();renderPhotos();
-  renderReadState(!!end);const busy=!!(pending||state.preview||state.sending||state.researching||state.blocked||r.progress.active||['UNDERSTANDING','SEARCHING'].includes(requireView().case.phase));
+  renderReadState(!!end);
+  const pilotCase = requireView().case;
+  pilotView(mode!=="CANDIDATES" ? mode : end ? "END" : r.progress.active ? "READING" : !$("empty-state").hidden ? "EMPTY" : "CANDIDATES",pilotCase.caseId);
+  renderPilotFeedback(pilotCase.caseId,mode==="CANDIDATES" && !r.progress.active && pilotCase.phase==="PRESENT_RESULTS" && candidateIds.length>0);
+  const busy=!!(pending||state.preview||state.sending||state.researching||state.blocked||r.progress.active||['UNDERSTANDING','SEARCHING'].includes(requireView().case.phase));
   const clarifying=!busy&&mode==='CANDIDATES'&&requireView().case.phase==='NEEDS_INPUT';
   const replies=clarifying?requireView().conversation.messages.filter(message=>message.role==='USER'):[];
   const reply=replies.at(-1)?.content||'';

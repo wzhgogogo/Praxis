@@ -77,6 +77,17 @@ export class RestaurantWebsitePhotos implements RestaurantPhotosPort {
     if(entry&&!entry.images.length&&extracted.photos.length)this.entries.delete(key);
   };
 
+  observedCount(view: RestaurantCaseView, ids: readonly string[]): number {
+    this.prune();
+    const evidence = new Set(view.restaurant.readEvidence.filter(item => item.candidateId && ids.includes(item.candidateId)).map(item => item.evidenceId));
+    const urls = new Set<string>();
+    const prefix = JSON.stringify([view.case.rootTaskId]).slice(0,-1)+",";
+    for (const [key, value] of this.observed) {
+      if (key.startsWith(prefix) && evidence.has(value.evidenceId)) for (const photo of value.photos) urls.add(photo.url);
+    }
+    return urls.size;
+  }
+
   async read(view:RestaurantCaseView,id:string,scope:'cover'|'gallery',signal:AbortSignal):Promise<RestaurantPhotos> {
     const item=candidate(view,id);this.prune();signal.throwIfAborted();
     const key=JSON.stringify([view.case.rootTaskId,id]),signature=candidateSignature(item);

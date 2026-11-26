@@ -392,3 +392,27 @@ test("DeepSeek environment proxy reaches only the local CONNECT receiver with no
     assert.throws(()=>DeepSeekModelGateway.fromEnvironment({DEEPSEEK_API_KEY:"test-only-key",DEEPSEEK_MODEL:"test-model",PRAXIS_DEEPSEEK_API_PROXY_SERVER:"socks5://localhost:1"}), (error:unknown)=>error instanceof ModelGatewayError&&error.code==="CONFIGURATION");
   } finally {proxy.closeAllConnections();await new Promise<void>(resolve=>proxy.close(()=>resolve()));}
 });
+
+test("malformed structured completion records cache usage without awaiting a blocked observer", {timeout:1_000}, async () => {
+  const records: ModelInvocationRecord[] = [];
+  let release!: () => void;
+  const hold = new Promise<void>(resolve=>{release=resolve;});
+  const gateway = new DeepSeekModelGateway({
+    apiKey:"offline",model:"offline",
+    observer:{async observe(record){records.push(record);await hold;}},
+    fetchImplementation:async()=>Response.json({model:"offline",choices:[{message:{tool_calls:[]}}],
+      usage:{prompt_tokens:19,prompt_cache_hit_tokens:8,completion_tokens:4,completion_tokens_details:{reasoning_tokens:2}}}),
+  });
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await assert.rejects(Promise.race([gateway.complete(request),new Promise((_,reject)=>{
+      timeout=setTimeout(()=>reject(new Error("observer delayed model result")),250);
+    })]),{code:"MALFORMED_RESPONSE"});
+    assert.equal(records.length,1);
+    assert.equal(records[0]?.outcome,"FAILED");
+    assert.deepEqual(records[0]?.usage,{inputTokens:19,cachedInputTokens:8,outputTokens:4,reasoningTokens:2});
+  } finally {
+    release();
+    clearTimeout(timeout);
+  }
+});

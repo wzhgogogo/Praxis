@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto";
+import { parseArgs } from "node:util";
 import { stdin } from "node:process";
 import { hashPilotToken, normalizedPilotEmail } from "../application/pilot-authentication.js";
 import { NodePostgresDatabase } from "../infrastructure/postgres/node-postgres-database.js";
+import { archivePilotTrajectories } from "./pilot-trajectory-archive.js";
 import { PostgresPilotStore } from "../infrastructure/postgres/postgres-pilot-store.js";
 
 async function inputLine(): Promise<string> {
@@ -14,17 +16,28 @@ async function inputLine(): Promise<string> {
 }
 
 async function main(): Promise<void> {
-  const [command, confirmation, ...extra] = process.argv.slice(2);
-  if (!command || !["allow-email","issue-invite","cleanup-sessions","delete-user"].includes(command) || extra.length
-    || (command === "delete-user" ? confirmation !== "--confirm-delete" : confirmation !== undefined)) {
+  const [command, ...args] = process.argv.slice(2);
+  const archive = command === "archive-trajectories";
+  if (!command || !["allow-email","issue-invite","cleanup-sessions","delete-user","archive-trajectories"].includes(command)
+    || !archive && (command === "delete-user" ? args.length !== 1 || args[0] !== "--confirm-delete" : args.length !== 0)) {
     throw new Error("Invalid admin command");
   }
+  const archiveOptions = archive ? parseArgs({args,options:{
+    "older-than-days":{type:"string"},output:{type:"string"},prune:{type:"boolean",default:false},
+  }}).values : undefined;
+  const days = Number(archiveOptions?.["older-than-days"]);
+  if (archiveOptions && (!Number.isInteger(days) || days < 1 || days > 36500 || !archiveOptions.output?.endsWith(".jsonl.gz")))
+    throw new Error("Invalid archive options");
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) throw new Error("DATABASE_URL is required");
   const database = new NodePostgresDatabase({ connectionString, connectionTimeoutMillis:5_000 });
   const store = new PostgresPilotStore(database);
   try {
-    if (command === "cleanup-sessions") {
+    if (archiveOptions) {
+      console.log(JSON.stringify(await archivePilotTrajectories(database,{
+        cutoff:new Date(Date.now()-days*86_400_000),output:archiveOptions.output!,prune:archiveOptions.prune,
+      })));
+    } else if (command === "cleanup-sessions") {
       console.log(JSON.stringify({expiredSessionsDeleted:await store.cleanup(new Date())}));
     } else if (command === "delete-user") {
       const uid = await inputLine();

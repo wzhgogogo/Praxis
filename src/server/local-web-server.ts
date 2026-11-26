@@ -2,13 +2,16 @@ import {recoverablePhotoFailure} from '../integrations/restaurant-photos/website
 import { workspaceAsset } from "../web/workspace-assets.js";
 import { GooglePlacesPhotos } from "../integrations/restaurant-photos/google-photos.js";
 import { createHash } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { isIP } from "node:net";
 import { PilotAuthentication } from "../application/pilot-authentication.js";
 import { PilotReadQuota } from "../application/pilot-read-quota.js";
 import { WorkspaceRequestError } from "../application/workspace-request-error.js";
-import { PostgresPilotStore } from "../infrastructure/postgres/postgres-pilot-store.js";
+import { PostgresPilotStore, type SignupMode } from "../infrastructure/postgres/postgres-pilot-store.js";
 import { googleVerifiedEmail, sendResendCode } from "../infrastructure/auth/pilot-auth-transports.js";
-import { pilotLoginPage } from "./pilot-login-page.js";
+import { pilotLoginPage, pilotPrivacyPage } from "./pilot-login-page.js";
+import { ATTRIBUTION_COOKIE, encodeFirstTouch, firstTouch, readFirstTouch } from "./pilot-attribution.js";
+import { parsePilotClientEvents } from "./pilot-client-events.js";
 import { pilotObservability } from "./pilot-observability.js";
 import { withBookingHandoffs } from "../application/restaurant-booking-handoff.js";
 import { workspaceViewContext } from "../application/agent-workspace.js";
@@ -40,7 +43,7 @@ import { GooglePlacesClient } from "../integrations/google/google-places-client.
 import { createLiveReadAssembly } from "../integrations/restaurant-search/live-read-assembly.js";
 import { applyPostgresMigrations } from "../infrastructure/postgres/migrations.js";
 import { NodePostgresDatabase } from "../infrastructure/postgres/node-postgres-database.js";
-import { LOCAL_WORKSPACE_PAGE } from "../web/local-workspace-page.js";
+import { LOCAL_WORKSPACE_PAGE, PILOT_WORKSPACE_PAGE } from "../web/local-workspace-page.js";
 import { persistWebReadArtifact } from "../eval/restaurant/agent-loop/web-read-artifact.js";
 
 const MAX_BODY_BYTES = 16 * 1024;
@@ -49,6 +52,7 @@ const OAUTH_COOKIE = "praxis_oauth";
 const EMAIL_COOKIE = "praxis_email";
 const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
 const SHUTDOWN_TIMEOUT_MS = 20_000;
+const photoMeter = new AsyncLocalStorage<{details: number; media: number}>();
 
 export const DEFAULT_FIXTURE_PILOT_ACCESS: PilotAccessEntry[] = [
   { accessToken: "praxis-fixture-a", id: "pilot-a", displayName: "Pilot A" },
@@ -121,20 +125,20 @@ function sendJson(response: ServerResponse, statusCode: number, payload: unknown
   response.end(JSON.stringify(payload));
 }
 
-async function readBody(request: IncomingMessage): Promise<string> {
+async function readBody(request: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buffer.length;
-    if (size > MAX_BODY_BYTES) throw new Error("Request body is too large");
+    if (size > maxBytes) throw new Error("Request body is too large");
     chunks.push(buffer);
   }
   return Buffer.concat(chunks).toString("utf8");
 }
 
-async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
-  const value: unknown = JSON.parse(await readBody(request));
+async function readJson(request: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
+  const value: unknown = JSON.parse(await readBody(request,maxBytes));
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error("Request body must be a JSON object");
   }
@@ -202,6 +206,14 @@ function optionalInvite(body: Record<string, unknown>): string | undefined {
   return body.invite.trim();
 }
 
+function optionalNote(body: Record<string,unknown>, key: string, max: number): string | null {
+  const note = body[key];
+  if (note === undefined) return null;
+  if (typeof note !== "string" || note.length > max)
+    throw new WorkspaceRequestError(400,"INVALID_FEEDBACK",`Text is limited to ${max} characters.`);
+  return note.trim() || null;
+}
+
 function publicOrigin(raw: string, production: boolean): string {
   const url = new URL(raw);
   if (url.origin !== raw || (url.protocol !== "https:" && (production || url.protocol !== "http:" || !["127.0.0.1","localhost","[::1]"].includes(url.hostname))))
@@ -236,6 +248,7 @@ export interface LocalWebServerOptions {
   publicOrigin?: string;
   pilotAuth?: PilotAuthentication;
   pilotStore?: PostgresPilotStore;
+  contactEmail?: string | undefined;
   trustCloudflareClientIp?: boolean;
   log?: ReturnType<typeof pilotObservability>;
   /** Optional diagnostic root. Omitting it keeps the server usable without filesystem output. */
@@ -260,14 +273,38 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
     const edge = request.headers["x-praxis-client-ip"];
     return options.trustCloudflareClientIp && typeof edge === "string" && isIP(edge) ? edge : request.socket.remoteAddress ?? "unknown";
   };
-  const loginPage = (response: ServerResponse, code: boolean, failure: boolean, status = 200) => {
+  const publicPage = (response: ServerResponse, html: string, status = 200, cookie?: string) => {
     response.writeHead(status, {
-      "content-type":"text/html; charset=utf-8", "cache-control":"no-store", "referrer-policy":"no-referrer",
-      "x-content-type-options":"nosniff", "content-security-policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'",
+      "content-type":"text/html; charset=utf-8", "cache-control":"no-store", "referrer-policy":"strict-origin-when-cross-origin",
+      "x-content-type-options":"nosniff", "content-security-policy":"default-src 'none'; font-src 'self'; style-src 'unsafe-inline'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'",
+      ...(cookie ? {"set-cookie":cookie} : {}),
     });
-    response.end(pilotLoginPage(code ? "code" : "start",failure));
+    response.end(html);
   };
+  const loginPage = (request: IncomingMessage, response: ServerResponse, url: URL, failure?: string, status = 200, authenticated = false) => {
+    const first = status === 200 && !authenticated && !cookies(request).has(ATTRIBUTION_COOKIE)
+      ? sessionCookie(encodeFirstTouch(firstTouch(url,request.headers.referer,allowedOrigin(request))),true,
+          SESSION_MAX_AGE_SECONDS,ATTRIBUTION_COOKIE) : undefined;
+    publicPage(response,pilotLoginPage({
+      mode:options.pilotAuth!.signupMode, code:url.searchParams.get("step")==="code" || url.pathname==="/api/auth/email/verify",
+      invite:url.searchParams.get("invite"), ...(failure ? {failure} : {}),
+      webView:/Line\/|MicroMessenger|FBAN|FBAV|Instagram/i.test(request.headers["user-agent"] ?? ""),
+    }),status,first);
+  };
+  const acquisition = (request: IncomingMessage) => readFirstTouch(cookies(request).get(ATTRIBUTION_COOKIE),allowedOrigin(request));
+  const clearAttribution = sessionCookie("",true,0,ATTRIBUTION_COOKIE);
   const photos = options.readAssembly?.photos;
+  async function measurePhotoRead<T>(uid:string, caseId:string, read:()=>Promise<T>): Promise<T> {
+    const store = options.pilotStore;
+    if (!store) return read();
+    const counts = {details:0,media:0};
+    try { return await photoMeter.run(counts,read); }
+    finally {
+      if (counts.details || counts.media) store.report(()=>store.recordEvent({
+        uid,caseId,now:new Date(),type:"PHOTO_READ_USAGE",props:counts,
+      }));
+    }
+  }
   // Local failed-img classification; HEAD never downloads from a photo source.
   const photoStatuses = new Map<string, number>();
   const rememberPhotoStatus = (key:string,status:number) => {photoStatuses.set(key,status);while(photoStatuses.size>128)photoStatuses.delete(photoStatuses.keys().next().value!);};
@@ -323,8 +360,18 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
           throw new WorkspaceRequestError(403,"ORIGIN_REJECTED","This request origin is not allowed.");
       }
       const auth = options.pilotAuth;
+      if (method === "GET" && url.pathname === "/privacy") {
+        publicPage(response,pilotPrivacyPage(options.contactEmail));
+        return;
+      }
+      if (method === "GET" && url.pathname === "/robots.txt") {
+        response.writeHead(200,{"content-type":"text/plain; charset=utf-8"});
+        response.end("User-agent: *\nAllow: /$\nAllow: /privacy\nDisallow: /api/\n");
+        return;
+      }
       if (auth && method === "GET" && url.pathname === "/login") {
-        loginPage(response,url.searchParams.get("step")==="code",false);
+        const authenticated = !!await options.sessions.authenticate(sessionForRequest(request));
+        loginPage(request,response,url,undefined,200,authenticated);
         return;
       }
       if (auth && url.pathname.startsWith("/api/auth/")) {
@@ -341,8 +388,8 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
         }
         if (method === "POST" && url.pathname === "/api/auth/email/verify") {
           const body = await authBody(request);
-          const login = await auth.finishEmail(cookies(request).get(EMAIL_COOKIE),requireString(body,"code"));
-          const headers = [sessionCookie(login.sessionToken,secureCookies),sessionCookie("",secureCookies,0,EMAIL_COOKIE)];
+          const login = await auth.finishEmail(cookies(request).get(EMAIL_COOKIE),requireString(body,"code"),acquisition(request));
+          const headers = [sessionCookie(login.sessionToken,secureCookies),sessionCookie("",secureCookies,0,EMAIL_COOKIE),clearAttribution];
           if (isForm(request)) redirect(response,"/",headers);
           else json(response,201,{user:login.user},{"set-cookie":headers,"cache-control":"no-store"});
           return;
@@ -354,8 +401,8 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
           return;
         }
         if (method === "GET" && url.pathname === "/api/auth/google/callback") {
-          const login = await auth.finishGoogle(cookies(request).get(OAUTH_COOKIE),url.searchParams.get("state"),url.searchParams.get("code"));
-          redirect(response,"/",[sessionCookie(login.sessionToken,secureCookies),sessionCookie("",secureCookies,0,OAUTH_COOKIE)]);
+          const login = await auth.finishGoogle(cookies(request).get(OAUTH_COOKIE),url.searchParams.get("state"),url.searchParams.get("code"),acquisition(request));
+          redirect(response,"/",[sessionCookie(login.sessionToken,secureCookies),sessionCookie("",secureCookies,0,OAUTH_COOKIE),clearAttribution]);
           return;
         }
         json(response,404,{error:"Not found",code:"NOT_FOUND"});
@@ -375,7 +422,7 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
       }
       if (method === "GET" && url.pathname === "/") {
         if (auth && !await options.sessions.authenticate(sessionForRequest(request))) {
-          redirect(response,"/login");
+          loginPage(request,response,url);
           return;
         }
         response.writeHead(200, {
@@ -384,7 +431,7 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
           "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'",
           "x-content-type-options": "nosniff",
         });
-        response.end(LOCAL_WORKSPACE_PAGE);
+        response.end(auth ? PILOT_WORKSPACE_PAGE : LOCAL_WORKSPACE_PAGE);
         return;
       }
       if (method === "POST" && url.pathname === "/api/session") {
@@ -411,18 +458,38 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
       if (!user) throw new WorkspaceAuthenticationError();
 
       if (method === "GET" && url.pathname === "/api/session") {
-        json(response, 200, { user });
+        const store = options.pilotStore;
+        const preferredChannel = store ? await store.preferences(user.id) : undefined;
+        store?.report(() => store.markActive(user.id,new Date()));
+        json(response, 200, { user, preferredChannel });
         return;
       }
       if (method === "GET" && url.pathname === "/api/cases") {
         json(response, 200, { cases: await options.application.listCases(user.id) });
         return;
       }
+      if (method === "POST" && url.pathname === "/api/pilot-events" && auth && options.pilotStore) {
+        stage = "PILOT_EVENTS";
+        const {clientSessionId,events} = parsePilotClientEvents(await readJson(request,8192));
+        if (!await options.pilotStore.recordClientEvents(user.id,clientSessionId,events,new Date()))
+          throw new WorkspaceRequestError(403,"EVENT_CASE_NOT_OWNED","This plan is unavailable.");
+        json(response,200,{ok:true});
+        return;
+      }
+      if (method === "POST" && url.pathname === "/api/pilot-preferences" && auth && options.pilotStore) {
+        stage = "FEEDBACK";
+        const body = await readJson(request);
+        const channel = requireString(body,"channel");
+        if (!["WEB","LINE","WHATSAPP","OTHER"].includes(channel))
+          throw new WorkspaceRequestError(400,"INVALID_PREFERENCE","Select a channel.");
+        await options.pilotStore.savePreferences(user.id,channel,optionalNote(body,"note",200));
+        json(response,200,{ok:true});
+        return;
+      }
       if (method === "POST" && url.pathname === "/api/pilot-feedback" && options.pilotStore) {
         stage = "FEEDBACK";
         const body = await readJson(request);
-        const comment = body.comment === undefined || body.comment === "" ? null : requireString(body,"comment");
-        if (comment && comment.length > 500) throw new WorkspaceRequestError(400,"INVALID_FEEDBACK","Feedback is limited to 500 characters.");
+        const comment = optionalNote(body,"comment",500);
         const saved = await options.pilotStore.recordUsefulness(user.id,requireString(body,"caseId"),requireBoolean(body,"useful"),comment,new Date());
         if (!saved) throw new WorkspaceCaseNotFoundError();
         json(response,200,{ok:true});
@@ -457,14 +524,14 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
           const statusKey=JSON.stringify([user.id,url.pathname]);
           if(method==='HEAD'){response.writeHead(photoStatuses.get(statusKey)??503,{'cache-control':'private, no-store'});response.end();return;}
           try {
-            const image = await photos?.content(view,candidateId,photosMatch[3],controller.signal);
+            const image = photos && await measurePhotoRead(user.id,view.case.caseId,()=>photos.content(view,candidateId,photosMatch[3]!,controller.signal));
             if (!image) {rememberPhotoStatus(statusKey,410);json(response,410,{error:"Photo unavailable"}); return; }
             rememberPhotoStatus(statusKey,200);
             response.writeHead(200,{"content-type":image.contentType,"cache-control":"private, no-store","x-content-type-options":"nosniff","content-security-policy":"default-src 'none'","content-length":String(image.body.byteLength)});
             response.end(image.body);
           } catch(error) {const status=recoverablePhotoFailure(error)?503:410;rememberPhotoStatus(statusKey,status);if (!response.destroyed) json(response,status,{error:status===503?"Photo temporarily unavailable":"Photo unavailable"}); }
         } else {
-          try {const result = photos ? await photos.read(view,candidateId,scope as "cover"|"gallery",controller.signal,typeof request.headers["x-praxis-failed-photo"]==="string"&&/^[a-f0-9]{32}$/.test(request.headers["x-praxis-failed-photo"])?request.headers["x-praxis-failed-photo"]:undefined)
+          try {const result = photos ? await measurePhotoRead(user.id,view.case.caseId,()=>photos.read(view,candidateId,scope as "cover"|"gallery",controller.signal,typeof request.headers["x-praxis-failed-photo"]==="string"&&/^[a-f0-9]{32}$/.test(request.headers["x-praxis-failed-photo"])?request.headers["x-praxis-failed-photo"]:undefined))
             : {candidateId,status:"EMPTY",photos:[],expiresAt:new Date(Date.now()+600_000).toISOString()};
           json(response,200,{...result},{"cache-control":"private, no-store"});
           }catch(error){if(!recoverablePhotoFailure(error))throw error;json(response,503,{error:'Photo list temporarily unavailable'},{'cache-control':'private, no-store'});}
@@ -498,10 +565,10 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
           const prompt=await options.application.claimBookingFeedback(user.id,caseId);
           json(response,200,{prompt:prompt??null});return;
         }
-        if(Object.keys(body).some(key=>!["departureId","answer"].includes(key)))throw new Error("Feedback accepts only departure ID and Yes/No/Skip");
+        if(Object.keys(body).some(key=>!["departureId","answer",...(auth ? ["note"] : [])].includes(key)))throw new Error("Feedback accepts only departure ID and Yes/No/Skip");
         const answer=requireString(body,"answer");
         if(answer!=="YES"&&answer!=="NO"&&answer!=="SKIP")throw new Error("Feedback must be Yes, No or Skip");
-        const departure=await options.application.answerBookingFeedback({userId:user.id,caseId,departureId:requireString(body,"departureId"),answer});
+        const departure=await options.application.answerBookingFeedback({userId:user.id,caseId,departureId:requireString(body,"departureId"),answer,...(auth && answer !== "SKIP" ? {note:optionalNote(body,"note",500)} : {})});
         json(response,200,{departure});return;
       }
       const refreshMatch = /^\/api\/cases\/([^/]+)\/refresh$/.exec(url.pathname);
@@ -624,7 +691,7 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
       options.log?.({ event:"HTTP_FAILURE",stage,code:mapped.code,status:mapped.status,durationMs:Math.round(performance.now()-start) });
       if (!response.headersSent) {
         if (stage === "AUTH" && options.pilotAuth && (isForm(request) || request.method === "GET")) {
-          loginPage(response,request.url === "/api/auth/email/verify",true,mapped.status);
+          loginPage(request,response,new URL(request.url ?? "/", "http://127.0.0.1"),mapped.error,mapped.status);
         } else {
           json(response,mapped.status,{error:mapped.error,code:mapped.code, ...(error instanceof StaleTaskVersionError ? {actualVersion:error.actualVersion} : {})},{"cache-control":"no-store"});
         }
@@ -680,36 +747,56 @@ async function start(): Promise<void> {
   const origin = pilotMode ? publicOrigin(mustEnv("PRAXIS_PUBLIC_ORIGIN"),production) : undefined;
   const log = pilotObservability(pilotMode ? process.env.PRAXIS_ALERT_WEBHOOK_URL : undefined);
   const pilotEntries = pilotMode ? [] : pilotEntriesFromEnvironment();
-  const providerModel = fixtureMode ? new FixtureModelGateway() : DeepSeekModelGateway.fromEnvironment();
-  // The wrapper scope begins in PersistentRestaurantAgentApplication before
-  // semantic interpretation and propagates through its async read lifecycle.
-  const countedModel = fixtureMode ? providerModel : new RunBoundedModelGateway(providerModel, LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxModelCalls, LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxAutomaticBrowserMs);
-  const modelRunBudget = fixtureMode ? undefined : countedModel as RunBoundedModelGateway;
-  const model = new DeliveryReservedModelGateway(countedModel);
-  const readAssembly = fixtureMode ? undefined : createLiveReadAssembly(LIVE_READ_DEBUG_INVESTIGATION_BUDGET, {
-    model, clock: { now: () => new Date() },
-    googlePhotos: new GooglePlacesPhotos({apiKey:process.env.GOOGLE_MAPS_API_KEY??"",proxyServer:process.env.PRAXIS_GOOGLE_API_PROXY_SERVER}),
-    google: new GooglePlacesClient({
-      apiKey: process.env.GOOGLE_MAPS_API_KEY ?? "",
-      proxyServer: process.env.PRAXIS_GOOGLE_API_PROXY_SERVER,
-      timeoutMs: LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxStructuredReadMs,
-    }),
-    browser: browserRuntimeFromEnvironment(),
-    ...(production ? { onBrowserDiagnostic: event => {
-      if (event.lifecycle.failureCode === "RATE_LIMITED") {
-        log({ event:"SOURCE_RATE_LIMITED",source:event.source,stage:event.stage,code:"RATE_LIMITED",durationMs:event.elapsedMs });
-      }
-    } } : {}),
-    ...(modelRunBudget?.remainingCalls ? { remainingModelCalls: (taskId: string) => modelRunBudget.remainingCalls(taskId) } : {}),
-    ...(modelRunBudget ? { currentTaskId: () => modelRunBudget.currentTaskId() } : {}),
-  });
-  const restaurantSearch = fixtureSearch ?? readAssembly!.search;
-  const restaurantAvailability = fixtureSearch ?? readAssembly!.availability;
+  const signupMode = process.env.PRAXIS_SIGNUP_MODE ?? "OPEN";
+  if (signupMode !== "OPEN" && signupMode !== "INVITE_ONLY") throw new Error("Invalid PRAXIS_SIGNUP_MODE");
+  const cap = (key: string, fallback: number) => {
+    const value = process.env[key];
+    if (value === undefined) return fallback;
+    if (!/^\d+$/.test(value) || Number(value)>2_147_483_647) throw new Error(`Invalid ${key}`);
+    return Number(value);
+  };
+  const readLimit = cap("PRAXIS_GLOBAL_DAILY_READ_LIMIT",100);
+  const emailLimit = cap("PRAXIS_GLOBAL_DAILY_EMAIL_LIMIT",80);
   const database = new NodePostgresDatabase({ connectionString, connectionTimeoutMillis: 5_000 });
   database.pool.on("error", () => console.error("Idle PostgreSQL connection lost"));
   try {
     await applyPostgresMigrations(database);
-    const pilotStore = pilotMode ? new PostgresPilotStore(database) : undefined;
+    const pilotStore = pilotMode ? new PostgresPilotStore(database,{
+      dailyReadLimit:readLimit,dailyEmailLimit:emailLimit,...(process.env.PRAXIS_APP_SHA ? {appSha:process.env.PRAXIS_APP_SHA} : {}),
+      onTelemetryFailure:()=>log({event:"PILOT_TELEMETRY_FAILED",code:"PILOT_TELEMETRY_FAILED"}),
+    }) : undefined;
+    const readQuota = pilotStore && new PilotReadQuota(pilotStore,()=>new Date(),log);
+    const providerModel = fixtureMode ? new FixtureModelGateway() : DeepSeekModelGateway.fromEnvironment(process.env,{
+      ...(readQuota ? {observer:{observe:record=>readQuota.observeModel(record)}} : {}),
+    });
+    // The wrapper scope begins in PersistentRestaurantAgentApplication before
+    // semantic interpretation and propagates through its async read lifecycle.
+    const countedModel = fixtureMode ? providerModel : new RunBoundedModelGateway(providerModel, LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxModelCalls, LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxAutomaticBrowserMs);
+    const modelRunBudget = fixtureMode ? undefined : countedModel as RunBoundedModelGateway;
+    const model = new DeliveryReservedModelGateway(countedModel);
+    const readAssembly = fixtureMode ? undefined : createLiveReadAssembly(LIVE_READ_DEBUG_INVESTIGATION_BUDGET, {
+      model, clock: { now: () => new Date() },
+      googlePhotos: new GooglePlacesPhotos({
+        apiKey:process.env.GOOGLE_MAPS_API_KEY??"",proxyServer:process.env.PRAXIS_GOOGLE_API_PROXY_SERVER,
+        onBillableRequest:kind=>{const meter = photoMeter.getStore(); if (meter) meter[kind]++;},
+      }),
+      google: new GooglePlacesClient({
+        apiKey: process.env.GOOGLE_MAPS_API_KEY ?? "",
+        proxyServer: process.env.PRAXIS_GOOGLE_API_PROXY_SERVER,
+        timeoutMs: LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxStructuredReadMs,
+      }),
+      browser: readQuota ? readQuota.measureBrowser(browserRuntimeFromEnvironment()) : browserRuntimeFromEnvironment(),
+      ...(readQuota || production ? { onBrowserDiagnostic: event => {
+        readQuota?.observeSource(event);
+        if (event.lifecycle.failureCode === "RATE_LIMITED") {
+          log({ event:"SOURCE_RATE_LIMITED",source:event.source,stage:event.stage,code:"RATE_LIMITED",durationMs:event.elapsedMs });
+        }
+      } } : {}),
+      ...(modelRunBudget?.remainingCalls ? { remainingModelCalls: (taskId: string) => modelRunBudget.remainingCalls(taskId) } : {}),
+      ...(modelRunBudget ? { currentTaskId: () => modelRunBudget.currentTaskId() } : {}),
+    });
+    const restaurantSearch = fixtureSearch ?? readAssembly!.search;
+    const restaurantAvailability = fixtureSearch ?? readAssembly!.availability;
     const pilotAuth = pilotStore && origin ? (() => {
       const clientId = mustEnv("GOOGLE_OAUTH_CLIENT_ID");
       const clientSecret = mustEnv("GOOGLE_OAUTH_CLIENT_SECRET");
@@ -718,7 +805,7 @@ async function start(): Promise<void> {
       if (proofSecret.length < 32) throw new Error("PRAXIS_AUTH_SECRET must contain at least 32 characters");
       const resend = { apiKey:mustEnv("RESEND_API_KEY"),from:mustEnv("RESEND_FROM") };
       return new PilotAuthentication(pilotStore,{
-        clientId,redirectUri,proofSecret,
+        clientId,redirectUri,proofSecret,signupMode:signupMode as SignupMode,
         exchange:(code,verifier) => googleVerifiedEmail({clientId,clientSecret,redirectUri},code,verifier),
         send: input => sendResendCode(resend,input),
         onFailure: code => log({event:"AUTH_PROVIDER_FAILURE",stage:"AUTH",code}),
@@ -726,7 +813,15 @@ async function start(): Promise<void> {
     })() : undefined;
     const application = new PersistentRestaurantAgentApplication({
       database,
-      ...(pilotStore ? {readQuota:new PilotReadQuota(pilotStore,()=>new Date(),log),redactProviderErrors:true} : {}),
+      ...(readQuota ? {readQuota,redactProviderErrors:true} : {}),
+      ...(readAssembly && readQuota ? {pilotPresentationStats: (view:RestaurantCaseView) => {
+        const ids = view.restaurant.presentedCandidateIds ?? [];
+        const projected = withBookingHandoffs(view,readAssembly.bookingHandoffs.readPrepared(view),readAssembly.bookingHandoffs.now());
+        return {
+          handoffReadyCount:new Set(projected.restaurant.bookingHandoffs?.map(item=>item.candidateId)).size,
+          photoCount:readAssembly.photos.observedCount(view,ids),
+        };
+      }} : {}),
       semanticInterpreter: new RestaurantSemanticInterpreter(model),
       partySizeSupplementResolver: new RestaurantPartySizeSupplementResolver(model),
       agentDecision: new RestaurantAgentDecision(model),
@@ -749,6 +844,8 @@ async function start(): Promise<void> {
     await pilotStore?.finishInterruptedReads(new Date());
     await pilotStore?.cleanup(new Date());
     const artifactsEnabled = (process.env.PRAXIS_WRITE_READ_ARTIFACTS ?? (production ? "0" : "1")) === "1";
+    const resendFrom = process.env.RESEND_FROM?.trim();
+    const contactEmail = process.env.PRAXIS_CONTACT_EMAIL?.trim() || resendFrom?.match(/<([^<>]+)>$/)?.[1] || resendFrom;
     const server = createLocalWebServer({
       application,
       sessions,
@@ -756,7 +853,7 @@ async function start(): Promise<void> {
         await database.pool.query({ text: "SELECT 1", query_timeout: 3_000 } as import("pg").QueryConfig);
       },
       secureCookies: production,
-      ...(origin && pilotAuth && pilotStore ? {publicOrigin:origin,pilotAuth,pilotStore,log,
+      ...(origin && pilotAuth && pilotStore ? {publicOrigin:origin,pilotAuth,pilotStore,log,contactEmail,
         trustCloudflareClientIp:process.env.PRAXIS_TRUST_CLOUDFLARE_CLIENT_IP==="1"} : {}),
       ...(artifactsEnabled ? { artifactDirectory: resolve(".eval-artifacts", "restaurant-web-read") } : {}),
       ...(readAssembly ? { readAssembly } : {}),

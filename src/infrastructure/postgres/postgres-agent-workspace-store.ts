@@ -288,13 +288,13 @@ export class PostgresAgentWorkspaceStore {
       return claimed.rows[0] ? departure(claimed.rows[0], caseId) : undefined;
     });
   }
-  async answerBookingFeedback(input:{userId:string;caseId:string;departureId:string;answer:BookingFeedbackAnswer;now:string}):Promise<BookingDepartureReceipt> {
+  async answerBookingFeedback(input:{userId:string;caseId:string;departureId:string;answer:BookingFeedbackAnswer;note?:string | null;now:string}):Promise<BookingDepartureReceipt> {
     return this.database.transaction(async transaction=>{
       const record=await lockBookingCase(transaction,input.userId,input.caseId);
       const result=await transaction.query<DepartureRow>(`SELECT * FROM restaurant_booking_departures WHERE id=$1 AND conversation_id=$2`,[input.departureId,record.id]);
       const row=result.rows[0];if(!row?.prompted_at)throw new Error("Feedback requires this Case's claimed departure prompt");
       if(row.answer){if(row.answer!==input.answer)throw new Error("Feedback has already been recorded");return departure(row,input.caseId);}
-      const saved=await transaction.query<DepartureRow>(`UPDATE restaurant_booking_departures SET answer=$2,answered_at=$3 WHERE id=$1 RETURNING *`,[input.departureId,input.answer,input.now]);
+      const saved=await transaction.query<DepartureRow>(`UPDATE restaurant_booking_departures SET answer=$2,answered_at=$3,outcome_note=$4 WHERE id=$1 RETURNING *`,[input.departureId,input.answer,input.now,input.note ?? null]);
       return departure(saved.rows[0]!,input.caseId);
     });
   }

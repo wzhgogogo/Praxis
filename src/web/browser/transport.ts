@@ -1,3 +1,4 @@
+import { isPilot, pilotEvent, pilotUnauthorized } from "./pilot-telemetry.js";
 import {resumePhotos} from './photos.js';
 import { savePosition } from "./position.js";
 import type { CaseSummary, WorkspaceView } from './view-contracts.js';
@@ -9,6 +10,7 @@ import { cancelPreparation, clearEntryPreview, clearEntryTransition, fixturePres
 import { actions } from "./actions.js";
 export async function api<T>(path:string,options?:RequestInit):Promise<T>{
  const init=options??{},response=await fetch(path,{...init,headers:{...(init.body?{'content-type':'application/json'}:{}),...init.headers}});
+ if (pilotUnauthorized(response.status)) throw Object.assign(new Error("Sign in to continue."),{status:401});
  const payload:unknown=await response.json();
  if(!response.ok){
   const detail=payload&&typeof payload==='object'?payload:{};
@@ -77,10 +79,13 @@ export function openStream(caseId:string,nav:number){
   closeStream();show('reconnecting',false);
   const stream=new EventSource(casePath(caseId)+'/events');state.stream=stream;state.streamCaseId=caseId;
   const current=()=>currentCase(nav,caseId)&&state.stream===stream;
-  let opened=false,reconnecting=false;
-  stream.addEventListener('open',()=>{if(current()){const reconnected=opened||reconnecting;opened=true;reconnecting=false;clearReconnect();if(reconnected)resumePhotos();}});
-  stream.addEventListener('error',()=>{if(!current())return;reconnecting=true;if(stream.readyState===EventSource.CLOSED)clearReconnect();else if(stream.readyState===EventSource.CONNECTING&&reconnectTimer===undefined&&$('reconnecting').hidden){const timer=setTimeout(()=>{if(reconnectTimer!==timer)return;reconnectTimer=undefined;if(current()&&stream.readyState===EventSource.CONNECTING)show('reconnecting',true);},5000);reconnectTimer=timer;}scheduleCaseListSync();});
-  stream.addEventListener('case',event=>{if(!current())return;try{receiveCase(JSON.parse(event.data) as WorkspaceView,nav,caseId);}catch(error){report(error);}});
+  let opened=false,reconnecting=false,checkedClosedSession=false;
+  stream.addEventListener('open',()=>{if(current()){const reconnected=opened||reconnecting;opened=true;reconnecting=false;clearReconnect();if(reconnected){pilotEvent("SSE_RECONNECTED",{},caseId);resumePhotos();}}});
+  stream.addEventListener('error',()=>{if(!current())return;reconnecting=true;if(stream.readyState===EventSource.CLOSED){
+    clearReconnect();
+    if(isPilot&&!checkedClosedSession){checkedClosedSession=true;void api("/api/session").catch(()=>{});}
+  }else if(stream.readyState===EventSource.CONNECTING&&reconnectTimer===undefined&&$('reconnecting').hidden){const timer=setTimeout(()=>{if(reconnectTimer!==timer)return;reconnectTimer=undefined;if(current()&&stream.readyState===EventSource.CONNECTING)show('reconnecting',true);},5000);reconnectTimer=timer;}scheduleCaseListSync();});
+  stream.addEventListener('case',event=>{if(!current())return;try{receiveCase(JSON.parse(event.data) as WorkspaceView,nav,caseId);}catch(error){pilotEvent("CLIENT_ERROR",{code:"INVALID_STREAM_DATA"},caseId);report(error);}});
   scheduleCaseListSync();
 }
 export function receiveCase(view:WorkspaceView,nav:number,caseId:string){
