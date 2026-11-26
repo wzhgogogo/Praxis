@@ -116,6 +116,25 @@ export class PostgresRestaurantAgentTrajectoryStore implements RestaurantAgentTr
     );
   }
 
+  async lastStepNumber(taskId: string): Promise<number> {
+    const {rows} = await this.database.query<{step_number: number}>(
+      "SELECT step_number FROM restaurant_agent_trajectory_steps WHERE task_id=$1 ORDER BY step_number DESC LIMIT 1",
+      [taskId],
+    );
+    return rows[0]?.step_number ?? 0;
+  }
+
+  async lastGoogleUsageAfter(taskId: string, stepNumber: number): Promise<RestaurantReadExecutionMetadata["googleRequests"]> {
+    const {rows} = await this.database.query<{usage:unknown}>(
+      `SELECT execution_metadata->'googleRequests' AS usage
+       FROM restaurant_agent_trajectory_steps
+       WHERE task_id=$1 AND step_number>$2 AND execution_metadata->'googleRequests' IS NOT NULL
+       ORDER BY step_number DESC LIMIT 1`,
+      [taskId,stepNumber],
+    );
+    return rows[0] ? parseJson(rows[0].usage) : undefined;
+  }
+
   async list(taskId: string): Promise<RestaurantAgentTrajectoryStep[]> {
     const result = await this.database.query<TrajectoryRow>(
       `SELECT id, task_id, step_number, occurred_at, state_version_before, state_hash_before,

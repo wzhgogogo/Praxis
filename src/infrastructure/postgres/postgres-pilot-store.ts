@@ -226,8 +226,11 @@ export class PostgresPilotStore {
       if (!(await tx.query("SELECT 1 FROM conversations WHERE user_id=$1 AND root_task_id=$2",[uid,caseId])).rows.length) return false;
       const result = await tx.query(
         `INSERT INTO pilot_usefulness_feedback VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (uid,case_id)
-         DO UPDATE SET useful=EXCLUDED.useful,comment=EXCLUDED.comment WHERE
-         (pilot_usefulness_feedback.useful,pilot_usefulness_feedback.comment) IS DISTINCT FROM (EXCLUDED.useful,EXCLUDED.comment)
+         DO UPDATE SET
+           useful=CASE WHEN EXCLUDED.comment IS NULL THEN EXCLUDED.useful ELSE pilot_usefulness_feedback.useful END,
+           comment=COALESCE(EXCLUDED.comment,pilot_usefulness_feedback.comment)
+         WHERE CASE WHEN EXCLUDED.comment IS NULL THEN pilot_usefulness_feedback.useful IS DISTINCT FROM EXCLUDED.useful
+           ELSE pilot_usefulness_feedback.comment IS DISTINCT FROM EXCLUDED.comment END
          RETURNING id`, [randomUUID(),uid,caseId,useful,comment,now.toISOString()]);
       if (result.rows.length) await this.event(tx,{uid,type:"USEFULNESS_FEEDBACK",now,caseId});
       return true;

@@ -2,13 +2,24 @@ import { isPilot } from "./pilot-telemetry.js";
 import { $, report, state } from "./runtime.js";
 import { api } from "./transport.js";
 
+type SaveBooking = (caseId: string, departureId: string, answer: string, note?: string, closePrompt?: boolean) => Promise<boolean>;
+type BookingDraft = { departureId: string; answer: string; saving: Promise<boolean> };
 const sharedCases = new Set<string>();
+const bookingDrafts = new Map<string, BookingDraft>();
 let activeCase: string | undefined;
-let useful: boolean | undefined;
-let bookingDraft: {caseId: string; departureId: string; answer: string} | undefined;
+let useful: { answer: boolean; saving: Promise<boolean> } | undefined;
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
+}
+
+export function renderPilotBookingFeedback(caseId: string | undefined) {
+  if (!isPilot) return;
+  const draft = caseId ? bookingDrafts.get(caseId) : undefined;
+  const prompting = caseId ? state.feedbackPrompts.get(caseId)?.departure.id : undefined;
+  const editing = !!draft && draft.departureId === prompting;
+  $("feedback").querySelector<HTMLElement>(".answers")!.hidden = editing;
+  byId("pilot-booking-feedback").hidden = !editing;
 }
 
 export function renderPilotFeedback(caseId: string | undefined, showUseful: boolean) {
@@ -16,10 +27,10 @@ export function renderPilotFeedback(caseId: string | undefined, showUseful: bool
   if (activeCase !== caseId) {
     activeCase = caseId;
     useful = undefined;
-    bookingDraft = undefined;
-    byId("pilot-booking-feedback").hidden = true;
+    byId<HTMLInputElement>("pilot-booking-note").value = "";
     byId<HTMLInputElement>("pilot-usefulness-note").value = "";
   }
+  renderPilotBookingFeedback(caseId);
   const shared = !!caseId && sharedCases.has(caseId);
   byId("pilot-usefulness").hidden = !showUseful;
   byId("pilot-usefulness-options").hidden = shared || useful !== undefined;
@@ -27,18 +38,37 @@ export function renderPilotFeedback(caseId: string | undefined, showUseful: bool
   byId("pilot-usefulness-thanks").hidden = !shared;
 }
 
-export function stagePilotBookingFeedback(caseId: string, departureId: string, answer: string): boolean {
-  if (!isPilot || answer === "SKIP") return false;
-  bookingDraft = {caseId,departureId,answer};
+export function stagePilotBookingFeedback(caseId: string, departureId: string, answer: string, save: SaveBooking): boolean {
+  if (!isPilot) return false;
+  const existing = bookingDrafts.get(caseId);
+  if (existing?.departureId === departureId) {
+    if (answer === "SKIP") {
+      bookingDrafts.delete(caseId);
+      state.feedbackPrompts.delete(caseId);
+      $("feedback").hidden = true;
+    }
+    return true;
+  }
+  if (answer === "SKIP") return false;
+  bookingDrafts.set(caseId,{departureId,answer,saving:save(caseId,departureId,answer,undefined,false)});
+  renderPilotBookingFeedback(caseId);
   const note = byId<HTMLInputElement>("pilot-booking-note");
   note.value = "";
-  byId("pilot-booking-feedback").hidden = false;
   note.focus();
   return true;
 }
 
-export function initializePilotFeedback(preferredChannel: string | null | undefined,
-  saveBooking: (caseId: string,departureId: string,answer: string,note?: string)=>Promise<void>) {
+async function saveUsefulness(caseId: string, useful: boolean, comment?: string): Promise<boolean> {
+  try {
+    await api("/api/pilot-feedback",{method:"POST",keepalive:true,body:JSON.stringify({caseId,useful,comment})});
+    return true;
+  } catch (error) {
+    if (state.view?.case.caseId === caseId) report(error);
+    return false;
+  }
+}
+
+export function initializePilotFeedback(preferredChannel: string | null | undefined, saveBooking: SaveBooking) {
   if (!isPilot) return;
   const preferences = byId<HTMLFormElement>("pilot-preferences");
   preferences.hidden = !!preferredChannel;
@@ -52,30 +82,34 @@ export function initializePilotFeedback(preferredChannel: string | null | undefi
     } catch (error) { report(error); }
   };
   for (const [id,value] of [["pilot-useful-yes",true],["pilot-useful-no",false]] as const) byId(id).onclick = () => {
-    useful = value;
-    byId("pilot-usefulness-options").hidden = true;
-    byId("pilot-usefulness-form").hidden = false;
+    const caseId = state.view?.case.caseId;
+    if (!caseId || useful) return;
+    useful = {answer:value,saving:saveUsefulness(caseId,value)};
+    renderPilotFeedback(caseId,true);
     byId<HTMLInputElement>("pilot-usefulness-note").focus();
   };
   byId<HTMLFormElement>("pilot-usefulness-form").onsubmit = async event => {
     event.preventDefault();
     const caseId = state.view?.case.caseId;
-    if (!caseId || useful === undefined) return;
-    const comment = byId<HTMLInputElement>("pilot-usefulness-note").value;
-    try {
-      await api("/api/pilot-feedback",{method:"POST",body:JSON.stringify({caseId,useful,comment})});
+    const draft = useful;
+    if (!caseId || !draft) return;
+    const comment = byId<HTMLInputElement>("pilot-usefulness-note").value.trim();
+    const answerSaved = await draft.saving;
+    if ((!comment && answerSaved) || await saveUsefulness(caseId,draft.answer,comment || undefined)) {
       sharedCases.add(caseId);
       if (state.view?.case.caseId === caseId) renderPilotFeedback(caseId,true);
-    } catch (error) { report(error); }
+    }
   };
   byId<HTMLFormElement>("pilot-booking-feedback").onsubmit = async event => {
     event.preventDefault();
-    const draft = bookingDraft;
-    if (!draft) return;
-    await saveBooking(draft.caseId,draft.departureId,draft.answer,byId<HTMLInputElement>("pilot-booking-note").value);
-    if (draft === bookingDraft && $("feedback").hidden) {
-      bookingDraft = undefined;
-      byId("pilot-booking-feedback").hidden = true;
+    const caseId = state.view?.case.caseId;
+    const draft = caseId ? bookingDrafts.get(caseId) : undefined;
+    if (!caseId || !draft) return;
+    const note = byId<HTMLInputElement>("pilot-booking-note").value.trim();
+    await draft.saving;
+    if (await saveBooking(caseId,draft.departureId,draft.answer,note || undefined)) {
+      if (bookingDrafts.get(caseId) === draft) bookingDrafts.delete(caseId);
+      if (state.view?.case.caseId === caseId) renderPilotBookingFeedback(caseId);
     }
   };
 }

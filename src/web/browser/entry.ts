@@ -252,21 +252,22 @@ window.addEventListener('focus',async()=>{
  try{const p=await api<{view:WorkspaceView}>(casePath(caseId));receiveCase(p.view,nav,caseId);}
  catch(error){await reportCaseError(error,nav,caseId);}
 });
-async function saveBookingFeedback(caseId:string,departureId:string,answer:string,note?:string){
+async function saveBookingFeedback(caseId:string, departureId:string, answer:string, note?:string, closePrompt = true): Promise<boolean>{
  const nav=state.nav,prompt=state.feedbackPrompts.get(caseId);
- if(!prompt||prompt.departure.id!==departureId)return;
+ if(!prompt||prompt.departure.id!==departureId)return false;
  try{
-   await api(casePath(caseId)+'/booking-feedback',{method:'POST',body:JSON.stringify({departureId,answer,note})});
-   if(state.feedbackPrompts.get(caseId)===prompt){
+   await api(casePath(caseId)+'/booking-feedback',{method:'POST',keepalive:true,body:JSON.stringify({departureId,answer,note})});
+   if(closePrompt && state.feedbackPrompts.get(caseId)===prompt){
      state.feedbackPrompts.delete(caseId);
      if(draftKey()===caseId)show('feedback',false);
    }
- }catch(error){await reportCaseError(error,nav,caseId);}
+   return true;
+ }catch(error){await reportCaseError(error,nav,caseId);return false;}
 }
 for(const button of $('feedback').querySelectorAll<HTMLButtonElement>('[data-answer]'))button.onclick=()=>{
  const caseId=state.view?.case.caseId,prompt=caseId?state.feedbackPrompts.get(caseId):undefined,answer=button.dataset.answer;
  if(!prompt||!caseId||!answer)return;
- if(!stagePilotBookingFeedback(caseId,prompt.departure.id,answer))void saveBookingFeedback(caseId,prompt.departure.id,answer);
+ if(!stagePilotBookingFeedback(caseId,prompt.departure.id,answer,saveBookingFeedback))void saveBookingFeedback(caseId,prompt.departure.id,answer);
 };
 $('menu').onclick=event=>{
  if(desktopLayout.matches){state.sidebarCollapsed=false;syncSidebar();if(event.detail===0)$('collapse-plans').focus({preventScroll:true});return;}
@@ -322,7 +323,25 @@ $('use-location').onclick=()=>{
   },denied);
  }catch{denied();}
 };
-export async function enter(user:WorkspaceUser){state.user=user;if(!isPilot)show('login',false);show('app',true);text('profile-label',user.displayName||'Profile');text('profile-avatar',Array.from(String(user.displayName||'P'))[0].toLocaleUpperCase('en-US'));render();const nav=state.nav;const p=await api<{cases:CaseSummary[]}>('/api/cases');for(const item of p.cases)updateCases(item);const active=localStorage.getItem('praxis:active:'+user.id);if(nav===state.nav&&active&&state.cases.has(active))await loadCase(active);}
+export async function enter(user:WorkspaceUser){
+ state.user=user;
+ if(!isPilot)show('login',false);
+ show('app',true);
+ text('profile-label',user.displayName||'Profile');
+ text('profile-avatar',Array.from(String(user.displayName||'P'))[0].toLocaleUpperCase('en-US'));
+ render();
+ const nav=state.nav;
+ let plans: CaseSummary[];
+ try {
+   plans=(await api<{cases:CaseSummary[]}>('/api/cases')).cases;
+ } catch(error) {
+   if(!(isPilot && error instanceof Error && 'status' in error && error.status===401)) report(error);
+   return;
+ }
+ for(const item of plans)updateCases(item);
+ const active=localStorage.getItem('praxis:active:'+user.id);
+ if(nav===state.nav&&active&&state.cases.has(active))await loadCase(active);
+}
 const fixtureLogin = document.querySelector<HTMLFormElement>('#login-form');
 if(fixtureLogin)fixtureLogin.onsubmit=async event=>{event.preventDefault();try{const p=await api<{user:WorkspaceUser}>('/api/session',{method:'POST',body:JSON.stringify({accessToken:$('access-token').value})});await enter(p.user);}catch(error){text('login-error',error instanceof Error?error.message:'Please try again.');show('login-error',true);}};
 void api<{user:WorkspaceUser;preferredChannel?:string|null}>('/api/session').then(p=>{

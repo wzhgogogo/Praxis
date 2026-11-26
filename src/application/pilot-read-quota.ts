@@ -20,9 +20,8 @@ type Reading = {
   uid: string; rootTaskId: string; ready: boolean; retained: boolean;
   phaseStarted: number; phase: ReadPhase; phaseMs: Partial<Record<ReadPhase,number>>;
   browserSessionMs: number; openSessions: Set<number>; sourceHealth: Map<string,PilotProperties>;
-  finish: (failure?: string) => Promise<void>; stopped: () => void;
+  finish: (failure?: string, summary?: PilotProperties) => Promise<void>; stopped: () => void;
 };
-type ReadSummary = (uid: string, rootTaskId: string, startedAt: Date) => Promise<PilotProperties>;
 export type ReadLog = { event: "READ_STARTED" | "READ_FINISHED" | "READ_QUOTA_DENIED" | "READ_ACCOUNTING_FAILED"; stage: ReadStage; durationMs?: number; code?: string };
 
 export class PilotReadQuota {
@@ -31,7 +30,7 @@ export class PilotReadQuota {
   constructor(private readonly store: PostgresPilotStore, private readonly now: () => Date,
     private readonly log: (event: ReadLog) => void = () => {}) {}
 
-  async run<T>(uid: string, rootTaskId: string, requestId: string, stage: ReadStage, work: () => Promise<T>, summary?: ReadSummary): Promise<T> {
+  async run<T>(uid: string, rootTaskId: string, requestId: string, stage: ReadStage, work: () => Promise<T>, summarize?: (value: T) => PilotProperties | undefined): Promise<T> {
     const key = createHash("sha256").update(JSON.stringify([rootTaskId, requestId])).digest("hex");
     const startedAt = this.now();
     const denial = await this.store.admitRead(uid,key,stage,startedAt);
@@ -46,7 +45,7 @@ export class PilotReadQuota {
       uid, rootTaskId, ready:stage !== "SEARCH", retained:false, phaseStarted:started,
       phase:stage === "QUESTION" ? "ABOUT" : "UNDERSTANDING", phaseMs:{}, browserSessionMs:0,
       openSessions:new Set(),sourceHealth:new Map(),
-      finish: async (failure) => {
+      finish: async (failure, summary) => {
         const end = performance.now();
         const durationMs = Math.round(end-started);
         const now = this.now();
@@ -54,11 +53,10 @@ export class PilotReadQuota {
         phaseMs[read.phase] = (phaseMs[read.phase] ?? 0) + Math.round(end-read.phaseStarted);
         const browserSessionMs = read.browserSessionMs + [...read.openSessions].reduce((sum,time)=>sum+end-time,0);
         try {
-          await this.store.finishRead(uid,key,stage,now,durationMs,failure ?? null,async () => {
-            const baseline = {goal:stage,phaseMs,browserSessionMs:Math.round(browserSessionMs)};
-            if (!read.ready) return {props:baseline};
-            return {caseId:rootTaskId,props:{...baseline,...await summary?.(uid,rootTaskId,startedAt).catch(() => undefined)}};
-          });
+          const props = {goal:stage,phaseMs,browserSessionMs:Math.round(browserSessionMs),...summary};
+          if (stage === "QUESTION") props.goal = stage;
+          await this.store.finishRead(uid,key,stage,now,durationMs,failure ?? null,async () =>
+            read.ready ? {caseId:rootTaskId,props} : {props});
           this.log({ event:"READ_FINISHED",stage,durationMs,...(failure ? {code:failure} : {}) });
         } catch {
           this.log({ event:"READ_ACCOUNTING_FAILED",stage,code:"READ_ACCOUNTING_FAILED" });
@@ -74,13 +72,18 @@ export class PilotReadQuota {
       },
     };
     let failure: string | undefined;
+    let summary: PilotProperties | undefined;
     try {
-      return await this.context.run(read,work);
+      const result = await this.context.run(read,work);
+      if (!read.retained && read.ready) {
+        try { summary = summarize?.(result); } catch { /* Accounting does not change the result. */ }
+      }
+      return result;
     } catch (error) {
       failure = "READ_REQUEST_FAILED";
       throw error;
     } finally {
-      if (!read.retained) await read.finish(failure);
+      if (!read.retained) await read.finish(failure,summary);
     }
   }
 
@@ -168,7 +171,7 @@ export class PilotReadQuota {
 
 function sourceLabel(value: string): string {
   if (/(^|\.)(tabelog)(\.com)?$/i.test(value)) return "TABELOG";
-  if (/(^|\.)(tablecheck)(\.com)?$/i.test(value)) return "TABLECHECK";
+  if (/(^|\.)(tablecheck)(\.(?:com|net))?$/i.test(value)) return "TABLECHECK";
   if (/^google[_-]?[a-z]*$/i.test(value)) return "GOOGLE";
   return "OTHER";
 }

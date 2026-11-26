@@ -1,6 +1,6 @@
 import {canAskPageQuestion,canSettlePageQuestion,restaurantInvestigationReadRunId,restaurantReadyCandidateIds} from '../domains/restaurant/read-assessment.js';
 import type { PilotReadQuota } from "./pilot-read-quota.js";
-import type { ReadStage } from "../infrastructure/postgres/postgres-pilot-store.js";
+import type { PilotProperties, ReadStage } from "../infrastructure/postgres/postgres-pilot-store.js";
 import { WorkspaceRequestError } from "./workspace-request-error.js";
 import { isRestaurantFailureCode } from "../domains/restaurant/failure-codes.js";
 import type { BookingHandoffView } from "../domains/restaurant/booking-handoff.js";
@@ -370,6 +370,7 @@ interface ActiveRead {
 export class PersistentRestaurantAgentApplication {
   readonly store: PostgresAgentWorkspaceStore;
   private readonly readQuota: PilotReadQuota | undefined;
+  private readonly pilotGoogleUsage: RestaurantSearchPort["googleRequestUsage"];
   private readonly pilotPresentationStats: PersistentRestaurantAgentOptions["pilotPresentationStats"];
   private readonly redactProviderErrors: boolean;
   private readonly runtime: RestaurantRuntime;
@@ -409,6 +410,7 @@ export class PersistentRestaurantAgentApplication {
     this.partySizeSupplementResolver = options.partySizeSupplementResolver;
     this.database = options.database;
     this.readQuota = options.readQuota;
+    this.pilotGoogleUsage = options.restaurantSearch.googleRequestUsage?.bind(options.restaurantSearch);
     this.pilotPresentationStats = options.pilotPresentationStats;
     this.redactProviderErrors = options.redactProviderErrors ?? false;
     this.store = new PostgresAgentWorkspaceStore(options.database);
@@ -1172,20 +1174,43 @@ export class PersistentRestaurantAgentApplication {
     });
   }
 
-  private withReadQuota<T>(uid: string, taskId: string, requestId: string, stage: ReadStage, work: () => Promise<T>): Promise<T> {
-    return this.readQuota ? this.readQuota.run(uid,taskId,requestId,stage,work,async (owner,caseId,startedAt) => {
-      const [view,steps] = await Promise.all([this.getCase(owner,caseId),this.trajectories.list(caseId)]);
-      const delivered = view.restaurant.presentedCandidateIds ?? [];
-      const recent = steps.filter(step => Date.parse(step.occurredAt) >= startedAt.valueOf());
-      const googleRequests = recent.findLast(step => step.executionMetadata?.googleRequests)?.executionMetadata?.googleRequests;
-      return {
-        ...(stage === "QUESTION" ? {} : view.restaurant.intentDraft?.target?.goal ? {goal:view.restaurant.intentDraft.target.goal} : {}),
-        outcomePhase:view.case.phase,deliveredCount:delivered.length,
-        availableCount:delivered.filter(id => view.restaurant.availability[id]?.length).length,
-        ...(this.pilotPresentationStats?.(view) ?? {handoffReadyCount:0,photoCount:0}),
-        googleRequests:googleRequests ?? {total:0,namedPlaceResolution:0,discovery:0,placeDetails:0,reverseAddressObservation:0},
-      };
-    }) : work();
+  private withReadQuota<T extends RestaurantCaseView | void>(uid: string, taskId: string, requestId: string, stage: ReadStage, work: () => Promise<T>): Promise<T> {
+    return this.readQuota ? this.readQuota.run(uid,taskId,requestId,stage,work,
+      view=>view ? this.pilotReadSummary(view) : undefined) : work();
+  }
+
+  private pilotReadSummary(view: RestaurantCaseView, googleRequests?: RestaurantReadExecutionMetadata["googleRequests"]): PilotProperties {
+    const delivered = view.restaurant.presentedCandidateIds ?? [];
+    return {
+      ...(view.restaurant.intentDraft?.target?.goal ? {goal:view.restaurant.intentDraft.target.goal} : {}),
+      outcomePhase:view.case.phase,deliveredCount:delivered.length,
+      availableCount:delivered.filter(id => view.restaurant.availability[id]?.length).length,
+      ...(this.pilotPresentationStats?.(view) ?? {handoffReadyCount:0,photoCount:0}),
+      googleRequests:googleRequests ?? {total:0,namedPlaceResolution:0,discovery:0,placeDetails:0,reverseAddressObservation:0},
+    };
+  }
+
+  private async beginPilotReadSummary(record: ConversationRecord, handle: ActiveRead): Promise<() => Promise<PilotProperties | undefined>> {
+    const taskId = record.rootTaskId;
+    const initialUsage = this.pilotGoogleUsage?.(handle.readRunId);
+    const lastStep = initialUsage ? undefined : await this.trajectories.lastStepNumber(taskId);
+    return async () => {
+      const [view, trajectoryUsage] = await Promise.all([
+        this.project(record),
+        lastStep === undefined ? undefined : this.trajectories.lastGoogleUsageAfter(taskId,lastStep),
+      ]);
+      if (handle.questionRequestId && view.restaurant.pageQuestion?.requestId !== handle.questionRequestId) return;
+      const finalUsage = initialUsage && this.pilotGoogleUsage?.(handle.readRunId);
+      const usage = initialUsage && finalUsage ? {
+        limit:finalUsage.limit,
+        total:Math.max(0,finalUsage.total-initialUsage.total),
+        namedPlaceResolution:Math.max(0,finalUsage.namedPlaceResolution-initialUsage.namedPlaceResolution),
+        discovery:Math.max(0,finalUsage.discovery-initialUsage.discovery),
+        placeDetails:Math.max(0,finalUsage.placeDetails-initialUsage.placeDetails),
+        reverseAddressObservation:Math.max(0,finalUsage.reverseAddressObservation-initialUsage.reverseAddressObservation),
+      } : trajectoryUsage;
+      return this.pilotReadSummary(view,usage);
+    };
   }
 
   private async withPreparingRead<T>(taskId: string, work: () => Promise<T>): Promise<T> {
@@ -1339,9 +1364,21 @@ export class PersistentRestaurantAgentApplication {
         if(!questionDeadline)await this.bookingTerms?.readBookingTerms?.(await this.project(record), readDeadline.toISOString(), runDeadlineSignal ?? new AbortController().signal);
         return result;
       };
-      const result = await (questionDeadline ? read() : this.agentLoop.withReadRun(read, record.rootTaskId));
-      await this.notifyReadFinished(record.rootTaskId, result);
-      await this.appendAssistant(record, requestId);
+      const finishQuota = this.readQuota?.retain();
+      const capture = finishQuota && await this.beginPilotReadSummary(record,handle).catch(() => undefined);
+      let summary: PilotProperties | undefined;
+      let failureCode: string | undefined;
+      try {
+        const result = await (questionDeadline ? read() : this.agentLoop.withReadRun(read, record.rootTaskId));
+        if (capture) summary = await capture().catch(() => undefined);
+        await this.notifyReadFinished(record.rootTaskId, result);
+        failureCode = await this.appendAssistant(record, requestId);
+      } catch (error) {
+        failureCode = "READ_REQUEST_FAILED";
+        throw error;
+      } finally {
+        await finishQuota?.(failureCode,summary);
+      }
       return;
     }
     const draining = this.activeReads.get(record.rootTaskId);
@@ -1356,6 +1393,7 @@ export class PersistentRestaurantAgentApplication {
     this.activeReads.set(record.rootTaskId, handle);
     const finishQuota = this.readQuota?.retain();
     void (async () => {
+      const capture = finishQuota && await this.beginPilotReadSummary(record,handle).catch(() => undefined);
       let failureCode: string | undefined;
       try {
         const signal = runDeadlineSignal ? AbortSignal.any([controller.signal, runDeadlineSignal]) : controller.signal;
@@ -1370,6 +1408,8 @@ export class PersistentRestaurantAgentApplication {
         failureCode = "READ_EXECUTION_FAILED";
         await this.recordUnexpectedRunFailure(record, handle, error);
       } finally {
+        // Freeze the finished turn while this handle still owns the Case.
+        const summary = capture ? await capture().catch(() => undefined) : undefined;
         if (this.activeReads.get(record.rootTaskId) === handle) this.activeReads.delete(record.rootTaskId);
         try {
           await this.notifyReadFinished(record.rootTaskId);
@@ -1377,7 +1417,7 @@ export class PersistentRestaurantAgentApplication {
           failureCode = persistedFailure ?? failureCode;
           await this.notifyCaseUpdate(record);
         } finally {
-          try { await finishQuota?.(failureCode); }
+          try { await finishQuota?.(failureCode,summary); }
           finally {
             try { handle.finish(); } finally { releaseBudget?.(); }
           }

@@ -1,3 +1,4 @@
+import { renderPilotBookingFeedback } from "./pilot-feedback.js";
 import type { FeedbackPrompt } from './view-contracts.js';
 import { $, requireView, show, state } from "./runtime.js";
 import { key } from "./position.js";
@@ -19,7 +20,10 @@ export async function claimFeedback(){
    const p=await actions.api<{prompt?:FeedbackPrompt}>(actions.casePath(caseId)+'/booking-feedback/claim',{method:'POST',body:'{}'});
    if(localStorage.getItem(returnKey)===returning)localStorage.removeItem(returnKey);
    if(p.prompt)state.feedbackPrompts.set(caseId,p.prompt);
-   if(draftKey()===caseId&&!state.signingOut)show('feedback',state.feedbackPrompts.has(caseId));
+   if(draftKey()===caseId&&!state.signingOut){
+     renderPilotBookingFeedback(caseId);
+     show('feedback',state.feedbackPrompts.has(caseId));
+   }
  }catch(error){await actions.reportCaseError(error,nav,caseId);}
  finally{state.claiming.delete(caseId);}
 }

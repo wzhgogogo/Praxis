@@ -2771,3 +2771,85 @@ test("3B anonymous archive removes original inputs and still permits reads on th
     }
   });
 });
+
+for (const liveMeter of [false,true]) test(`3B READ_FINISHED keeps the completed Case view and ${liveMeter ? "metered" : "trajectory"} usage while the same Case refreshes`, {timeout:20_000}, async () => {
+  await withDatabase(async ({database,clock}) => {
+    const settling = pausePoint(), finishSearch = pausePoint(), searchRecorded = pausePoint(), refreshRecorded = pausePoint();
+    const refreshStarted = pausePoint(), finishRefresh = pausePoint();
+    let paused = false;
+    const meteredDatabase: SqlDatabase = {
+      transaction: work => database.transaction(work),
+      async query<Row>(sql: string, parameters?: readonly unknown[]) {
+        if (!paused && sql.startsWith("UPDATE pilot_read_requests SET finished_at=")) {
+          paused = true;
+          settling.resume();
+          await withinTestTimeout(finishSearch.reached,"release the first settlement");
+        }
+        const result = await database.query<Row>(sql,parameters);
+        if (sql.includes("INSERT INTO pilot_analytics_events") && parameters?.[2] === "READ_FINISHED") {
+          if (parameters[3] === "SEARCH") searchRecorded.resume();
+          if (parameters[3] === "REFRESH") refreshRecorded.resume();
+        }
+        return result;
+      },
+    };
+    const calls = {model:0,search:0,facts:0,availability:0};
+    const fixture = selectionSessionFixture(calls);
+    const firstUsage = {limit:50,total:4,namedPlaceResolution:1,discovery:2,placeDetails:1,reverseAddressObservation:0};
+    const usageByRun = new Map<string | undefined, typeof firstUsage>();
+    const restaurant = {...fixture,
+      ...(liveMeter ? {googleRequestUsage:(readRunId?:string)=>usageByRun.get(readRunId) ?? {
+        limit:50,total:0,namedPlaceResolution:0,discovery:0,placeDetails:0,reverseAddressObservation:0,
+      }} : {}),
+      async search(request: RestaurantSearchRequest, signal: AbortSignal) {
+        const result = await fixture.search(request,signal);
+        usageByRun.set(request.readRunId,firstUsage);
+        return {...result,metadata:{...result.metadata,googleRequests:firstUsage}};
+      },
+      async inspectFacts(request: RestaurantCandidateFactRequest, signal: AbortSignal) {
+        const previous = usageByRun.get(request.readRunId);
+        if (previous) usageByRun.set(request.readRunId,{...previous,total:previous.total+1,placeDetails:previous.placeDetails+1});
+        refreshStarted.resume();
+        await withinTestTimeout(finishRefresh.reached,"release the refresh source");
+        return fixture.inspectFacts(request,signal);
+      },
+    };
+    const store = new PostgresPilotStore(meteredDatabase);
+    const running = await startServer(meteredDatabase,clock,{
+      mode:"LIVE_READ",restaurant,model:selectionSessionModel(calls),readQuota:new PilotReadQuota(store,()=>clock.now()),
+    });
+    try {
+      const cookie = await login(running.baseUrl,"token-a");
+      const created = await createCase(running.baseUrl,cookie,"finish-analytics-read","Recommend restaurants in Shinjuku.");
+      await withinTestTimeout(settling.reached,"the terminal search to reach accounting");
+      const completed = await running.application.getCase("user-a",created.case.caseId);
+      assert.equal(completed.case.phase,"PRESENT_RESULTS");
+      const path = `/api/cases/${encodeURIComponent(created.case.caseId)}`;
+      const refreshed = await api(running.baseUrl,cookie,path+"/refresh",{
+        method:"POST",body:JSON.stringify({requestId:"finish-analytics-refresh",taskVersion:completed.case.taskVersion}),
+      });
+      assert.equal(refreshed.response.status,200);
+      await withinTestTimeout(refreshStarted.reached,"the new read to begin");
+      const pending = await running.application.getCase("user-a",created.case.caseId);
+      assert.equal(pending.case.phase,"SEARCHING");
+      finishSearch.resume();
+      await withinTestTimeout(searchRecorded.reached,"the previous read event to be saved");
+      const find = async (stage:string) => (await database.query<{props:{outcomePhase:string;deliveredCount:number;googleRequests:{total:number}}}>(
+        "SELECT props FROM pilot_analytics_events WHERE case_id=$1 AND stage=$2 AND event_type='READ_FINISHED'",
+        [created.case.caseId,stage])).rows[0]?.props;
+      const old = await find("SEARCH");
+      assert.equal(old?.outcomePhase,"PRESENT_RESULTS");
+      assert.equal(old?.deliveredCount,3);
+      assert.deepEqual(old?.googleRequests,firstUsage);
+      finishRefresh.resume();
+      await withinTestTimeout(refreshRecorded.reached,"the refresh event to be saved");
+      assert.equal((await find("REFRESH"))?.googleRequests.total,liveMeter ? calls.facts : 0,
+        "same-clock refresh cannot reuse the earlier search's Google requests");
+    } finally {
+      finishSearch.resume();
+      finishRefresh.resume();
+      await running.application.stopActiveReads();
+      await running.close();
+    }
+  });
+});

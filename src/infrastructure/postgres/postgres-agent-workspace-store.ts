@@ -293,7 +293,16 @@ export class PostgresAgentWorkspaceStore {
       const record=await lockBookingCase(transaction,input.userId,input.caseId);
       const result=await transaction.query<DepartureRow>(`SELECT * FROM restaurant_booking_departures WHERE id=$1 AND conversation_id=$2`,[input.departureId,record.id]);
       const row=result.rows[0];if(!row?.prompted_at)throw new Error("Feedback requires this Case's claimed departure prompt");
-      if(row.answer){if(row.answer!==input.answer)throw new Error("Feedback has already been recorded");return departure(row,input.caseId);}
+      if (row.answer) {
+        if (input.note && row.answer !== "SKIP") {
+          await transaction.query(
+            "UPDATE restaurant_booking_departures SET outcome_note=$2 WHERE id=$1 AND outcome_note IS DISTINCT FROM $2",
+            [input.departureId,input.note]);
+        } else if (row.answer !== input.answer) {
+          throw new Error("Feedback has already been recorded");
+        }
+        return departure(row,input.caseId);
+      }
       const saved=await transaction.query<DepartureRow>(`UPDATE restaurant_booking_departures SET answer=$2,answered_at=$3,outcome_note=$4 WHERE id=$1 RETURNING *`,[input.departureId,input.answer,input.now,input.note ?? null]);
       return departure(saved.rows[0]!,input.caseId);
     });
