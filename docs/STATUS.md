@@ -1,6 +1,10 @@
+<a id="phase-3d-3b-pilot-20261126"></a>
+
+2026-11-26 — 3B 本地内测候选（draft / not integrated）。默认开放经邮箱验证的注册，可切换邀请模式。读取每日平台上限按东京日，验证码邮件按 UTC 日。PILOT 登录、隐私页、归因、界面反馈与用量接入 0013。现存步骤按最大步号续写。生产依赖 `undici` 已升级至 7.30.2，生产审计 0 项漏洞。离线与本机结果见[验证日志](history/TEST-LOG.md#phase-3d-3b-pilot-20261126)。[内测账号运维](architecture/PILOT-ACCOUNTS.md) · [ADR-0056](decisions/0056-pilot-identity-and-read-quota.md)。
+
 <a id="phase-3d-release-integration-20261126"></a>
 
-2026-11-26 — 3d 本地整合候选（draft / not integrated）。在已包含 3c 的 `6391688c5` 上整合部署、来源限流、受邀认证和 uid 配额。容器规格为 basic，12 分钟空闲停机。无 devDependencies 的生产 dist 已通过本机 PostgreSQL、前端 ES modules 和 DM Sans 验证。生产依赖审计报告 `undici@7.25.0` 一项 high，待发版处理。实际 Linux 镜像、云部署、真实来源和供应商仍待验证。[部署说明](architecture/CLOUDFLARE-DEPLOYMENT.md) · [内测账号运维](architecture/PILOT-ACCOUNTS.md)。
+2026-11-26 — 3d 本地整合候选（draft / not integrated）。在已包含 3c 的 `6391688c5` 上整合部署、来源限流、受邀认证和 uid 配额。容器规格为 basic，12 分钟空闲停机。无 devDependencies 的生产 dist 已通过本机 PostgreSQL、前端 ES modules 和 DM Sans 验证。该整合点的生产审计曾报告 `undici@7.25.0` 一项 high，3B 已修复。实际 Linux 镜像、云部署、真实来源和供应商仍待验证。[部署说明](architecture/CLOUDFLARE-DEPLOYMENT.md) · [内测账号运维](architecture/PILOT-ACCOUNTS.md)。
 
 # Praxis 当前状态
 

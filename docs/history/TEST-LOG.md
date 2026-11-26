@@ -38,3 +38,25 @@
 - 按 Docker 编译和裁剪顺序在本机隔离运行目录验证。无 typescript 或 tsx 时，已编译生产服务以临时 PostgreSQL 启动，执行主线 Migration 0011 和新增 0012。18 个浏览器 ES modules 提供原始内容，DM Sans 返回正确 WOFF2，未认证照片接口返回 401，生产入口跳转受邀登录，SIGTERM 正常退出。本机无 Docker，未实建 Linux 镜像。
 - `npm audit --omit=dev --json` 通过 npm 官方漏洞库完成扫描，退出码 1。汇总为 1 个 high（1 个受影响的直接依赖 `undici@7.25.0`）、0 critical。该依赖的报告列出 29 条公告。锁文件与主线一致，整合切片未做依赖升级。
 - 验证范围为 Mock、回环 Chromium、既有 Replay 和本机 PostgreSQL。没有云部署、付费 Live 或 Controlled Live-write。
+
+
+<a id="phase-3d-3b-pilot-20261126"></a>
+
+## 2026-11-26 — 3B 内测候选验收
+
+实施源码 `40fb11e4fc16a4f912e2abb56c121f587e4973e1`，基于 `945361ee1`，在稀疏整合树完成。仅使用本机 HTTP、PGlite、Chromium、离线模型和来源夹具及专用本机 PostgreSQL。实际云部署和付费 Live 未运行。
+
+| 命令或边界 | 结果 |
+| --- | --- |
+| `npm run typecheck` | 通过 |
+| `npm run arch:check` | 通过，禁止依赖 0 |
+| `npm run build` | 通过 |
+| `npm test` | 2,012/2,012，0 失败、取消或跳过 |
+| `npm run test:browser:fixture` | 合计 616/616（G2 5/5、其余 Chromium 611/611），另有 G6 160/160。全部 0 失败、取消或跳过 |
+| 3B 定向行为 | 6/6，覆盖 OAuth/邮件证明与归因、拒绝零变更、Tokyo 与 UTC 重置、先释放后统计、客户端事件归属与去重、冷归档以及 G1 根外键和逐次 token |
+| 裁剪生产 dist | 无 typescript/tsx。20 个浏览器 ES 模块、DM Sans、探活/就绪、照片鉴权、登录/隐私/robots、0011–0013、`public` 应用表 RLS、五条只读运营 SQL、空库匿名归档 CLI 和 SIGTERM 均通过 |
+| `npm audit --omit=dev` | `undici@7.30.2`，0 high、0 critical，总计 0 |
+
+真实 Chromium 定向回归覆盖 Enter 提交邮件表单、初始 401 跳转、有效会话打开计划、SSE 普通重连及 CLOSED 鉴权复查，并通过服务端工作区写入实用性、偏好和 B1 回访备注。G6 定向使用生产读取组装和 DeepSeek 适配器，替换供应商传输，核对检索规划和 About 每次用量的根 Case 与原请求任务标识。普通与 About 读取均验证部分旧轨迹清理后按最大步号续写。
+
+首轮增加 B1 反馈时使用了运行机器日期，后续以 Fixture 时钟固定相同的会话和餐厅日期。全量中撤销会话可让其他后台请求先收到 401，最终浏览器用例将终止流的响应和会话复查限定为独立网络条件，同时保留真实 EventSource 和重连。
