@@ -1,6 +1,6 @@
 import { isPilot } from "./pilot-telemetry.js";
 import { $, report, state } from "./runtime.js";
-import { api } from "./transport.js";
+import { actions } from "./actions.js";
 
 type SaveBooking = (caseId: string, departureId: string, answer: string, note?: string, closePrompt?: boolean) => Promise<boolean>;
 type BookingDraft = { departureId: string; answer: string; saving: Promise<boolean> };
@@ -60,7 +60,7 @@ export function stagePilotBookingFeedback(caseId: string, departureId: string, a
 
 async function saveUsefulness(caseId: string, useful: boolean, comment?: string): Promise<boolean> {
   try {
-    await api("/api/pilot-feedback",{method:"POST",keepalive:true,body:JSON.stringify({caseId,useful,comment})});
+    await actions.api("/api/pilot-feedback",{method:"POST",keepalive:true,body:JSON.stringify({caseId,useful,comment})});
     return true;
   } catch (error) {
     if (state.view?.case.caseId === caseId) report(error);
@@ -77,7 +77,7 @@ export function initializePilotFeedback(preferredChannel: string | null | undefi
     const channel = byId<HTMLSelectElement>("pilot-channel").value;
     const note = byId<HTMLInputElement>("pilot-channel-note").value;
     try {
-      await api("/api/pilot-preferences",{method:"POST",body:JSON.stringify({channel,note})});
+      await actions.api("/api/pilot-preferences",{method:"POST",body:JSON.stringify({channel,note})});
       preferences.hidden = true;
     } catch (error) { report(error); }
   };
