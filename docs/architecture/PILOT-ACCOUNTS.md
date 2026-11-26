@@ -1,7 +1,7 @@
 # 3d 内测账号、配额与数据运维
 
 - Status: Draft
-- Document revision: 0.2
+- Document revision: 0.3
 - Last updated: 2026-11-26
 - Evidence status: draft / not integrated
 - Related ADR: [ADR-0056](../decisions/0056-pilot-identity-and-read-quota.md)
@@ -24,7 +24,7 @@ Google 只请求 `openid email profile`。服务端在比对浏览器 Cookie 与
 
 内测保存邮箱、登录会话摘要、对话、用户输入的位置、检索及展示结果、反馈和与 uid 关联的最小使用事件。正文、位置、邮箱、IP、凭据、邀请码和 OAuth 参数不进入结构化运行日志或异常 Webhook。会话七天过期，挑战十分钟过期。应用启动或管理员执行 `npm run admin:pilot -- cleanup-sessions` 回收已过期会话、挑战、OAuth 状态、邀请码和短期防爆破桶。日配额及关联业务数据供内测运维和用户自有历史使用，按 uid 删除。数据库备份、供应商日志和实际保留期须由上线环境的隐私运维另行配置。
 
-`POST /api/pilot-feedback` 接受已认证、同源请求及用户自有 Case。JSON 使用 `{caseId, useful, comment?}`，可选备注最多 500 个字符。实际变化写入用途反馈和反馈事件。PILOT 工作区提供结果实用性反馈、B1 回访短备注和一次性偏好。`POST /api/pilot-events` 接收同源的认证批次，校验自有 Case、固定事件与字段，并按客户端会话和序号去重。
+`POST /api/pilot-feedback` 接受已认证、同源请求及用户自有 Case。JSON 使用 `{caseId, useful, comment?}`，可选备注最多 500 个字符。PILOT 先发送主答案，再提交备注。重发主答案保留已有备注，补备注保留原答案。B1 补备注仍使用同一个 `departureId`。实际变化写入用途反馈和反馈事件。PILOT 工作区提供结果实用性反馈、B1 回访短备注和一次性偏好。`POST /api/pilot-events` 接收同源的认证批次，校验自有 Case、固定事件与字段，并按客户端会话和序号去重。
 
 ## 数据删除与监控
 
