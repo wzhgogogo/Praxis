@@ -1,0 +1,73 @@
+# Restaurant Eval Corpus Catalog
+
+- Status: Accepted
+- Document revision: 1.0
+- Last updated: 2026-11-27
+- Source of truth for: Phase 2–3c 已暴露餐厅开发集、回归集与线上哨兵候选的分层目录与使用边界
+- Related ADRs: [ADR-0020](../decisions/0020-goal-driven-restaurant-read-path.md), [ADR-0030](../decisions/0030-restaurant-category-negative-eligibility.md), [ADR-0039](../decisions/0039-immediate-thirty-minute-window.md), [ADR-0044](../decisions/0044-recommendation-availability-boundary.md), [ADR-0049](../decisions/0049-source-bound-b1-booking-handoff.md), [ADR-0053](../decisions/0053-structured-date-edit-and-raw-consistency-guard.md)
+- Related documents: [Eval Skill](../skills/eval/SKILL.md), [Test Skill](../skills/test/SKILL.md), [Eval Modules](../../src/eval/README.md), [H001–H005 Contract](../../src/eval/restaurant/agent-loop/cases/README.md), [Restaurant Semantic Holdout](RESTAURANT-SEMANTIC-HOLDOUT.md), [Phase 2 Signoff](../reviews/PHASE-2-SIGNOFF-20261023.md)
+
+## 使用边界与污染声明
+
+本目录将 Phase 2 至 Phase 3c 积累的样本按真实用途分入四个抽屉，职责严格隔离：
+
+| 抽屉 | 用途 | 能否对着调优代码 / Prompt | 当前基线资格 |
+| --- | --- | --- | --- |
+| **开发集（Dev Set）** | 定位问题、驱动 3e 调度/语义优化并做 A/B 对比 | 允许 | 已暴露，不可作为 Clean Baseline |
+| **回归集（Regression Set）** | 锁死历史修复，防止改代码或 Prompt 后退化复发 | 允许 | 已暴露，不替代陌生样本泛化结论 |
+| **线上哨兵（Daily Sentinel）** | 上线后低成本监控 Tabelog / TableCheck 改版或 IP 限流 | 仅监控来源可用性 | 已暴露，只证明外站健康度 |
+| **干净留出集（Clean Holdout）** | 闭卷评估对陌生用户需求的真实泛化能力 | **禁止对着调优** | 仅私有原文符合；本目录**不收录**原文 |
+
+> [!IMPORTANT]
+> 本文件列出的所有 Phase 2–3c 样本均属于 **已暴露开发/回归证据（`EXPOSED`，`baselineEligible: false`）**，不得用来宣称 Clean Baseline。私有 Clean Holdout 原文只保留在 Git 忽略的 `.eval-private/` 中；Phase 3b 的私有 R2 留出集继续保持隔离，不写入本目录。后续新的 Clean Holdout 应从 Phase 3d 内测启动后的未见过真实用户需求中抽取脱敏封存。Mock、Offline Replay、Live Read-only 与 Controlled Live-write 结果仍须分开汇报。
+
+## 抽屉 1：离线免费回归集（0 API 成本）
+
+日常修改代码后优先运行，不触发真实模型或外部网站请求：
+
+| 集合 | 状态 | 覆盖内容与入口 | 运行命令 |
+| --- | --- | --- | --- |
+| 默认单测与集成 | `current executable` | 核心状态机、Domain 资格与授权、语义编译器、Workspace API/SSE 等（1,995 项） | `npm test` |
+| 浏览器 Fixture + G2 + G6 | `current executable` | G2 5 项 + Chromium 609 项交互与录制回放 + G6 159 项（含录制 D1/D3/D4/D6/D8/D01/D02 断言） | `npm run test:browser:fixture` |
+| G2 网站改版变异 | `current executable` | 12 个真实保存页面及其 DOM 变异规则，防止改版后伪造成功 | `npm run test:dom-change` |
+| 语义结构与边界回归 | `current executable` | 10 个多轮语义会话 [gold5](../../src/eval/restaurant/semantic/cases/restaurant-semantic-regression.gold5.json) + 15 轮目标边界标注 [goal-boundary-annotations.v2.json](../../src/eval/restaurant/semantic/cases/goal-boundary-annotations.v2.json) | `npm run eval:restaurant:semantic:fixture` |
+| G1 单店问答证据集 | `frozen regression` | 8 个真实保存页 / 34 题英文问答与敏感类别规则（含 Q28/Q30，位于 `.eval-artifacts/phase3b/g1-qa/questions.json`） | `fact-qa-runner.test.ts`（已包含在 `test:browser:fixture`） |
+| G4 具名店身份基准 | `frozen regression` | 37 家真实东京餐厅与 4 家日文名定向核对录制品（位于 `.eval-artifacts/phase3b/g4-e2e/`） | 对应 G4 回放脚本 |
+| Round 28 DeepSeek 日期 10 句回包 | `frozen regression` | 真实 DeepSeek `v4-flash` 十句原回包（含 D04「下周五」错配与修复后 10/10 离线回放，位于 `.eval-artifacts/3c-unified-20261117/round-28-deepseek-date-spotcheck/` 与 `round-28-qualified-weekday/`） | Round 28 日期回放检查（建议 3e 并入默认 `npm test`） |
+
+## 抽屉 2：Phase 3e 专项开发集（7 条已暴露硬骨头）
+
+这 7 条专门服务 Phase 3e 的调度、漏斗顺序、跨阶段缓存复用与语义误杀修复（盯住首卡耗时、总耗时、模型调用次数与合格交付率）；每条修完并固化后转入回归集：
+
+| ID | 来源 | 场景摘要 | 核心考题与待修机制 | 状态 | 依据位置 |
+| --- | --- | --- | --- | --- | --- |
+| `3e-dev-01` | Phase 3c（2026-11-24 `4312` 走查） | 涩谷寿喜锅放题（多 HARD 条件） | 多 HARD 漏斗倒挂（先昂贵浏览器查位后核事实）、209s / 47 次模型调用耗尽预算、跨阶段未复用已绑定 Tabelog 页、`find more` 误 `END_READ` | `draft / not integrated` | Phase 3c 走查记录与 [Roadmap](../roadmap.md) |
+| `3e-dev-02` | Phase 3c（2026-11-22 `4312` 走查） | `authentic Japanese local food + vegan options + seafood-free options` | 饮食限制蕴含：8 家已证实纯素与地道日料门店因官网未字面写 `"seafood-free"`、且被编译成 `POSITIVE + HARD` 而全数误杀；必须配对安全反例 `3e-dev-02-safety`：**海鲜/贝类过敏或无交叉污染要求**（含 dashi 等隐性风险，必须保持 fail-closed 并提示向餐厅确认） | `draft / not integrated` | 2026-11-22 `4312` 走查记录 |
+| `3e-dev-03` | Phase 2c 例 01 / 3a′ F5 | 赤羽串炸（Akabane kushikatsu） | Tabelog 英文地区菜单无直出地名，跨大区误选后反复搜索导致 500s 超时 | `exposed development` | [第二阶段签收](../reviews/PHASE-2-SIGNOFF-20261023.md#L69) |
+| `3e-dev-04` | Phase 3b `D02` | 中野炉端烧 6 人 18:00–20:00 + SOFT 英文菜单 | 宽时段 + 团体 + 分类引用 HARD + 多时段 5 B1 链接生成 | `exposed development` | `.eval-artifacts/phase3b/d01-d02-development-20261109/D02-pack.json` |
+| `3e-dev-05` | Phase 3b `D8` | 具名点店 `Specializing in Nodoguro Ginza Nakamata` 2 人 20:30 + 预订追问 | TableCheck 具名直达查位、B1 交接与条款连续性 | `exposed development` | `.eval-artifacts/phase3b/d8-direct-outlet-live-20261109/D8-pack.json` |
+| `3e-dev-06` | Phase 2 `H002` | 东银座周六 18:30 初次约会（排除火锅/川湘菜 + SOFT 1 万日元） | 负向类别排除 + 推断 2 人 + SOFT 预算比较 | `current executable development diagnostic` | [e2e-cases.gold7.yaml](../../src/eval/restaurant/agent-loop/cases/e2e-cases.gold7.yaml) |
+| `3e-dev-07` | Phase 2 `H003` / Phase 2c 例 06 | 10 人周五下班后宽时段（17:30–22:00） / 北千住内脏火锅 8 人 | 大团体可用性与宽时段/near 边界处理 | `exposed development` | [e2e-cases.gold7.yaml](../../src/eval/restaurant/agent-loop/cases/e2e-cases.gold7.yaml) · [第二阶段签收](../reviews/PHASE-2-SIGNOFF-20261023.md#L37) |
+
+> [!NOTE]
+> `3e-dev-01` 与 `3e-dev-02`（含配对安全反例 `3e-dev-02-safety`）当前标为 `draft / not integrated`，按 [Eval Modules](../../src/eval/README.md) 规则暂不进入默认门禁。Phase 3e 正式接管运行前，需补齐机器可读 Case 定义、Runner/Scorer 接线及冻结 SHA。
+
+## 抽屉 3：上线后每日线上哨兵候选（低成本监控）
+
+不用于评估 AI 质量，只用于在部署环境中高频、低成本捕获 Tabelog / TableCheck 改版、入口变更或 IP 限流：
+
+| 哨兵角色 | 候选 Case | 监控重点 |
+| --- | --- | --- |
+| Tabelog 开放查位主路径 | `3b-D01`（高田马场西班牙菜 2 人 + `"Let's book the first one."`，`.eval-artifacts/phase3b/d01-d02-development-20261109/D01-pack.json`）或 3c 走查的「涩谷居酒屋 4 人 19:00」 | Google + Tabelog 列表/日历抓取、正常空位、B1 `Let's book` → `Continue` 入口可用性 |
+| TableCheck 具名直达主路径 | `3b-D8`（银座中俣 2 人 20:30，`.eval-artifacts/phase3b/d8-direct-outlet-live-20261109/D8-pack.json`）或同等营业稳定的 TableCheck 门店 | TableCheck 搜索与店页控件、API 响应形态、429/网络连通性 |
+| 周级耗时基线（可选） | `p2-H001`（涩谷 Omakase 2 人 19:00，[e2e-cases.gold7.yaml](../../src/eval/restaurant/agent-loop/cases/e2e-cases.gold7.yaml)）+ 离线配对 `PRAXIS_G2_REQUIRE_PASS=1 npm run test:dom-change` | 端到端时延漂移与 DOM 结构突变回归 |
+
+## Phase 2–3c 已暴露历史样本总表
+
+其余已暴露历史数据集留作追溯与补充回归素材，各自保持原始版本和位置不变：
+
+- **Phase 2 基础 5 题（`Gold@7`）**：`H001–H005`，见 [H001–H005 Contract](../../src/eval/restaurant/agent-loop/cases/README.md) 与 [e2e-cases.gold7.yaml](../../src/eval/restaurant/agent-loop/cases/e2e-cases.gold7.yaml)。
+- **Phase 2 扩展变体（6 题）**：在 `H001/2/3/5` 外追加「神乐坂怀石 3 人」与「吉祥寺天妇罗 2 人」，位于 `.eval-artifacts/p2-live-set-20261019/variants.yaml`。
+- **Phase 2 三批已公开留出集（18 题）**：2026-10-22 与 10-23 跑完并完成复盘（涵盖烧鸟/意餐/中餐/居酒屋/寿喜烧/泰餐/韩餐/相扑火锅/牛排等），索引与结果见 [第二阶段签收](../reviews/PHASE-2-SIGNOFF-20261023.md)。
+- **Phase 3b 专项证据集**：`D01` / `D02` / `D8`、G1 34 题问答、G2 12 页变异、G4 37 家名匹配与 G6 `D1/D3/D4/D6`，均保留在 `.eval-artifacts/phase3b/`，其中关键录制断言已进入 `npm run test:browser:fixture`。
+- **Phase 3c 走查与日期抽测**：Round 28 日期 10 句归档在 `.eval-artifacts/3c-unified-20261117/round-28-deepseek-date-spotcheck/`，11/22–25 `4312` 走查代表样本收录于上方抽屉 2 与抽屉 3。当前交付门禁以 [STATUS](../STATUS.md) 为准。

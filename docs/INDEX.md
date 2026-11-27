@@ -89,6 +89,7 @@ Accepted ADR
 - [Harness Design](harness/HARNESS-DESIGN.md)
 - [Golden Scenarios](harness/GOLDEN-SCENARIOS.md)
 - [Restaurant Semantic Holdout](harness/RESTAURANT-SEMANTIC-HOLDOUT.md)：`restaurant-semantic-holdout@2`的空模板、开放`criteria`标注格式、冻结清单、Preflight与一次性Baseline协议。
+- [Restaurant Eval Corpus Catalog](harness/RESTAURANT-EVAL-CORPUS-CATALOG.md)：Phase 2–3c 已暴露开发集、回归集（含 3e 专项开发集 7 条与每日哨兵候选）的分层目录与污染边界；不是 Clean Baseline。
 - [Roadmap](roadmap.md)：后续阶段及退出条件，不记录每次实施细节。
 - [月度历史入口](history/README.md)：2026年8月起的月度摘要与逐条索引；按需追溯入口。
 - [开发日志](history/DEVLOG.md)：当前记录，早期原文由月度索引定位。

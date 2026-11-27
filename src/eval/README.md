@@ -1,6 +1,6 @@
 # Eval Modules
 
-`src/eval/`只包含评测Case、Scorer和Runner，不是产品Runtime的依赖方向。完整评测协议以[Eval Skill](../../docs/skills/eval/SKILL.md)为准，当前能力与证据以[STATUS](../../docs/STATUS.md)为准。
+`src/eval/`只包含评测Case、Scorer和Runner，不是产品Runtime的依赖方向。完整评测协议以[Eval Skill](../../docs/skills/eval/SKILL.md)为准，当前能力与证据以[STATUS](../../docs/STATUS.md)为准，Phase 2–3c 已暴露开发集/回归集/哨兵清单见[Restaurant Eval Corpus Catalog](../../docs/harness/RESTAURANT-EVAL-CORPUS-CATALOG.md)。
 
 ```text
 src/eval/
