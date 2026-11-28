@@ -149,3 +149,51 @@ test("Browser Run closes its remote browser when isolated guard setup fails", as
   assert.equal(closed, 2, "AUTO closes each connected engine after its isolated context fails");
   assert.equal(contextsClosed, 2, "guard setup does not leave isolated contexts behind");
 });
+
+test("Browser Run sends CDP Browser.close before disconnecting and still closes on CDP failure", async () => {
+  const events: string[] = [];
+  const withCdp = (failCdp: boolean) => ({
+    ...fakeBrowser(() => { events.push("browser.close"); }),
+    newBrowserCDPSession: async () => {
+      if (failCdp) throw new Error("CDP session unavailable");
+      events.push("newBrowserCDPSession");
+      return {
+        send: async (method: string) => {
+          events.push(method);
+          return {};
+        },
+      };
+    },
+  });
+
+  const normalRuntime = new FixtureBrowserRun({
+    accountId: "account", apiToken: "token", engineMode: "CHROMIUM_ONLY",
+    connectOverCdp: async () => withCdp(false) as never,
+  });
+  const normal = await normalRuntime.openSession({ signal: new AbortController().signal });
+  await normal.close();
+  assert.deepEqual(events, ["newBrowserCDPSession", "Browser.close", "browser.close"]);
+
+  events.length = 0;
+  const fallbackRuntime = new FixtureBrowserRun({
+    accountId: "account", apiToken: "token", engineMode: "CHROMIUM_ONLY",
+    connectOverCdp: async () => withCdp(true) as never,
+  });
+  const fallback = await fallbackRuntime.openSession({ signal: new AbortController().signal });
+  await fallback.close();
+  assert.deepEqual(events, ["browser.close"]);
+
+  events.length = 0;
+  const createFailRuntime = new FixtureBrowserRun({
+    accountId: "account", apiToken: "token", engineMode: "CHROMIUM_ONLY",
+    connectOverCdp: async () => ({
+      ...withCdp(false),
+      newContext: async () => { throw new Error("context init failed"); },
+    }) as never,
+  });
+  await assert.rejects(
+    createFailRuntime.openSession({ signal: new AbortController().signal, networkPolicy: { documentOrigins: ["https://public.example"], staticResources: [], dynamicReads: [] } }),
+    /Cloudflare Browser Run could not open/,
+  );
+  assert.deepEqual(events, ["newBrowserCDPSession", "Browser.close", "browser.close"]);
+});

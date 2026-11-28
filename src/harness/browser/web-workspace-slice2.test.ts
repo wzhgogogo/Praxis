@@ -41,7 +41,7 @@ for(const size of sizes){
     page.on("request",r=>{if(r.method()==="POST")posts.push({path:new URL(r.url()).pathname,body:r.postDataJSON()});});
     try{
       await start(page,host,"Dinner for two couples");
-      assert.equal((await page.locator('#brand').innerText()).trim(),'Praxis');
+      assert.equal((await page.locator('#brand').innerText()).trim(),'Keenway');
       const title=await page.locator('#case-title').boundingBox(),chip=await page.locator('#request-conditions button').first().boundingBox(),name=await page.locator('#restaurant-name').boundingBox(),availability=await page.locator('#availability').boundingBox();
       assert.ok(title&&chip&&name&&availability);
       const cardBox=await page.locator('#candidate-card').boundingBox();assert.ok(cardBox);

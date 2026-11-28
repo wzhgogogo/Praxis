@@ -33,7 +33,7 @@ export class IsolatedCloudflareSession implements BrowserSession {
  settlementDiagnostics(){return this.state.settlement;}
  isClosed(){return this.state.closed;}
  beginReadScope(){void this.call('beginReadScope',[]).catch(error=>this.fail(error as BrowserRuntimeError));}
- async close(){if(!this.state.closed){try{await Promise.race([this.call('close',[]),new Promise<void>(resolve=>{const timer=setTimeout(resolve,1000);timer.unref();})]);}catch{/* damaged worker already retired */}}this.fail(new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser session closed'));await this.worker.terminate();}
+ async close(){if(!this.state.closed){try{await Promise.race([this.call('close',[]),new Promise<void>(resolve=>{const timer=setTimeout(resolve,2500);timer.unref();})]);}catch{/* damaged worker already retired */}}this.fail(new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser session closed'));await this.worker.terminate();}
  navigate(...args:Parameters<Methods['navigate']>){return this.call('navigate',args);}
  prepareNavigation(...args:Parameters<Methods['prepareNavigation']>){return this.call('prepareNavigation',args);}
  prepareObservedNavigation(...args:Parameters<Methods['prepareObservedNavigation']>){return this.call('prepareObservedNavigation',args);}

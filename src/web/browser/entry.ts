@@ -344,8 +344,8 @@ export async function enter(user:WorkspaceUser){
 }
 const fixtureLogin = document.querySelector<HTMLFormElement>('#login-form');
 if(fixtureLogin)fixtureLogin.onsubmit=async event=>{event.preventDefault();try{const p=await api<{user:WorkspaceUser}>('/api/session',{method:'POST',body:JSON.stringify({accessToken:$('access-token').value})});await enter(p.user);}catch(error){text('login-error',error instanceof Error?error.message:'Please try again.');show('login-error',true);}};
-void api<{user:WorkspaceUser;preferredChannel?:string|null}>('/api/session').then(p=>{
+void api<{user:WorkspaceUser}>('/api/session').then(p=>{
  initializePilotTelemetry();
- initializePilotFeedback(p.preferredChannel,saveBookingFeedback);
+ initializePilotFeedback(saveBookingFeedback);
  return enter(p.user);
 }).catch(()=>{if(fixtureLogin)show('login',true);show('app',false);});

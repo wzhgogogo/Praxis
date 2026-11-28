@@ -27,6 +27,24 @@ async function closeQuietly(value: { close(): Promise<void> } | undefined): Prom
   try { await value?.close(); } catch { /* remote browser may already be closed */ }
 }
 
+async function closeRemoteBrowser(browser: Browser): Promise<void> {
+  try {
+    if (browser.isConnected() && typeof browser.newBrowserCDPSession === "function") {
+      await Promise.race([
+        (async () => {
+          const cdp = await browser.newBrowserCDPSession();
+          await cdp.send("Browser.close");
+        })().catch(() => undefined),
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 1_500);
+          timer.unref();
+        }),
+      ]);
+    }
+  } catch { /* remote browser may already be closed */ }
+  await closeQuietly(browser);
+}
+
 /** Shared connector retains Playwright's receiver; the production worker owns it. */
 export const connectRemoteBrowser = (endpoint:string,options?:ConnectOverCDPOptions) => chromium.connectOverCDP(endpoint,options);
 
@@ -67,7 +85,7 @@ export class CloudflareBrowserSession implements BrowserSession {
       return new CloudflareBrowserSession(browser, engine, page, networkGuard);
     } catch (error) {
       await closeQuietly(context);
-      await closeQuietly(browser);
+      await closeRemoteBrowser(browser);
       throw error;
     }
   }
@@ -229,7 +247,7 @@ export class CloudflareBrowserSession implements BrowserSession {
     if (this.closed) return;
     this.closed = true;
     await this.controls.dispose();
-    await closeQuietly(this.browser);
+    await closeRemoteBrowser(this.browser);
     await this.networkGuard?.flushRecordedResponses();
   }
 

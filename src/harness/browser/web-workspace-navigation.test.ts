@@ -55,9 +55,10 @@ async function alignedBrand(page: Page) {
     const range = document.createRange();range.selectNodeContents(el.firstChild!);
     const box = range.getBoundingClientRect(), cursor = el.querySelector('.cursor')!.getBoundingClientRect();
     const ctx = document.createElement('canvas').getContext('2d')!;ctx.font = getComputedStyle(el).font;
-    const metrics = ctx.measureText('Praxis');
+    const metrics = ctx.measureText('Keenway');
+    const cap = ctx.measureText('K');
     const baseline = box.y + metrics.fontBoundingBoxAscent;
-    return {center:Math.abs(cursor.y + cursor.height / 2 - (baseline + (metrics.actualBoundingBoxDescent - metrics.actualBoundingBoxAscent) / 2)),capHeight:Math.abs(cursor.height-ctx.measureText('P').actualBoundingBoxAscent),baseline:Math.abs(cursor.bottom-baseline)};
+    return {center:Math.abs(cursor.y + cursor.height / 2 - (baseline - cap.actualBoundingBoxAscent / 2)),capHeight:Math.abs(cursor.height - cap.actualBoundingBoxAscent),baseline:Math.abs(cursor.bottom - baseline)};
   });
   assert.ok(offset.center < 1.2, `brand cursor is optically centered on the glyphs: ${offset.center}px`);
   assert.ok(offset.capHeight < 0.75, `brand cursor must match the capital glyph height: ${offset.capHeight}px`);
@@ -198,6 +199,46 @@ async function revealControl(page: Page, selector: string) {
     if (control.bottom > bottom) scroller.scrollTop += control.bottom - bottom + 12;
   }, selector);
 }
+async function assertHittableInViewport(page: Page, selector: string, label: string) {
+  const geometry = await page.locator(selector).evaluate((control, selector) => {
+    const rect = control.getBoundingClientRect();
+    const viewport = window.visualViewport!;
+    const composer = document.querySelector('#workspace-composer')!;
+    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    return {
+      rect: rect.toJSON(),
+      viewport: {left:viewport.offsetLeft, top:viewport.offsetTop,
+        right:viewport.offsetLeft + viewport.width, bottom:viewport.offsetTop + viewport.height},
+      composerTop: composer.getClientRects().length ? composer.getBoundingClientRect().top : null,
+      hittable: hit?.closest(selector) === control,
+      hit: hit?.id || hit?.tagName,
+    };
+  }, selector);
+  const {rect, viewport, composerTop, hittable} = geometry;
+  const evidence = `${label}: ${JSON.stringify(geometry)}`;
+  assert.ok(rect.width > 0 && rect.height > 0 && rect.left >= viewport.left && rect.right <= viewport.right
+    && rect.top >= viewport.top && rect.bottom <= viewport.bottom, evidence);
+  assert.ok(composerTop !== null && rect.bottom <= composerTop, evidence);
+  assert.ok(hittable, evidence);
+}
+
+async function wheelToCandidatePagination(page: Page) {
+  const workspace = page.locator('#case-workspace');
+  const box = await geometryBox(page, '#case-workspace');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let step = 0; step < 8; step++) {
+    const inView = await workspace.evaluate(scroller => {
+      const next = document.querySelector('#next')!.getBoundingClientRect();
+      const composer = document.querySelector('#workspace-composer')!.getBoundingClientRect();
+      const clip = scroller.getBoundingClientRect();
+      return next.top >= clip.top && next.bottom <= Math.min(clip.bottom, composer.top);
+    });
+    if (inView) return;
+    await page.mouse.wheel(0, 160);
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  }
+}
+
 async function pointerControl(page: Page, selector: string, touch: boolean) {
   if (await page.locator('#message').isVisible()) await page.locator('#message').focus();
   await revealControl(page, selector);
@@ -265,7 +306,14 @@ for (const width of [390, 960, 1440]) test(`Workspace geometry ${width}: shared 
     stage='details';await revealControl(page,'#details-button');await page.locator('#details-button').click();await page.locator('#details').waitFor();await sameGrid(page,['.workspace-conditions','#details','#workspace-composer']);await centered(page,'#message','#send');await controlTypography(page);await geometryCapture(page,width,stage);await geometrySides(page,width,'details');
     stage='answer';await page.locator('#message').fill('Is a credit card required?');await page.locator('#send').click();await page.locator('#answer-sheet').waitFor();await sameGrid(page,['#details','#workspace-composer','#answer-sheet']);assert.equal(await page.locator('#answer-place').evaluate(e=>getComputedStyle(e).fontSize),'20px');await proseTypography(page);await geometryCapture(page,width,stage);await page.keyboard.press('Escape');
     await page.locator('#details-back').click();await page.locator('#saved').click();stage='saved';await page.locator('#saved-panel').waitFor();await sameGrid(page,['#saved-panel']);assert.equal(await page.locator('.workspace-conditions').isVisible(),false);assert.equal(await page.locator('#workspace-composer').isVisible(),false);await controlTypography(page);await geometryCapture(page,width,stage);await page.locator('#saved-back').click();
-    await revealControl(page,'#next');await page.locator('#next').click();await revealControl(page,'#previous');await page.locator('#previous').click();assert.equal(await page.locator('.slot-time[aria-pressed=true]').textContent(),'19:00','switching restaurants clears the previous slot choice');
+    if (width >= 960) await wheelToCandidatePagination(page);
+    else await revealControl(page,'#next');
+    await assertHittableInViewport(page,'#next','Next after returning from Saved');
+    await page.locator('#next').click();
+    if (width < 960) await revealControl(page,'#previous');
+    await assertHittableInViewport(page,'#previous','Previous after advancing to the next restaurant');
+    await page.locator('#previous').click();
+    assert.equal(await page.locator('.slot-time[aria-pressed=true]').textContent(),'19:00','switching restaurants clears the previous slot choice');
     stage='handoff';await revealControl(page,'#choose');await page.locator('#choose').click();await page.locator('#handoff').waitFor();await sameGrid(page,['#handoff']);assert.equal(await page.locator('.workspace-conditions').isVisible(),false);assert.equal(await page.locator('#workspace-composer').isVisible(),false);await controlTypography(page);await geometryCapture(page,width,stage);await page.locator('#handoff-back').click();assert.equal(await page.locator('#workspace-composer').isVisible(),true);
     for(let i=0;i<3;i++){await revealControl(page,'#next');await page.locator('#next').click();}stage='batch-end';await page.locator('#batch-end').waitFor();await sameGrid(page,['#batch-end','#workspace-composer']);await controlTypography(page);await geometryCapture(page,width,stage);
     options.outcome='empty';await page.locator('#new-case').click();await page.locator('#message').fill(datedWorkspaceRequest('Dinner with no matching result'));await page.locator('#send').click();stage='empty';await page.locator('#empty-state').waitFor();await sameGrid(page,['#empty-state','#workspace-composer']);await controlTypography(page);await geometryCapture(page,width,stage);assert.deepEqual(errors,[]);

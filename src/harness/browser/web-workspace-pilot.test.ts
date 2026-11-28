@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
-import { chromium, type Locator } from "playwright-core";
+import { chromium, type Locator, type Request, type Response } from "playwright-core";
+import { hashPilotToken } from "../../application/pilot-authentication.js";
 import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixture-server.js";
+
+function isPilotEvents(request: Request) {
+  return request.method()==="POST" && new URL(request.url()).pathname==="/api/pilot-events";
+}
 
 test("PILOT workspace redirects on an initial 401, then an email session opens a plan without Fixture controls", {timeout:45_000}, async () => {
   const host = await startWorkspaceFixture({pilot:true});
@@ -14,11 +19,51 @@ test("PILOT workspace redirects on an initial 401, then an email session opens a
     contentType:"text/html",body:"<h1>Offline source destination</h1>",
   }));
   page.setDefaultTimeout(10_000);
+  const telemetryResponses: Response[] = [];
+  page.on("response",response=>{if(isPilotEvents(response.request())) telemetryResponses.push(response);});
   try {
     await page.clock.install({time:host.clock.now()});
     await page.goto("/");
     assert.match(await page.locator("h1").textContent() ?? "",/Just ask/);
     assert.equal(await page.getByText("Have an invite code?").count(),0);
+    const loginInvariants = await page.evaluate(()=>{
+      const doc = document.documentElement;
+      const brand = document.querySelector(".site-header .brand")?.getBoundingClientRect();
+      const h1 = document.querySelector("h1");
+      const h1Style = h1 ? getComputedStyle(h1) : null;
+      const h1Rect = h1?.getBoundingClientRect();
+      const email = document.querySelector("#email") as HTMLInputElement | null;
+      email?.focus();
+      const emailStyle = email ? getComputedStyle(email) : null;
+      const submit = document.querySelector(".email-submit");
+      const submitStyle = submit ? getComputedStyle(submit) : null;
+      return {
+        hasNoOverflow: doc.scrollWidth <= window.innerWidth,
+        brandLeft: brand?.left ?? -1,
+        brandTop: brand?.top ?? -1,
+        h1Lines: h1 && h1Style && h1Rect ? Math.round(h1Rect.height / parseFloat(h1Style.lineHeight)) : 0,
+        novalidate: email?.form?.hasAttribute("novalidate") ?? false,
+        emailOutlineStyle: emailStyle?.outlineStyle ?? "",
+        emailTextAlign: emailStyle?.textAlign ?? "",
+        emailRadius: emailStyle?.borderRadius ?? "",
+        submitBg: submitStyle?.backgroundColor ?? "",
+        submitRadius: submitStyle?.borderRadius ?? "",
+      };
+    });
+    assert.equal(loginInvariants.hasNoOverflow,true);
+    assert.ok(Math.abs(loginInvariants.brandLeft - 28) <= 1);
+    assert.ok(Math.abs(loginInvariants.brandTop - 26) <= 1);
+    assert.equal(loginInvariants.h1Lines,1);
+    assert.equal(loginInvariants.novalidate,true);
+    assert.equal(loginInvariants.emailOutlineStyle,"none");
+    assert.equal(loginInvariants.emailTextAlign,"center");
+    assert.equal(loginInvariants.emailRadius,"999px");
+    assert.equal(loginInvariants.submitBg,"rgb(61, 90, 254)");
+    assert.equal(loginInvariants.submitRadius,"999px");
+    const loginUrl = page.url();
+    await page.locator(".email-submit").click();
+    assert.equal(page.url(),loginUrl);
+    assert.equal(await page.locator("#email.shake").count(),1);
     await page.getByLabel("Email",{exact:true}).fill("browser-pilot@example.test");
     await page.getByRole("button",{name:"Continue with email"}).waitFor();
     await page.getByLabel("Email",{exact:true}).press("Enter");
@@ -41,6 +86,18 @@ test("PILOT workspace redirects on an initial 401, then an email session opens a
     page.on("request",request=>{if(new URL(request.url()).pathname==="/api/session") sessionChecks++;});
     await page.goto("/");
     await page.locator("#app").waitFor({state:"visible"});
+    assert.equal(await page.locator("#pilot-preferences").count(),0);
+    const workspaceVisuals = await page.evaluate(()=>{
+      const brand = document.querySelector("#brand")?.getBoundingClientRect();
+      return {
+        hasNoOverflow: document.documentElement.scrollWidth <= window.innerWidth,
+        brandLeft: brand?.left ?? -1,
+        brandTop: brand?.top ?? -1,
+      };
+    });
+    assert.equal(workspaceVisuals.hasNoOverflow,true);
+    assert.ok(Math.abs(workspaceVisuals.brandLeft - loginInvariants.brandLeft) <= 1);
+    assert.ok(Math.abs(workspaceVisuals.brandTop - loginInvariants.brandTop) <= 1);
     await page.locator("#message").fill(datedWorkspaceRequest("Find a sushi dinner for two in Tokyo"));
     await page.locator("#send").click();
     await page.getByText("Was this helpful?").waitFor({state:"visible"});
@@ -55,15 +112,6 @@ test("PILOT workspace redirects on an initial 401, then an email session opens a
     assert.equal((await post("/api/pilot-feedback",{caseId:useful.case_id,useful:true})).status(),200);
     assert.deepEqual((await host.database.query("SELECT useful,comment FROM pilot_usefulness_feedback")).rows,
       [{useful:true,comment:"The links were useful."}]);
-    await page.locator("#profile summary").click();
-    await page.getByLabel("Where would you prefer to get results?").selectOption("LINE");
-    await page.getByLabel("Optional preference note").fill("A link in chat");
-    await page.getByRole("button",{name:"Save preference"}).click();
-    await page.locator("#pilot-preferences").waitFor({state:"hidden"});
-    assert.deepEqual((await host.database.query(
-      "SELECT preferred_channel,preferred_channel_note FROM workspace_users WHERE email IS NOT NULL")).rows,
-      [{preferred_channel:"LINE",preferred_channel_note:"A link in chat"}]);
-    await page.locator("#profile summary").click();
     await page.locator("#choose").click();
     const opening = page.waitForEvent("popup");
     await page.locator("#departure").click();
@@ -100,6 +148,35 @@ test("PILOT workspace redirects on an initial 401, then an email session opens a
     host.disconnectStreams();
     await reconnect;
     assert.equal(sessionChecks,1,"ordinary SSE reconnect does not check the session");
+    let clientSessionId: string | undefined;
+    let persistedReconnect = false;
+    const deadline = Date.now()+8_000;
+    do {
+      await page.clock.runFor(5_100);
+      for (const response of telemetryResponses) {
+        const batch = response.request().postDataJSON() as {
+          clientSessionId: string; events: {type: string; caseId?: string}[];
+        };
+        assert.equal(response.status(),200,`pilot-events rejected ${JSON.stringify(batch.events)}: ${response.status()}`);
+        if (batch.events.some(event=>event.type==="SSE_RECONNECTED" && event.caseId===useful.case_id)) {
+          clientSessionId = batch.clientSessionId;
+        }
+      }
+      if (clientSessionId) {
+        persistedReconnect = (await host.database.query(
+          "SELECT 1 FROM pilot_analytics_events WHERE client_session_id=$1 AND case_id=$2 AND event_type='SSE_RECONNECTED'",
+          [clientSessionId,useful.case_id])).rows.length > 0;
+      }
+      if (!persistedReconnect) await wait(40);
+    } while (!persistedReconnect && Date.now()<deadline);
+    assert.ok(persistedReconnect,`SSE_RECONNECTED was not stored for session ${clientSessionId} and case ${useful.case_id}`);
+    const eventTypes = new Set((await host.database.query<{event_type:string}>(
+      "SELECT DISTINCT event_type FROM pilot_analytics_events WHERE client_session_id=$1",[clientSessionId])).rows.map(row=>row.event_type));
+    for (const type of ["SESSION_ENV","VIEW_ENTER","VIEW_LEAVE","UI_CLICK","SSE_RECONNECTED"]) {
+      assert.ok(eventTypes.has(type),`missing ${type} for session ${clientSessionId}`);
+    }
+    assert.ok(telemetryResponses.length>0);
+    assert.deepEqual([...new Set(telemetryResponses.map(response=>response.status()))],[200]);
     // Reject only the stream and its session check. Leave background APIs
     // authenticated so a competing 401 cannot trigger the result under test.
     await page.route("**/events",route=>route.fulfill({status:401,json:{code:"UNAUTHORIZED"}}));
@@ -170,6 +247,165 @@ test("PILOT home survives a plan-list failure and both feedback answers survive 
     await clickAndReload(page.getByRole("button",{name:"Not yet",exact:true}));
     assert.deepEqual(await feedbackAfterReload("SELECT answer,outcome_note FROM restaurant_booking_departures WHERE answer IS NOT NULL"),
       [{answer:"NO",outcome_note:null}]);
+  } finally {
+    await context.close();
+    await browser.close();
+    await host.close();
+  }
+});
+
+test("PILOT telemetry upload failures leave search, About, and usefulness feedback usable", {timeout:45_000}, async () => {
+  const host = await startWorkspaceFixture({pilot:true});
+  const browser = await chromium.launch({headless:true,args:["--disable-background-networking"]});
+  const context = await browser.newContext({baseURL:host.baseUrl,reducedMotion:"reduce"});
+  await context.route("**/*",route=>new URL(route.request().url()).origin===host.baseUrl ? route.continue() : route.abort());
+  const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  const pageErrors: string[] = [];
+  const workspaceNavigations: string[] = [];
+  page.on("pageerror",error=>pageErrors.push(error.message));
+  let uploadAttempts = 0;
+  await page.route("**/api/pilot-events",route=>{
+    if (!isPilotEvents(route.request())) return route.continue();
+    if (++uploadAttempts===1) return route.fulfill({status:500,json:{error:"Fixture upload failure"}});
+    return route.abort("failed");
+  });
+  const assertWorkspaceUnaffected = async () => {
+    assert.equal(new URL(page.url()).pathname,"/");
+    assert.ok(workspaceNavigations.every(path=>path==="/"),JSON.stringify(workspaceNavigations));
+    assert.equal(await page.locator("#error").isVisible(),false);
+    assert.equal(await page.locator("#error").textContent(),"");
+    assert.deepEqual(pageErrors,[]);
+  };
+  try {
+    await page.clock.install({time:host.clock.now()});
+    await page.goto("/");
+    await page.getByLabel("Email",{exact:true}).fill("telemetry-pilot@example.test");
+    await page.getByRole("button",{name:"Continue with email"}).click();
+    await page.locator("#code").fill(host.pilotCode()!);
+    await page.getByRole("button",{name:"Verify code"}).click();
+    await page.waitForURL(host.baseUrl+"/");
+    await page.locator("#home").waitFor();
+    assert.equal(await page.locator("#landing-atmosphere").getAttribute("data-mode"),"landing");
+    page.on("framenavigated",frame=>{
+      if (frame===page.mainFrame()) workspaceNavigations.push(new URL(frame.url()).pathname);
+    });
+
+    const firstFailure = page.waitForResponse(response=>isPilotEvents(response.request()) && response.status()===500);
+    void firstFailure.catch(()=>{});
+    await page.locator("#message").fill(datedWorkspaceRequest("Find a sushi dinner for two in Tokyo"));
+    await page.locator("#send").click();
+    await page.getByText("Was this helpful?").waitFor();
+    await page.locator("#candidate-panel").waitFor();
+    assert.equal(await page.locator("#landing-atmosphere").getAttribute("data-mode"),"off");
+    await page.clock.runFor(5_100);
+    assert.equal(await (await firstFailure).finished(),null);
+    assert.ok(uploadAttempts>=1);
+    await assertWorkspaceUnaffected();
+
+    await page.locator("#details-button").click();
+    await page.locator("#details").waitFor();
+    await page.locator("#details-back").click();
+    await page.locator("#candidate-panel").waitFor();
+    await page.locator("#pilot-useful-yes").click();
+    await page.locator("#pilot-usefulness-save").click();
+    await page.getByText("Thank you for the feedback.").waitFor();
+    const [failedRequest] = await Promise.all([
+      page.waitForEvent("requestfailed",{predicate:isPilotEvents}),
+      page.clock.runFor(5_100),
+    ]);
+    assert.equal(failedRequest.failure()?.errorText,"net::ERR_FAILED");
+    assert.ok(uploadAttempts>=2);
+    await assertWorkspaceUnaffected();
+    assert.deepEqual((await host.database.query("SELECT useful FROM pilot_usefulness_feedback")).rows,[{useful:true}]);
+    assert.equal(await page.getByText("Thank you for the feedback.").isVisible(),true);
+  } finally {
+    await context.close();
+    await browser.close();
+    await host.close();
+  }
+});
+
+test("PILOT mobile invite login retries a wrong code and retains the draft at the daily read limit", {timeout:45_000}, async () => {
+  const host = await startWorkspaceFixture({pilot:{signupMode:"INVITE_ONLY",dailyReadLimit:1}});
+  const browser = await chromium.launch({headless:true,args:["--disable-background-networking"]});
+  const context = await browser.newContext({baseURL:host.baseUrl,viewport:{width:390,height:844},hasTouch:true,reducedMotion:"reduce"});
+  await context.route("**/*",route=>new URL(route.request().url()).origin===host.baseUrl ? route.continue() : route.abort());
+  const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  const email = "invite-pilot@example.test";
+  const inviteCode = "mobile-fixture-invite";
+  const assertNoHorizontalOverflow = async () => {
+    const {scrollWidth,clientWidth} = await page.evaluate(()=>({
+      scrollWidth:document.documentElement.scrollWidth,clientWidth:document.documentElement.clientWidth,
+    }));
+    assert.ok(scrollWidth<=clientWidth,`document width ${scrollWidth}, viewport width ${clientWidth}`);
+  };
+  try {
+    const expires = new Date(host.clock.now().valueOf()+7*86_400_000).toISOString();
+    await host.database.query("INSERT INTO pilot_invite_codes (code_hash,email,expires_at) VALUES ($1,$2,$3)",
+      [hashPilotToken(inviteCode),email,expires]);
+    await page.clock.install({time:host.clock.now()});
+
+    await page.goto("/privacy");
+    assert.equal(await page.locator("h1").textContent(),"Privacy");
+    await assertNoHorizontalOverflow();
+    await page.goto("/login?invite="+inviteCode);
+    await assertNoHorizontalOverflow();
+    assert.equal(await page.locator("details").evaluate(details=>details.hasAttribute("open")),true);
+    assert.equal(await page.locator("#invite").inputValue(),inviteCode);
+    for (const selector of ["#email","#invite"]) {
+      const fontSize = await page.locator(selector).evaluate(input=>getComputedStyle(input).fontSize);
+      assert.ok(parseFloat(fontSize)>=16,`${selector} computed font size is ${fontSize}`);
+    }
+    const submit = page.getByRole("button",{name:"Continue with email"});
+    const geometry = await submit.evaluate(button=>{
+      const rect = button.getBoundingClientRect(), viewport = window.visualViewport!;
+      const hit = document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
+      return {rect:rect.toJSON(),viewport:{width:viewport.width,height:viewport.height},
+        hittable:hit?.closest("button")===button,hit:hit?.id || hit?.tagName};
+    });
+    assert.ok(geometry.rect.width>0 && geometry.rect.height>0 && geometry.rect.left>=0 && geometry.rect.top>=0
+      && geometry.rect.right<=geometry.viewport.width && geometry.rect.bottom<=geometry.viewport.height
+      && geometry.hittable,JSON.stringify(geometry));
+    await page.locator("#email").fill(email);
+    await submit.tap();
+    await page.waitForURL("**/login?step=code");
+    const validCode = host.pilotCode()!;
+    assert.match(validCode,/^\d{8}$/);
+    const wrongCode = String((Number(validCode[0])+1)%10)+validCode.slice(1);
+    const code = page.locator("#code");
+    const verify = page.getByRole("button",{name:"Verify code"});
+    await code.fill(wrongCode);
+    await verify.tap();
+    const failure = page.getByRole("alert");
+    await failure.waitFor({state:"visible"});
+    assert.match(await failure.textContent() ?? "",/Sign-in failed/i);
+    assert.equal(await code.isVisible(),true);
+    assert.equal(await code.isEditable(),true);
+    await code.fill(validCode);
+    await verify.tap();
+    await page.waitForURL(host.baseUrl+"/");
+
+    await page.locator("#message").fill(datedWorkspaceRequest("Find a sushi dinner for two in Tokyo"));
+    await page.locator("#send").tap();
+    await page.getByText("Was this helpful?").waitFor();
+    await page.locator("#new-case").tap();
+    await page.locator("#home").waitFor();
+    const draft = datedWorkspaceRequest("Find a different dinner for two in Tokyo");
+    await page.locator("#message").fill(draft);
+    const send = page.locator("#send");
+    const [denied] = await Promise.all([
+      page.waitForResponse(response=>response.request().method()==="POST" && new URL(response.url()).pathname==="/api/cases"),
+      send.tap(),
+    ]);
+    assert.equal(denied.status(),429);
+    assert.equal((await denied.json()).code,"GLOBAL_DAILY_QUOTA");
+    const error = page.locator("#error");
+    await error.waitFor({state:"visible"});
+    assert.match(await error.textContent() ?? "",/Today's beta capacity is full\./);
+    assert.equal(await page.locator("#message").inputValue(),draft);
+    await send.tap({trial:true});
   } finally {
     await context.close();
     await browser.close();

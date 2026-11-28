@@ -2394,6 +2394,8 @@ test("3d pilot HTTP combines Resend and verified Google into one uid, consumes p
         assert.equal(url,"https://api.resend.com/emails");
         assert.ok(new Headers(init?.headers).get("idempotency-key"));
         const body = JSON.parse(String(init?.body));
+        assert.equal(body.subject,"Your Keenway sign-in code");
+        assert.match(body.text,/^Your Keenway sign-in code is \d{8}\./);
         assert.deepEqual(body.to,[email]);
         sent.push(body.text.match(/\b\d{8}\b/)[0]);
         return new Response("{}",{status:200});
@@ -2420,6 +2422,8 @@ test("3d pilot HTTP combines Resend and verified Google into one uid, consumes p
       const landing = await call("/?invite="+invite,"GET");
       assert.equal(landing.status,200);
       const landingHtml = await landing.text();
+      assert.match(landingHtml,/Keenway/);
+      assert.doesNotMatch(landingHtml,/Praxis/);
       assert.match(landingHtml,/Have an invite code\?/);
       assert.match(landingHtml,new RegExp(`value="${invite}"`));
       assert.equal((await call("/api/session","POST",{accessToken:"token-a"})).status,404);
@@ -2694,11 +2698,16 @@ test("3B open signup persists first touch, requires proof, validates telemetry o
 
       const workspace = await call("/","GET",undefined,owner.cookie);
       const workspaceHtml = await workspace.text();
+      assert.match(workspaceHtml,/Keenway/);
+      assert.doesNotMatch(workspaceHtml,/Praxis/);
       assert.match(workspaceHtml,/data-auth-mode="PILOT"/);
       assert.doesNotMatch(workspaceHtml,/praxis-fixture-a|id="login(?:-form)?"/);
       assert.match(workspaceHtml,/href="\/privacy"/);
       const privacy = await call("/privacy");
-      assert.match(await privacy.text(),/Expired records are deleted on application startup or during administrative cleanup/);
+      const privacyHtml = await privacy.text();
+      assert.match(privacyHtml,/Keenway/);
+      assert.doesNotMatch(privacyHtml,/Praxis/);
+      assert.match(privacyHtml,/Expired records are deleted on application startup or during administrative cleanup/);
       assert.match(await (await call("/robots.txt")).text(),/Allow: \/\$\nAllow: \/privacy\nDisallow: \/api\//);
       for (let n=0;n<2;n++) assert.equal((await call("/api/session","GET",undefined,owner.cookie)).status,200);
       const created = await call("/api/cases","POST",{message:COMPLETE_REQUEST,requestId:"telemetry-owned",viewContext:{view:"HOME",comparedCandidateIds:[]}},owner.cookie);
@@ -2834,17 +2843,24 @@ for (const liveMeter of [false,true]) test(`3B READ_FINISHED keeps the completed
       assert.equal(pending.case.phase,"SEARCHING");
       finishSearch.resume();
       await withinTestTimeout(searchRecorded.reached,"the previous read event to be saved");
-      const find = async (stage:string) => (await database.query<{props:{outcomePhase:string;deliveredCount:number;googleRequests:{total:number}}}>(
-        "SELECT props FROM pilot_analytics_events WHERE case_id=$1 AND stage=$2 AND event_type='READ_FINISHED'",
-        [created.case.caseId,stage])).rows[0]?.props;
-      const old = await find("SEARCH");
+      const find = async (stage:string) => (await database.query<{
+        duration_ms: number;
+        props:{outcomePhase:string;deliveredCount:number;firstCardMs?:number;googleRequests:{total:number}};
+      }>(
+        "SELECT duration_ms, props FROM pilot_analytics_events WHERE case_id=$1 AND stage=$2 AND event_type='READ_FINISHED'",
+        [created.case.caseId,stage])).rows[0];
+      const oldRow = await find("SEARCH");
+      const old = oldRow?.props;
       assert.equal(old?.outcomePhase,"PRESENT_RESULTS");
       assert.equal(old?.deliveredCount,3);
       assert.deepEqual(old?.googleRequests,firstUsage);
+      assert.ok(typeof old?.firstCardMs === "number" && old.firstCardMs >= 0 && old.firstCardMs <= oldRow!.duration_ms);
       finishRefresh.resume();
       await withinTestTimeout(refreshRecorded.reached,"the refresh event to be saved");
-      assert.equal((await find("REFRESH"))?.googleRequests.total,liveMeter ? calls.facts : 0,
+      const refreshRow = await find("REFRESH");
+      assert.equal(refreshRow?.props.googleRequests.total,liveMeter ? calls.facts : 0,
         "same-clock refresh cannot reuse the earlier search's Google requests");
+      assert.ok(typeof refreshRow?.props.firstCardMs === "number" && refreshRow.props.firstCardMs >= 0 && refreshRow.props.firstCardMs <= refreshRow.duration_ms);
     } finally {
       finishSearch.resume();
       finishRefresh.resume();

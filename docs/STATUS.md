@@ -1,3 +1,7 @@
+<a id="phase-3d-pilot-closeout-20261128"></a>
+
+2026-11-28 — 3d PILOT 本地候选（draft / not integrated）。Keenway 品牌统一，登录、验证码和隐私页的顶栏与桌面工作区对齐。侧边栏渠道偏好表单已移除，实用性和 B1 反馈继续可用。Cloudflare Browser Run 增加 CDP `Browser.close` 以释放会话，读取完成事件记录 `firstCardMs`。稀疏检查、类型检查、架构检查和构建通过。默认离线测试 2,015/2,015，本机 Chromium 619/619，G6 夹具 160/160。[验证日志](history/TEST-LOG.md#phase-3d-pilot-closeout-20261128)。实际 Linux Docker 镜像、Cloudflare Workers Paid 容器部署、真实 Google OAuth、真实 Resend 邮件及部署后容器内 3 次串行只读探针仍待验证。
+
 <a id="phase-3d-3b-pilot-20261126"></a>
 
 2026-11-26 — 3B 本地内测候选（draft / not integrated）。默认开放经邮箱验证的注册，可切换邀请模式。读取每日平台上限按东京日，验证码邮件按 UTC 日。PILOT 登录、隐私页、归因、界面反馈与用量接入 0013。现存步骤按最大步号续写。生产依赖 `undici` 已升级至 7.30.2，生产审计 0 项漏洞。离线与本机结果见[验证日志](history/TEST-LOG.md#phase-3d-3b-pilot-20261126)。[内测账号运维](architecture/PILOT-ACCOUNTS.md) · [ADR-0056](decisions/0056-pilot-identity-and-read-quota.md)。

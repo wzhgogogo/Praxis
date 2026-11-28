@@ -1521,6 +1521,9 @@ export class PersistentRestaurantAgentApplication {
   private async notifyCaseUpdate(record: ConversationRecord): Promise<void> {
     const view = await this.project(record);
     this.readQuota?.phase(record.rootTaskId,view.restaurant.progress.stage);
+    if (view.case.phase === "PRESENT_RESULTS" && (view.restaurant.presentedCandidateIds?.length ?? 0) > 0) {
+      this.readQuota?.markFirstCard(record.rootTaskId);
+    }
     await Promise.all([...this.updateListeners].map(async (listener) => {
       try { await listener(view); } catch { /* A disconnected UI must not affect the task. */ }
     }));

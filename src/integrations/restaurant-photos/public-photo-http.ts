@@ -53,7 +53,7 @@ export class PublicPhotoHttp implements PhotoHttpPort {
       input.onDispatch?.();
       const result = await new Promise<PhotoHttpResponse & { location?: string }>((resolve,reject) => {
         const options: RequestOptions = { method:"GET",signal,agent:false,
-          headers:{accept:input.accept==="html"?"text/html,application/xhtml+xml":"image/jpeg,image/png,image/webp", "user-agent":"Praxis/0.1 public restaurant photos"},
+          headers:{accept:input.accept==="html"?"text/html,application/xhtml+xml":"image/jpeg,image/png,image/webp", "user-agent":"Keenway/0.1 public restaurant photos"},
           lookup: (_hostname, options, callback) => {
             // The real socket connects to exactly the address validated above.
             if (options.all) callback(null,[{address:address.address,family:address.family}]);

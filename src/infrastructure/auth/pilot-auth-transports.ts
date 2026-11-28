@@ -36,8 +36,8 @@ export async function sendResendCode(options: { apiKey: string; from: string }, 
   const response = await transport("https://api.resend.com/emails", {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(8_000),
     headers: { authorization: `Bearer ${options.apiKey}`, "content-type": "application/json", "idempotency-key": input.id },
-    body: JSON.stringify({ from: options.from, to: [input.email], subject: "Your Praxis sign-in code",
-      text: `Your Praxis sign-in code is ${input.code}. It expires in 10 minutes. If you did not request this code, you can ignore this email.` }),
+    body: JSON.stringify({ from: options.from, to: [input.email], subject: "Your Keenway sign-in code",
+      text: `Your Keenway sign-in code is ${input.code}. It expires in 10 minutes. If you did not request this code, you can ignore this email.` }),
   });
   if (!response.ok) throw new Error("Sign-in email delivery failed");
   void response.body?.cancel().catch(() => {});

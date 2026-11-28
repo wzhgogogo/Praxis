@@ -103,6 +103,7 @@ WITH model_rates(model,uncached_usd_per_m,cached_usd_per_m,output_usd_per_m) AS 
   FROM pilot_model_invocations GROUP BY 1,2
 ), reads AS (
   SELECT case_id, count(*) AS reads, sum(duration_ms) AS wall_ms,
+    min((props->>'firstCardMs')::bigint) AS first_card_ms,
     sum(coalesce((props->>'browserSessionMs')::bigint,0)) AS browser_ms,
     sum(coalesce((props#>>'{googleRequests,namedPlaceResolution}')::int,0)) AS google_named,
     sum(coalesce((props#>>'{googleRequests,discovery}')::int,0)) AS google_discovery,

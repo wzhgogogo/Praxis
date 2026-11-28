@@ -18,6 +18,7 @@ const errors: Record<ReadDenial, [number, string]> = {
 type ReadPhase = "UNDERSTANDING" | "FINDING" | "CHECKING" | "ABOUT";
 type Reading = {
   uid: string; rootTaskId: string; ready: boolean; retained: boolean;
+  started: number; firstCardMs?: number;
   phaseStarted: number; phase: ReadPhase; phaseMs: Partial<Record<ReadPhase,number>>;
   browserSessionMs: number; openSessions: Set<number>; sourceHealth: Map<string,PilotProperties>;
   finish: (failure?: string, summary?: PilotProperties) => Promise<void>; stopped: () => void;
@@ -42,7 +43,7 @@ export class PilotReadQuota {
     this.log({ event:"READ_STARTED",stage });
     const started = performance.now();
     const read: Reading = {
-      uid, rootTaskId, ready:stage !== "SEARCH", retained:false, phaseStarted:started,
+      uid, rootTaskId, ready:stage !== "SEARCH", retained:false, started, phaseStarted:started,
       phase:stage === "QUESTION" ? "ABOUT" : "UNDERSTANDING", phaseMs:{}, browserSessionMs:0,
       openSessions:new Set(),sourceHealth:new Map(),
       finish: async (failure, summary) => {
@@ -52,8 +53,13 @@ export class PilotReadQuota {
         const phaseMs = {...read.phaseMs};
         phaseMs[read.phase] = (phaseMs[read.phase] ?? 0) + Math.round(end-read.phaseStarted);
         const browserSessionMs = read.browserSessionMs + [...read.openSessions].reduce((sum,time)=>sum+end-time,0);
+        const firstCardMs = read.firstCardMs ?? (read.phase !== "ABOUT"
+          && summary?.outcomePhase === "PRESENT_RESULTS" && Number(summary?.deliveredCount ?? 0) > 0 ? durationMs : undefined);
         try {
-          const props = {goal:stage,phaseMs,browserSessionMs:Math.round(browserSessionMs),...summary};
+          const props: PilotProperties = {
+            goal:stage,phaseMs,browserSessionMs:Math.round(browserSessionMs),
+            ...(firstCardMs !== undefined ? {firstCardMs} : {}),...summary,
+          };
           if (stage === "QUESTION") props.goal = stage;
           await this.store.finishRead(uid,key,stage,now,durationMs,failure ?? null,async () =>
             read.ready ? {caseId:rootTaskId,props} : {props});
@@ -99,6 +105,12 @@ export class PilotReadQuota {
     read.phaseMs[read.phase] = (read.phaseMs[read.phase] ?? 0) + Math.round(now-read.phaseStarted);
     read.phase = phase;
     read.phaseStarted = now;
+  }
+
+  markFirstCard(rootTaskId: string): void {
+    const read = this.context.getStore();
+    if (!read || read.rootTaskId !== rootTaskId || read.phase === "ABOUT" || read.firstCardMs !== undefined) return;
+    read.firstCardMs = Math.round(performance.now() - read.started);
   }
 
   stopObserver(): (() => void) | undefined {

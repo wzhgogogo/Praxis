@@ -155,8 +155,25 @@ test('Round27 UI: UI-5 390 SSE-first deferred running snapshot removes prior emp
 test('Round27 UI: UI-6 390 keyboard exposes Stop and cancels the paused current read with stopped true',{timeout:35000},async()=>{
  const gate=latch();let entered=false;
  await journey(390,{beforeSearch:async signal=>{entered=true;await Promise.race([gate.promise,new Promise<void>(resolve=>signal.addEventListener('abort',()=>resolve(),{once:true}))]);}},'running',async(page)=>{
-  try{await until(()=>entered);const view=await snapshot(page);assert.ok(view.restaurant.progress.active);assert.ok(view.restaurant.sourceReadContext?.handleId);await page.locator('#message').fill('Keep this unsent draft');await page.locator('#message').focus();await page.evaluate(()=>{Object.defineProperty(window.visualViewport!,'height',{configurable:true,value:360});window.visualViewport!.dispatchEvent(new Event('resize'));});await page.clock.runFor(100);
-   const rect=await page.locator('#stop').evaluate(n=>{const r=n.getBoundingClientRect();return{top:r.top,bottom:r.bottom,height:window.visualViewport!.height,composer:document.getElementById('workspace-composer')!.getBoundingClientRect().top};});assert.ok(rect.top>=0&&rect.bottom<=rect.height&&rect.bottom<rect.composer,JSON.stringify(rect));await capture(page,'round27-ui6-390-keyboard-stop');
+  try{await until(()=>entered);const view=await snapshot(page);assert.ok(view.restaurant.progress.active);assert.ok(view.restaurant.sourceReadContext?.handleId);await page.locator('#message').fill('Keep this unsent draft');await page.locator('#message').focus();
+   await page.evaluate(()=>{
+    const viewport=window.visualViewport!;
+    Object.defineProperty(viewport,'height',{configurable:true,value:360});
+    Object.defineProperty(viewport,'offsetTop',{configurable:true,value:100});
+    viewport.dispatchEvent(new Event('resize'));
+   });
+   await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve())));
+   const geometry=await page.locator('#stop').evaluate(button=>{
+    const rect=button.getBoundingClientRect(),viewport=window.visualViewport!;
+    const hit=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
+    return {rect:rect.toJSON(),from:viewport.offsetTop,to:viewport.offsetTop+viewport.height,
+     composerTop:document.querySelector('#workspace-composer')!.getBoundingClientRect().top,
+     hittable:hit?.closest('#stop')===button,hit:hit?.id || hit?.tagName};
+   });
+   assert.ok(geometry.rect.top>=geometry.from-1 && geometry.rect.bottom<=geometry.to+1
+    && geometry.rect.bottom<geometry.composerTop,JSON.stringify(geometry));
+   assert.ok(geometry.hittable,JSON.stringify(geometry));
+   await capture(page,'round27-ui6-390-keyboard-stop');
    const response=page.waitForResponse(r=>r.request().method()==='DELETE'&&r.url().endsWith('/run'));await page.locator('#stop').click();const stopped=await response;assert.equal(stopped.status(),200);const payload=await stopped.json();assert.equal(payload.view.case.stopped,true);assert.equal(JSON.parse(stopped.request().postData()!).handleId,view.restaurant.sourceReadContext?.handleId);assert.equal(payload.view.restaurant.progress.stopped,true);assert.equal(payload.view.restaurant.progress.active,false);assert.equal(await page.locator('#message').inputValue(),'Keep this unsent draft');
   }finally{gate.release();}
  });
@@ -262,6 +279,19 @@ test('Round28 UI: one mobile tap switches from the date capsule to each neighbor
    assert.equal(layout.snap,'none');
    assert.equal(layout.scrollLeft,0);
    assert.ok(layout.top>=layout.buttonBottom);
+   const geometry=await capsule(name).evaluate(button=>{
+    const rect=button.getBoundingClientRect(),viewport=window.visualViewport!;
+    const strip=button.closest('#request-conditions')!.getBoundingClientRect();
+    const hit=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
+    return {rect:rect.toJSON(),strip:{left:strip.left,right:strip.right},
+     viewport:{left:viewport.offsetLeft,top:viewport.offsetTop,
+      right:viewport.offsetLeft+viewport.width,bottom:viewport.offsetTop+viewport.height},
+     hittable:hit?.closest('button')===button,hit:hit?.id || hit?.tagName};
+   });
+   const {rect,strip,viewport,hittable}=geometry;
+   assert.ok(rect.width>0 && rect.height>0 && rect.left>=Math.max(strip.left,viewport.left)
+    && rect.right<=Math.min(strip.right,viewport.right) && rect.top>=viewport.top && rect.bottom<=viewport.bottom
+    && hittable,`${name} before tap: ${JSON.stringify(geometry)}`);
    await capsule(name).tap();
    assert.equal(await page.getByLabel('Edit '+name,{exact:true}).isVisible(),true);
    await capture(page,'round28-390-tap-'+name.replaceAll(/[^a-z0-9]/gi,'-').toLowerCase());

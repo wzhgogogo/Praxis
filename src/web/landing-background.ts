@@ -32,13 +32,13 @@ export const LANDING_BACKGROUND_SCRIPT = String.raw`(()=>{
  }
  function sync(){
   stageCenterX=innerWidth>=960&&!document.body.classList.contains('sidebar-collapsed')?0.5+112/innerWidth:0.5;layer.style.setProperty('--stage-center-x',(stageCenterX*100)+'%');
-  const mode=!login.hidden||(!app.hidden&&!home.hidden&&workspace.hidden)?'landing':!app.hidden&&!workspace.hidden&&workspace.dataset.view==='CANDIDATES'&&candidatePanel.hidden&&!progress.hidden?'converged':'off';layer.dataset.mode=mode;active=mode!=='off';layer.dataset.active=String(active);syncCursor();
+  const mode=login?.hidden === false||(!app.hidden&&!home.hidden&&workspace.hidden)?'landing':!app.hidden&&!workspace.hidden&&workspace.dataset.view==='CANDIDATES'&&candidatePanel.hidden&&!progress.hidden?'converged':'off';layer.dataset.mode=mode;active=mode!=='off';layer.dataset.active=String(active);syncCursor();
   if(reduced.matches||unavailable)layer.dataset.renderer='static';
   if(!visible()){stop();if(reduced.matches)canvas.hidden=true;return;}
   if(!gl)initialize();if(unavailable)return;canvas.hidden=false;layer.dataset.renderer='webgl';
   if(!raf&&!timer)raf=requestAnimationFrame(frame);
  }
- const observer=new MutationObserver(sync);for(const node of[login,home,app,workspace,progress,candidatePanel])observer.observe(node,{attributes:true,attributeFilter:['hidden','data-view']});
+ const observer=new MutationObserver(sync);for(const node of[login,home,app,workspace,progress,candidatePanel])if (node) observer.observe(node,{attributes:true,attributeFilter:['hidden','data-view']});
  observer.observe(document.body,{attributes:true,attributeFilter:['class']});
  document.addEventListener('visibilitychange',sync);reduced.addEventListener('change',sync);
  window.addEventListener('resize',()=>{dirty=true;sync();});

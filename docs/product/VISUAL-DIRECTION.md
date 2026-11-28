@@ -1,8 +1,8 @@
 # Praxis visual direction
 
 - Status: Accepted
-- Document revision: 0.18
-- Last updated: 2026-11-24
+- Document revision: 0.19
+- Last updated: 2026-11-28
 - Source of truth for: current English Web presentation; product behavior and safety remain governed by accepted PRD and ADRs
 - Related ADRs: [ADR-0049](../decisions/0049-source-bound-b1-booking-handoff.md), [ADR-0050](../decisions/0050-two-line-handoff-presentation.md)
 - Related documents: [User flows](USER-FLOWS.md), [Workspace](../architecture/AGENT-GATEWAY-AND-WORKSPACE.md), [integration plan](../superseded/plans/WEB-PHOTOS-UNIFIED-PLAN.md)
@@ -84,3 +84,9 @@ Confirmed and Not checked use secondary gray #5F6275. About and handoff text use
 Source disclosures keep their horizontal and vertical origin when opened, measured relative to the sheet for the bottom dialog. Quotation groups own the visible frame and padding. About starts with Source collapsed. Mobile capsule editors appear after the capsule buttons, with snap disabled while the editor is open.
 
 Booking feedback centers its title above centered Yes and Not yet controls with upper-right ×. About Refresh availability is shown on demand only when the selected restaurant's availability is expired, absent, or retryable.
+
+## Pilot auth pages
+
+`/login`, `/login?step=code`, and `/privacy` share the workspace top-left `Keenway` brand origin (`(28px, 26px)` at `>= 960px` desktop with `76px` bar height and `28px` inline padding; `(20px, 20px)` below `960px` mobile with `64px` bar height and `20px` inline padding). Desktop auth headlines (`>= 820px`) remain on a single line (`white-space: nowrap`).
+
+Email and one-time-code inputs use `999px` pill corners, centered text (`text-align: center`), and suppressed browser focus rings (`outline: none`), paired with `#3D5AFE` `999px` primary pill submit buttons. Auth forms use `novalidate` and trigger inline `.shake` feedback on invalid submission rather than native browser popups. Both desktop (`1440×900`) and mobile (`390×844`) viewports keep zero horizontal overflow.

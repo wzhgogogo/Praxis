@@ -1,56 +1,263 @@
 import type { SignupMode } from "../infrastructure/postgres/postgres-pilot-store.js";
 
-const styles = `@font-face{font-family:DM Sans;src:url('/assets/dm-sans.woff2') format('woff2');font-weight:100 1000;font-display:swap}
-*{box-sizing:border-box}body{margin:0;background:#F6F7FB;color:#15172B;font:1rem 'DM Sans',sans-serif;min-height:100svh;display:grid;place-items:center;padding:1rem}
-main{inline-size:min(100%,28rem);background:#fff;padding:clamp(1.25rem,5vw,2rem);border-radius:1.5rem;border:1px solid #E9EAF1}
-.brand{display:inline-flex;align-items:center;gap:.25rem;color:#15172B;font-weight:750;font-size:1.2rem;text-decoration:none}.cursor{width:.42rem;height:1rem;background:#3D5AFE;border-radius:.12rem}
-h1{font-size:clamp(1.55rem,6vw,2rem);line-height:1.12;letter-spacing:-.035em;margin:1rem 0 .45rem}h2{font-size:1rem;margin:1.25rem 0 .25rem}
-p,.divider,footer{color:#5F6275;margin:.45rem 0 1rem;line-height:1.45}
-button,input{font:inherit;border-radius:.7rem;width:100%;padding:.6rem .75rem}input,button.secondary{border:1px solid #DDE0EE;color:#15172B;background:#fff}
-button{border:1px solid #3D5AFE;background:#3D5AFE;color:#fff;font-weight:650;cursor:pointer;margin-top:.6rem}button.secondary{margin:0}
-label{display:block;font-weight:650;margin:.4rem 0}.divider{display:flex;align-items:center;gap:.65rem;margin:.65rem 0}.divider::before,.divider::after{content:'';height:1px;background:#E9EAF1;flex:1}
-details,footer,.hint{font-size:.85rem}details{margin-top:.7rem;color:#5F6275}summary{cursor:pointer}footer{margin:1rem 0 0}a{color:#3D5AFE}a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #3D5AFE;outline-offset:2px}
-[role=alert]{color:#983345}`;
+const styles = `
+@font-face {
+  font-family: "DM Sans";
+  src: url("/assets/dm-sans.woff2") format("woff2");
+  font-weight: 100 1000;
+  font-display: swap;
+}
+:root {
+  --ink: #15172B;
+  --ink-3: #5F6275;
+  --fill: #F5F6F9;
+  --brand: #3D5AFE;
+  --surface: #fff;
+  --radius-card: 24px;
+  --ui-font: 'DM Sans','PingFang SC','Hiragino Sans GB','Hiragino Sans','Microsoft YaHei UI','Noto Sans CJK SC',sans-serif;
+  font-family: var(--ui-font);
+  font-size: 16px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+* { box-sizing: border-box; }
+body {
+  --brand-row: 64px;
+  margin: 0;
+  min-height: 100svh;
+  display: grid;
+  grid-template-rows: var(--brand-row) 1fr var(--brand-row);
+  background: var(--surface);
+}
+body.auth-landing {
+  background: radial-gradient(ellipse at 10% 78%, rgba(61,90,254,.14), transparent 78%),
+    radial-gradient(ellipse at 88% 72%, rgba(61,90,254,.12), transparent 76%),
+    radial-gradient(ellipse at 48% 28%, rgba(61,90,254,.12), transparent 72%), #fff;
+}
+.site-header {
+  display: flex;
+  align-items: center;
+  padding-inline: 20px;
+}
+@media (min-width: 960px) {
+  body { --brand-row: 76px; }
+  .site-header { padding-inline: 28px; }
+}
+.brand {
+  font: 700 24px var(--ui-font);
+  letter-spacing: -0.03em;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  line-height: 1;
+  color: var(--ink);
+  text-decoration: none;
+}
+.cursor { width: 8px; height: 1cap; background: var(--brand); display: inline-block; flex: none; }
+main {
+  grid-row: 2;
+  min-width: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: clamp(1.25rem, 4vw, 2rem);
+  padding: clamp(1rem, 4vh, 2rem) clamp(1rem, 4vw, 1.5rem);
+}
+.intro { max-width: 100%; text-align: center; }
+h1 {
+  margin: 0;
+  font-size: clamp(1.5rem, 6vw, 2rem);
+  font-weight: 600;
+  line-height: 1.13;
+  letter-spacing: -.025em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+@media (min-width: 820px) {
+  .intro h1 {
+    white-space: nowrap;
+    font-size: clamp(1.65rem, 3.1vw, 2.5rem);
+  }
+}
+p { margin: 0; color: var(--ink-3); line-height: 1.5; }
+.intro p { margin-top: .625rem; }
+.card {
+  width: min(100%, 25rem);
+  padding: clamp(1.25rem, 4vw, 1.75rem);
+  background: var(--surface);
+  border: 1px solid rgba(21,23,43,.06);
+  border-radius: var(--radius-card);
+  box-shadow: 0 8px 24px rgba(21,23,43,.08);
+}
+form { margin: 0; }
+button, input {
+  width: 100%;
+  min-height: 52px;
+  border-radius: 999px;
+  font: inherit;
+}
+input {
+  padding: .65rem .875rem;
+  border: 1px solid transparent;
+  background: var(--fill);
+  color: var(--ink);
+  font-size: 1rem;
+}
+#email, #code { text-align: center; }
+#code:not(:placeholder-shown) { letter-spacing: .12em; font-weight: 600; }
+input::placeholder { color: var(--ink-3); transition: color 120ms ease; }
+input:focus::placeholder { color: transparent; }
+input:focus, input:focus-visible {
+  outline: none;
+  background: var(--surface);
+  border-color: rgba(21,23,43,.16);
+  box-shadow: 0 4px 16px rgba(21,23,43,.06);
+}
+@keyframes input-shake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-6px); }
+  40%, 80% { transform: translateX(6px); }
+}
+input.shake { animation: input-shake .32s ease-in-out; }
+button {
+  padding: .65rem 1rem;
+  border: 0;
+  background: var(--brand);
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 80ms ease-out, background-color 120ms ease-out;
+}
+button:hover { background: #3450ed; }
+button:active { transform: translateY(1px); }
+@media (prefers-reduced-motion: reduce) {
+  button { transition: none; }
+  button:active { transform: none; }
+  input::placeholder { transition: none; }
+  input.shake { animation: none; }
+}
+button.secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  background: var(--fill);
+  color: var(--ink);
+}
+button.secondary:hover { background: #E9ECF2; }
+.google-icon {
+  flex: none;
+}
+.email-submit, .code-submit { margin-top: .75rem; }
+.divider {
+  margin: .875rem 0;
+  color: var(--ink-3);
+  text-align: center;
+  font-size: .75rem;
+  letter-spacing: .08em;
+}
+label { display: block; margin-bottom: .4rem; font-weight: 600; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+details, .hint { color: var(--ink-3); font-size: .875rem; }
+details { margin-top: .875rem; }
+details label { margin-top: .75rem; }
+summary { cursor: pointer; }
+.hint { margin-top: .625rem; }
+.card-note { margin-bottom: 1.125rem; text-align: center; }
+.consent, .alternate { margin-top: 1rem; text-align: center; }
+.consent { font-size: .75rem; }
+.alternate { font-size: .875rem; }
+a { color: inherit; text-underline-offset: .15em; }
+a:focus-visible, button:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+[role="alert"] { margin-bottom: 1rem; color: #983345; text-align: center; font-size: .875rem; }
+.privacy { width: min(100%, 37rem); overflow-wrap: anywhere; }
+.privacy h1 { text-align: center; margin-bottom: 1.75rem; }
+.privacy h2 { margin: 1.5rem 0 .375rem; font-size: 1.125rem; }
+.privacy p { line-height: 1.65; }
+`;
+
+const googleIcon = `<svg class="google-icon" aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 48 48">
+  <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.2 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5Z"/>
+  <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.22 5.48-4.76 7.18l7.73 6c4.51-4.18 7.07-10.34 7.07-17.65Z"/>
+  <path fill="#FBBC05" d="M10.54 28.59a14.4 14.4 0 0 1 0-9.18l-7.98-6.19a24 24 0 0 0 0 21.56l7.98-6.19Z"/>
+  <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.91-5.8l-7.73-6c-2.15 1.45-4.92 2.3-8.18 2.3-6.26 0-11.57-4.22-13.46-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48Z"/>
+</svg>`;
+
+const consent = `<p class="consent">By continuing, you acknowledge Keenway’s <a href="/privacy">Privacy Policy</a> and agree to get occasional promotional emails and notifications.</p>`;
 
 function escape(value: string): string {
   return value.replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]!));
 }
 
-function page(title: string, description: string, content: string): string {
+function page(title: string, description: string, content: string, bodyClass?: "auth-landing"): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="${escape(description)}"><title>${title}</title><style>${styles}</style></head>
-<body><main><a class="brand" href="/" aria-label="Praxis home">Praxis<span class="cursor" aria-hidden="true"></span></a>${content}</main></body></html>`;
+<body${bodyClass ? ` class="${bodyClass}"` : ""}>
+<header class="site-header"><a class="brand" href="/" aria-label="Keenway home">Keenway<span class="cursor" aria-hidden="true"></span></a></header>
+<main>${content}</main>
+${bodyClass === "auth-landing" ? '<script src="/assets/pilot-login.js" defer></script>' : ""}</body></html>`;
 }
 
 export function pilotLoginPage(input: {code: boolean; mode: SignupMode; invite?: string | null; failure?: string; webView?: boolean}): string {
   const invite = input.invite && /^[A-Za-z0-9_-]{1,128}$/.test(input.invite) ? input.invite : "";
-  return page("Praxis · Tokyo dining plans","Ask Praxis for Tokyo restaurant options and verified booking details.",`
-<h1>Just ask — skip juggling Tokyo's booking sites.</h1><p>Live tables, verified details.</p>
+  return page("Keenway · Tokyo dining plans", "Ask Keenway for Tokyo restaurant options and verified booking details.", `
+<div class="intro">
+  <h1>Just ask — skip juggling Tokyo's booking sites.</h1>
+  <p>Live tables, verified details.</p>
+</div>
+<div class="card">
 ${input.failure ? `<p role="alert">${escape(input.failure)}</p>` : ""}
-${input.code ? `<p>If the address is eligible, we sent an eight-digit code.</p>
-<form method="post" action="/api/auth/email/verify"><label for="code">Email code</label>
-<input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required>
-<button>Verify code</button></form><p><a href="/login">Use another sign-in method</a></p>` : `
-<form method="post" action="/api/auth/email/start">
-<button type="submit" hidden></button>
-<button class="secondary" formaction="/api/auth/google/start" formnovalidate>Continue with Google</button>
-${input.webView ? '<p class="hint">Open in Safari or Chrome for Google sign-in, or use an email code here.</p>' : ""}
-<div class="divider">or</div><label for="email">Email</label>
-<input id="email" name="email" type="email" autocomplete="email" maxlength="254" required>
-<button>Continue with email</button>
-${input.mode === "INVITE_ONLY" ? `<details${invite ? " open" : ""}><summary>Have an invite code?</summary>
-<label for="invite">Invite code</label><input id="invite" name="invite" autocomplete="off" maxlength="128" value="${escape(invite)}"></details>` : ""}
+${input.code ? `
+<p class="card-note">${input.mode === "INVITE_ONLY" ? "If this address is invited, we sent an 8-digit code." : "We sent an 8-digit code to your email."}</p>
+<form method="post" action="/api/auth/email/verify" novalidate>
+  <label class="sr-only" for="code">Email code</label>
+  <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="Enter 8-digit code" pattern="[0-9]{8}" maxlength="16" required>
+  <button class="code-submit">Verify code</button>
+</form>
+<p class="alternate"><a href="/login">Use another sign-in method</a></p>` : `
+<form method="post" action="/api/auth/email/start" novalidate>
+  <button type="submit" hidden></button>
+  <button class="secondary" formaction="/api/auth/google/start" formnovalidate>${googleIcon}Continue with Google</button>
+  ${input.webView ? '<p class="hint">Open in Safari or Chrome for Google sign-in, or use an email code here.</p>' : ""}
+  <div class="divider">OR</div>
+  <label class="sr-only" for="email">Email</label>
+  <input id="email" name="email" type="email" autocomplete="email" placeholder="Enter your email" maxlength="254" required>
+  <button class="email-submit">Continue with email</button>
+  ${input.mode === "INVITE_ONLY" ? `
+  <details${invite ? " open" : ""}>
+    <summary>Have an invite code?</summary>
+    <label for="invite">Invite code</label>
+    <input id="invite" name="invite" autocomplete="off" maxlength="128" value="${escape(invite)}">
+  </details>` : ""}
 </form>`}
-<footer>Beta · Results subject to source websites · <a href="/privacy">Privacy</a></footer>`);
+${consent}
+</div>`, "auth-landing");
 }
 
 export function pilotPrivacyPage(contact: string | undefined): string {
   const email = contact && /^[A-Za-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(contact) ? contact : undefined;
-  return page("Privacy · Praxis","How the Praxis beta uses and retains your information.",`
+  return page("Privacy · Keenway","How the Keenway beta uses and retains your information.",`
+<article class="privacy">
 <h1>Privacy</h1>
 <h2>Sign-in credentials</h2><p>Sessions expire after seven days, email codes and OAuth state after ten minutes, and invitation codes after seven days. Credentials become invalid at expiry. Expired records are deleted on application startup or during administrative cleanup.</p>
 <h2>Account data and deletion</h2><p>We retain your account, acquisition channel, conversations, search inputs, shared location, results, preferences and feedback while your account exists. You can contact the pilot operator at any time for immediate deletion of your account and its data.
 ${email ? ` Contact <a href="mailto:${escape(encodeURIComponent(email).replace("%40","@"))}">${escape(email)}</a>.` : " Use the support contact shared through your pilot onboarding or beta announcement."}</p>
-<h2>Diagnostics</h2><p>Detailed run traces are retained short-term for troubleshooting. Before cleanup, we may turn them into anonymous engineering records with personal identifiers and original user input removed. We may use de-identified data to improve Praxis.</p>
-<h2>Service providers</h2><p>Cloudflare hosts Praxis, Supabase Tokyo stores its data, DeepSeek processes model inputs, Google provides sign-in and Maps services, and Resend delivers sign-in codes.</p>`);
+<h2>Diagnostics</h2><p>Detailed run traces are retained short-term for troubleshooting. Before cleanup, we may turn them into anonymous engineering records with personal identifiers and original user input removed. We may use de-identified data to improve Keenway.</p>
+<h2>Service providers</h2><p>Cloudflare hosts Keenway, Supabase Tokyo stores its data, DeepSeek processes model inputs, Google provides sign-in and Maps services, and Resend delivers sign-in codes.</p>
+</article>`);
 }

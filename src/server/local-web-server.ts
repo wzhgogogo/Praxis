@@ -276,7 +276,7 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
   const publicPage = (response: ServerResponse, html: string, status = 200, cookie?: string) => {
     response.writeHead(status, {
       "content-type":"text/html; charset=utf-8", "cache-control":"no-store", "referrer-policy":"strict-origin-when-cross-origin",
-      "x-content-type-options":"nosniff", "content-security-policy":"default-src 'none'; font-src 'self'; style-src 'unsafe-inline'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'",
+      "x-content-type-options":"nosniff", "content-security-policy":"default-src 'none'; script-src 'self'; font-src 'self'; style-src 'unsafe-inline'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'",
       ...(cookie ? {"set-cookie":cookie} : {}),
     });
     response.end(html);
@@ -388,7 +388,7 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
         }
         if (method === "POST" && url.pathname === "/api/auth/email/verify") {
           const body = await authBody(request);
-          const login = await auth.finishEmail(cookies(request).get(EMAIL_COOKIE),requireString(body,"code"),acquisition(request));
+          const login = await auth.finishEmail(cookies(request).get(EMAIL_COOKIE),requireString(body,"code").replace(/\s+/g,""),acquisition(request));
           const headers = [sessionCookie(login.sessionToken,secureCookies),sessionCookie("",secureCookies,0,EMAIL_COOKIE),clearAttribution];
           if (isForm(request)) redirect(response,"/",headers);
           else json(response,201,{user:login.user},{"set-cookie":headers,"cache-control":"no-store"});

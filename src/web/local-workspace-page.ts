@@ -5,7 +5,7 @@ const SIDEBAR_ICON = '<svg class="sidebar-open-icon" viewBox="0 0 24 24" aria-hi
 export const LOCAL_WORKSPACE_PAGE = `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content"/>
-<title>Praxis — Your plans</title>
+<title>Keenway — Your plans</title>
 <style>
 @font-face{font-family:'DM Sans';src:url('/assets/dm-sans.woff2') format('woff2');font-weight:100 1000;font-display:swap}
 :root{--ink:#15172B;--ink-3:#5F6275;--line:#E3E5EC;--fill:#F5F6F9;--brand:#3D5AFE;--surface:#fff;--radius-card:24px;--radius-media:12px;--touch:44px;--ui-font:'DM Sans','PingFang SC','Hiragino Sans GB','Hiragino Sans','Microsoft YaHei UI','Noto Sans CJK SC',sans-serif;font-family:var(--ui-font);font-size:15px;line-height:1.5;color:#15172B;background:#fff;font-variant-numeric:tabular-nums}
@@ -282,11 +282,11 @@ SOFTWARE.
 
 -->
 <div id="landing-atmosphere" aria-hidden="true" data-mode="off" data-active="false" data-renderer="static"><canvas id="landing-waves" hidden></canvas></div>
-<section id="login" hidden><h1>Welcome to Praxis</h1><p>Sign in to continue your plans.</p>
+<section id="login" hidden><h1>Welcome to Keenway</h1><p>Sign in to continue your plans.</p>
 <form id="login-form"><label for="access-token">Access token</label><input id="access-token" autocomplete="off" required/><button class="primary">Sign in</button></form>
 <p id="login-error" role="alert" hidden></p><p>Local Fixture access: praxis-fixture-a. No real reservations.</p></section>
 <div id="app" hidden>
-<header id="topbar"><button id="menu" aria-label="My plans" aria-expanded="false" aria-controls="plans">${SIDEBAR_ICON}</button><a href="#" id="brand" class="brand" aria-label="Praxis home">Praxis<span class="cursor"></span></a><button id="new-case">New plan <span aria-hidden="true">+</span></button></header>
+<header id="topbar"><button id="menu" aria-label="My plans" aria-expanded="false" aria-controls="plans">${SIDEBAR_ICON}</button><a href="#" id="brand" class="brand" aria-label="Keenway home">Keenway<span class="cursor"></span></a><button id="new-case">New plan <span aria-hidden="true">+</span></button></header>
 <div id="backdrop" hidden></div><aside id="plans" aria-label="My plans"><div id="plans-brand"><button id="collapse-plans" aria-label="Collapse sidebar" aria-controls="plans">${SIDEBAR_ICON}</button></div><div id="plans-heading"><h2>My plans</h2></div><nav id="case-list"></nav><details id="profile"><summary><span id="profile-avatar" aria-hidden="true">P</span><span id="profile-label">Profile</span></summary><p id="profile-name" hidden></p><button id="logout">Sign out</button></details></aside>
 <main><section id="home"><h1>What do you want to plan?</h1><div id="home-composer"></div></section>
 <section id="case-workspace" hidden><div id="topbar-sentinel" aria-hidden="true"></div><div id="reconnecting" role="status" hidden>Reconnecting…</div><div class="workspace-head"><h1 id="case-title"></h1></div><div class="workspace-conditions"><div id="request-conditions" aria-label="Plan conditions"></div><button id="saved" aria-label="Saved"><svg class="saved-icon" aria-hidden="true" viewBox="5 3 14 18"><path d="M6 4h12v17l-6-4-6 4z"/></svg><span>Saved</span><span id="saved-count">0</span></button></div>
@@ -315,15 +315,10 @@ export const PILOT_WORKSPACE_PAGE = LOCAL_WORKSPACE_PAGE
   .replace("<body>", '<body data-auth-mode="PILOT">')
   .replace(/<section id="login" hidden>[\s\S]*?<\/section>/, "")
   .replace("</style>", `
-.pilot-feedback{margin:16px 0;color:#5F6275;font-size:13px}.pilot-feedback button{margin:4px}.pilot-feedback input,.pilot-feedback select{font:inherit;color:#15172B;background:white;border:1px solid #dce0ee;border-radius:8px;padding:6px;max-width:100%}.pilot-feedback form label{display:block}
+.pilot-feedback{margin:16px 0;color:#5F6275;font-size:13px}.pilot-feedback button{margin:4px}.pilot-feedback input{font:inherit;color:#15172B;background:white;border:1px solid #dce0ee;border-radius:8px;padding:6px;max-width:100%}.pilot-feedback form label{display:block}
 #profile .pilot-feedback{padding:0 8px}#profile .pilot-feedback a{color:#3D5AFE}
 </style>`)
   .replace('<button id="logout">Sign out</button>', `
-<form id="pilot-preferences" class="pilot-feedback" hidden>
-<label for="pilot-channel">Where would you prefer to get results?</label>
-<select id="pilot-channel" required><option value="">Choose</option><option value="WEB">Web</option><option value="LINE">LINE</option><option value="WHATSAPP">WhatsApp</option><option value="OTHER">Other</option></select>
-<input id="pilot-channel-note" maxlength="200" aria-label="Optional preference note" placeholder="Optional note">
-<button id="pilot-preference-save">Save preference</button></form>
 <p class="pilot-feedback">Beta · Results subject to source websites · <a href="/privacy">Privacy</a></p><button id="logout">Sign out</button>`)
   .replace('<button data-answer="NO">Not yet</button></div></section>', `
 <button data-answer="NO">Not yet</button></div>

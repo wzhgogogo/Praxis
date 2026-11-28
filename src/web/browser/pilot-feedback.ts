@@ -68,19 +68,8 @@ async function saveUsefulness(caseId: string, useful: boolean, comment?: string)
   }
 }
 
-export function initializePilotFeedback(preferredChannel: string | null | undefined, saveBooking: SaveBooking) {
+export function initializePilotFeedback(saveBooking: SaveBooking) {
   if (!isPilot) return;
-  const preferences = byId<HTMLFormElement>("pilot-preferences");
-  preferences.hidden = !!preferredChannel;
-  preferences.onsubmit = async event => {
-    event.preventDefault();
-    const channel = byId<HTMLSelectElement>("pilot-channel").value;
-    const note = byId<HTMLInputElement>("pilot-channel-note").value;
-    try {
-      await actions.api("/api/pilot-preferences",{method:"POST",body:JSON.stringify({channel,note})});
-      preferences.hidden = true;
-    } catch (error) { report(error); }
-  };
   for (const [id,value] of [["pilot-useful-yes",true],["pilot-useful-no",false]] as const) byId(id).onclick = () => {
     const caseId = state.view?.case.caseId;
     if (!caseId || useful) return;

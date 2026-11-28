@@ -22,7 +22,7 @@ let current: {view: string; caseId?: string; started: number; visibleSince: numb
 const clickIds = new Set([
   "send","menu","new-case","stop","question-stop","next","previous","details-button","choose","departure","direct-source",
   "saved","bookmark","refresh","find-more","empty-more","empty-retry","use-location","cover-open","detail-photo-open",
-  "pilot-useful-yes","pilot-useful-no","pilot-usefulness-save","pilot-preference-save","pilot-booking-save","logout",
+  "pilot-useful-yes","pilot-useful-no","pilot-usefulness-save","pilot-booking-save","logout",
 ]);
 const touch = () => matchMedia("(pointer: coarse)").matches;
 function body(events: Event[]) {

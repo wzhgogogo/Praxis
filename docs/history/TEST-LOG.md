@@ -80,3 +80,24 @@
 Chromium 真实点击后在同一浏览器任务内刷新，随后在 PGlite 核对两个主答案。B1 与实用性均使用实际写入接口验证备注修改保留主答案，以及无备注重发保留最后备注。503 时仍可从首页提交新计划，401 走现有登录跳转。
 
 并发回归暂停上一轮结算，直到同一 Case 的刷新开始。旧版将上一轮写成 `SEARCHING`。修复后第一轮仍为 `PRESENT_RESULTS`，交付数与 Google 计数正确，刷新只计本轮用量。分别覆盖轨迹步号和累计计数两条路径。首轮默认门禁的浏览器静态导入环已通过复用工作区请求回调消除，最终全量为 0 失败、取消或跳过。
+
+<a id="phase-3d-pilot-closeout-20261128"></a>
+
+## 2026-11-28 · 3d PILOT 收尾验收
+
+在 `codex/feat-3d-release-integration` 的稀疏工作树验证基于 `70f9d0bcb` 的收尾改动，状态为 draft / not integrated。验收使用 Offline、Fixture、既有录制和本机 Chromium。
+
+| 命令 | 本轮结果 |
+| --- | --- |
+| `npm run check:worktree` | 通过，非 cone 稀疏检出 |
+| `npm run typecheck` | 通过 |
+| `npm run arch:check` | 通过，禁止依赖 0 |
+| `npm run build` | 通过 |
+| `npm test` | 2,015/2,015，0 失败、取消或跳过 |
+| `npm run test:browser:fixture` | 619/619（G2 5/5，其余 Chromium 614/614），G6 160/160。全部 0 失败、取消或跳过 |
+
+首轮浏览器门禁 618/619。C1 后续读取停留在 `PENDING`，入口以退出码 1 结束，G6 未运行。定向运行复现同一断言。旧回环夹具将多条 CDP 连接转发给同一个 Chromium 进程，健康读取结束时执行的真实 `Browser.close` 关闭了后续连接共用的浏览器。夹具改为每条连接启动独立 Chromium，保留生产关闭行为与原有断言。完整 C1 定向复验 5/5，六项门禁复验退出码均为 0。
+
+覆盖 CDP 会话清理、首卡耗时和结束数据、认证页表单与视觉不变量、PILOT 两类反馈及 SSE 重连。另用本机 Chromium 在 `1440×900` 和 `390×844` 各查看 5 张临时截图，检查登录页、邮箱与验证码聚焦及无效提交态、工作区和隐私页。未发现横向溢出、重叠、裁剪或原生校验气泡。截图保存在工作树外。
+
+真实 Linux Docker 镜像、Cloudflare Workers Paid 容器部署、真实 Google OAuth、真实 Resend 邮件及部署后容器内 3 次串行只读探针均待上云验证。本轮未执行 Live API 调用或 Cloudflare Browser Run 网络请求。
