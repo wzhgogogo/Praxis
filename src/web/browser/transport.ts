@@ -73,20 +73,54 @@ export async function syncCaseList(){
   finally{state.caseListSyncing=false;scheduleCaseListSync();}
 }
 let reconnectTimer:number|undefined;
+let streamInterrupted=false;
+let pendingStreamRecovery:{nav:number;caseId:string}|undefined;
 function clearReconnect(){clearTimeout(reconnectTimer);reconnectTimer=undefined;show('reconnecting',false);}
-export function closeStream(){const stream=state.stream;state.stream=null;state.streamCaseId=null;state.deferredView=null;stream?.close();clearReconnect();}
+export function closeStream(keepReconnect=false){
+  const stream=state.stream;
+  state.stream=null;state.streamCaseId=null;state.deferredView=null;
+  pendingStreamRecovery=undefined;streamInterrupted=false;
+  stream?.close();
+  if(!keepReconnect)clearReconnect();
+}
 export function openStream(caseId:string,nav:number){
-  closeStream();show('reconnecting',false);
+  const recovering=state.streamCaseId===caseId&&(streamInterrupted||state.stream?.readyState===EventSource.CLOSED);
+  closeStream(recovering&&state.stream?.readyState===EventSource.CONNECTING);
+  streamInterrupted=recovering;
   const stream=new EventSource(casePath(caseId)+'/events');state.stream=stream;state.streamCaseId=caseId;
   const current=()=>currentCase(nav,caseId)&&state.stream===stream;
-  let opened=false,reconnecting=false,checkedClosedSession=false;
-  stream.addEventListener('open',()=>{if(current()){const reconnected=opened||reconnecting;opened=true;reconnecting=false;clearReconnect();if(reconnected){pilotEvent("SSE_RECONNECTED",{},caseId);resumePhotos();}}});
-  stream.addEventListener('error',()=>{if(!current())return;reconnecting=true;if(stream.readyState===EventSource.CLOSED){
-    clearReconnect();
-    if(isPilot&&!checkedClosedSession){checkedClosedSession=true;void api("/api/session").catch(()=>{});}
-  }else if(stream.readyState===EventSource.CONNECTING&&reconnectTimer===undefined&&$('reconnecting').hidden){const timer=setTimeout(()=>{if(reconnectTimer!==timer)return;reconnectTimer=undefined;if(current()&&stream.readyState===EventSource.CONNECTING)show('reconnecting',true);},5000);reconnectTimer=timer;}scheduleCaseListSync();});
+  let opened=false,checkedClosedSession=false;
+  stream.addEventListener('open',()=>{
+    if(!current())return;
+    const reconnected=opened||streamInterrupted;
+    opened=true;streamInterrupted=false;clearReconnect();
+    if(reconnected){pilotEvent("SSE_RECONNECTED",{},caseId);resumePhotos();}
+  });
+  stream.addEventListener('error',()=>{
+    if(!current())return;
+    streamInterrupted=true;
+    if(stream.readyState===EventSource.CLOSED){
+      clearReconnect();
+      if(isPilot&&!checkedClosedSession){checkedClosedSession=true;void api("/api/session").catch(()=>{});}
+    }else if(stream.readyState===EventSource.CONNECTING&&reconnectTimer===undefined&&$('reconnecting').hidden){
+      // The same Plan may replace a failed connection before its five seconds elapse.
+      const timer=setTimeout(()=>{
+        if(reconnectTimer!==timer)return;
+        reconnectTimer=undefined;
+        if(currentCase(nav,caseId)&&state.streamCaseId===caseId&&state.stream?.readyState===EventSource.CONNECTING)show('reconnecting',true);
+      },5000);
+      reconnectTimer=timer;
+    }
+    scheduleCaseListSync();
+  });
   stream.addEventListener('case',event=>{if(!current())return;try{receiveCase(JSON.parse(event.data) as WorkspaceView,nav,caseId);}catch(error){pilotEvent("CLIENT_ERROR",{code:"INVALID_STREAM_DATA"},caseId);report(error);}});
   scheduleCaseListSync();
+}
+export function recoverCaseStream(nav:number,caseId:string,force=false){
+  if(!currentCase(nav,caseId)||state.signingOut)return;
+  if(!force&&state.streamCaseId===caseId&&state.stream?.readyState===EventSource.OPEN)return;
+  if(state.blocked)pendingStreamRecovery={nav,caseId};
+  else openStream(caseId,nav);
 }
 export function receiveCase(view:WorkspaceView,nav:number,caseId:string){
   if(!currentCase(nav,caseId)){updateCases(view.case);return false;}
@@ -106,6 +140,7 @@ export function resumeCase(nav:number,caseId:string|undefined){
   if(!currentCase(nav,caseId))return;
   state.blocked=false;state.researching=false;
   if(!flushDeferredView())actions.render();
+  if(caseId&&pendingStreamRecovery?.nav===nav&&pendingStreamRecovery.caseId===caseId)recoverCaseStream(nav,caseId,true);
 }
 export async function reportCaseError(error:unknown,nav:number,caseId:string|undefined){
   if(!currentCase(nav,caseId))return;

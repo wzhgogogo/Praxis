@@ -5,7 +5,7 @@ import type { ConditionKind, ConditionValue } from './actions.js';
 import { previewPace } from './preview.js';
 import { connectWorkspace } from "./actions.js";
 import { bindPhotoGestures, closePhotos, movePhoto, observePhotoCredits, openPhotos } from "./photos.js";
-import { accept, api, casePath, currentCase, openStream, receiveCase, refreshCaseLinks, reportCaseError, resetCaseRequests, resumeCase, scheduleCaseListSync, updateCases } from "./transport.js";
+import { accept, api, casePath, currentCase, openStream, receiveCase, recoverCaseStream, refreshCaseLinks, reportCaseError, resetCaseRequests, resumeCase, scheduleCaseListSync, updateCases } from "./transport.js";
 import { $, clearError, desktopLayout, element, report, requestId, requireView, show, state, text } from "./runtime.js";
 import { render, renderAnswer, renderConditions } from "./views.js";
 import { availabilityExpired, clearSlotSelection, currentHandoff, forgetSlotSelection, needsSlotReselection, offerFor, selectSlot } from "./selected-slot.js";
@@ -17,6 +17,17 @@ import { blurComposer, cancelClarificationReveal, focusComposer, focusAdjustment
 import { cancelPreparation, clearEntryTransition, fixturePresentation } from "./preview.js";
 'use strict';
 connectWorkspace({render,accept,api,casePath,closeAnswer,currentCase,editCondition,finishPreparation,loadCase,openAnswer,openStream,refreshCaseLinks,reportCaseError,resetCaseRequests,scheduleCaseListSync,setView,updateCases});
+function recoverActiveStream(force=false){
+  const caseId=state.view?.case.caseId;
+  if(caseId)recoverCaseStream(state.nav,caseId,force);
+}
+let wasHidden=false;
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='hidden')wasHidden=true;
+  else if(document.visibilityState==='visible'&&wasHidden){wasHidden=false;recoverActiveStream(true);}
+});
+window.addEventListener('pageshow',event=>{if(event.persisted)recoverActiveStream(true);});
+window.addEventListener('online',()=>{if(state.stream?.readyState!==EventSource.OPEN)recoverActiveStream();});
 observePhotoCredits();
 desktopLayout.addEventListener('change',()=>{closePlans();syncSidebar();});syncSidebar();
 $('collapse-plans').onclick=event=>{if(desktopLayout.matches){state.sidebarCollapsed=true;syncSidebar();if(event.detail===0)$('menu').focus({preventScroll:true});}else closePlans(event.detail===0);};
@@ -116,6 +127,7 @@ export async function submitRequirement(message:string,preserveComposer=false){
     if(draftKey()===targetKey&&$('message').value.trim()===message)setMessage('');
   }
   if(!currentCase(nav,caseId)){updateCases(p.view.case);return false;}
+  if(caseId)recoverCaseStream(nav,caseId);
   state.pendingCase=null;state.blocked=false;state.sending=false;
   if(!modelFailed&&old&&context.view==='CANDIDATES'&&p.view.restaurant.requirementRevision!==old.restaurant.requirementRevision)forgetSlotSelection();
   if(!modelFailed||!old)state.ui={view:'CANDIDATES',candidateId:null,reselectSlot:false};
@@ -125,7 +137,7 @@ export async function submitRequirement(message:string,preserveComposer=false){
   if(modelFailed)state.researching=false;
   accept(p.view);
   if(modelFailed)$('understanding-error').scrollIntoView({block:'nearest',behavior:'instant'});
-  if(!old||state.streamCaseId!==p.view.case.caseId)openStream(p.view.case.caseId,nav);
+  if(!old)openStream(p.view.case.caseId,nav);
   savePosition();return !modelFailed;
  }catch(error){
   if(currentCase(nav,caseId)){
@@ -172,7 +184,9 @@ export async function refreshCase(){
  state.blocked=true;state.researching=true;render();
  try{
   const p=await api<{view:WorkspaceView}>(casePath(caseId)+'/refresh',{method:'POST',body:JSON.stringify({taskVersion:requireView().case.taskVersion,requestId:requestId()})});
-  return receiveCase(p.view,nav,caseId);
+  const accepted=receiveCase(p.view,nav,caseId);
+  recoverCaseStream(nav,caseId);
+  return accepted;
  }catch(error){
   if(currentCase(nav,caseId))cancelPreparation();
   await reportCaseError(error,nav,caseId);return false;
@@ -223,6 +237,7 @@ export async function findMore(){
     const p=await api<{view:WorkspaceView}>(casePath(caseId)+'/another-batch',{method:'POST',body:JSON.stringify({taskVersion:requireView().case.taskVersion,requestId:requestId()})});
     if(currentCase(nav,caseId)){state.ui.atEnd=false;state.ui.candidateId=null;clearSlotSelection();}
     receiveCase(p.view,nav,caseId);
+    recoverCaseStream(nav,caseId);
   }catch(error){await reportCaseError(error,nav,caseId);}
   finally{resumeCase(nav,caseId);}
 }

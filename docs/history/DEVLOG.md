@@ -45,3 +45,11 @@ Phase 3c 合入提交 `514cecb9095b47b4808a840269a150b944bd3456` 保留工作树
 Cloudflare Browser Run 在断开 Playwright 前通过 CDP 发送 `Browser.close`，清理等待有上界。本机回环夹具改用每条连接独立的真实 Chromium 进程，保留并发读取、故障注入和后续读取的隔离断言。只读连通性探针支持跨来源串行间隔，区分开会话和读取阶段的错误，并在导航前准备观察。`READ_FINISHED` 增加 `firstCardMs`，有首张候选卡时记录该轮从读取开始到首卡的耗时，运营只读 SQL 同步取值。
 
 Visual Direction 0.19 和 Test Skill 1.12 记录认证页面的视觉不变量、真实滚动和命中检查、异步操作边界及遥测收件验证。[离线门禁与待上云项](TEST-LOG.md#phase-3d-pilot-closeout-20261128)。
+
+<a id="phase-3d-sse-resume-20261129"></a>
+
+## 2026-11-29 · 3d 同 Plan 前台恢复与 SSE 重连
+
+基于 `0c6106ded` 修复手机从后台返回后停留在加载态的问题。交付状态为 draft / not integrated。页面从隐藏恢复可见或从浏览器往返缓存恢复时，替换当前 Plan 的流并接收服务器最新快照。网络恢复只在流未打开时补连。同 Plan 发消息、刷新和换批收到响应时，也检查流状态。
+
+请求进行中的恢复按 Plan 和导航记录一次，解锁并应用最新缓冲快照后再换流。切 Plan 时清除待恢复记录。已发生的断流沿用五秒提示、`CLOSED` 清理、`SSE_RECONNECTED` 和有界相册重试。仍报 `OPEN` 的流仅因前台唤醒而替换时，无额外重连埋点。[离线验收](TEST-LOG.md#phase-3d-sse-resume-20261129)。

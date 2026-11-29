@@ -101,3 +101,22 @@ Chromium 真实点击后在同一浏览器任务内刷新，随后在 PGlite 核
 覆盖 CDP 会话清理、首卡耗时和结束数据、认证页表单与视觉不变量、PILOT 两类反馈及 SSE 重连。另用本机 Chromium 在 `1440×900` 和 `390×844` 各查看 5 张临时截图，检查登录页、邮箱与验证码聚焦及无效提交态、工作区和隐私页。未发现横向溢出、重叠、裁剪或原生校验气泡。截图保存在工作树外。
 
 真实 Linux Docker 镜像、Cloudflare Workers Paid 容器部署、真实 Google OAuth、真实 Resend 邮件及部署后容器内 3 次串行只读探针均待上云验证。本轮未执行 Live API 调用或 Cloudflare Browser Run 网络请求。
+
+<a id="phase-3d-sse-resume-20261129"></a>
+
+## 2026-11-29 · 3d 同 Plan SSE 恢复验收
+
+在 `codex/feat-3d-release-integration` 稀疏工作树验证基于 `0c6106ded` 的修复。390×844 Chromium 夹具新增三条回归，分别覆盖普通切回前台、POST 响应等待中切回前台，以及旧流为 `CLOSED` 时在同 Plan 发消息。前两条使旧流保持 `OPEN` 但丢弃快照。三条均确认 POST 只返回加载态，旧连接关闭且只有一条替代连接，新流送达的结果渲染为卡片。修复前，三条均等不到新的 `/events` 响应。
+
+| 命令 | 最终结果 |
+| --- | --- |
+| `npm run check:worktree` | 通过，非 cone 稀疏检出 |
+| `npm run typecheck` | 通过 |
+| `npm run arch:check` | 通过，禁止依赖 0 |
+| `npm run build` | 通过 |
+| `npm test` | 2,015/2,015 |
+| `npm run test:browser:fixture` | 622/622（G2 5/5、其余 Chromium 617/617），G6 160/160 |
+
+首轮浏览器门禁通过 616/622，六条 Round 27 用例在动态导入 `closeStream` 时失败。恢复原有导出后，六条既有用例和三条新回归定向复验 9/9。最终源码顺序复跑全部门禁，失败、取消、跳过均为 0。Round 23 的五秒提示、Round 25 的相册恢复及 PILOT 的重连埋点也通过全量复跑。
+
+验收使用离线夹具和本机 Chromium。手机真机复验待完成。

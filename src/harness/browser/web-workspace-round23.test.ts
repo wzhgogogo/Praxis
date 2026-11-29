@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
 import { test } from 'node:test';
 import { mkdir,writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -249,3 +250,121 @@ test('Round23 UI: R2 native SSE debounce, replacement ownership and CLOSED sideb
   let listReads=0;const summaries=(await(await page.request.get('/api/cases')).json()).cases as RestaurantCaseView['case'][];const active=summaries.find(c=>c.caseId===a)!;active.status='ACTIVE';active.phase='SEARCHING';await page.route('**/api/cases',r=>{if(r.request().method()==='GET'){listReads++;return r.fulfill({json:{cases:summaries}});}return r.continue();});current.case.taskVersion++;await page.evaluate(view=>{const all=(window as unknown as {r23Native:EventSource[]}).r23Native;all.at(-1)!.dispatchEvent(new MessageEvent('case',{data:JSON.stringify(view)}));window.dispatchEvent(new Event('focus'));},current);await page.clock.runFor(1800);await page.waitForFunction(id=>document.querySelector('.case-link[data-case-id="'+id+'"] small')?.textContent==='In progress',a);const n=listReads;await page.clock.fastForward(1800);await page.waitForFunction(()=>document.querySelector('.case-link small')!==null);for(let i=0;i<20&&listReads===n;i++)await new Promise(r=>setTimeout(r,20));assert.ok(listReads>n,'CLOSED still schedules the sidebar background sync');
  }finally{await context.close();await browser.close();await host.close();}
 });
+
+type ObservedStream = EventSource & { dropCaseEvents: boolean };
+type StreamFixtureWindow = typeof window & { workspaceStreams: ObservedStream[] };
+
+function setWorkspaceVisibility(page: Page, visibility: DocumentVisibilityState) {
+  return page.evaluate(value => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value });
+    Object.defineProperty(document, 'hidden', { configurable: true, value: value === 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, visibility);
+}
+
+for (const recovery of ['foreground', 'foreground during POST', 'CLOSED during send'] as const) {
+  test(`Workspace SSE recovers the same plan on ${recovery}`, { timeout: 30_000 }, async () => {
+    let holdSearch = false;
+    let releaseSearch!: () => void;
+    const search = new Promise<void>(resolve => { releaseSearch = resolve; });
+    let releasePost!: () => void;
+    const post = new Promise<void>(resolve => { releasePost = resolve; });
+    const host = await startWorkspaceFixture({ revisionScenario: 'missing', beforeSearch: async () => {
+      if (holdSearch) await search;
+    } });
+    const browser = await chromium.launch({ headless: true, args: ['--disable-background-networking'] });
+    const context = await browser.newContext({ baseURL: host.baseUrl, viewport: { width: 390, height: 844 },
+      hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+    await context.route('**/*', route => new URL(route.request().url()).origin === host.baseUrl ? route.continue() : route.abort());
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    try {
+      await page.addInitScript(() => {
+        const streams: ObservedStream[] = [];
+        (window as StreamFixtureWindow).workspaceStreams = streams;
+        const Native = window.EventSource;
+        window.EventSource = class extends Native {
+          dropCaseEvents = false;
+          constructor(url: string | URL, options?: EventSourceInit) {
+            super(url, options);
+            streams.push(this);
+            this.addEventListener('case', event => {
+              if (this.dropCaseEvents) event.stopImmediatePropagation();
+            });
+          }
+        };
+      });
+      await signIn(page, host);
+      const caseId = await create(page);
+      await page.waitForFunction(() => (window as StreamFixtureWindow).workspaceStreams[0]?.readyState === EventSource.OPEN);
+      const streamIsReadyForRecovery = await page.evaluate(closed => {
+        const stream = (window as StreamFixtureWindow).workspaceStreams[0]!;
+        if (closed) stream.close();
+        else stream.dropCaseEvents = true;
+        return stream.readyState === (closed ? EventSource.CLOSED : EventSource.OPEN);
+      }, recovery === 'CLOSED during send');
+      assert.ok(streamIsReadyForRecovery);
+      if (recovery === 'foreground during POST') {
+        await page.route('**/api/conversations/*/messages', async route => {
+          const response = await route.fetch();
+          await post;
+          await route.fulfill({ response });
+        }, { times: 1 });
+      }
+      holdSearch = true;
+      const eventPath = `/api/cases/${encodeURIComponent(caseId)}/events`;
+      const reopened = page.waitForResponse(response => new URL(response.url()).pathname === eventPath && response.ok());
+      void reopened.catch(() => {});
+      const messageResponse = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/messages'));
+      await page.locator('#message').fill('For three people at 20:00 show two options under 10000 JPY');
+      await page.locator('#send').click();
+      if (recovery === 'foreground during POST') {
+        assert.equal(await page.locator('#send').isDisabled(), true);
+        await setWorkspaceVisibility(page, 'hidden');
+        await setWorkspaceVisibility(page, 'visible');
+        assert.equal(await page.evaluate(() => (window as StreamFixtureWindow).workspaceStreams.length), 1,
+          'do not replace the stream while the response is still pending');
+      }
+      releasePost();
+      const response = await messageResponse;
+      assert.equal(response.status(), 200);
+      const { view } = await response.json() as { view: RestaurantCaseView };
+      assert.equal(view.restaurant.progress.active, true, 'the POST must return before the revised results');
+      await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('#send')?.disabled);
+      await page.locator('#progress').waitFor();
+
+      if (recovery === 'foreground') {
+        await setWorkspaceVisibility(page, 'hidden');
+        const updates = new EventEmitter();
+        const unsubscribe = host.application.subscribeCaseUpdates(latest => {
+          if (latest.case.caseId === caseId && latest.restaurant.requirementRevision === 2 && latest.case.phase === 'PRESENT_RESULTS') {
+            updates.emit('results');
+          }
+        });
+        try {
+          const results = once(updates, 'results', { signal: AbortSignal.timeout(8_000) });
+          releaseSearch();
+          await results;
+        } finally { unsubscribe(); }
+        assert.equal(await page.locator('#progress').isVisible(), true, 'the old OPEN stream missed the completed view');
+        await setWorkspaceVisibility(page, 'visible');
+      }
+      await reopened;
+      releaseSearch();
+      await page.locator('#progress').waitFor({ state: 'hidden' });
+      await page.waitForFunction(() => document.getElementById('card-counter')?.textContent === '1 of 2');
+      await page.locator('#next').click();
+      assert.equal(await page.locator('#restaurant-name').innerText(), 'Fixture new option');
+      assert.ok(await page.evaluate(() => {
+        const [original, replacement, extra] = (window as StreamFixtureWindow).workspaceStreams;
+        return original?.readyState === EventSource.CLOSED && replacement?.readyState === EventSource.OPEN && !extra;
+      }), 'one replacement owns the same plan and the original stream is closed');
+    } finally {
+      releasePost();
+      releaseSearch();
+      await context.close();
+      await browser.close();
+      await host.close();
+    }
+  });
+}
