@@ -40,10 +40,11 @@ async function caseHeader(page: Page) {
 }
 async function sidebarHeader(page: Page) {
   assert.equal(await page.locator('#plans-brand > #brand + #collapse-plans').count(), 1);
-  const brand = await page.locator('#brand').boundingBox(), button = await page.locator('#collapse-plans').boundingBox(), list = await page.locator('#case-list').boundingBox();
-  assert.ok(brand && button && list);
-  assert.equal(brand.x, 28, 'brand shares the plan text inset');
-  assert.ok(Math.abs(button.x + button.width - list.x - list.width) < 1, 'collapse control reaches the selected-row right edge');
+  const brand = await page.locator('#brand').boundingBox(), button = await page.locator('#collapse-plans').boundingBox(), drawer = await page.locator('#plans').boundingBox();
+  assert.ok(brand && button && drawer);
+  assert.equal(brand.x, page.viewportSize()!.width <= 340 ? 16 : 28, 'brand uses the header inset for this width');
+  assert.ok(Math.abs(drawer.x + drawer.width - button.x - button.width - 8) <= 1, 'collapse control sits close to the drawer edge');
+  assert.ok(button.x - brand.x - brand.width >= 7, 'brand and collapse control have room between them');
   assert.deepEqual([button.width, button.height], [32, 32]);
   assert.equal(await page.locator('#collapse-plans').evaluate(e => getComputedStyle(e).color), 'rgb(95, 98, 117)');
   assert.equal(await page.locator('#collapse-plans svg').evaluate(e => getComputedStyle(e).width), '20px');
@@ -118,12 +119,13 @@ for (const width of [390, 960, 1440]) test(`Workspace navigation ${width}: respo
       await page.setViewportSize({width:320,height:844});
       const narrowDrawer = await page.locator('#plans').boundingBox();
       assert.ok(narrowDrawer && Math.abs(narrowDrawer.width - 179.2) < 1, 'the drawer shrinks with a narrow screen');
+      await sidebarHeader(page);
       assert.equal(await page.locator('#profile-label').evaluate(label => label.scrollWidth <= label.clientWidth), true);
       await noOverflow(page);
       await page.setViewportSize({width,height:844});
       const close = await page.locator('#collapse-plans').boundingBox();assert.ok(close);
-      assert.equal(await page.evaluate(({ x, y, height }) => document.elementFromPoint(x - 5, y + height / 2)?.id, close), 'collapse-plans', '32px visual control keeps a 44px touch target');
-      await page.mouse.click(close.x - 5, close.y + close.height / 2);assert.equal(await page.locator('#plans').isVisible(), false);
+      assert.deepEqual(await page.evaluate(({ x, y, width, height }) => [x - 5, x + width + 5].map(point => document.elementFromPoint(point, y + height / 2)?.id), close), ['collapse-plans', 'collapse-plans'], 'the 44px touch target fits inside the drawer');
+      await page.mouse.click(close.x + close.width + 5, close.y + close.height / 2);assert.equal(await page.locator('#plans').isVisible(), false);
       assert.equal(await page.locator('#topbar #brand').count(), 1);assert.equal(await page.evaluate(() => (window as any).__mobileBrand === document.getElementById('brand')), true);
       await page.locator('#menu').click();await page.locator('#backdrop').click({ position: { x: width - 4, y: 12 } });
       assert.equal(await page.locator('#plans').isVisible(), false);assert.equal(await page.locator('#message').inputValue(), 'Keep my drawer draft');
