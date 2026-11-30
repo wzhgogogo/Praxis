@@ -176,72 +176,39 @@ test("calendar month postcondition ignores unrelated page changes and feeds NO_C
   } finally { await executor.close(); }
 });
 
-test("Chromium control observation discards only a handle confirmed disconnected between reads", async () => {
+test("Chromium control observation discards a node detached during the batch", async () => {
   const browser = await chromium.launch({ headless: true });
+  const registry = new PlaywrightControlRegistry();
   try {
     const page = await browser.newPage();
-    await page.setContent('<button id="transient">Transient</button><button id="attached">Attached</button><button id="disabled" disabled>Disabled</button>');
-    const registry = new PlaywrightControlRegistry();
-    let removed = false;
-    const observedPage = {
-      locator(selector: string) {
-        const locator = page.locator(selector);
-        if (!selector.startsWith("button,")) return locator;
-        return {
-          elementHandles: async () => (await locator.elementHandles()).map((handle, index) => {
-            if (index !== 0) return handle;
-            const evaluate = handle.evaluate.bind(handle) as (...args: any[]) => Promise<unknown>;
-            return new Proxy(handle, {
-              get(target, property, receiver) {
-                if (property === "evaluate") return async (...args: any[]) => {
-                  const result = await evaluate(...args);
-                  if (!removed) {
-                    removed = true;
-                    await page.locator("#transient").evaluate(element => element.remove());
-                  }
-                  return result;
-                };
-                const value = Reflect.get(target, property, receiver);
-                return typeof value === "function" ? value.bind(target) : value;
-              },
-            });
-          }),
-        };
-      },
-      url: () => page.url(),
-      evaluate: page.evaluate.bind(page),
-    } as Parameters<PlaywrightControlRegistry["observe"]>[0];
-    const controls = await registry.observe(observedPage);
-    assert.equal(removed, true);
+    await page.setContent('<button id="transient">Transient</button><button>Attached</button><button disabled>Disabled</button>');
+    await page.locator("#transient").evaluate(node => {
+      const getBounds = node.getBoundingClientRect.bind(node);
+      node.getBoundingClientRect = () => {
+        const bounds = getBounds();
+        node.remove();
+        return bounds;
+      };
+    });
+    const controls = await registry.observe(page);
+    assert.equal(await page.locator("#transient").count(), 0);
     assert.deepEqual(controls.map(control => [control.label, control.disabled]), [["Attached", false], ["Disabled", true]]);
-  } finally { await browser.close(); }
+  } finally { await registry.dispose(); await browser.close(); }
 });
 
 test("Chromium control observation preserves an attached control-read failure", async () => {
   const browser = await chromium.launch({ headless: true });
+  const registry = new PlaywrightControlRegistry();
   try {
     const page = await browser.newPage();
     await page.setContent('<button id="attached">Attached</button>');
-    const registry = new PlaywrightControlRegistry();
-    const observedPage = {
-      locator(selector: string) {
-        const locator = page.locator(selector);
-        if (!selector.startsWith("button,")) return locator;
-        return {
-          elementHandles: async () => (await locator.elementHandles()).map(handle => new Proxy(handle, {
-            get(target, property, receiver) {
-              if (property === "isVisible") return async () => { throw new Error("CONTROL_READ_FAILURE"); };
-              const value = Reflect.get(target, property, receiver);
-              return typeof value === "function" ? value.bind(target) : value;
-            },
-          })),
-        };
-      },
-      url: () => page.url(),
-      evaluate: page.evaluate.bind(page),
-    } as Parameters<PlaywrightControlRegistry["observe"]>[0];
-    await assert.rejects(registry.observe(observedPage), /CONTROL_READ_FAILURE/);
-  } finally { await browser.close(); }
+    const button = page.locator("#attached");
+    await button.evaluate(node => {
+      node.getBoundingClientRect = () => { throw new Error("CONTROL_READ_FAILURE"); };
+    });
+    await assert.rejects(registry.observe(page), /CONTROL_READ_FAILURE/);
+    assert.equal(await button.count(), 1);
+  } finally { await registry.dispose(); await browser.close(); }
 });
 
 test("Chromium control signatures ignore presentation-only classes but reject value and owner changes", async () => {

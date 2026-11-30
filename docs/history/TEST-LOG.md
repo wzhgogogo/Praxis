@@ -174,3 +174,17 @@ Chromium 真实点击后在同一浏览器任务内刷新，随后在 PGlite 核
 | `npm run test:browser:fixture` | 625/625（G2 5/5、其余 Chromium 620/620），G6 160/160 |
 
 六项门禁均以退出码 0 结束，失败、取消和跳过均为 0。门禁期间源码与测试一致，两处既有侧栏改动保留在未暂存区。本次证据来自 Offline 与本机 Fixture，修复后的线上 Cloudflare Browser Run 仍待复验。
+
+<a id="keenway-cdp-control-batch-20261130"></a>
+
+## 2026-11-30 · CDP 控件批量观察验收
+
+同一离线页面经本机回环转发至真实 Chromium，每轮返回 531 个控件。记录实际 CDP 请求总数，括号内为其中的 `Runtime.releaseObject`。
+
+| 运行方式 | 第一轮 | 第二轮 |
+| --- | ---: | ---: |
+| 改前源码 | 9,937（1,688） | 10,466（2,218） |
+| 改后源码 | 7（2） | 7（3） |
+| 改后 `dist/` | 7（2） | 7（3） |
+
+`check:worktree`、`typecheck`、`arch:check`、`build` 均通过。源码 Chromium/CDP 定向回归 15/15，编译产物同一大 DOM 夹具 1/1。覆盖开放 Shadow DOM、`display: contents`、隐藏控件、提示去重、日期、选项和 combobox 回读、跨轮节点身份、文档切换，以及点击、填入、选择和拒绝已替换的同名节点。全量运行发现两条旧测试仍在逐句柄 API 注入故障。将注入移到浏览器 DOM 入口后，日历与控件观察套件 12/12，继续验证脱离节点被丢弃且已连接控件的读取错误向上传播。证据为 Offline / 本机回环 Fixture，云端时延未实测。

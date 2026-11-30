@@ -1,4 +1,4 @@
-import type { ElementHandle, Page } from "playwright-core";
+import type { ElementHandle, JSHandle, Page } from "playwright-core";
 
 import type { BrowserControlHint, BrowserPageControl, BrowserSnapshot } from "./browser-runtime.js";
 import { BrowserRuntimeError } from "./browser-runtime-errors.js";
@@ -36,45 +36,81 @@ export async function observedLinkCovered(element: ElementHandle<SVGElement | HT
   }, expectedHref);
 }
 
-/** A clipped option is observable only through its visible owning list. */
-async function optionViewportState(locator: ElementHandle<SVGElement | HTMLElement>): Promise<{ clipped: boolean; covered: boolean }> {
-  return locator.evaluate(element => {
-    const owner = element.closest('[role="listbox"]') as HTMLElement | null;
-    if (!owner || !owner.isConnected || !owner.getClientRects().length) return { clipped: false, covered: true };
-    const item = element.getBoundingClientRect(); const bounds = owner.getBoundingClientRect();
-    const clipped = (owner.scrollHeight > owner.clientHeight || owner.scrollWidth > owner.clientWidth)
-      && (item.top < bounds.top || item.bottom > bounds.bottom || item.left < bounds.left || item.right > bounds.right);
-    const x = clipped ? Math.max(bounds.left + 1, Math.min(item.left + item.width / 2, bounds.right - 1)) : item.left + item.width / 2;
-    const y = clipped ? Math.max(bounds.top + 1, Math.min(item.top + item.height / 2, bounds.bottom - 1)) : item.top + item.height / 2;
-    const hit = document.elementFromPoint(x, y);
-    return { clipped, covered: !hit || !(clipped ? owner.contains(hit) : element.contains(hit)) };
-  }).catch(() => ({ clipped: false, covered: true }));
-}
 
-/**
- * Observes accessibility-facing DOM facts and pins each offered action to its
- * ElementHandle. The model receives only opaque ids; no selector or JavaScript
- * crosses the model boundary.
- */
-export class PlaywrightControlRegistry {
-  private revision = 0;
-  private targets = new Map<string, { element: ElementHandle<SVGElement | HTMLElement>; signature: string; ownerId?: string; nodeIdentity?: string; listboxIds?: string[] }>();
-  private nextNodeIdentity = 0;
+type ControlGroup = (typeof CONTROL_GROUPS)[number] & { hint?: BrowserControlHint };
+type PreviousControl = { index: number; nodeIdentity: string; listboxIds: string[] };
+type Inspection = {
+  node?: Element;
+  option?: Element;
+  groups?: readonly ControlGroup[];
+  previousNodes?: Element[];
+  identities?: readonly PreviousControl[];
+};
 
-  async dispose(): Promise<void> {
-    await Promise.all([...this.targets.values()].map(target => target.element.dispose().catch(() => undefined)));
-    this.targets.clear();
+/** Runs in Chromium. Keep the callback and its object methods self-contained
+ * for both tsx and the compiled worker. */
+function inspectControls(input: Inspection) {
+  const geometry = {
+    hit(element: Element, x: number, y: number) {
+      const root = element.getRootNode();
+      let hit = document.elementFromPoint(x, y);
+      while (hit?.shadowRoot && hit.getRootNode() !== root) {
+        const child = hit.shadowRoot.elementFromPoint(x, y);
+        if (!child || child === hit) break;
+        hit = child;
+      }
+      return hit;
+    },
+    visible(element: Element): boolean {
+      const style = getComputedStyle(element);
+      if (style.display === "contents") {
+        return [...element.childNodes].some(child => {
+          if (child instanceof Element) return this.visible(child);
+          if (child.nodeType !== Node.TEXT_NODE) return false;
+          const range = document.createRange();
+          range.selectNode(child);
+          const box = range.getBoundingClientRect();
+          return box.width > 0 && box.height > 0;
+        });
+      }
+      if (style.visibility !== "visible" || !element.checkVisibility()) return false;
+      const box = element.getBoundingClientRect();
+      return box.width > 0 && box.height > 0;
+    },
+    optionViewport(element: Element) {
+      const owner = element.closest('[role="listbox"]') as HTMLElement | null;
+      if (!owner || !owner.isConnected || !owner.getClientRects().length) return { clipped: false, covered: true };
+      const item = element.getBoundingClientRect(); const bounds = owner.getBoundingClientRect();
+      const clipped = (owner.scrollHeight > owner.clientHeight || owner.scrollWidth > owner.clientWidth)
+        && (item.top < bounds.top || item.bottom > bounds.bottom || item.left < bounds.left || item.right > bounds.right);
+      const x = clipped ? Math.max(bounds.left + 1, Math.min(item.left + item.width / 2, bounds.right - 1)) : item.left + item.width / 2;
+      const y = clipped ? Math.max(bounds.top + 1, Math.min(item.top + item.height / 2, bounds.bottom - 1)) : item.top + item.height / 2;
+      const hit = this.hit(element, x, y);
+      return { clipped, covered: !hit || !(clipped ? owner.contains(hit) : element.contains(hit)) };
+    },
+  };
+
+  const roots: Array<Document | ShadowRoot> = [document];
+  const queries = { all(selector: string) { return roots.flatMap(root => [...root.querySelectorAll(selector)]); } };
+  const forms = [...document.forms];
+  const visibleFormText = new Map<Element, string[]>();
+  const radioGroups = [...document.querySelectorAll('[role="radiogroup"]')];
+  const expandedListboxIds = new Set(
+    [...document.querySelectorAll('[role="combobox"][aria-expanded="true"]')]
+      .flatMap(owner => owner.getAttribute("aria-controls")?.split(/\s+/) ?? []),
+  );
+  const modalSelector = 'dialog[open], [role=dialog][aria-modal="true"], [role=alertdialog][aria-modal="true"]';
+  let activeModal: Element | undefined;
+  let hasNativeModal = false;
+  for (const modal of document.querySelectorAll(modalSelector)) {
+    if (!(modal as HTMLElement).getClientRects().length) continue;
+    const nativeModal = modal.matches(":modal");
+    if (nativeModal || !hasNativeModal) activeModal = modal;
+    hasNativeModal ||= nativeModal;
   }
 
-  /**
-   * Read the inexpensive, browser-owned control projection once.  The
-   * `signature` intentionally excludes presentation-only fields such as the
-   * full CSS class list and scroll position: they help describe a control, but
-   * a hover/animation must not invalidate an otherwise identical observed
-   * target before its one permitted action.
-   */
-  private async snapshot(element: ElementHandle<SVGElement | HTMLElement>): Promise<string | undefined> {
-    const snapshot = await element.evaluate((node) => {
+  const reader = {
+    node(node: Element) {
       if (!node.isConnected) return undefined;
       // Native controls may belong to a form through the `form` attribute,
       // rather than DOM ancestry. Use the browser's owner resolution for both
@@ -84,8 +120,8 @@ export class PlaywrightControlRegistry {
         ? node.form : node.closest("form");
       const nativeRadio = node instanceof HTMLInputElement && node.type === "radio";
       const radioGroup = nativeRadio ? undefined : node.closest('[role="radiogroup"]');
-      const formIndex = form ? [...document.querySelectorAll("form")].indexOf(form) : -1;
-      const groupIndex = radioGroup ? [...document.querySelectorAll('[role="radiogroup"]')].indexOf(radioGroup) : -1;
+      const formIndex = form ? forms.indexOf(form) : -1;
+      const groupIndex = radioGroup ? radioGroups.indexOf(radioGroup) : -1;
       const radioGroupKey = nativeRadio && node.getAttribute("name") ? `form:${form?.id || formIndex}|name:${node.getAttribute("name")}`
         : radioGroup ? `group:${radioGroup.id || groupIndex}` : undefined;
       const nestedInputs = node.getAttribute("role") === "combobox"
@@ -94,23 +130,13 @@ export class PlaywrightControlRegistry {
         : nestedInputs.length === 1 ? nestedInputs[0]!.value : node.getAttribute("value") ?? undefined;
       const selectedOptions = node instanceof HTMLSelectElement
         ? [...node.options].slice(0, 24).map(option => [option.value, option.label, option.disabled, option.selected]) : undefined;
-      const modalSelector = 'dialog[open], [role=dialog][aria-modal="true"], [role=alertdialog][aria-modal="true"]';
-      let activeModal: Element | undefined;
-      let hasNativeModal = false;
-      for (const modal of document.querySelectorAll(modalSelector)) {
-        if (!(modal as HTMLElement).getClientRects().length) continue;
-        const nativeModal = modal.matches(":modal");
-        if (nativeModal || !hasNativeModal) activeModal = modal;
-        hasNativeModal ||= nativeModal;
-      }
       // Non-modal suggestions block only controls actually covered by their
       // visible listbox. Do not disable unrelated controls elsewhere on a page.
       const rect = node.getBoundingClientRect();
-      const hit = rect.width && rect.height ? document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) : null;
+      const hit = rect.width && rect.height ? geometry.hit(node, rect.left + rect.width / 2, rect.top + rect.height / 2) : null;
       const coveringListbox = hit?.closest('[role="listbox"]');
       const coveredBySuggestions = !!coveringListbox?.id && !!hit && !node.contains(hit)
-        && [...document.querySelectorAll('[role="combobox"][aria-expanded="true"]')]
-          .some(owner => owner.getAttribute("aria-controls")?.split(/\s+/).includes(coveringListbox.id));
+        && expandedListboxIds.has(coveringListbox.id);
       const blockedByActiveLayer = !!activeModal && !activeModal.contains(node) || coveredBySuggestions;
       const dialog = node.closest('[role="dialog"],dialog');
       const labelledBy = dialog?.getAttribute("aria-labelledby")?.split(/\s+/) ?? [];
@@ -180,8 +206,9 @@ export class PlaywrightControlRegistry {
       const monthNumber = monthYear ? ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(monthYear[1]!.slice(0,3).toLowerCase())+1 : Number(numericMonthYear?.[2]);
       const calendarDate = yearNumber && monthNumber > 0 && monthNumber <= 12 && dayNumber > 0 && dayNumber <= new Date(Date.UTC(yearNumber,monthNumber,0)).getUTCDate()
         ? `${yearNumber}-${String(monthNumber).padStart(2,'0')}-${String(dayNumber).padStart(2,'0')}` : undefined;
-      const formVisibleLines: string[] = [];
-      if (form) {
+      let formVisibleLines = form && visibleFormText.get(form);
+      if (form && !formVisibleLines) {
+        formVisibleLines = [];
         const walker = document.createTreeWalker(form, NodeFilter.SHOW_TEXT);
         for (let next = walker.nextNode(), visited = 0; next && visited < 1000 && formVisibleLines.length < 80; next = walker.nextNode(), visited++) {
           const owner = next.parentElement;
@@ -190,6 +217,7 @@ export class PlaywrightControlRegistry {
           const text = next.textContent?.replace(/\s+/g, " ").trim();
           if (text && text.length <= 160) formVisibleLines.push(text);
         }
+        visibleFormText.set(form, formVisibleLines);
       }
       const projection = {
         tag: node.tagName, classes: [...node.classList], role: node.getAttribute("role"), type: node.getAttribute("type"),
@@ -199,7 +227,7 @@ export class PlaywrightControlRegistry {
         associatedLabel: [...((node as HTMLInputElement).labels ?? [])].map(label => label.innerText.replace(/\s+/g, " ").trim()).join(" "),
         value, href: node.getAttribute("href"), name: node.getAttribute("name"), placeholder: node.getAttribute("placeholder"),
         formOwner: form ? `${form.id || formIndex}` : "", radioGroupKey,
-        formVisibleLines,
+        formVisibleLines: formVisibleLines ?? [],
         formMethodOverride: node.getAttribute("formmethod"), formTarget: node.getAttribute("formtarget"),
         readOnly: (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) && node.readOnly,
         disabled: (node as HTMLElement).matches(":disabled") || node.getAttribute("aria-disabled") === "true" || node.getAttribute("data-state") === "disabled",
@@ -233,77 +261,201 @@ export class PlaywrightControlRegistry {
         ...signature
       } = projection;
       return { projection, signature };
-    });
-    if (!snapshot) return undefined;
-    const { selectionAttributes, ...projection } = snapshot.projection;
-    const { selectionAttributes: _selectionAttributes, ...signature } = snapshot.signature;
-    const selected = hasSelectedControlState(selectionAttributes) || projection.checked === true;
-    return JSON.stringify({ projection: { ...projection, selected }, signature: { ...signature, selected } });
+    },
+    selection(node: Element, known: string[]) {
+      const ids = [...new Set([...(node.getAttribute("aria-controls")?.split(/\s+/).filter(Boolean) ?? []), ...known])];
+      const visibleLists = ids.some(id => {
+        const list = document.getElementById(id);
+        if (!list) return false;
+        if (list.getAttribute("role") !== "listbox") return true;
+        const style = getComputedStyle(list);
+        return list.getClientRects().length > 0 && style.display !== "none" && style.visibility !== "hidden";
+      });
+      const expanded = node.getAttribute("aria-expanded");
+      const menuClosed = expanded !== null ? expanded === "false" && !visibleLists : ids.length > 0 && !visibleLists;
+      const displayRequired = node instanceof HTMLInputElement && node.getAttribute("aria-readonly") === "true" && node.value === "";
+      const proof = {menuClosed,...(displayRequired ? {displayRequired:true as const} : {})};
+      if (!menuClosed || !displayRequired) return proof;
+      const interactive = 'input,select,textarea,button,a[href],[role="combobox"],[role="button"],[role="textbox"]';
+      for (let container = node.parentElement; container && !container.matches('html,body,main,form,section,article,[role="listbox"],[role="log"],[aria-live]'); container = container.parentElement) {
+        if ([...container.querySelectorAll(interactive)].some(control => control !== node)) break;
+        const texts = new Set<string>(), walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          const parent = walker.currentNode.parentElement;
+          if (!parent || parent.closest('script,style,[hidden],[aria-hidden="true"],[role="listbox"],[role="log"],[aria-live]') || parent.closest(interactive)) continue;
+          const style = getComputedStyle(parent);
+          if (!parent.getClientRects().length || style.display === "none" || style.visibility === "hidden" || style.opacity === "0") continue;
+          const text = walker.currentNode.textContent?.replace(/\s+/g," ").trim();
+          if (text) texts.add(text);
+        }
+        if (texts.size) { const text = [...texts][0]!; return texts.size === 1 && text.length <= 240 ? {...proof,displayText:text} : proof; }
+      }
+      return proof;
+    },
+    options(element: Element) {
+      return [...element.querySelectorAll("option")].slice(0, 24).map(option => ({
+        value: option.value,
+        label: (option.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 160),
+        selected: option.selected,
+        disabled: option.disabled,
+      }));
+    },
+    calendarDays() {
+      const days = queries.all('table,[role="grid"]').flatMap((calendar, calendarIndex) => {
+        const caption = calendar.querySelector('caption')?.textContent ?? calendar.getAttribute('aria-label') ?? '';
+        const english = caption.match(/(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{4})/i);
+        const numeric = caption.match(/(\d{4})\s*[年/-]\s*(\d{1,2})/);
+        const year = Number(english?.[2] ?? numeric?.[1]);
+        const month = english ? ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(english[1]!.slice(0,3).toLowerCase())+1 : Number(numeric?.[2]);
+        if (!year || month < 1 || month > 12) return [];
+        const ownerPath: string[] = [];
+        for (let current: Element | null = calendar; current?.parentElement; current = current.parentElement) ownerPath.unshift(`${current.tagName}:${[...current.parentElement.children].indexOf(current)}`);
+        const controlGroupKey = `dom-group:${ownerPath.join('/')}`;
+        return [...calendar.querySelectorAll('td,[role="gridcell"]')].flatMap((cell, index) => {
+          const style=getComputedStyle(cell);
+          if (!cell.getClientRects().length || style.display==='none' || style.visibility==='hidden') return [];
+          const number=Number(cell.textContent?.trim().match(/^(\d{1,2})(?:\D|$)/)?.[1]);
+          if (!number || number>new Date(Date.UTC(year,month,0)).getUTCDate()) return [];
+          const date=`${year}-${String(month).padStart(2,'0')}-${String(number).padStart(2,'0')}`;
+          const stateNodes = [cell, ...cell.querySelectorAll('[aria-selected],[aria-pressed],[aria-checked],[aria-current]')]
+            .filter(node => node === cell || node.getClientRects().length > 0 && node.textContent?.trim() === String(number));
+          const selectionAttributes = stateNodes.map(node => Object.fromEntries(["aria-selected", "aria-pressed", "aria-checked", "aria-current"].map(name => [name, node.getAttribute(name)])));
+          return [{date,key:`calendar:${calendarIndex}:day:${index}`,selectionAttributes,controlGroupKey,calendarMonth:{year,month,caption:caption.replace(/\s+/g,' ').trim(),source:calendar.querySelector('caption')?'DOM caption' as const:'ARIA label' as const}}];
+        });
+      });
+      return days;
+    },
+  };
+  const result = { snapshot: undefined as undefined | ReturnType<typeof reader.node>,
+    optionState: undefined as undefined | ReturnType<typeof geometry.optionViewport>,
+    rows: [] as Array<{
+      groupIndex: number; index: number; snapshot: NonNullable<ReturnType<typeof reader.node>>;
+      optionState: ReturnType<typeof geometry.optionViewport> | undefined; prior: PreviousControl | undefined;
+      options: ReturnType<typeof reader.options> | undefined; selectionReadback: ReturnType<typeof reader.selection> | undefined;
+    }>,
+    days: [] as ReturnType<typeof reader.calendarDays>,
+  };
+  const nodes: Element[] = [];
+  if (input.option) {
+    result.optionState = geometry.optionViewport(input.option);
+    return {nodes, ...result};
   }
 
-  private decodeSnapshot(snapshot: string): { signature: string; projection: {
-    tag: string; classes?: string[]; role?: string | null; type?: string | null; label?: string | null; title?: string | null; text?: string;
-    associatedLabel?: string; value?: string; href?: string | null; name?: string | null; placeholder?: string | null;
-    controlGroupLabel?: string; controlGroupKey?: string; calendarMonth?: import("./browser-runtime.js").BrowserCalendarMonth; linkAlternativeText?: string;
-    readOnly?: boolean; disabled?: boolean; selected?: boolean; expanded?: string | null; checked?: boolean | string;
-    calendarDate?: string; dataDate?: string | null; dataValue?: string | null; dateParts?: Array<string | null>; min?: string | null; max?: string | null;
-    rangeValue?: string | null; valueText?: string | null; selectedOptions?: Array<[string, string, boolean, boolean]>; listboxId?: string; controls?: string | null;
-    formOwner?: string; formVisibleLines?: string[]; formMethodOverride?: string | null; formMethod?: string; formClass?: string; dialogLabel?: string; sliderCount?: number;
-    radioGroupLabel?: string; radioGroupKey?: string; scrollable?: boolean; scrollTop?: number; blockedByActiveLayer?: boolean;
-  } } {
-    const parsed = JSON.parse(snapshot) as { signature: object; projection: {
-      tag: string; classes?: string[]; role?: string | null; type?: string | null; label?: string | null; title?: string | null; text?: string;
-      associatedLabel?: string; value?: string; href?: string | null; name?: string | null; placeholder?: string | null;
-      controlGroupLabel?: string; controlGroupKey?: string; calendarMonth?: import("./browser-runtime.js").BrowserCalendarMonth; linkAlternativeText?: string;
-      readOnly?: boolean; disabled?: boolean; selected?: boolean; expanded?: string | null; checked?: boolean | string;
-      calendarDate?: string; dataDate?: string | null; dataValue?: string | null; dateParts?: Array<string | null>; min?: string | null; max?: string | null;
-      rangeValue?: string | null; valueText?: string | null; selectedOptions?: Array<[string, string, boolean, boolean]>; listboxId?: string; controls?: string | null;
-      formOwner?: string; formVisibleLines?: string[]; formMethodOverride?: string | null; formMethod?: string; formClass?: string; dialogLabel?: string; sliderCount?: number;
-      radioGroupLabel?: string; radioGroupKey?: string; scrollable?: boolean; scrollTop?: number; blockedByActiveLayer?: boolean;
-    } };
-    return { signature: JSON.stringify(parsed.signature), projection: parsed.projection };
+  if (input.node) {
+    result.snapshot = reader.node(input.node);
+    return {nodes, ...result};
   }
 
-  private async actionSignature(element: ElementHandle<SVGElement | HTMLElement>): Promise<string | undefined> {
-    const snapshot = await this.snapshot(element);
-    return snapshot ? this.decodeSnapshot(snapshot).signature : undefined;
+  for (const root of roots) {
+    for (const element of root.querySelectorAll("*")) {
+      if (element.shadowRoot) roots.push(element.shadowRoot);
+    }
+  }
+  const previous = new Map<Element, PreviousControl>();
+  for (const entry of input.identities ?? []) {
+    const node = input.previousNodes?.[entry.index];
+    if (node) previous.set(node, entry);
+  }
+  const hinted = new Set<Element>();
+  for (const [groupIndex, group] of (input.groups ?? []).entries()) {
+    for (const [index, node] of queries.all(group.selector).entries()) {
+      if (hinted.has(node)) continue;
+      if (group.hint) hinted.add(node);
+      if (!geometry.visible(node)) continue;
+      const optionState = node.getAttribute("role") === "option" ? geometry.optionViewport(node) : undefined;
+      if (optionState?.covered) continue;
+      const snapshot = reader.node(node);
+      if (!snapshot) continue;
+      const role = snapshot.projection.role ?? group.defaultRole;
+      const prior = group.kind === "SELECT" || role === "combobox" ? previous.get(node) : undefined;
+      const selectionReadback = role === "combobox" ? reader.selection(node, prior?.listboxIds ?? []) : undefined;
+      const options = group.kind === "SELECT" ? reader.options(node) : undefined;
+      nodes.push(node);
+      result.rows.push({ groupIndex, index, snapshot, optionState, prior, selectionReadback, options });
+    }
+  }
+  result.days = reader.calendarDays();
+  return {nodes, ...result};
+}
+
+type ObservedNodes = ReturnType<typeof inspectControls>;
+type ControlElement = ElementHandle<SVGElement | HTMLElement>;
+type Target = { index: number; signature: string; ownerId?: string; nodeIdentity?: string; listboxIds?: string[] };
+type Observation = { page: Page; nodes: JSHandle<Element[]>; targets: Map<string, Target>; actions: Set<ControlElement> };
+
+function decodeSnapshot(snapshot: NonNullable<ObservedNodes["snapshot"]>) {
+  const { selectionAttributes, ...projection } = snapshot.projection;
+  const { selectionAttributes: _selectionAttributes, ...signature } = snapshot.signature;
+  const selected = hasSelectedControlState(selectionAttributes) || projection.checked === true;
+  return { projection: { ...projection, selected }, signature: JSON.stringify({ ...signature, selected }) };
+}
+
+/** The model receives opaque ids. Actions resolve the exact nodes pinned in the observation. */
+export class PlaywrightControlRegistry {
+  private revision = 0;
+  private current: Observation | undefined;
+  private nextNodeIdentity = 0;
+
+  async dispose(): Promise<void> {
+    const previous = this.current;
+    this.current = undefined;
+    this.revision += 1;
+    await this.release(previous);
   }
 
-  /** A disconnected handle is a vanished observation, never an enabled control. */
-  private async disconnected(element: ElementHandle<SVGElement | HTMLElement>): Promise<boolean> {
-    // Do not classify a protocol/runtime failure as a removed node. The caller
-    // may omit a control only when the page itself confirms `isConnected=false`.
-    return element.evaluate(node => !node.isConnected).catch(() => false);
+  private async release(observation: Observation | undefined): Promise<void> {
+    if (!observation) return;
+    await Promise.all([observation.nodes, ...observation.actions].map(handle => handle.dispose().catch(() => undefined)));
+  }
+
+  private async actionSignature(page: Page, element: ControlElement): Promise<string | undefined> {
+    const snapshot = (await page.evaluate(inspectControls, {node: element})).snapshot;
+    return snapshot ? decodeSnapshot(snapshot).signature : undefined;
+  }
+
+  private async element(observation: Observation, index: number): Promise<ControlElement> {
+    const handle = await observation.nodes.evaluateHandle((nodes, position) => nodes[position] ?? null, index);
+    const element = handle.asElement() as ControlElement | null;
+    if (!element || this.current !== observation) {
+      await handle.dispose().catch(() => undefined);
+      throw new Error("Observed node is no longer current");
+    }
+    observation.actions.add(element);
+    return element;
   }
 
   async observe(page: Page, hints: readonly BrowserControlHint[] = []): Promise<BrowserPageControl[]> {
-    this.revision += 1;
-    const previousTargets = this.targets;
-    this.targets = new Map();
-    const controls: BrowserPageControl[] = [];
-    // Source-described controls replace, rather than duplicate, their standard group entry.
-    const hintedSelector = hints.map(hint => hint.selector).join(",");
-    const groups = [
-      ...hints.map(hint => ({ selector: hint.selector, kind: "BUTTON" as const, defaultRole: "button", hint })),
-      ...CONTROL_GROUPS.map(group => ({ ...group, hint: undefined })),
+    const revision = ++this.revision;
+    const previous = this.current;
+    this.current = undefined;
+    const groups: ControlGroup[] = [
+      ...hints.map(hint => ({selector: hint.selector, kind: "BUTTON" as const, defaultRole: "button", hint})),
+      ...CONTROL_GROUPS,
     ];
-    for (const group of groups) {
-      const groupLocator = page.locator(group.selector);
-      // Pin this observation's handles before reading any of them. A source page
-      // can remove one unrelated node during the pass; a native one-call
-      // ElementHandle snapshot keeps later controls from shifting indices.
-      const handles = await groupLocator.elementHandles() as Array<ElementHandle<SVGElement | HTMLElement>>;
-      for (const [index, locator] of handles.entries()) {
-        if (!locator) continue;
-        const release = () => locator.dispose().catch(() => undefined);
-        try {
-        if (!group.hint && hintedSelector && await locator.evaluate((element, selector) => element.matches(selector), hintedSelector)) { await release(); continue; }
-        if (!await locator.isVisible()) { await release(); continue; }
-        const optionState = await locator.getAttribute("role") === "option" ? await optionViewportState(locator) : undefined;
-        if (optionState?.covered) { await release(); continue; }
-        const initialSnapshot = await this.snapshot(locator).catch(() => undefined);
-        if (!initialSnapshot) { await release(); continue; }
-        const { signature: initialSignature, projection } = this.decodeSnapshot(initialSnapshot);
+    const identities = previous?.page === page ? [...previous.targets.values()].flatMap(target =>
+      target.nodeIdentity ? [{index:target.index,nodeIdentity:target.nodeIdentity,listboxIds:target.listboxIds ?? []}] : []) : [];
+    let batch: JSHandle<ObservedNodes> | undefined;
+    let nodes: Observation["nodes"] | undefined;
+    try {
+      if (previous && identities.length) {
+        batch = await page.evaluateHandle(inspectControls, {groups, identities, previousNodes:previous.nodes}).catch(error => {
+          if (!(error instanceof Error) || !/JSHandles can be evaluated only in the context they were created|Cannot find object with given id/.test(error.message)) {
+            throw error;
+          }
+          // A navigation starts a new document with no shared node identities.
+          return page.evaluateHandle(inspectControls, {groups});
+        });
+      } else {
+        batch = await page.evaluateHandle(inspectControls, {groups});
+      }
+      const {rows, days} = await batch.evaluate(result => ({rows: result.rows, days: result.days}));
+      nodes = await batch.getProperty("nodes");
+      const targets = new Map<string, Target>();
+      const controls: BrowserPageControl[] = [];
+      for (const [nodeIndex, row] of rows.entries()) {
+        const group = groups[row.groupIndex]!;
+        const {index, optionState, options, selectionReadback, prior} = row;
+        const {signature: initialSignature, projection} = decodeSnapshot(row.snapshot);
         const disabled = projection.disabled === true;
         const text = projection.text ?? "";
         const role = projection.role ?? group.defaultRole;
@@ -348,9 +500,9 @@ export class PlaywrightControlRegistry {
           const hint = group.hint;
           if (hint.value === "DATE_PARTS") {
             const parts = projection.dateParts ?? [];
-            if (!parts.every(part => part && /^\d+$/.test(part))) { await release(); continue; }
+            if (!parts.every(part => part && /^\d+$/.test(part))) continue;
             const [year, month, day] = parts.map(Number);
-            if (!year || !month || !day || month > 12 || day > 31) { await release(); continue; }
+            if (!year || !month || !day || month > 12 || day > 31) continue;
             value = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
           } else value = text.trim();
           label = `${hint.labelPrefix} ${value}`;
@@ -372,28 +524,13 @@ export class PlaywrightControlRegistry {
         const scrollTop = group.kind === "REGION"
           ? projection.scrollTop ?? 0
           : undefined;
-        const options = group.kind === "SELECT" ? await this.observeOptions(locator) : undefined;
         const blockedByActiveLayer = projection.blockedByActiveLayer === true;
         const structure = { tag: projection.tag, name: projection.name ?? "", classes: projection.classes ?? [], dialogLabel: projection.dialogLabel ?? "", formClass: projection.formClass ?? "", sliderCount: projection.sliderCount ?? 0, listboxId: projection.listboxId ?? "", ...(projection.radioGroupLabel ? { radioGroupLabel: projection.radioGroupLabel.slice(0, 240) } : {}), ...(projection.radioGroupKey ? { radioGroupKey: projection.radioGroupKey } : {}) };
-        const id = `dom:${this.revision}:${controls.length + 1}`;
-        if (await this.actionSignature(locator).catch(() => undefined) !== initialSignature) { await release(); continue; }
-        let nodeIdentity: string | undefined;
-        let priorListboxes: string[] = [];
-        if (group.kind === "SELECT" || role === "combobox") {
-          for (const previous of previousTargets.values()) {
-            if (!previous.nodeIdentity) continue;
-            if (await locator.evaluate((element, old) => element === old, previous.element).catch(() => false)) {
-              nodeIdentity = previous.nodeIdentity;
-              priorListboxes = previous.listboxIds ?? [];
-              break;
-            }
-          }
-          nodeIdentity ??= `control:${++this.nextNodeIdentity}`;
-        }
-        const listboxIds = [...new Set([...(controlledListboxId?.split(/\s+/).filter(Boolean) ?? []), ...priorListboxes])];
-        const selectionReadback = role === "combobox" ? await this.selectionReadback(locator,listboxIds) : undefined;
-        this.targets.set(id, { element: locator, signature: initialSignature,
-          ...(nodeIdentity ? { nodeIdentity, listboxIds } : {}) });
+        const id = `dom:${revision}:${controls.length + 1}`;
+        const nodeIdentity = group.kind === "SELECT" || role === "combobox"
+          ? prior?.nodeIdentity ?? `control:${++this.nextNodeIdentity}` : undefined;
+        const listboxIds = [...new Set([...(controlledListboxId?.split(/\s+/).filter(Boolean) ?? []), ...(prior?.listboxIds ?? [])])];
+        targets.set(id, {index:nodeIndex, signature:initialSignature, ...(nodeIdentity ? {nodeIdentity,listboxIds} : {})});
         controls.push({
           id,
           structure,
@@ -433,88 +570,69 @@ export class PlaywrightControlRegistry {
           ...(options?.length ? { options } : {}),
           ...(controlledListboxId ? { controlledListboxId } : {}),
         });
-        } catch (error) {
-          if (await this.disconnected(locator)) { await release(); continue; }
-          await release();
-          throw error;
+      }
+      for (const day of days) {
+        if (controls.some(control => control.value===day.date || control.label===`Date ${day.date}`)) continue;
+        controls.push({id:`dom:${revision}:calendar:${controls.length+1}`,stableKey:day.key,kind:'BUTTON',role:'gridcell',label:`Calendar date ${day.date}`,controlGroupLabel:'Calendar',controlGroupKey:day.controlGroupKey,calendarMonth:day.calendarMonth,value:day.date,calendarDate:day.date,...(day.selectionAttributes.some(attributes => hasSelectedControlState(attributes))?{selected:true}:{}),disabled:true,visible:true,observationOnly:true,structure:{tag:'TD',name:'',classes:[],dialogLabel:'',formClass:'',sliderCount:0}});
+      }
+      const expanded = controls.filter(item => item.role === "combobox" && item.expanded === true);
+      for (const control of controls.filter(item => item.role === "option")) {
+        const listboxId = control.structure?.listboxId;
+        const explicit = listboxId ? expanded.filter(item => item.controlledListboxId?.split(/\s+/).includes(listboxId)) : [];
+        const owner = explicit.length === 1 ? explicit[0] : undefined;
+        if (owner) {
+          control.optionOwnerId = owner.id;
+          targets.get(control.id)!.ownerId = owner.id;
         }
+        if (!owner || control.disabled) control.observationOnly = true;
       }
+      if (this.revision !== revision) return [];
+      this.current = {page, nodes, targets, actions:new Set()};
+      nodes = undefined;
+      return controls;
+    } finally {
+      await Promise.all([this.release(previous), batch?.dispose().catch(() => undefined), nodes?.dispose().catch(() => undefined)]);
     }
-    const days = await page.evaluate(() => [...document.querySelectorAll('table,[role="grid"]')].flatMap((calendar, calendarIndex) => {
-      const caption = calendar.querySelector('caption')?.textContent ?? calendar.getAttribute('aria-label') ?? '';
-      const english = caption.match(/(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{4})/i);
-      const numeric = caption.match(/(\d{4})\s*[年/-]\s*(\d{1,2})/);
-      const year = Number(english?.[2] ?? numeric?.[1]);
-      const month = english ? ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(english[1]!.slice(0,3).toLowerCase())+1 : Number(numeric?.[2]);
-      if (!year || month < 1 || month > 12) return [];
-      const ownerPath: string[] = [];
-      for (let current: Element | null = calendar; current?.parentElement; current = current.parentElement) ownerPath.unshift(`${current.tagName}:${[...current.parentElement.children].indexOf(current)}`);
-      const controlGroupKey = `dom-group:${ownerPath.join('/')}`;
-      return [...calendar.querySelectorAll('td,[role="gridcell"]')].flatMap((cell, index) => {
-        const style=getComputedStyle(cell);
-        if (!cell.getClientRects().length || style.display==='none' || style.visibility==='hidden') return [];
-        const number=Number(cell.textContent?.trim().match(/^(\d{1,2})(?:\D|$)/)?.[1]);
-        if (!number || number>new Date(Date.UTC(year,month,0)).getUTCDate()) return [];
-        const date=`${year}-${String(month).padStart(2,'0')}-${String(number).padStart(2,'0')}`;
-        const stateNodes = [cell, ...cell.querySelectorAll('[aria-selected],[aria-pressed],[aria-checked],[aria-current]')]
-          .filter(node => node === cell || node.getClientRects().length > 0 && node.textContent?.trim() === String(number));
-        const selectionAttributes = stateNodes.map(node => Object.fromEntries(["aria-selected", "aria-pressed", "aria-checked", "aria-current"].map(name => [name, node.getAttribute(name)])));
-        return [{date,key:`calendar:${calendarIndex}:day:${index}`,selectionAttributes,controlGroupKey,calendarMonth:{year,month,caption:caption.replace(/\s+/g,' ').trim(),source:calendar.querySelector('caption')?'DOM caption' as const:'ARIA label' as const}}];
-      });
-    }));
-    for (const day of days) {
-      if (controls.some(control => control.value===day.date || control.label===`Date ${day.date}`)) continue;
-      controls.push({id:`dom:${this.revision}:calendar:${controls.length+1}`,stableKey:day.key,kind:'BUTTON',role:'gridcell',label:`Calendar date ${day.date}`,controlGroupLabel:'Calendar',controlGroupKey:day.controlGroupKey,calendarMonth:day.calendarMonth,value:day.date,calendarDate:day.date,...(day.selectionAttributes.some(attributes => hasSelectedControlState(attributes))?{selected:true}:{}),disabled:true,visible:true,observationOnly:true,structure:{tag:'TD',name:'',classes:[],dialogLabel:'',formClass:'',sliderCount:0}});
-    }
-    const expanded = controls.filter(item => item.role === "combobox" && item.expanded === true);
-    for (const control of controls.filter(item => item.role === "option")) {
-      const listboxId = control.structure?.listboxId;
-      const explicit = listboxId ? expanded.filter(item => item.controlledListboxId?.split(/\s+/).includes(listboxId)) : [];
-      const owner = explicit.length === 1 ? explicit[0] : undefined;
-      if (owner) {
-        control.optionOwnerId = owner.id;
-        this.targets.get(control.id)!.ownerId = owner.id;
-      }
-      if (!owner || control.disabled) control.observationOnly = true;
-    }
-    await Promise.all([...previousTargets.values()].map(target => target.element.dispose().catch(() => undefined)));
-    return controls;
   }
 
   async target(id: string): Promise<ElementHandle<SVGElement | HTMLElement> | undefined> {
-    const observed = this.targets.get(id);
-    if (!observed) return undefined;
+    const observation = this.current;
+    const observed = observation?.targets.get(id);
+    if (!observation || !observed) return undefined;
+    const {page} = observation;
     try {
-      if (await this.actionSignature(observed.element) !== observed.signature
-        || !await observed.element.isVisible() || await observed.element.isDisabled()) {
+      const element = await this.element(observation, observed.index);
+      if (await this.actionSignature(page, element) !== observed.signature
+        || !await element.isVisible() || await element.isDisabled()) {
         throw new Error("Observed target changed, detached, hidden, or disabled");
       }
       if (observed.ownerId) {
-        const owner = this.targets.get(observed.ownerId);
-        if (!owner || await this.actionSignature(owner.element) !== owner.signature
-          || !await owner.element.isVisible() || await owner.element.isDisabled()) {
+        const owner = observation.targets.get(observed.ownerId);
+        const ownerElement = owner && await this.element(observation, owner.index);
+        if (!owner || !ownerElement || await this.actionSignature(page, ownerElement) !== owner.signature
+          || !await ownerElement.isVisible() || await ownerElement.isDisabled()) {
           throw new Error("Observed option owner changed, detached, hidden, or disabled");
         }
+        if (await element.getAttribute("role") === "option") {
+          // Scroll this list only. Do not move the page or consume a model decision.
+          await element.evaluate(node => {
+            const list = node.closest('[role="listbox"]') as HTMLElement | null;
+            if (!list) throw new Error("Option list detached");
+            const item = node.getBoundingClientRect(); const bounds = list.getBoundingClientRect();
+            if (item.top < bounds.top) list.scrollTop += item.top - bounds.top;
+            else if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom;
+            if (item.left < bounds.left) list.scrollLeft += item.left - bounds.left;
+            else if (item.right > bounds.right) list.scrollLeft += item.right - bounds.right;
+          });
+          const {optionState: viewport} = await page.evaluate(inspectControls, {option:element});
+          if (!viewport || viewport.clipped || viewport.covered
+            || await this.actionSignature(page, element) !== observed.signature
+            || await this.actionSignature(page, ownerElement) !== owner.signature)
+            throw new Error("Revealed option changed, lost its owner, or is covered");
+        }
       }
-      if (observed.ownerId && await observed.element.getAttribute("role") === "option") {
-        // Scroll this list only. Do not move the page or consume a model decision.
-        await observed.element.evaluate(node => {
-          const list = node.closest('[role="listbox"]') as HTMLElement | null;
-          if (!list) throw new Error("Option list detached");
-          const item = node.getBoundingClientRect(); const bounds = list.getBoundingClientRect();
-          if (item.top < bounds.top) list.scrollTop += item.top - bounds.top;
-          else if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom;
-          if (item.left < bounds.left) list.scrollLeft += item.left - bounds.left;
-          else if (item.right > bounds.right) list.scrollLeft += item.right - bounds.right;
-        });
-        const viewport = await optionViewportState(observed.element);
-        const owner = this.targets.get(observed.ownerId)!;
-        if (viewport.clipped || viewport.covered
-          || await this.actionSignature(observed.element) !== observed.signature
-          || await this.actionSignature(owner.element) !== owner.signature)
-          throw new Error("Revealed option changed, lost its owner, or is covered");
-      }
-      return observed.element;
+      if (this.current !== observation) throw new Error("Observed target is no longer current");
+      return element;
     } catch {
       throw new BrowserRuntimeError("BROWSER_STALE_TARGET", "Observed target changed or detached; inspect a fresh page observation before acting");
     }
@@ -545,49 +663,6 @@ export class PlaywrightControlRegistry {
     }
   }
 
-  /** Public compact display beside a read-only ARIA input, never a private
-   * value-container proxy or a value borrowed from announcements/other fields. */
-  private async selectionReadback(element: ElementHandle<SVGElement | HTMLElement>, knownListboxes: string[]): Promise<{menuClosed: boolean; displayRequired?: true; displayText?: string}> {
-    return element.evaluate((node, known) => {
-      const ids = [...new Set([...(node.getAttribute("aria-controls")?.split(/\s+/).filter(Boolean) ?? []), ...known])];
-      const visibleLists = ids.some(id => {
-        const list = document.getElementById(id);
-        if (!list) return false;
-        if (list.getAttribute("role") !== "listbox") return true;
-        const style = getComputedStyle(list);
-        return list.getClientRects().length > 0 && style.display !== "none" && style.visibility !== "hidden";
-      });
-      const expanded = node.getAttribute("aria-expanded");
-      const menuClosed = expanded !== null ? expanded === "false" && !visibleLists : ids.length > 0 && !visibleLists;
-      const displayRequired = node instanceof HTMLInputElement && node.getAttribute("aria-readonly") === "true" && node.value === "";
-      const proof = {menuClosed,...(displayRequired ? {displayRequired:true as const} : {})};
-      if (!menuClosed || !displayRequired) return proof;
-      const interactive = 'input,select,textarea,button,a[href],[role="combobox"],[role="button"],[role="textbox"]';
-      for (let container = node.parentElement; container && !container.matches('html,body,main,form,section,article,[role="listbox"],[role="log"],[aria-live]'); container = container.parentElement) {
-        if ([...container.querySelectorAll(interactive)].some(control => control !== node)) break;
-        const texts = new Set<string>(), walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
-        while (walker.nextNode()) {
-          const parent = walker.currentNode.parentElement;
-          if (!parent || parent.closest('script,style,[hidden],[aria-hidden="true"],[role="listbox"],[role="log"],[aria-live]') || parent.closest(interactive)) continue;
-          const style = getComputedStyle(parent);
-          if (!parent.getClientRects().length || style.display === "none" || style.visibility === "hidden" || style.opacity === "0") continue;
-          const text = walker.currentNode.textContent?.replace(/\s+/g," ").trim();
-          if (text) texts.add(text);
-        }
-        if (texts.size) { const text = [...texts][0]!; return texts.size === 1 && text.length <= 240 ? {...proof,displayText:text} : proof; }
-      }
-      return proof;
-    },knownListboxes);
-  }
-
-  private async observeOptions(locator: ElementHandle<SVGElement | HTMLElement>): Promise<Array<{ value: string; label: string; selected: boolean; disabled: boolean }>> {
-    return locator.evaluate(element => [...element.querySelectorAll("option")].slice(0, 24).map(option => ({
-      value: option.value,
-      label: (option.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 160),
-      selected: option.selected,
-      disabled: option.disabled,
-    })));
-  }
 }
 
 /** Quiet DOM or stable visible content plus completed requests indicate readiness, never inventory. */

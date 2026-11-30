@@ -78,3 +78,11 @@ Visual Direction 0.19 和 Test Skill 1.12 记录认证页面的视觉不变量�
 基于 `20fc3adab`，交付状态为 draft / not integrated。线上一次 Cloudflare Browser Run 超时后，后续候选反复取得已关闭的会话。缓存命中和跨来源切换时，执行器现在丢弃已关闭的会话并异步清理，按既有预算获取新会话。更换旧会话保留新候选已经开始的读取生命周期。
 
 执行器在操作或直接结算发现会话已关闭时立即退役，常规操作仍先归类已观察到的 HTTP 429。Cloudflare 会话进入失败后保持关闭，忽略迟到的 worker 回包。Tabelog 与 TableCheck 继续使用各自的会话预算和读取期限。[离线验收](TEST-LOG.md#keenway-dead-session-retirement-20261130)。
+
+<a id="keenway-cdp-control-batch-20261130"></a>
+
+## 2026-11-30 · CDP 控件批量观察
+
+基于 `09fb90e44`，状态为 draft / not integrated。控件扫描、可见性和选项遮挡判断、表单与日历证据及跨轮节点比对在同一次页面执行中完成。注册器按索引持有一份节点数组，动作执行时取出原节点，以同一段投影计算复查签名。下一轮扫描或会话清理时释放上一轮数组及动作句柄。
+
+本机 Chromium 回环夹具实际返回 531 个控件。两轮 CDP 请求分别从 9,937 和 10,466 降到 7 和 7，均计入对象释放。来源读取截止时间和网络守卫保持原样。[源码与 dist 验收](TEST-LOG.md#keenway-cdp-control-batch-20261130)。

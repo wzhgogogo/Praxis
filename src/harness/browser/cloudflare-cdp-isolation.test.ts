@@ -95,3 +95,75 @@ test("isolated CDP keeps a failed session closed after a queued worker reply", {
     await cdp.close();
   }
 });
+
+test("remote CDP observes hundreds of controls with bounded requests and preserves action identity", {timeout:45_000}, async () => {
+  const page = `<!doctype html><title>Batch control fixture</title>
+    <button id="replace" onclick="document.querySelector('#replaceable').replaceWith(document.querySelector('#replaceable').cloneNode(true))">Replace node</button>
+    <button id="replaceable">Same target</button>
+    <input id="query" aria-label="Search terms">
+    <select id="party" aria-label="Party size"><option value="2">Two</option><option value="4">Four</option></select>
+    <div role="combobox" aria-label="Area" aria-expanded="true" aria-controls="areas">Pick an area</div>
+    <div role="listbox" id="areas"><div role="option">Shibuya</div></div>
+    <div id="shadow"></div><button style="display:contents"><span>Contents button</span></button>
+    <table><caption>December 2026</caption><tbody><tr><td>1</td><td><button data-year="2026" data-month="12" data-day="2" class="date-hint">2</button></td></tr></tbody></table>
+    <div>${Array.from({length:520}, (_, i) => `<button>Control ${i}</button>`).join('')}</div>
+    <div hidden>${'<button>Hidden control</button>'.repeat(30)}</div>
+    <script>
+      const root = document.querySelector('#shadow').attachShadow({mode:'open'});
+      root.innerHTML = '<button>Shadow button</button>';
+      root.firstChild.onclick = event => { event.currentTarget.textContent = 'Clicked shadow' };
+    </script>`;
+  const cdp = await loopbackCdp(page);
+  const Runtime = process.env.KEENWAY_CDP_DIST === '1'
+    ? (await import(new URL('../../../dist/infrastructure/browser/cloudflare-browser-run.js', import.meta.url).href)).CloudflareBrowserRun as typeof CloudflareBrowserRun
+    : CloudflareBrowserRun;
+  const runtime = new Runtime({accountId:'fixture', apiToken:'fixture', engineMode:'CHROMIUM_ONLY', cdpEndpoint:cdp.endpoint});
+  let session: Awaited<ReturnType<typeof runtime.openSession>> | undefined;
+  try {
+    session = await runtime.openSession({signal:new AbortController().signal});
+    await session.navigate(cdp.page);
+    const observe = async () => {
+      cdp.requestCounts.clear();
+      const controls = await session!.observeControls!([{selector:'.date-hint', labelPrefix:'Day', value:'DATE_PARTS'}]);
+      const requests = [...cdp.requestCounts.values()].reduce((sum, count) => sum + count, 0);
+      return {controls, requests, releases:cdp.requestCounts.get('Runtime.releaseObject') ?? 0};
+    };
+    const first = await observe();
+    const second = await observe();
+    console.log('CDP_OBSERVE_COUNTS', JSON.stringify([first,second].map(({controls,requests,releases}) => ({controls:controls.length,requests,releases}))));
+    for (const {controls,requests} of [first,second]) {
+      assert.ok(controls.length >= 530, `observed ${controls.length} controls`);
+      assert.ok(requests <= 24, `observed ${requests} CDP requests`);
+      assert.equal(controls.filter(control => control.value === '2026-12-02').length, 1);
+      assert.ok(controls.some(control => control.calendarDate === '2026-12-01'));
+      assert.ok(!controls.some(control => control.label === 'Hidden control'));
+    }
+    const control = (label: string, controls = second.controls) => {
+      const match = controls.find(item => item.label === label);
+      assert.ok(match, label);
+      return match;
+    };
+    assert.equal(control('Contents button').visible, true);
+    for (const label of ['Party size', 'Area']) {
+      assert.match(control(label).stableKey, /\|control:\d+$/);
+      assert.equal(control(label, first.controls).stableKey, control(label).stableKey);
+    }
+    assert.deepEqual(control('Party size').options?.map(option => option.value), ['2','4']);
+    assert.equal(control('Shibuya').optionOwnerId, control('Area').id);
+    assert.equal(control('Area').selectionReadback?.menuClosed, false);
+    await session.click(control('Shadow button').id);
+    await session.fill(control('Search terms').id, 'sushi');
+    assert.deepEqual(await session.select!(control('Party size').id, '4'), ['4']);
+    await session.click(control('Replace node').id);
+    await assert.rejects(session.click(control('Same target').id), {code:'BROWSER_STALE_TARGET'});
+    const next = await observe();
+    assert.ok(next.controls.some(item => item.label === 'Clicked shadow'));
+    assert.equal(control('Search terms', next.controls).value, 'sushi');
+    assert.equal(control('Party size', next.controls).value, '4');
+    await session.navigate(cdp.page);
+    assert.notEqual(control('Party size', (await observe()).controls).stableKey, control('Party size').stableKey);
+  } finally {
+    await session?.close();
+    await cdp.close();
+  }
+});

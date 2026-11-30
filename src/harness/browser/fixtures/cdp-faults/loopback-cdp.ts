@@ -49,10 +49,11 @@ async function launchFixtureChromium() {
  }
 }
 
-export async function loopbackCdp(){
+export async function loopbackCdp(pageHtml = '<title>Healthy CDP source</title><h1>Controlled read succeeded</h1>'){
  // Each Browser Run connection owns the Chromium process affected by Browser.close.
  const browsers = new Set<Promise<Awaited<ReturnType<typeof launchFixtureChromium>>>>();
  const queue:Mode[]=[],sockets=new Set<Duplex>(),upstreams=new Set<WebSocket>(),events:Array<{connection:number;mode:Mode;event:string;sessionId?:string;targetId?:string}>=[];let count=0,held:(()=>void)|undefined,waiting=latch();
+ const requestCounts = new Map<string, number>();
  const server=createServer((request,response)=>{
   response.setHeader('content-type','text/html');
   if(request.url==='/rate-limited'){
@@ -60,7 +61,7 @@ export async function loopbackCdp(){
    response.end('<title>Too Many Requests</title>');
    return;
   }
-  response.end('<title>Healthy CDP source</title><h1>Controlled read succeeded</h1>');
+  response.end(pageHtml);
  });
  server.on('upgrade',async (request,socket,head)=>{
   sockets.add(socket);socket.on('close',()=>sockets.delete(socket));
@@ -72,13 +73,17 @@ export async function loopbackCdp(){
   if (socket.destroyed) return;
   const key=request.headers['sec-websocket-key']!;socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: '+createHash('sha1').update(key+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')+'\r\n\r\n');
   events.push({connection,mode,event:'CONNECTED'});const upstream=new WebSocket(browser.endpoint);upstreams.add(upstream);const attachments=new Map<string,{text:string;targetId:string}>();let faulted=false,navigated=false;const pending:string[]=[];
-  const forward=(text:string)=>{if(upstream.readyState===WebSocket.OPEN)upstream.send(text);else pending.push(text);};
+  const forward=(text:string)=>{
+   const {method} = JSON.parse(text) as {method?: string};
+   if (method) requestCounts.set(method, (requestCounts.get(method) ?? 0) + 1);
+   if(upstream.readyState===WebSocket.OPEN)upstream.send(text);else pending.push(text);
+  };
   const wire=new Wire(socket,text=>{const message=JSON.parse(text) as {method?:string;sessionId?:string};if(message.method==='Page.navigate')navigated=true;const attachment=message.sessionId?attachments.get(message.sessionId):undefined;if(mode==='READ'&&navigated&&!faulted&&attachment&&message.method==='Runtime.callFunctionOn'){faulted=true;const sessionId=message.sessionId!,targetId=attachment.targetId,duplicate=attachment.text;events.push({connection,mode,event:'HELD_READ',sessionId,targetId});held=()=>{events.push({connection,mode,event:'DUPLICATE_DURING_READ',sessionId,targetId});wire.send(duplicate);forward(text);};waiting.resolve();return;}forward(text);});if(head.length)wire.feed(head);
   upstream.addEventListener('open',()=>{for(const text of pending.splice(0))upstream.send(text);});
   upstream.addEventListener('message',event=>{const text=String(event.data),message=JSON.parse(text) as {method?:string;sessionId?:string;params?:{sessionId?:string;targetInfo?:{type?:string;targetId?:string}}};wire.send(text);if(message.method==='Target.attachedToTarget'&&message.sessionId===undefined&&message.params?.targetInfo?.type==='page'){if(message.params.sessionId&&message.params.targetInfo.targetId)attachments.set(message.params.sessionId,{text,targetId:message.params.targetInfo.targetId});if(mode==='INIT'&&!faulted){faulted=true;events.push({connection,mode,event:'DUPLICATE_DURING_INIT'});wire.send(text);}}});
   upstream.addEventListener('close',()=>{upstreams.delete(upstream);socket.end();});upstream.addEventListener('error',()=>socket.destroy());socket.on('close',()=>upstream.close());
  });server.listen(0,'127.0.0.1');await once(server,'listening');const origin='http://127.0.0.1:'+(server.address() as import('node:net').AddressInfo).port;
- return {endpoint:origin.replace('http:','ws:')+'/devtools',page:origin+'/page',events,plan(...modes:Mode[]){queue.push(...modes);},waitForRead(){return Promise.race([waiting.promise,new Promise<never>((_,reject)=>{const timer=setTimeout(()=>reject(Error('No held CDP read')),10000);timer.unref();})]);},releaseRead(){held?.();held=undefined;waiting=latch();},async close(){
+ return {endpoint:origin.replace('http:','ws:')+'/devtools',page:origin+'/page',events,requestCounts,plan(...modes:Mode[]){queue.push(...modes);},waitForRead(){return Promise.race([waiting.promise,new Promise<never>((_,reject)=>{const timer=setTimeout(()=>reject(Error('No held CDP read')),10000);timer.unref();})]);},releaseRead(){held?.();held=undefined;waiting=latch();},async close(){
   held?.();
   for(const u of upstreams)u.close();
   for(const s of sockets)s.destroy();
