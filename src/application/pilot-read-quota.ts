@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { ModelInvocationRecord } from "../core/model/contracts.js";
-import type { BrowserExecutionDiagnostic } from "../infrastructure/browser/browser-task-executor.js";
+import type { BrowserExecutionDiagnostic, BrowserTimedOperation } from "../infrastructure/browser/browser-task-executor.js";
 import type { BrowserRuntime, BrowserSession } from "../infrastructure/browser/browser-runtime.js";
 import type { PostgresPilotStore, ReadDenial, ReadStage, PilotProperties } from "../infrastructure/postgres/postgres-pilot-store.js";
 import { WorkspaceRequestError } from "./workspace-request-error.js";
@@ -16,11 +16,39 @@ const errors: Record<ReadDenial, [number, string]> = {
 };
 
 type ReadPhase = "UNDERSTANDING" | "FINDING" | "CHECKING" | "ABOUT";
+type DurationStats = { count: number; totalMs: number; maxMs: number };
+type BrowserOps = Partial<Record<BrowserTimedOperation, DurationStats & { failed: number }>> & {
+  ASYNC_WAIT?: DurationStats & { unsettled: number };
+  REJECTED?: Record<string, number>;
+  METHOD_INCOMPLETE?: Record<string, number>;
+  POST_ACTION_VERIFIED?: Record<string, number>;
+};
+
+// Diagnostic details can contain page text or model data. Only fixed labels
+// reach analytics, with a single overflow bucket per event.
+const detailLabels: Record<"REJECTED" | "METHOD_INCOMPLETE" | "POST_ACTION_VERIFIED", readonly string[]> = {
+  REJECTED: ["ACTION_OBSTRUCTED", "AUTHORITATIVE_INPUT_PRESENT", "COMPLETION_RESULT_BUSY", "MODEL_WIRE_REJECTED", "STALE_OR_UNKNOWN_TARGET_REF"],
+  METHOD_INCOMPLETE: [
+    "ACTION_OBSTRUCTION_RECOVERED", "ACTION_OBSTRUCTION_RECOVERY_FAILED", "ADVANCE_CONTROL_UNAVAILABLE",
+    "ADVANCE_GROUP_DISAPPEARED", "ADVANCE_NAVIGATION_OR_SUBMISSION", "ADVANCE_NO_PROGRESS", "ADVANCE_OPERATION_BUDGET",
+    "ADVANCE_STEP_LIMIT", "ADVANCE_TARGET_FOUND", "ASYNC_RESULT_NOT_READY", "CALENDAR_MONTH_UNCHANGED",
+    "COMPLETE_PREDICATE_UNSATISFIED", "DATE_NOT_SELECTABLE", "NO_PROGRESS", "NO_PROGRESS_COMPLETE_REQUEST",
+    "NO_PROGRESS_REJECTED_ACTION", "OPTION_VALUE_NOT_CONFIRMED", "PARTY_SIZE_NOT_CONFIRMED",
+    "PARTY_SIZE_NOT_SELECTABLE", "PUBLIC_QUERY_RESULT_NOT_READY",
+  ],
+  POST_ACTION_VERIFIED: [
+    "ASYNC_RESULT_NOT_READY_AFTER_MODEL_ACTION", "BOUND_RESULT_COMPLETE", "BOUND_RESULT_STABLE", "CALENDAR_MONTH_UNCHANGED",
+    "NEW_OBSERVATION_AFTER_MODEL_ACTION", "OBSERVED_CHANGE_AFTER_MODEL_ACTION", "OPTION_VALUE_NOT_CONFIRMED",
+    "PARTY_SIZE_CONFIRMED", "PARTY_SIZE_NOT_CONFIRMED",
+  ],
+};
+
 type Reading = {
   uid: string; rootTaskId: string; ready: boolean; retained: boolean;
   started: number; firstCardMs?: number;
   phaseStarted: number; phase: ReadPhase; phaseMs: Partial<Record<ReadPhase,number>>;
   browserSessionMs: number; openSessions: Set<number>; sourceHealth: Map<string,PilotProperties>;
+  browserOps: BrowserOps | undefined;
   finish: (failure?: string, summary?: PilotProperties) => Promise<void>; stopped: () => void;
 };
 export type ReadLog = { event: "READ_STARTED" | "READ_FINISHED" | "READ_QUOTA_DENIED" | "READ_ACCOUNTING_FAILED"; stage: ReadStage; durationMs?: number; code?: string };
@@ -45,7 +73,7 @@ export class PilotReadQuota {
     const read: Reading = {
       uid, rootTaskId, ready:stage !== "SEARCH", retained:false, started, phaseStarted:started,
       phase:stage === "QUESTION" ? "ABOUT" : "UNDERSTANDING", phaseMs:{}, browserSessionMs:0,
-      openSessions:new Set(),sourceHealth:new Map(),
+      openSessions:new Set(),sourceHealth:new Map(),browserOps:{},
       finish: async (failure, summary) => {
         const end = performance.now();
         const durationMs = Math.round(end-started);
@@ -53,12 +81,15 @@ export class PilotReadQuota {
         const phaseMs = {...read.phaseMs};
         phaseMs[read.phase] = (phaseMs[read.phase] ?? 0) + Math.round(end-read.phaseStarted);
         const browserSessionMs = read.browserSessionMs + [...read.openSessions].reduce((sum,time)=>sum+end-time,0);
+        const browserOps = read.browserOps;
+        read.browserOps = undefined;
         const firstCardMs = read.firstCardMs ?? (read.phase !== "ABOUT"
           && summary?.outcomePhase === "PRESENT_RESULTS" && Number(summary?.deliveredCount ?? 0) > 0 ? durationMs : undefined);
         try {
           const props: PilotProperties = {
             goal:stage,phaseMs,browserSessionMs:Math.round(browserSessionMs),
             ...(firstCardMs !== undefined ? {firstCardMs} : {}),...summary,
+            ...(browserOps && Object.keys(browserOps).length > 0 ? {browserOps} : {}),
           };
           if (stage === "QUESTION") props.goal = stage;
           await this.store.finishRead(uid,key,stage,now,durationMs,failure ?? null,async () =>
@@ -126,6 +157,7 @@ export class PilotReadQuota {
 
   observeSource(event: BrowserExecutionDiagnostic): void {
     const read = this.context.getStore();
+    if (read?.browserOps) observeBrowserOps(read.browserOps, event);
     if (!read?.ready) return;
     const failure = event.lifecycle.failureCode;
     if (!failure && event.event !== "PROVIDER_FINISHED") return;
@@ -179,6 +211,32 @@ export class PilotReadQuota {
     read.retained = true;
     return read.finish;
   }
+}
+
+function observeBrowserOps(ops: BrowserOps, event: BrowserExecutionDiagnostic): void {
+  const timing = event.operationTiming;
+  if (timing) {
+    const stats = ops[timing.name] ??= { count: 0, totalMs: 0, maxMs: 0, failed: 0 };
+    addDuration(stats, timing.durationMs);
+    if (event.event === "OPERATION_FAILED" || event.event === "SESSION_OPEN_FAILED") stats.failed++;
+  } else if (event.event === "ASYNC_WAIT") {
+    const ms = event.waitMs;
+    if (ms === undefined || !Number.isFinite(ms) || ms < 0) return;
+    const stats = ops.ASYNC_WAIT ??= { count: 0, totalMs: 0, maxMs: 0, unsettled: 0 };
+    addDuration(stats, Math.round(ms));
+    if (event.detail === "PAGE_STILL_LOADING_WITHIN_BOUND") stats.unsettled++;
+  } else if (event.event === "REJECTED" || event.event === "METHOD_INCOMPLETE" || event.event === "POST_ACTION_VERIFIED") {
+    const known = event.detail?.split(":", 1)[0];
+    const label = known && detailLabels[event.event].includes(known) ? known : "OTHER";
+    const counts = ops[event.event] ??= {};
+    counts[label] = (counts[label] ?? 0) + 1;
+  }
+}
+
+function addDuration(stats: DurationStats, ms: number): void {
+  stats.count++;
+  stats.totalMs += ms;
+  stats.maxMs = Math.max(stats.maxMs, ms);
 }
 
 function sourceLabel(value: string): string {

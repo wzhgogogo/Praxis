@@ -94,3 +94,12 @@ Visual Direction 0.19 和 Test Skill 1.12 记录认证页面的视觉不变量�
 状态为 draft / not integrated。计划标题按可用行宽自然折行，默认显示两行。实际发生截断时可点击、触控或按 Enter 和 Space 展开及收起。切换或新开计划后回到收起态。视口宽度变化会重新检测截断，短标题保持普通标题语义。
 
 移动计划抽屉采用 `min(208px, 56vw)`，桌面保持 `224px`。窄至 340px 时收紧抽屉品牌行的左边距，为关闭按钮留出空间。账号头像和用户名作为一组居中，PILOT 提示和登出各自居中，长用户名保持单行省略。[离线验收](TEST-LOG.md#keenway-plan-title-sidebar-20261130)。
+
+
+<a id="keenway-browser-operation-timing-20261130"></a>
+
+## 2026-11-30 · 浏览器操作分段计时
+
+基于 `562b6a3ec`，交付状态为 draft / not integrated。执行器在同一次会话建立或操作的起止点使用单调时钟计时，结束事件携带固定操作名和毫秒数。PILOT 将当前读取的次数、总耗时、最长耗时、失败和等待后仍在加载的次数写入 `READ_FINISHED.props.browserOps`。细分事件使用固定标签，其他明细并入 `OTHER`。`WAIT_FOR_SETTLED` 与 `ASYNC_WAIT` 都可能统计同一次等待，读取总耗时使用外层 `duration_ms`。
+
+来源探针按打开会话、准备与执行导航、快照、控件观察四步报告耗时。每次读取只观察一次控件，输出数量和固定失败码。控制扫描失败保留该步耗时，整次样本计为失败。JSON 使用既有属性列，继续沿用原读取期限与 Guard。[离线验收](TEST-LOG.md#keenway-browser-operation-timing-20261130)。

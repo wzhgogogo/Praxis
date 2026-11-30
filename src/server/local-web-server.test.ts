@@ -15,11 +15,14 @@ import { groundTabelogAvailability } from "../domains/restaurant/read-grounding.
 import { RestaurantPageQuestionReader } from "../integrations/restaurant-facts/page-question-reader.js";
 import { GoogleListedWebsiteFactRead } from "../integrations/restaurant-facts/google-listed-website-facts.js";
 import { ModelRestaurantFactJudgment } from "../integrations/restaurant-facts/model-fact-judgment.js";
-import type { BrowserRuntime } from "../infrastructure/browser/browser-runtime.js";
+import type { BrowserRuntime, BrowserSession } from "../infrastructure/browser/browser-runtime.js";
+import { BrowserTaskExecutor, type BrowserExecutionDiagnostic } from "../infrastructure/browser/browser-task-executor.js";
+import { BrowserRuntimeError } from "../infrastructure/browser/browser-runtime-errors.js";
 import { fixtureGoalBasis } from "../harness/restaurant-read-test-fixtures.js";
 import {scriptedRetrieval} from "../harness/restaurant-read-test-fixtures.js";
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { performance } from "node:perf_hooks";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -27,6 +30,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { gunzipSync } from "node:zlib";
 import { archivePilotTrajectories } from "./pilot-trajectory-archive.js";
+import { sampleSourceConnectivity } from "./source-connectivity-probe.js";
 
 import { PGlite, type Results, type Transaction } from "@electric-sql/pglite";
 
@@ -2756,6 +2760,136 @@ test("3B completion releases an active slot even when telemetry insertion fails,
     const rows = await database.query("SELECT case_id,failure_code FROM pilot_analytics_events WHERE event_type='READ_FINISHED'");
     assert.deepEqual(rows.rows,[{case_id:null,failure_code:"READ_REQUEST_FAILED"}]);
   });
+});
+
+function timingFixtureSession(overrides: Partial<BrowserSession>): BrowserSession {
+  return {
+    metadata: { runtimeProvider:"LOCAL_PLAYWRIGHT_CHROMIUM", engine:"CHROMIUM", startedAt:"2026-08-08T09:00:00Z" },
+    async navigate() {},
+    async snapshot() { return {url:"https://www.tablecheck.com/en/japan", title:"Fixture", text:"", html:""}; },
+    async observeControls() { return []; },
+    async click() {},
+    async fill() {},
+    async select() { return []; },
+    async waitFor() {},
+    async screenshot() { return new Uint8Array(); },
+    async close() {},
+    ...overrides,
+  };
+}
+
+test("READ_FINISHED stores browser attempt durations and bounded detail counts for the current read", async t => {
+  await withDatabase(async ({database,clock}) => {
+    const running = await startServer(database,clock);
+    try {
+      const cookie = await login(running.baseUrl,"token-a");
+      const view = await createCase(running.baseUrl,cookie,"timing-case");
+      const store = new PostgresPilotStore(database);
+      const quota = new PilotReadQuota(store,()=>clock.now());
+      let tick = 100;
+      t.mock.method(performance,"now",()=>tick);
+      t.mock.method(Date,"now",()=>tick);
+      const sensitive = "fixture-person@example.invalid https://example.invalid/private?token=fixture-secret";
+      const scope = {source:"TABLECHECK",stage:"AVAILABILITY" as const,signal:new AbortController().signal};
+      const events: BrowserExecutionDiagnostic[] = [];
+      const limits = {maxAutomaticElapsedMs:90_000,maxModelCallsPerCandidate:4,maxModelCallsTotal:4,maxOperationsPerCandidate:12,
+        onDiagnostic(event: BrowserExecutionDiagnostic) { events.push(event); quota.observeSource(event); }};
+      const session = timingFixtureSession({
+        async navigate() { tick += 8; },
+        async snapshot() { tick += 3; return {url:"https://www.tablecheck.com/en/japan",title:"Fixture",text:sensitive,html:""}; },
+        async waitForSettled() { tick += 6; return ++waits > 1; },
+        async observeControls() {
+          if (++observations === 1) { tick += 11; return []; }
+          tick += 27;
+          throw new BrowserRuntimeError("BROWSER_TIMEOUT",sensitive);
+        },
+      });
+      let observations = 0, waits = 0;
+      const executor = new BrowserTaskExecutor(quota.measureBrowser({
+        async openSession() { tick += 12; return session; },
+      }),limits);
+      const failedOpen = new BrowserTaskExecutor({
+        async openSession() {
+          tick += 19;
+          throw new BrowserRuntimeError("BROWSER_TIMEOUT",sensitive);
+        },
+      },limits);
+      try {
+        await quota.run("user-a",view.case.caseId,"measure-browser","REFRESH",async () => {
+          const active = await executor.acquire(scope.signal,scope.source,scope.stage);
+          const input = {...scope,session:active};
+          await executor.navigate({...input,allowedOrigins:["https://www.tablecheck.com"],url:"https://www.tablecheck.com/en/japan",observed:true});
+          await executor.settledSnapshot(input,{url:"https://www.tablecheck.com/en/japan",title:"Fixture",text:"",html:"",settlement:"PENDING"});
+          await executor.observeControls(input);
+          await assert.rejects(executor.observeControls(input),{code:"BROWSER_TIMEOUT"});
+          await executor.closeAll();
+          await assert.rejects(failedOpen.acquire(scope.signal,scope.source,scope.stage),{code:"BROWSER_TIMEOUT"});
+          const diagnostic = events[0]!;
+          quota.observeSource({...diagnostic,event:"REJECTED",detail:`MODEL_WIRE_REJECTED:${sensitive}`,url:sensitive});
+          for (let i=0;i<24;i++) quota.observeSource({...diagnostic,event:"REJECTED",detail:`${sensitive} ${i}`});
+          quota.observeSource({...diagnostic,event:"METHOD_INCOMPLETE",detail:"ADVANCE_NO_PROGRESS"});
+          quota.observeSource({...diagnostic,event:"POST_ACTION_VERIFIED",detail:"BOUND_RESULT_STABLE"});
+        });
+      } finally {
+        await executor.closeAll();
+        await failedOpen.closeAll();
+      }
+      await quota.run("user-a",view.case.caseId,"no-browser","QUESTION",async () => {});
+      const rows = await database.query<{stage:string; props:{browserOps?:unknown}}>(
+        "SELECT stage, props FROM pilot_analytics_events WHERE case_id=$1 AND event_type='READ_FINISHED'",[view.case.caseId]);
+      const refreshed = rows.rows.find(row=>row.stage === "REFRESH")?.props;
+      assert.deepEqual(refreshed?.browserOps,{
+        SESSION_OPEN:{count:2,totalMs:31,maxMs:19,failed:1},
+        NAVIGATE:{count:1,totalMs:8,maxMs:8,failed:0},
+        SNAPSHOT:{count:1,totalMs:3,maxMs:3,failed:0},
+        OBSERVE_CONTROLS:{count:2,totalMs:38,maxMs:27,failed:1},
+        WAIT_FOR_SETTLED:{count:1,totalMs:6,maxMs:6,failed:0},
+        ASYNC_WAIT:{count:2,totalMs:12,maxMs:6,unsettled:1},
+        REJECTED:{MODEL_WIRE_REJECTED:1,OTHER:24},
+        METHOD_INCOMPLETE:{ADVANCE_NO_PROGRESS:1},
+        POST_ACTION_VERIFIED:{BOUND_RESULT_STABLE:1},
+      });
+      assert.doesNotMatch(JSON.stringify(refreshed),/fixture-person|https:\/\/|fixture-secret/);
+      const question = rows.rows.find(row=>row.stage === "QUESTION");
+      assert.ok(question);
+      assert.equal(Object.hasOwn(question.props,"browserOps"),false);
+      const health = await database.query(
+        "SELECT props->>'source' AS source, props->>'failure_code' AS failure FROM pilot_analytics_events WHERE case_id=$1 AND event_type='SOURCE_READ_HEALTH' AND props->>'failure_code'='BROWSER_TIMEOUT'",
+        [view.case.caseId]);
+      assert.deepEqual(health.rows,[{source:"TABLECHECK",failure:"BROWSER_TIMEOUT"}]);
+    } finally { await running.close(); }
+  });
+});
+
+test("source connectivity probe times each attempted step with no page text or raw error output", async t => {
+  let tick = 100, observed = 0, closed = 0;
+  t.mock.method(performance,"now",()=>tick);
+  const sensitive = "fixture-person@example.invalid https://example.invalid/private?token=fixture-secret";
+  const runtime: BrowserRuntime = { async openSession({onResponseHeaders}) {
+    tick += 3;
+    return timingFixtureSession({
+      async prepareNavigation() { tick += 2; },
+      async navigate(url) {
+        tick += 5;
+        onResponseHeaders?.({url,resourceType:"document",status:200,mainDocument:true});
+      },
+      async snapshot() { tick += 7; return {url:"https://www.tablecheck.com/en/japan",title:sensitive,text:sensitive,html:""}; },
+      async observeControls() {
+        tick += 11;
+        if (++observed === 2) throw new BrowserRuntimeError("BROWSER_TIMEOUT",sensitive);
+        return [{id:"fixture:1",stableKey:"fixture:1",kind:"BUTTON",role:"button",label:sensitive,visible:true,disabled:false}];
+      },
+      async close() { tick += 13; closed++; },
+    });
+  } };
+  const timings = {elapsedMs:41,openMs:3,navigateMs:7,snapshotMs:7,observeControlsMs:11,documentStatus:200,seen403:false,seen429:false};
+  assert.deepEqual(await sampleSourceConnectivity(runtime,"TABLECHECK"),{...timings,controlCount:1,success:true});
+  assert.deepEqual(await sampleSourceConnectivity(runtime,"TABLECHECK"),{...timings,success:false,error:"observeControls:BROWSER_TIMEOUT"});
+  const failedOpen: BrowserRuntime = { async openSession() { tick += 3; throw Object.assign(new Error(sensitive),{code:sensitive}); } };
+  assert.deepEqual(await sampleSourceConnectivity(failedOpen,"TABLECHECK"),
+    {elapsedMs:3,openMs:3,documentStatus:null,seen403:false,seen429:false,success:false,error:"open:BROWSER_RUNTIME_FAILED"});
+  assert.equal(observed,2);
+  assert.equal(closed,2);
 });
 
 test("3B open signup persists first touch, requires proof, validates telemetry ownership and stores pilot feedback", async () => {

@@ -4,6 +4,7 @@ import {
 } from "./source-rate-limit.js";
 import {BrowserVisibleProgress, visibleProgressKey, visibleActionKey, filledAuthoritativeField} from "./browser-visible-progress.js";
 import {createHash} from "node:crypto";
+import { performance } from "node:perf_hooks";
 import {isBrowserReadPathProhibited} from "./browser-read-policy.js";
 import {normalizedTextKey} from "../../core/text-key.js";
 import { setTimeout as wait } from "node:timers/promises";
@@ -22,6 +23,13 @@ import {
   BrowserReadDecisionError,
 } from "./browser-action-decision.js";
 import { loadBrowserReadSkills } from "./browser-read-skills.js";
+
+export type BrowserTimedOperation = "SESSION_OPEN" | "NAVIGATE" | "WAIT_FOR_SOURCE_RETRY" | "SNAPSHOT" | "OBSERVE_CONTROLS"
+  | "VERIFY_RESULT_STABILITY" | "DISMISS_TRANSIENT_OBSTRUCTION" | "ADVANCE_CLICK" | "PRESS_ESCAPE" | "OPEN_LINK"
+  | "SUBMIT_PUBLIC_QUERY" | "CLICK" | "CLICK_AUTHORITATIVE" | "CHOOSE_OPTION" | "SET_CHECKED" | "ADJUST_RANGE"
+  | "SCROLL_REGION" | "FILL_AUTHORITATIVE" | "WAIT_FOR_SETTLED";
+
+type BrowserOperationTiming = { name: BrowserTimedOperation; durationMs: number };
 
 export interface BrowserExecutionDiagnostic {
   candidateId?: string;
@@ -51,6 +59,8 @@ export interface BrowserExecutionDiagnostic {
   };
   url?: string;
   detail?: string;
+  /** Monotonic duration of a matched start and terminal event, with a code-owned label. */
+  operationTiming?: BrowserOperationTiming;
   /** Failure evidence from the installed source Guard, not matching/availability evidence. */
   networkFailures?: import("./browser-runtime.js").BrowserReadNetworkObservation[];
   /** Wall time of this bounded readiness wait; not cumulative executor time. */
@@ -205,6 +215,10 @@ function normalizeObservedIsoDate(value: string | undefined): string | undefined
 
 function safeText(value: string, limit = 4_000): string {
   return value.replace(/\s+/g, " ").trim().slice(0, limit);
+}
+
+function operationTiming(name: BrowserTimedOperation, started: number): BrowserOperationTiming {
+  return { name, durationMs: Math.round(performance.now() - started) };
 }
 
 function safeErrorDetail(error: unknown, limit = 360): string {
@@ -484,6 +498,7 @@ export class BrowserTaskExecutor {
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     let timedOut = false;
     let rejectAbort: ((reason: BrowserRuntimeError) => void) | undefined;
+    const sessionStarted = performance.now();
     this.record({ source, stage, event: "SESSION_OPENING", detail: "OPEN_SESSION" });
     const scope = {};
     this.activeResponseScope = scope;
@@ -523,7 +538,8 @@ export class BrowserTaskExecutor {
       const failure = signal.aborted
         ? new BrowserRuntimeError("BROWSER_ABORTED", "Browser session creation was aborted", error)
         : error;
-      this.recordLifecycleFailure(source, stage, "SESSION_OPEN_FAILED", failure, timedOut ? "DEADLINE_EXCEEDED" : undefined);
+      this.recordLifecycleFailure(source, stage, "SESSION_OPEN_FAILED", failure,
+        timedOut ? "DEADLINE_EXCEEDED" : undefined, operationTiming("SESSION_OPEN", sessionStarted));
       if (signal.aborted) this.finishProvider("ABANDONED", "PARENT_ABORTED");
       else this.finishProvider("FAILED", this.reasonForFailure(failure, timedOut ? "DEADLINE_EXCEEDED" : undefined));
       throw failure;
@@ -539,7 +555,7 @@ export class BrowserTaskExecutor {
     if (networkPolicy && session.metadata.readNetworkBoundary !== "INSTALLED") {
       await session.close();
       const failure = new BrowserRuntimeError("BROWSER_RUNTIME_FAILED", "Browser runtime did not install the required read network boundary");
-      this.recordLifecycleFailure(source, stage, "SESSION_OPEN_FAILED", failure);
+      this.recordLifecycleFailure(source, stage, "SESSION_OPEN_FAILED", failure, undefined, operationTiming("SESSION_OPEN", sessionStarted));
       this.finishProvider("FAILED", this.reasonForFailure(failure));
       throw failure;
     }
@@ -554,7 +570,8 @@ export class BrowserTaskExecutor {
     };
     signal.addEventListener("abort", onSessionAbort, { once: true });
     this.sessionAbortCleanup = () => signal.removeEventListener("abort", onSessionAbort);
-    this.record({ source, stage, event: "SESSION_OPENED", detail: session.metadata.runtimeProvider });
+    this.record({ source, stage, event: "SESSION_OPENED", detail: session.metadata.runtimeProvider,
+      operationTiming: operationTiming("SESSION_OPEN", sessionStarted) });
     return session;
   }
 
@@ -1750,7 +1767,7 @@ export class BrowserTaskExecutor {
 
   private async operation<Value>(
     input: Pick<BrowserSkillReadInput, "source" | "stage" | "signal">,
-    label: string,
+    label: Exclude<BrowserTimedOperation, "SESSION_OPEN">,
     operation: () => Promise<Value>,
   ): Promise<Value> {
     if (input.signal.aborted || this.sessionSignal?.aborted) this.assertActive(input.signal);
@@ -1765,6 +1782,7 @@ export class BrowserTaskExecutor {
     }
     this.ensureLifecycle(input.source, input.stage);
     this.operationCount += 1;
+    const started = performance.now();
     this.record({ source: input.source, stage: input.stage, event: "OPERATION_STARTED", detail: label });
     try {
       this.checkSourceRateLimit(input.source);
@@ -1772,7 +1790,8 @@ export class BrowserTaskExecutor {
       const value = await this.bounded(input, label, operation, false);
       this.checkSourceRateLimit(input.source);
       this.assertActive(input.signal);
-      this.record({ source: input.source, stage: input.stage, event: "OPERATION_FINISHED", detail: label });
+      this.record({ source: input.source, stage: input.stage, event: "OPERATION_FINISHED", detail: label,
+        operationTiming: operationTiming(label, started) });
       return value;
     } catch (error) {
       const navigation = label === "NAVIGATE" || label === "OPEN_LINK" || label === "SUBMIT_PUBLIC_QUERY";
@@ -1783,7 +1802,7 @@ export class BrowserTaskExecutor {
         : this.observedRateLimit && this.sourceLease?.source === input.source
           ? new BrowserRuntimeError("RATE_LIMITED", `${input.source} public read returned HTTP 429`)
         : timedNavigation ? new BrowserRuntimeError("BROWSER_TIMEOUT", "Browser navigation exceeded its bounded navigation timeout", error) : error;
-      this.recordLifecycleFailure(input.source, input.stage, "OPERATION_FAILED", failure);
+      this.recordLifecycleFailure(input.source, input.stage, "OPERATION_FAILED", failure, undefined, operationTiming(label, started));
       const navigationFailure = navigation && failure instanceof BrowserRuntimeError
         && (failure.code === "BROWSER_RUNTIME_FAILED" || failure.code === "BROWSER_TIMEOUT");
       if (this.session?.isClosed?.() === true || navigationFailure) {
@@ -1958,6 +1977,7 @@ export class BrowserTaskExecutor {
     event: "SESSION_OPEN_FAILED" | "OPERATION_FAILED" | "MODEL_DECISION_FAILED" | "BUDGET_EXHAUSTED",
     error: unknown,
     fallback?: BrowserExecutionReason,
+    timing?: BrowserOperationTiming,
   ): void {
     const runtime = error instanceof BrowserRuntimeError ? error : undefined;
     this.record({
@@ -1965,6 +1985,7 @@ export class BrowserTaskExecutor {
       stage,
       event,
       detail: safeErrorDetail(error),
+      ...(timing ? { operationTiming: timing } : {}),
       ...(runtime?.networkFailures?.length ? { networkFailures: runtime.networkFailures } : {}),
       lifecycle: {
         outcome: runtime?.code === "BROWSER_ABORTED" ? "ABANDONED" : "FAILED",

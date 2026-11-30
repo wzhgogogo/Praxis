@@ -205,3 +205,23 @@ Chromium 定向测试 4/4。验证标题自然折行、两行截断、触控和�
 | `npm run test:browser:fixture` | 627/627（G2 5/5、其余 Chromium 622/622），G6 160/160 |
 
 六项门禁均以退出码 0 结束，失败、取消和跳过均为 0。首轮浏览器门禁在已发现两条陈旧的 CDP 故障注入后中止，调整夹具后完整重跑。验收使用 Offline、既有录制和本机 Chromium / CDP 夹具，线上 Cloudflare 容器与 Browser Run 表现仍待实测。
+
+
+<a id="keenway-browser-operation-timing-20261130"></a>
+
+## 2026-11-30 · 浏览器操作分段计时验收
+
+基于 `562b6a3ec` 在 `codex/feat-3d-release-integration` 稀疏工作树验证。新增定向回归 2/2。通过实际执行器事件与 PGlite 核对会话建立、导航、快照、控件观察、等待和固定标签计数。带敏感文本的失败仍正确计数，24 条不同的未知明细只累计到 `OTHER`，同计划下一次未运行浏览器的读取不产生 `browserOps`。来源健康事件照常入库。
+
+探针夹具验证四段耗时与控件数。打开会话失败时只报告已尝试的阶段，观察控件超时保留该步耗时，错误输出只有阶段和固定码。编译入口关闭付费开关时以预期的退出码 1 结束。
+
+| 命令 | 结果 |
+| --- | --- |
+| `npm run check:worktree` | 通过，非 cone 稀疏检出 |
+| `npm run typecheck` | 通过 |
+| `npm run arch:check` | 通过，禁止依赖 0 |
+| `npm run build` | 通过 |
+| `npm test` | 2,023/2,023 |
+| `npm run test:browser:fixture` | 627/627（G2 5/5、其余 Chromium 622/622），G6 160/160 |
+
+六项门禁均以退出码 0 结束，失败、取消和跳过均为 0。门禁使用 Offline、本机 PGlite、Chromium 和回环 CDP 夹具。线上 Cloudflare Browser Run 的分段耗时待实测。
