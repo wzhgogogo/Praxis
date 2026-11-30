@@ -137,3 +137,22 @@ Chromium 真实点击后在同一浏览器任务内刷新，随后在 PGlite 核
 | `npm run test:browser:fixture` | 622/622（G2 5/5、其余 Chromium 617/617），G6 160/160 |
 
 六项门禁均以退出码 0 结束，失败、取消和跳过均为 0。验收使用 Offline、Fixture、既有录制和本机 Chromium。未构建完整 Linux 镜像、部署 Worker 或调用真实数据库和 Live 供应商。
+
+<a id="keenway-turnstile-profile-20261130"></a>
+
+## 2026-11-30 · PILOT 邮箱验证保护与账号展示验收
+
+在 `codex/feat-3d-release-integration` 稀疏工作树验证基于 `ec8b8e27f` 的改动。新增两条服务端回归和桌面、移动两个浏览器用例，并扩展已有 Google 与邮箱联登回归。定向运行 5/5。编译后的服务在缺少生产 Turnstile 密钥对时以退出码 1 结束，启动日志记录 `stage=ENV` 和 `TURNSTILE_CONFIG_REQUIRED`。
+
+回归覆盖 Siteverify 拒绝、非 200、域名缺失或不匹配、超时和成功。拒绝路径发信及邮件额度预留均为零。浏览器确认无需 token 即可提交 Google 登录，新账号及旧占位账号按约定取名。登录页和邮件重试页的控件与 CSP 一致。
+
+| 命令 | 结果 |
+| --- | --- |
+| `npm run check:worktree` | 通过，非 cone 稀疏检出 |
+| `npm run typecheck` | 通过 |
+| `npm run arch:check` | 通过，禁止依赖 0 |
+| `npm run build` | 通过 |
+| `npm test` | 2,017/2,017 |
+| `npm run test:browser:fixture` | 624/624（G2 5/5、其余 Chromium 619/619），G6 160/160 |
+
+六项门禁均为退出码 0。目检 `1440×900` 和 `390×844` 共六张本机 Chromium 截图，登录按钮可见可点，页面无横向溢出，侧栏长名省略和头像首字母正确，空态文案居中。截图保存在工作树外。截图拦截了第三方脚本，实际 Turnstile 控件和云部署待实测。

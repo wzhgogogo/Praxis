@@ -8,7 +8,7 @@ import { PilotAuthentication } from "../application/pilot-authentication.js";
 import { PilotReadQuota } from "../application/pilot-read-quota.js";
 import { WorkspaceRequestError } from "../application/workspace-request-error.js";
 import { PostgresPilotStore, type SignupMode } from "../infrastructure/postgres/postgres-pilot-store.js";
-import { googleVerifiedEmail, sendResendCode } from "../infrastructure/auth/pilot-auth-transports.js";
+import { googleVerifiedEmail, sendResendCode, TURNSTILE_ORIGIN, verifyTurnstile } from "../infrastructure/auth/pilot-auth-transports.js";
 import { pilotLoginPage, pilotPrivacyPage } from "./pilot-login-page.js";
 import { ATTRIBUTION_COOKIE, encodeFirstTouch, firstTouch, readFirstTouch } from "./pilot-attribution.js";
 import { parsePilotClientEvents } from "./pilot-client-events.js";
@@ -84,6 +84,17 @@ export function localRestaurantProviderMode(environment: NodeJS.ProcessEnv = pro
   const configured = environment.KEENWAY_RESTAURANT_PROVIDER_MODE ?? "FIXTURE";
   if (configured === "FIXTURE" || configured === "LIVE_READ") return configured;
   throw new Error("KEENWAY_RESTAURANT_PROVIDER_MODE must be FIXTURE or LIVE_READ");
+}
+
+export function localTurnstileConfig(environment: NodeJS.ProcessEnv = process.env) {
+  const siteKey = environment.TURNSTILE_SITE_KEY?.trim();
+  const secretKey = environment.TURNSTILE_SECRET_KEY?.trim();
+  if (!siteKey && !secretKey && environment.NODE_ENV !== "production") return undefined;
+  if (!siteKey || !secretKey) {
+    throw Object.assign(new Error("TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY are required together"),
+      {code:"TURNSTILE_CONFIG_REQUIRED"});
+  }
+  return { siteKey, secretKey };
 }
 
 /** Live mode must fail at startup rather than render Fixture data under a Live label. */
@@ -248,6 +259,7 @@ export interface LocalWebServerOptions {
   publicOrigin?: string;
   pilotAuth?: PilotAuthentication;
   pilotStore?: PostgresPilotStore;
+  turnstile?: { siteKey: string; verify: (token: string, remoteIp: string) => Promise<boolean> };
   contactEmail?: string | undefined;
   trustCloudflareClientIp?: boolean;
   log?: ReturnType<typeof pilotObservability>;
@@ -273,23 +285,28 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
     const edge = request.headers["x-keenway-client-ip"];
     return options.trustCloudflareClientIp && typeof edge === "string" && isIP(edge) ? edge : request.socket.remoteAddress ?? "unknown";
   };
-  const publicPage = (response: ServerResponse, html: string, status = 200, cookie?: string) => {
+  const publicPage = (response: ServerResponse, html: string, status = 200, cookie?: string, turnstile = false) => {
+    const scriptSource = turnstile ? ` ${TURNSTILE_ORIGIN}` : "";
+    const frameSource = turnstile ? ` frame-src ${TURNSTILE_ORIGIN};` : "";
     response.writeHead(status, {
       "content-type":"text/html; charset=utf-8", "cache-control":"no-store", "referrer-policy":"strict-origin-when-cross-origin",
-      "x-content-type-options":"nosniff", "content-security-policy":"default-src 'none'; script-src 'self'; font-src 'self'; style-src 'unsafe-inline'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'",
+      "x-content-type-options":"nosniff", "content-security-policy":`default-src 'none'; script-src 'self'${scriptSource};${frameSource} font-src 'self'; style-src 'unsafe-inline'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'`,
       ...(cookie ? {"set-cookie":cookie} : {}),
     });
     response.end(html);
   };
   const loginPage = (request: IncomingMessage, response: ServerResponse, url: URL, failure?: string, status = 200, authenticated = false) => {
+    const code = url.searchParams.get("step") === "code" || url.pathname === "/api/auth/email/verify";
+    const turnstileSiteKey = code ? undefined : options.turnstile?.siteKey;
     const first = status === 200 && !authenticated && !cookies(request).has(ATTRIBUTION_COOKIE)
       ? sessionCookie(encodeFirstTouch(firstTouch(url,request.headers.referer,allowedOrigin(request))),true,
           SESSION_MAX_AGE_SECONDS,ATTRIBUTION_COOKIE) : undefined;
     publicPage(response,pilotLoginPage({
-      mode:options.pilotAuth!.signupMode, code:url.searchParams.get("step")==="code" || url.pathname==="/api/auth/email/verify",
+      mode:options.pilotAuth!.signupMode, code,
       invite:url.searchParams.get("invite"), ...(failure ? {failure} : {}),
+      ...(turnstileSiteKey ? {turnstileSiteKey} : {}),
       webView:/Line\/|MicroMessenger|FBAN|FBAV|Instagram/i.test(request.headers["user-agent"] ?? ""),
-    }),status,first);
+    }),status,first,Boolean(turnstileSiteKey));
   };
   const acquisition = (request: IncomingMessage) => readFirstTouch(cookies(request).get(ATTRIBUTION_COOKIE),allowedOrigin(request));
   const clearAttribution = sessionCookie("",true,0,ATTRIBUTION_COOKIE);
@@ -380,6 +397,12 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
         await auth.limit("auth-ip",ip,25);
         if (method === "POST" && url.pathname === "/api/auth/email/start") {
           const body = await authBody(request);
+        if (options.turnstile) {
+          const token = body["cf-turnstile-response"];
+          if (typeof token !== "string" || !token.trim() || !await options.turnstile.verify(token,ip)) {
+            throw new WorkspaceRequestError(400,"TURNSTILE_FAILED","Complete the security check and try again.");
+          }
+        }
           const id = await auth.startEmail(requireString(body,"email"),optionalInvite(body));
           const headers = [sessionCookie(id,secureCookies,600,EMAIL_COOKIE)];
           if (isForm(request)) redirect(response,"/login?step=code",headers);
@@ -728,7 +751,11 @@ function pilotEntriesFromEnvironment(): PilotAccessEntry[] {
   });
 }
 
+type StartupStage = "ENV" | "DB_MIGRATE" | "PROVIDER_INIT" | "AUTH_INIT" | "RECOVER" | "LISTEN";
+let startupStage: StartupStage = "ENV";
+
 async function start(): Promise<void> {
+  startupStage = "ENV";
   const connectionString = localPostgresConnectionString();
   const production = process.env.NODE_ENV === "production";
   const host = process.env.HOST ?? "127.0.0.1";
@@ -745,6 +772,7 @@ async function start(): Promise<void> {
   if (!["FIXTURE","PILOT"].includes(authMode) || production && authMode !== "PILOT") throw new Error("Invalid KEENWAY_AUTH_MODE for this environment");
   const pilotMode = authMode === "PILOT";
   const origin = pilotMode ? publicOrigin(mustEnv("KEENWAY_PUBLIC_ORIGIN"),production) : undefined;
+  const turnstile = localTurnstileConfig();
   const log = pilotObservability(pilotMode ? process.env.KEENWAY_ALERT_WEBHOOK_URL : undefined);
   const pilotEntries = pilotMode ? [] : pilotEntriesFromEnvironment();
   const signupMode = process.env.KEENWAY_SIGNUP_MODE ?? "OPEN";
@@ -760,12 +788,14 @@ async function start(): Promise<void> {
   const database = new NodePostgresDatabase({ connectionString, connectionTimeoutMillis: 5_000 });
   database.pool.on("error", () => console.error("Idle PostgreSQL connection lost"));
   try {
+    startupStage = "DB_MIGRATE";
     await applyPostgresMigrations(database);
     const pilotStore = pilotMode ? new PostgresPilotStore(database,{
       dailyReadLimit:readLimit,dailyEmailLimit:emailLimit,...(process.env.KEENWAY_APP_SHA ? {appSha:process.env.KEENWAY_APP_SHA} : {}),
       onTelemetryFailure:()=>log({event:"PILOT_TELEMETRY_FAILED",code:"PILOT_TELEMETRY_FAILED"}),
     }) : undefined;
     const readQuota = pilotStore && new PilotReadQuota(pilotStore,()=>new Date(),log);
+    startupStage = "PROVIDER_INIT";
     const providerModel = fixtureMode ? new FixtureModelGateway() : DeepSeekModelGateway.fromEnvironment(process.env,{
       ...(readQuota ? {observer:{observe:record=>readQuota.observeModel(record)}} : {}),
     });
@@ -797,6 +827,7 @@ async function start(): Promise<void> {
     });
     const restaurantSearch = fixtureSearch ?? readAssembly!.search;
     const restaurantAvailability = fixtureSearch ?? readAssembly!.availability;
+    startupStage = "AUTH_INIT";
     const pilotAuth = pilotStore && origin ? (() => {
       const clientId = mustEnv("GOOGLE_OAUTH_CLIENT_ID");
       const clientSecret = mustEnv("GOOGLE_OAUTH_CLIENT_SECRET");
@@ -840,12 +871,14 @@ async function start(): Promise<void> {
     const sessions = new PilotSessionService(application.store, pilotEntries, {
       now: () => new Date(),
     }, SESSION_MAX_AGE_SECONDS*1000,pilotMode);
+    startupStage = "RECOVER";
     await application.recoverInterruptedReads();
     await pilotStore?.finishInterruptedReads(new Date());
     await pilotStore?.cleanup(new Date());
     const artifactsEnabled = (process.env.KEENWAY_WRITE_READ_ARTIFACTS ?? (production ? "0" : "1")) === "1";
     const resendFrom = process.env.RESEND_FROM?.trim();
     const contactEmail = process.env.KEENWAY_CONTACT_EMAIL?.trim() || resendFrom?.match(/<([^<>]+)>$/)?.[1] || resendFrom;
+    const turnstileHost = origin ? new URL(origin).hostname : undefined;
     const server = createLocalWebServer({
       application,
       sessions,
@@ -855,9 +888,14 @@ async function start(): Promise<void> {
       secureCookies: production,
       ...(origin && pilotAuth && pilotStore ? {publicOrigin:origin,pilotAuth,pilotStore,log,contactEmail,
         trustCloudflareClientIp:process.env.KEENWAY_TRUST_CLOUDFLARE_CLIENT_IP==="1"} : {}),
+      ...(turnstile && turnstileHost ? {turnstile:{
+        siteKey:turnstile.siteKey,
+        verify:(token,ip) => verifyTurnstile({secretKey:turnstile.secretKey,hostname:turnstileHost},token,ip),
+      }} : {}),
       ...(artifactsEnabled ? { artifactDirectory: resolve(".eval-artifacts", "restaurant-web-read") } : {}),
       ...(readAssembly ? { readAssembly } : {}),
     });
+    startupStage = "LISTEN";
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
       server.listen(port, host, resolve);
@@ -897,9 +935,25 @@ async function start(): Promise<void> {
   }
 }
 
+function startupErrorCode(error: unknown): string | undefined {
+  if (typeof (error as { code?: unknown })?.code === "string") return (error as { code: string }).code;
+  if (error instanceof AggregateError) {
+    return error.errors.find((item): item is { code: string } => typeof (item as { code?: unknown })?.code === "string")?.code;
+  }
+  return undefined;
+}
+
 if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
-  void start().catch(() => {
-    console.error(JSON.stringify({event:"WORKSPACE_START_FAILED",code:"WORKSPACE_START_FAILED"}));
+  void start().catch((error: unknown) => {
+    const errorName = error instanceof Error ? error.name : undefined;
+    const errorCode = startupErrorCode(error);
+    console.error(JSON.stringify({
+      event: "WORKSPACE_START_FAILED",
+      code: "WORKSPACE_START_FAILED",
+      stage: startupStage,
+      ...(errorName ? { errorName } : {}),
+      ...(errorCode ? { errorCode } : {}),
+    }));
     process.exitCode = 1;
   });
 }

@@ -1,4 +1,5 @@
 import type { SignupMode } from "../infrastructure/postgres/postgres-pilot-store.js";
+import { TURNSTILE_ORIGIN } from "../infrastructure/auth/pilot-auth-transports.js";
 
 const styles = `
 @font-face {
@@ -152,6 +153,7 @@ button.secondary:hover { background: #E9ECF2; }
   flex: none;
 }
 .email-submit, .code-submit { margin-top: .75rem; }
+.turnstile-check { display: flex; justify-content: center; margin-top: .75rem; }
 .divider {
   margin: .875rem 0;
   color: var(--ink-3);
@@ -213,7 +215,7 @@ function page(title: string, description: string, content: string, bodyClass?: "
 ${bodyClass === "auth-landing" ? '<script src="/assets/pilot-login.js" defer></script>' : ""}</body></html>`;
 }
 
-export function pilotLoginPage(input: {code: boolean; mode: SignupMode; invite?: string | null; failure?: string; webView?: boolean}): string {
+export function pilotLoginPage(input: {code: boolean; mode: SignupMode; invite?: string | null; failure?: string; webView?: boolean; turnstileSiteKey?: string}): string {
   const invite = input.invite && /^[A-Za-z0-9_-]{1,128}$/.test(input.invite) ? input.invite : "";
   return page("Keenway · Tokyo dining plans", "Ask Keenway for Tokyo restaurant options and verified booking details.", `
 <div class="intro">
@@ -237,6 +239,8 @@ ${input.code ? `
   <div class="divider">OR</div>
   <label class="sr-only" for="email">Email</label>
   <input id="email" name="email" type="email" autocomplete="email" placeholder="Enter your email" maxlength="254" required>
+  ${input.turnstileSiteKey ? `<div class="turnstile-check"><div class="cf-turnstile" data-sitekey="${escape(input.turnstileSiteKey)}" data-theme="light"></div></div>
+  <script src="${TURNSTILE_ORIGIN}/turnstile/v0/api.js" async defer></script>` : ""}
   <button class="email-submit">Continue with email</button>
   ${input.mode === "INVITE_ONLY" ? `
   <details${invite ? " open" : ""}>

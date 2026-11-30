@@ -115,7 +115,7 @@ export class PilotAuthentication {
     if (!identity.authoritative) throw new WorkspaceRequestError(401,"EMAIL_PROOF_REQUIRED","Use an email sign-in code for this address.");
     const sessionToken = token();
     const user = await this.store.googleLogin(normalizedPilotEmail(identity.email),pending.invite_hash,this.now(),
-      hashPilotToken(sessionToken),identity.subject,this.signupMode,acquisition);
+      hashPilotToken(sessionToken),identity.subject,this.signupMode,acquisition,identity.name);
     if (!user) throw invalidProof();
     return this.signedIn(user,sessionToken,"GOOGLE");
   }

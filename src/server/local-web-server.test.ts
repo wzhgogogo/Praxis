@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { PilotAuthentication, hashPilotToken } from "../application/pilot-authentication.js";
 import { PilotReadQuota } from "../application/pilot-read-quota.js";
 import { PostgresPilotStore } from "../infrastructure/postgres/postgres-pilot-store.js";
-import { googleVerifiedEmail, sendResendCode } from "../infrastructure/auth/pilot-auth-transports.js";
+import { googleVerifiedEmail, sendResendCode, verifyTurnstile } from "../infrastructure/auth/pilot-auth-transports.js";
 import {fixtureGetRuntime} from "../harness/fixtures/observed-get-session.js";
 import {scriptedBrowserObservation} from "../harness/fixtures/restaurant-observation-model.js";
 import { prepareBookingHandoff, type BookingHandoffContext, type BookingHandoffSource, type PreparedBookingHandoff } from "../domains/restaurant/booking-handoff.js";
@@ -61,7 +61,7 @@ import type {
   SqlExecutor,
   SqlQueryResult,
 } from "../infrastructure/postgres/sql-database.js";
-import { assertLocalLiveReadEnvironment, createLocalWebServer, localPostgresConnectionString, localRestaurantProviderMode } from "./local-web-server.js";
+import { assertLocalLiveReadEnvironment, createLocalWebServer, localPostgresConnectionString, localRestaurantProviderMode, localTurnstileConfig, type LocalWebServerOptions } from "./local-web-server.js";
 
 const COMPLETE_REQUEST =
   "Tonight at 7pm near Shinjuku for two, yakiniku, around 5000 yen each.";
@@ -115,6 +115,7 @@ interface StartServerOptions {
   checkReady?: () => Promise<void>;
   readQuota?: PilotReadQuota;
   pilot?: { auth: PilotAuthentication; store: PostgresPilotStore; origin: string };
+  turnstile?: LocalWebServerOptions["turnstile"];
   liveReadLimits?: Readonly<Record<string, number>>;
   semanticInterpreter?: RestaurantSemanticInterpreterPort;
   partySizeSupplementResolver?: RestaurantPartySizeSupplementResolverPort;
@@ -149,6 +150,7 @@ async function startServer(database: SqlDatabase, clock: FakeClock, options: Sta
     application,
     sessions,
     ...(options.pilot ? {pilotAuth:options.pilot.auth,pilotStore:options.pilot.store,publicOrigin:options.pilot.origin} : {}),
+    ...(options.turnstile ? {turnstile:options.turnstile} : {}),
     ...(options.checkReady ? { checkReady: options.checkReady } : {}),
     ...(options.readAssembly ? {readAssembly:options.readAssembly} : {}),
     ...(options.bookingHandoffs ? {bookingHandoffs:options.bookingHandoffs} : {}),
@@ -2375,6 +2377,115 @@ for (const finishNaturally of [true,false]) test(`HTTP next G1 question continue
   });
 });
 
+test("3d Turnstile requires a complete key pair in production and permits an empty local configuration", () => {
+  assert.equal(localTurnstileConfig({}),undefined);
+  assert.throws(() => localTurnstileConfig({NODE_ENV:"production"}),/required together/);
+  assert.throws(() => localTurnstileConfig({TURNSTILE_SITE_KEY:"site"}),/required together/);
+  assert.throws(() => localTurnstileConfig({TURNSTILE_SECRET_KEY:"secret",TURNSTILE_SITE_KEY:" "}),/required together/);
+  assert.deepEqual(localTurnstileConfig({NODE_ENV:"production",TURNSTILE_SITE_KEY:"site",TURNSTILE_SECRET_KEY:"secret"}),
+    {siteKey:"site",secretKey:"secret"});
+});
+
+test("3d Turnstile guards email sends and quota while Google stays available", {timeout:20_000}, async () => {
+  await withDatabase(async ({database,clock}) => {
+    const store = new PostgresPilotStore(database);
+    const origin = "https://praxis.example.test";
+    const hostname = new URL(origin).hostname;
+    const secretKey = "turnstile-fixture-secret";
+    const sent: string[] = [];
+    const auth = new PilotAuthentication(store,{
+      clientId:"fixture",redirectUri:origin+"/api/auth/google/callback",proofSecret:"offline-test-secret-that-is-long-enough",
+      exchange:async () => ({email:"fallback@gmail.com",subject:"fixture-subject",authoritative:true}),
+      send:async ({email}) => { sent.push(email); },
+    },()=>clock.now());
+    const calls: Array<{url:string;method:string|undefined;redirect:RequestRedirect|undefined;body:URLSearchParams}> = [];
+    let aborted = false;
+    const running = await startServer(database,clock,{pilot:{store,auth,origin},turnstile:{
+      siteKey:"turnstile-fixture-site",
+      verify:(token,remoteIp) => verifyTurnstile({secretKey,hostname},token,remoteIp,async (url,init) => {
+        const body = init?.body as URLSearchParams;
+        calls.push({url:String(url),method:init?.method,redirect:init?.redirect,body});
+        switch (body.get("response")) {
+          case "rejected": return Response.json({success:false,hostname});
+          case "wrong-host": return Response.json({success:true,hostname:"other.example.test"});
+          case "no-host": return Response.json({success:true});
+          case "bad-status": return Response.json({success:true,hostname},{status:503});
+          case "timeout": {
+            const signal = init?.signal;
+            assert.ok(signal);
+            return new Promise((_,reject) => signal.addEventListener("abort",() => {
+              aborted = true;
+              reject(signal.reason);
+            },{once:true}));
+          }
+          default: return Response.json({success:true,hostname});
+        }
+      }),
+    }});
+    const post = (path: string, body: URLSearchParams | object) => {
+      const form = body instanceof URLSearchParams;
+      return fetch(running.baseUrl+path,{method:"POST",redirect:"manual",
+        headers:{origin,"content-type":form ? "application/x-www-form-urlencoded" : "application/json"},
+        body:form ? body : JSON.stringify(body)});
+    };
+    const emailStart = "/api/auth/email/start";
+    const email = "protected@example.test";
+    async function assertWidget(response: Response) {
+      const csp = response.headers.get("content-security-policy") ?? "";
+      assert.match(csp,/script-src 'self' https:\/\/challenges\.cloudflare\.com;/);
+      assert.match(csp,/frame-src https:\/\/challenges\.cloudflare\.com;/);
+      const html = await response.text();
+      assert.match(html,/<div class="cf-turnstile" data-sitekey="turnstile-fixture-site" data-theme="light">/);
+      assert.match(html,/turnstile\/v0\/api\.js" async defer/);
+      assert.ok(!html.includes(secretKey));
+      return html;
+    }
+    try {
+      for (const path of ["/","/login"]) await assertWidget(await fetch(running.baseUrl+path));
+      for (const path of ["/login?step=code","/privacy"]) {
+        const page = await fetch(running.baseUrl+path);
+        assert.doesNotMatch(page.headers.get("content-security-policy") ?? "",/challenges\.cloudflare\.com/);
+        assert.doesNotMatch(await page.text(),/class="cf-turnstile"/);
+      }
+      const missing = await post(emailStart,new URLSearchParams({email}));
+      assert.equal(missing.status,400);
+      assert.match(await assertWidget(missing),/Complete the security check and try again\./);
+      assert.equal(calls.length,0);
+      for (const token of ["rejected","wrong-host","no-host","bad-status","timeout"]) {
+        const denied = await post(emailStart,{email,"cf-turnstile-response":token});
+        assert.equal(denied.status,400,token);
+        assert.equal((await denied.json()).code,"TURNSTILE_FAILED");
+      }
+      assert.equal(aborted,true);
+      assert.deepEqual(sent,[]);
+      const emailQuota = () => database.query<{count:number}>("SELECT count FROM pilot_global_daily_limits WHERE scope='EMAIL_UTC'");
+      assert.deepEqual((await emailQuota()).rows,[]);
+
+      const google = await post("/api/auth/google/start",new URLSearchParams());
+      assert.equal(google.status,303);
+      const googleUrl = new URL(google.headers.get("location")!);
+      assert.equal(googleUrl.hostname,"accounts.google.com");
+      assert.equal(calls.length,5);
+      const query = new URLSearchParams({state:googleUrl.searchParams.get("state")!,code:"fixture"});
+      const login = await fetch(running.baseUrl+"/api/auth/google/callback?"+query,
+        {redirect:"manual",headers:{cookie:cookieFrom(google)}});
+      assert.equal(login.status,303);
+      const session = await fetch(running.baseUrl+"/api/session",{headers:{cookie:cookieFrom(login)}});
+      assert.equal((await session.json()).user.displayName,"fallback");
+
+      const accepted = await post(emailStart,{email,"cf-turnstile-response":"accepted"});
+      assert.equal(accepted.status,202);
+      assert.deepEqual(sent,[email]);
+      assert.deepEqual((await emailQuota()).rows,[{count:1}]);
+      const verification = calls.at(-1)!;
+      assert.equal(verification.url,"https://challenges.cloudflare.com/turnstile/v0/siteverify");
+      assert.equal(verification.method,"POST");
+      assert.equal(verification.redirect,"error");
+      assert.deepEqual(Object.fromEntries(verification.body),{secret:secretKey,response:"accepted",remoteip:"127.0.0.1"});
+    } finally { await running.close(); }
+  });
+});
+
 test("3d pilot HTTP combines Resend and verified Google into one uid, consumes proof once, and revokes logout", async () => {
   await withDatabase(async ({database,clock}) => {
     const store = new PostgresPilotStore(database);
@@ -2410,7 +2521,8 @@ test("3d pilot HTTP combines Resend and verified Google into one uid, consumes p
           return Response.json({access_token:"fixture",token_type:"Bearer"});
         }
         assert.equal(url,"https://openidconnect.googleapis.com/v1/userinfo");
-        return Response.json({email:"INVITED@GMAIL.COM",email_verified:verified,sub:"google-fixture"});
+        return Response.json({email:"INVITED@GMAIL.COM",email_verified:verified,sub:"google-fixture",
+          name:"  Zo\u0000e\u0085"+"日".repeat(70)+"  "});
       }),
     },()=>clock.now());
     const running = await startServer(database,clock,{pilot:{store,auth,origin},readQuota:new PilotReadQuota(store,()=>clock.now())});
@@ -2425,6 +2537,8 @@ test("3d pilot HTTP combines Resend and verified Google into one uid, consumes p
       assert.match(landingHtml,/Keenway/);
       assert.doesNotMatch(landingHtml,/Praxis/);
       assert.match(landingHtml,/Have an invite code\?/);
+      assert.doesNotMatch(landingHtml,/class="cf-turnstile"/);
+      assert.doesNotMatch(landing.headers.get("content-security-policy") ?? "",/challenges\.cloudflare\.com/);
       assert.match(landingHtml,new RegExp(`value="${invite}"`));
       assert.equal((await call("/api/session","POST",{accessToken:"token-a"})).status,404);
       const crossSite = await call("/api/auth/email/start","POST",{email,invite},"","https://evil.example.test");
@@ -2441,6 +2555,7 @@ test("3d pilot HTTP combines Resend and verified Google into one uid, consumes p
       const proof = await call("/api/auth/email/verify","POST",{code:sent[0]},challenge);
       assert.equal(proof.status,201);
       const emailUser = (await proof.json()).user;
+      assert.equal(emailUser.displayName,"invited");
       assert.equal((await call("/api/auth/email/verify","POST",{code:sent[0]},challenge)).status,401);
       const row = (await database.query<{email:string;used_at:unknown;proof_hash:string}>(
         "SELECT c.email,i.used_at,c.proof_hash FROM pilot_invite_codes i JOIN pilot_email_challenges c ON c.email=i.email")).rows[0]!;
@@ -2469,6 +2584,12 @@ test("3d pilot HTTP combines Resend and verified Google into one uid, consumes p
       assert.equal(success.status,303);
       const googleCookie = cookieFrom(success);
       assert.deepEqual((await (await call("/api/session","GET",undefined,googleCookie)).json()).user,emailUser);
+      await database.query("UPDATE workspace_users SET display_name='Pilot member' WHERE id=$1",[emailUser.id]);
+      const legacyGoogle = await startGoogle();
+      const renamed = await callback(legacyGoogle.state,legacyGoogle.cookie);
+      assert.equal(renamed.status,303);
+      const renamedSession = await call("/api/session","GET",undefined,cookieFrom(renamed));
+      assert.deepEqual((await renamedSession.json()).user,{id:emailUser.id,displayName:"Zoe"+"日".repeat(57)});
       assert.equal((await database.query("SELECT id FROM workspace_users WHERE email=$1",[email])).rows.length,1);
       const blockedLogout = await call("/api/session","DELETE",undefined,googleCookie,"https://evil.example.test");
       assert.equal(blockedLogout.status,403);

@@ -61,3 +61,11 @@ Visual Direction 0.19 和 Test Skill 1.12 记录认证页面的视觉不变量�
 基于 `75a4bda41`，交付状态为 draft / not integrated。Worker 使用 `keenway` 与 `keenway.app`，经 `KEENWAY_CONTAINER` 调用 `KeenwayContainer`，协调实例名为 `keenway-workspace`。运行环境变量使用 `KEENWAY_*`，会话、OAuth、验证码和归因 Cookie 使用 `keenway_` 前缀，自定义 HTTP 头使用 `x-keenway-` 前缀。服务端、浏览器、离线夹具及现行运维说明同步切换，旧配置名和旧 Cookie 不再读取。
 
 保留 `DEEPSEEK_MODEL=deepseek-v4-flash`，设置 `KEENWAY_PUBLIC_ORIGIN=https://keenway.app`。镜像通过 `NODE_EXTRA_CA_CERTS` 加载随镜像打包的公开 Supabase Root 2021 CA，供 `sslmode=verify-full` 验证连接。改动不含密钥，Postgres 迁移保留原样。[离线门禁](TEST-LOG.md#keenway-runtime-deploy-20261130)。
+
+<a id="keenway-turnstile-profile-20261130"></a>
+
+## 2026-11-30 · PILOT 邮箱验证保护与账号展示
+
+基于 `ec8b8e27f`，交付状态为 draft / not integrated。生产 PILOT 在连接数据库前校验 Turnstile 密钥对，Worker 转发两个配置。邮箱发码前验证 token 和公网域名，Siteverify 请求限时五秒且禁止重定向。邮件表单和对应的 CSP 使用同一个启用条件。启动诊断保留阶段、错误名和错误码。
+
+新账号和 `Pilot member` 占位账号在验证成功时按登录渠道设置展示名。Google 优先使用清洗后的名字，缺失时与邮箱登录一样取邮箱前缀。侧栏单行省略长名字并显示首字母，结果空态文字居中。[离线验收](TEST-LOG.md#keenway-turnstile-profile-20261130)。

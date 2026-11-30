@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { chromium, type Locator, type Request, type Response } from "playwright-core";
@@ -7,6 +8,89 @@ import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixtu
 
 function isPilotEvents(request: Request) {
   return request.method()==="POST" && new URL(request.url()).pathname==="/api/pilot-events";
+}
+
+for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
+  test(`PILOT ${viewport.width}: protected login, sidebar account and centered empty message`, {timeout:35_000}, async () => {
+    const token = "fixture-turnstile-response";
+    const host = await startWorkspaceFixture({outcome:"empty",pilot:{
+      turnstile:{siteKey:"fixture-site-key",verify:async response => response === token},
+    }});
+    const browser = await chromium.launch({headless:true,args:["--disable-background-networking"]});
+    const mobile = viewport.width < 960;
+    const context = await browser.newContext({baseURL:host.baseUrl,viewport,hasTouch:mobile,isMobile:mobile,reducedMotion:"reduce"});
+    await context.route("**/*",route => new URL(route.request().url()).origin === host.baseUrl ? route.continue() : route.abort());
+    await context.route("https://accounts.google.com/**",route => route.fulfill({contentType:"text/plain",body:"Offline Google redirect"}));
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    const output = process.env.PRAXIS_WORKSPACE_VISUAL_OUTPUT;
+    const capture = async (name: string) => {
+      if (!output) return;
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      await page.screenshot({path:join(output,`pilot-turnstile-${viewport.width}-${name}.png`)});
+    };
+    try {
+      await page.clock.install({time:host.clock.now()});
+      await page.goto("/");
+      assert.equal(await page.locator("form .cf-turnstile").getAttribute("data-sitekey"),"fixture-site-key");
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
+      for (const action of ["Continue with Google","Continue with email"]) {
+        const hittable = await page.getByRole("button",{name:action,exact:true}).evaluate(button => {
+          const box = button.getBoundingClientRect();
+          return box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth &&
+            button.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+        });
+        assert.ok(hittable,`${action} should be hittable on the first screen`);
+      }
+      await capture("login");
+
+      const started = page.waitForResponse(response => response.url().endsWith("/api/auth/google/start") && response.request().method() === "POST");
+      await page.getByRole("button",{name:"Continue with Google",exact:true}).click();
+      const oauth = await started;
+      assert.equal(oauth.status(),303);
+      assert.equal(new URLSearchParams(oauth.request().postData() ?? "").has("cf-turnstile-response"),false);
+
+      await page.goto("/login");
+      const name = "keenway-member-with-a-long-sidebar-name-".repeat(2).slice(0,60);
+      await page.getByLabel("Email",{exact:true}).fill(name+"@example.test");
+      await page.locator('form[action="/api/auth/email/start"]').evaluate((form,value) => {
+        const response = document.createElement("input");
+        response.type = "hidden";
+        response.name = "cf-turnstile-response";
+        response.value = value;
+        form.append(response);
+      },token);
+      await page.getByLabel("Email",{exact:true}).press("Enter");
+      await page.waitForURL("**/login?step=code");
+      assert.equal(await page.locator(".cf-turnstile").count(),0);
+      await page.getByLabel("Email code").fill(host.pilotCode()!);
+      await page.getByRole("button",{name:"Verify code"}).click();
+      await page.locator("#app").waitFor({state:"visible"});
+
+      if (mobile) await page.locator("#menu").click();
+      const profile = page.locator("#profile-label");
+      await profile.waitFor();
+      assert.equal(await profile.innerText(),name);
+      assert.equal(await page.locator("#profile-avatar").innerText(),"K");
+      assert.deepEqual(await profile.evaluate(label => {
+        const style = getComputedStyle(label);
+        return {ellipsis:style.textOverflow,wrap:style.whiteSpace,clipped:label.scrollWidth > label.clientWidth};
+      }),{ellipsis:"ellipsis",wrap:"nowrap",clipped:true});
+      await capture("profile");
+      if (mobile) await page.locator("#collapse-plans").click();
+
+      await page.locator("#message").fill(datedWorkspaceRequest("Find sushi for dinner in Tokyo"));
+      await page.locator("#send").click();
+      const empty = page.locator("#empty-message");
+      await empty.waitFor();
+      assert.equal(await empty.evaluate(message => getComputedStyle(message).textAlign),"center");
+      await capture("empty");
+    } finally {
+      await context.close();
+      await browser.close();
+      await host.close();
+    }
+  });
 }
 
 test("PILOT workspace redirects on an initial 401, then an email session opens a plan without Fixture controls", {timeout:45_000}, async () => {

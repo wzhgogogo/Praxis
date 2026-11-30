@@ -68,11 +68,13 @@ export class PostgresPilotStore {
     return result.rows[0];
   }
 
-  async googleLogin(email: string, inviteHash: string | null, now: Date, tokenHash: string, subject: string, mode: SignupMode, acquisition?: PilotAcquisition) {
-    return this.database.transaction(tx => this.activate(tx, email, inviteHash, now, tokenHash, mode, acquisition, subject));
+  async googleLogin(email: string, inviteHash: string | null, now: Date, tokenHash: string, subject: string, mode: SignupMode,
+    acquisition?: PilotAcquisition, name?: string) {
+    return this.database.transaction(tx => this.activate(tx, email, inviteHash, now, tokenHash, mode, acquisition, subject, name));
   }
 
-  private async activate(tx: SqlExecutor, email: string, inviteHash: string | null, now: Date, tokenHash: string, mode: SignupMode, acquisition?: PilotAcquisition, subject?: string) {
+  private async activate(tx: SqlExecutor, email: string, inviteHash: string | null, now: Date, tokenHash: string, mode: SignupMode,
+    acquisition?: PilotAcquisition, subject?: string, name?: string) {
     // Use the same email lock for both verified sign-in paths, including first use.
     await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [email]);
     const existing = (await tx.query<Account>(
@@ -90,13 +92,15 @@ export class PostgresPilotStore {
       }
     }
     const id = existing?.id ?? randomUUID();
-    const displayName = existing?.display_name ?? "Pilot member";
+    const displayName = existing && existing.display_name !== "Pilot member"
+      ? existing.display_name : name || email.split("@", 1)[0] || "Member";
     if (!existing) {
       await tx.query(
         "INSERT INTO workspace_users (id,display_name,email,google_subject,created_at,updated_at,acquisition_channel,acquisition) VALUES ($1,$2,$3,$4,$5,$5,$6,$7)",
         [id,displayName,email,subject ?? null,time,acquisition?.channel ?? "direct",JSON.stringify(acquisition ?? {channel:"direct"})]);
-    } else if (subject && !existing.google_subject) {
-      await tx.query("UPDATE workspace_users SET google_subject=$2,updated_at=$3 WHERE id=$1", [id,subject,time]);
+    } else if (displayName !== existing.display_name || (subject && !existing.google_subject)) {
+      await tx.query("UPDATE workspace_users SET display_name=$2,google_subject=COALESCE(google_subject,$3),updated_at=$4 WHERE id=$1",
+        [id,displayName,subject ?? null,time]);
     }
     await tx.query("INSERT INTO workspace_sessions (token_hash,user_id,expires_at,created_at) VALUES ($1,$2,$3,$4)",
       [tokenHash,id,new Date(now.valueOf()+7*86400_000).toISOString(),time]);

@@ -1,7 +1,7 @@
 # 3d 内测账号、配额与数据运维
 
 - Status: Draft
-- Document revision: 0.4
+- Document revision: 0.5
 - Last updated: 2026-11-30
 - Evidence status: draft / not integrated
 - Related ADR: [ADR-0056](../decisions/0056-pilot-identity-and-read-quota.md)
@@ -9,6 +9,8 @@
 ## 部署和邀请
 
 生产要求 `KEENWAY_AUTH_MODE=PILOT`。Wrangler 的 `KEENWAY_PUBLIC_ORIGIN` 配置为 `https://keenway.app`，Google Web OAuth 客户端应注册 `https://keenway.app/api/auth/google/callback`。将 `GOOGLE_OAUTH_CLIENT_ID`、`GOOGLE_OAUTH_CLIENT_SECRET`、至少 32 个字符的随机 `KEENWAY_AUTH_SECRET`、`RESEND_API_KEY` 和已验证发送身份 `RESEND_FROM` 注入服务端。如已配置专用的 HTTPS 告警接收器，可注入 `KEENWAY_ALERT_WEBHOOK_URL`。Cloudflare Worker 显式传递这些变量，可为防爆破使用经边缘覆盖的客户端地址。直连 Node 时保留信任开关关闭。
+
+生产 PILOT 还须配置 `TURNSTILE_SITE_KEY` 和 `TURNSTILE_SECRET_KEY`。两项均经 Worker 转发，密钥只供服务端使用。应用在连接数据库前检查配置。本地可同时留空，单独配置任一项会导致启动失败。Turnstile 控件须允许 `KEENWAY_PUBLIC_ORIGIN` 的域名。只有 Siteverify 成功且返回的域名与该配置一致，邮箱发码才能继续。验证失败可在登录页重试，发码额度保持原值。Google 登录独立于此校验。
 
 默认 `KEENWAY_SIGNUP_MODE=OPEN`。通过邮箱证明的首次登录直接激活账号。设置为 `INVITE_ONLY` 后，首次激活另需白名单或有效邀请码。已禁用用户在两种模式均无法登录。管理员可以在目标已迁移数据库的隔离终端运行 `npm run admin:pilot -- allow-email` 或 `npm run admin:pilot -- issue-invite`，从标准输入传入一个邮箱。邀请码七天有效，只绑定该邮箱，首次验证成功时消费。命令仅向执行它的终端返回邀请码，避免将终端输出送入集中日志。
 

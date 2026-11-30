@@ -1,6 +1,7 @@
 export const GOOGLE_AUTHORIZE = "https://accounts.google.com/o/oauth2/v2/auth";
+export const TURNSTILE_ORIGIN = "https://challenges.cloudflare.com";
 
-export type GoogleIdentity = { email: string; subject: string; authoritative: boolean };
+export type GoogleIdentity = { email: string; subject: string; authoritative: boolean; name?: string };
 
 type GoogleOptions = { clientId: string; clientSecret: string; redirectUri: string };
 
@@ -22,13 +23,35 @@ export async function googleVerifiedEmail(options: GoogleOptions, code: string, 
   });
   if (profile.status>=500 || profile.status===429) throw new Error("Google UserInfo temporarily unavailable");
   if (!profile.ok) return null;
-  const claims = await profile.json() as { email?: unknown; email_verified?: unknown; sub?: unknown; hd?: unknown };
+  const claims = await profile.json() as { email?: unknown; email_verified?: unknown; sub?: unknown; hd?: unknown; name?: unknown };
   if (claims.email_verified !== true || typeof claims.email !== "string" || typeof claims.sub !== "string"
     || !claims.sub || claims.sub.length > 255) return null;
+  const name = typeof claims.name === "string"
+    ? Array.from(claims.name.replace(/\p{Cc}/gu, "").trim()).slice(0, 60).join("").trimEnd()
+    : "";
   return {
     email: claims.email, subject: claims.sub,
     authoritative: claims.email.trim().toLowerCase().endsWith("@gmail.com") || typeof claims.hd === "string" && !!claims.hd,
+    ...(name ? { name } : {}),
   };
+}
+
+export async function verifyTurnstile(options: { secretKey: string; hostname: string }, token: string, remoteIp: string,
+  transport = fetch): Promise<boolean> {
+  try {
+    const response = await transport(`${TURNSTILE_ORIGIN}/turnstile/v0/siteverify`, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(5_000),
+      body: new URLSearchParams({ secret: options.secretKey, response: token, remoteip: remoteIp }),
+    });
+    if (response.status !== 200) {
+      void response.body?.cancel().catch(() => {});
+      return false;
+    }
+    const result = await response.json() as { success?: unknown; hostname?: unknown } | null;
+    return result?.success === true && result.hostname === options.hostname;
+  } catch {
+    return false;
+  }
 }
 
 export async function sendResendCode(options: { apiKey: string; from: string }, input: { email: string; code: string; id: string },

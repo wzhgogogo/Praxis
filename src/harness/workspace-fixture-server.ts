@@ -25,7 +25,7 @@ import type { RestaurantCandidate, RestaurantSearchRequest, RestaurantAvailabili
 import { restaurantAvailabilityRequestFingerprint, restaurantSearchIntentFingerprint } from "../domains/restaurant/contracts.js";
 import { groundTabelogAvailability, groundTableCheckAvailability } from "../domains/restaurant/read-grounding.js";
 import { prepareBookingHandoff, type BookingHandoffContext, type BookingHandoffSource, type PreparedBookingHandoff } from "../domains/restaurant/booking-handoff.js";
-import { createLocalWebServer } from "../server/local-web-server.js";
+import { createLocalWebServer, type LocalWebServerOptions } from "../server/local-web-server.js";
 import { FakeClock } from "./fake-clock.js";
 import { strictAction } from "./restaurant-read-test-fixtures.js";
 import type { RestaurantPageAnswer, RestaurantPageQuestionRequest } from "../domains/restaurant/page-question.js";
@@ -48,8 +48,14 @@ export function datedWorkspaceRequest(message: string): string {
   return message + " on 2026-11-02";
 }
 
+type PilotFixtureOptions = {
+  signupMode?: "OPEN" | "INVITE_ONLY";
+  dailyReadLimit?: number;
+  turnstile?: LocalWebServerOptions["turnstile"];
+};
+
 /** Uses the existing B1 source fixture and restaurant fixture candidates. No external transport exists. */
-export async function startWorkspaceFixture(options:{pilot?:boolean | { signupMode?: "OPEN" | "INVITE_ONLY"; dailyReadLimit?: number };semanticProposal?:(message:string)=>RestaurantSemanticProposal|undefined;photoHttp?:PhotoHttpPort;photoGoogle?:GooglePhotoTransport;photoLongAddress?:boolean;revisionCuisine?:boolean;questionCitations?:boolean;naturalRecommendation?:boolean;matchReasons?:string[];staged?:boolean;multiSlot?:boolean|string[];offerRevision?:string;cuisineDisagreement?:boolean|string;provider?:"TABELOG"|"TABLECHECK";cancellationConflict?:boolean;questions?:boolean|{beforeAnswer:(input:RestaurantPageQuestionRequest,signal:AbortSignal)=>Promise<void>;answer?:(input:RestaurantPageQuestionRequest)=>Promise<RestaurantPageAnswer>};inferredParty?:boolean;extraCandidates?:boolean;checkWholePool?:boolean;laterBatchFirstOnRevision?:boolean;cachedCrossSourceDuplicate?:boolean|{newCandidates:number;beforeDecision?:()=>Promise<void>};sourceValidityMs?:number;revisionScenario?:"structured"|"missing";outcome?:"empty"|"all-sources-failed"|"partial";continuation?:"pool"|"search";beerDiscoveryQuery?:string;discoveryCriterion?:string;beforeSemantic?:(message:string)=>Promise<void>;beforeSearch?:(signal:AbortSignal)=>Promise<void>;semanticFailureMessage?:string}={}) {
+export async function startWorkspaceFixture(options:{pilot?:boolean | PilotFixtureOptions;semanticProposal?:(message:string)=>RestaurantSemanticProposal|undefined;photoHttp?:PhotoHttpPort;photoGoogle?:GooglePhotoTransport;photoLongAddress?:boolean;revisionCuisine?:boolean;questionCitations?:boolean;naturalRecommendation?:boolean;matchReasons?:string[];staged?:boolean;multiSlot?:boolean|string[];offerRevision?:string;cuisineDisagreement?:boolean|string;provider?:"TABELOG"|"TABLECHECK";cancellationConflict?:boolean;questions?:boolean|{beforeAnswer:(input:RestaurantPageQuestionRequest,signal:AbortSignal)=>Promise<void>;answer?:(input:RestaurantPageQuestionRequest)=>Promise<RestaurantPageAnswer>};inferredParty?:boolean;extraCandidates?:boolean;checkWholePool?:boolean;laterBatchFirstOnRevision?:boolean;cachedCrossSourceDuplicate?:boolean|{newCandidates:number;beforeDecision?:()=>Promise<void>};sourceValidityMs?:number;revisionScenario?:"structured"|"missing";outcome?:"empty"|"all-sources-failed"|"partial";continuation?:"pool"|"search";beerDiscoveryQuery?:string;discoveryCriterion?:string;beforeSemantic?:(message:string)=>Promise<void>;beforeSearch?:(signal:AbortSignal)=>Promise<void>;semanticFailureMessage?:string}={}) {
   const raw=JSON.parse(await readFile(new URL("../domains/restaurant/fixtures/booking-handoff/source.json",import.meta.url),"utf8")) as {context:BookingHandoffContext;source:BookingHandoffSource};
   const pglite=await PGlite.create(),database=new Database(pglite),clock=new FakeClock(raw.context.now);
   await applyPostgresMigrations(database);
@@ -260,7 +266,8 @@ export async function startWorkspaceFixture(options:{pilot?:boolean | { signupMo
   },()=>clock.now()) : undefined;
   const sessions=new PilotSessionService(application.store,[{accessToken:"workspace-fixture",id:"workspace-user",displayName:"Fixture account"},{accessToken:"workspace-other",id:"other-user",displayName:"Other account"}],clock,undefined,Boolean(options.pilot));
   const readAssembly=options.photoHttp||options.photoGoogle?createLiveReadAssembly(readLimits,{model,clock,google:new GooglePlacesClient({apiKey:'fixture-not-a-secret',fetchImplementation:async()=>{throw new Error('Photo fixture must not call Google');}}),browser:{async openSession(){throw new Error('Photo fixture must not launch a model browser');}},...(options.photoHttp?{photoHttp:options.photoHttp}:{}),...(options.photoGoogle?{googlePhotos:options.photoGoogle}:{})}):undefined;
-  const server=createLocalWebServer({application,sessions,...(pilotAuth && pilotStore ? {pilotAuth,pilotStore} : {}),...(readAssembly?{readAssembly}:{}),bookingHandoffs:{readPrepared:()=>[...cache.values()],now:()=>clock.now().toISOString()}});
+  const server=createLocalWebServer({application,sessions,...(pilotAuth && pilotStore ? {pilotAuth,pilotStore} : {}),
+    ...(pilotConfig?.turnstile ? {turnstile:pilotConfig.turnstile} : {}),...(readAssembly?{readAssembly}:{}),bookingHandoffs:{readPrepared:()=>[...cache.values()],now:()=>clock.now().toISOString()}});
   const streams=new Set<ServerResponse>();server.on("request",(request,response)=>{if(request.url?.endsWith("/events")){streams.add(response);response.on("close",()=>streams.delete(response));}});
   server.listen(0,"127.0.0.1");await once(server,"listening");
   return {database,server,baseUrl:"http://127.0.0.1:"+(server.address() as AddressInfo).port,application,clock,requests,providerCalls,questionRequests,searches,pilotCode:()=>emailCode,
