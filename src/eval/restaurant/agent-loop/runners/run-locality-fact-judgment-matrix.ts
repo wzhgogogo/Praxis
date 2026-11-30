@@ -54,8 +54,8 @@ function evaluatesExpected(run: MatrixRun): boolean {
 }
 
 const categoryMode = process.argv.includes("--category-negative");
-requiredGate("PRAXIS_ALLOW_LIVE_MODEL_EVAL");
-requiredGate(categoryMode ? "PRAXIS_ALLOW_FACT_JUDGMENT_CATEGORY_MATRIX_V1" : "PRAXIS_ALLOW_FACT_JUDGMENT_LOCALITY_MATRIX_V3");
+requiredGate("KEENWAY_ALLOW_LIVE_MODEL_EVAL");
+requiredGate(categoryMode ? "KEENWAY_ALLOW_FACT_JUDGMENT_CATEGORY_MATRIX_V1" : "KEENWAY_ALLOW_FACT_JUDGMENT_LOCALITY_MATRIX_V3");
 requiredValue("DEEPSEEK_API_KEY");
 requiredValue("DEEPSEEK_MODEL");
 if (process.argv.includes("--run") === false) throw new Error(`Pass --run after recording the approved ${categoryMode ? 16 : 36}-call matrix budget`);

@@ -13,7 +13,7 @@ async function open(page:Page,host:Awaited<ReturnType<typeof startWorkspaceFixtu
  if(empty)await page.locator('#empty-state').waitFor({state:'visible'});else await ready(page);
 }
 async function view(page:Page){const id=await page.locator('.case-link.active').getAttribute('data-case-id');return (await(await page.request.get('/api/cases/'+encodeURIComponent(id!))).json()).view;}
-async function shot(page:Page,name:string){if(!process.env.PRAXIS_WORKSPACE_VISUAL_OUTPUT)return;await mkdir(process.env.PRAXIS_WORKSPACE_VISUAL_OUTPUT,{recursive:true});await page.screenshot({path:join(process.env.PRAXIS_WORKSPACE_VISUAL_OUTPUT,name+'.png')});}
+async function shot(page:Page,name:string){if(!process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT)return;await mkdir(process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT,{recursive:true});await page.screenshot({path:join(process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT,name+'.png')});}
 for(const size of sizes)test('Round5 '+size.width+': failed existing-Case submit restores card controls, current clarification and an emptied draft',{timeout:30_000},async()=>{
  const host=await startWorkspaceFixture({multiSlot:true}),browser=await chromium.launch({headless:true}),context=await browser.newContext({baseURL:host.baseUrl,viewport:size});
  await context.route('**/*',r=>new URL(r.request().url()).hostname==='127.0.0.1'?r.continue():r.abort());const page=await context.newPage();let release=()=>{};

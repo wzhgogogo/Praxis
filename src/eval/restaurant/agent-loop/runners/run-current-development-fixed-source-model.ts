@@ -34,7 +34,7 @@ function boundedOption(name: string, fallback: number, maximum: number): number 
 }
 function sha256(path: string): string { return createHash("sha256").update(readFileSync(path)).digest("hex"); }
 
-requiredGate("PRAXIS_ALLOW_LIVE_MODEL_EVAL");
+requiredGate("KEENWAY_ALLOW_LIVE_MODEL_EVAL");
 requiredValue("DEEPSEEK_API_KEY");
 const caseId = selectedCaseId();
 const maxModelCalls = boundedOption("--max-model-calls", 30, 50);

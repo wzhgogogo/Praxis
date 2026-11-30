@@ -132,7 +132,7 @@ test("successful source attribution changes no conclusion or attempt across fall
       const result=await resolver(provider("TABLECHECK",row.tc,calls),provider("TABELOG",row.tl,calls))
         .check({...request,candidates:[row.preferred?hinted:candidate]},new AbortController().signal);
       const check=result.availabilityChecks[candidate.restaurant.id]!;
-      if(process.env.PRAXIS_SOURCE_PROVIDER_TRACE==="1")console.log("SOURCE_PROVIDER_TRACE "+Buffer.from(JSON.stringify({id:row.id,result})).toString("base64"));
+      if(process.env.KEENWAY_SOURCE_PROVIDER_TRACE==="1")console.log("SOURCE_PROVIDER_TRACE "+Buffer.from(JSON.stringify({id:row.id,result})).toString("base64"));
       assert.deepEqual(calls,row.calls);
       assert.equal(check.sourceProvider,row.source);
       assert.equal(check.status,row.source?"AVAILABLE":"UNKNOWN");

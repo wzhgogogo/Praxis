@@ -52,7 +52,7 @@ export function liveG6Dependencies(environment:NodeJS.ProcessEnv,budgetPath:stri
  const apiKey=environment.GOOGLE_MAPS_API_KEY;if(!apiKey)throw Error('GOOGLE_MAPS_API_KEY must be configured on the server');
  const model=DeepSeekModelGateway.fromEnvironment(environment);
  return {budgetPath,witnessFetch:fetch,ownCredentials:[apiKey,environment.DEEPSEEK_API_KEY??''],async transports(_spec,_recording,hooks){
-  const google=createEvalGooglePlacesClient({apiKey,timeoutMs:30_000,...(environment.PRAXIS_GOOGLE_API_PROXY_SERVER?{proxyServer:environment.PRAXIS_GOOGLE_API_PROXY_SERVER}:{})},hooks.googleFetch);
+  const google=createEvalGooglePlacesClient({apiKey,timeoutMs:30_000,...(environment.KEENWAY_GOOGLE_API_PROXY_SERVER?{proxyServer:environment.KEENWAY_GOOGLE_API_PROXY_SERVER}:{})},hooks.googleFetch);
   return {model,google,browser:createG6LiveBrowser(environment,hooks),clock:{now:()=>new Date()}};
  }};
 }

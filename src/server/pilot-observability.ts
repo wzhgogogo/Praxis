@@ -6,7 +6,7 @@ const alertCodes = new Set(["RATE_LIMITED","READ_ACCOUNTING_FAILED","READ_EXECUT
 
 export function pilotObservability(webhook: string | undefined, transport = fetch) {
   const target = webhook ? new URL(webhook) : undefined;
-  if (target && (target.protocol !== "https:" || target.username || target.password)) throw new Error("PRAXIS_ALERT_WEBHOOK_URL must use HTTPS");
+  if (target && (target.protocol !== "https:" || target.username || target.password)) throw new Error("KEENWAY_ALERT_WEBHOOK_URL must use HTTPS");
   const targetHash = target && createHash("sha256").update(target.href).digest("hex");
   const sent = new Map<string,number>();
   return ({event,stage,code,durationMs,source,status}: LogEvent) => {

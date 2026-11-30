@@ -27,7 +27,7 @@ test("G2 saved pages preserve the frozen reference capability and reject new fal
     assert.deepEqual(retained.lost, [], reference.id + " cannot erase previously known source facts on both sides");
     assert.deepEqual(retained.contradictions, [], reference.id + " original source interpretation changed and needs review");
     assert.notEqual(row.classification.verdict, "FAIL", JSON.stringify(row.classification));
-    assert.ok(row.classification.verdict === "PASS" || process.env.PRAXIS_G2_REQUIRE_PASS !== "1" && row.classification.verdict === reference.verdict,
+    assert.ok(row.classification.verdict === "PASS" || process.env.KEENWAY_G2_REQUIRE_PASS !== "1" && row.classification.verdict === reference.verdict,
       reference.id + ": G3 requires PASS; current baseline only admits the same honest loss");
     const unknownDates = Object.fromEntries(Object.entries(reference.referenceFacts)
       .filter(([key, expected]) => key.startsWith("day:") && expected === null)

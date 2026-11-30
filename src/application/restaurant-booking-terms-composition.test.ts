@@ -6,7 +6,7 @@ import {bookingTermsComposition,cancellationQuote,cancellationAnswer,cardQuote,j
 
 type Fixture=Awaited<ReturnType<typeof bookingTermsComposition>>;
 async function capture(f:Fixture,label:string){
-  if(process.env.PRAXIS_B1_TERMS_CAPTURE==="1")console.log("B1_TERMS_COMPOSITION_RAW "+Buffer.from(JSON.stringify({label,...await f.artifact()})).toString("base64"));
+  if(process.env.KEENWAY_B1_TERMS_CAPTURE==="1")console.log("B1_TERMS_COMPOSITION_RAW "+Buffer.from(JSON.stringify({label,...await f.artifact()})).toString("base64"));
 }
 const questions=(f:Fixture)=>f.requests.filter(item=>item.request.purpose==="restaurant_page_question");
 

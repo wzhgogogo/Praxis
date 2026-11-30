@@ -18,9 +18,9 @@ const ROOT = resolve(import.meta.dirname, "..");
 const SOURCE_ARTIFACT = resolve(ROOT, ".eval-artifacts/restaurant-semantic-targeted-repair/semantic-targeted-repair-2026-09-18T05-51-04-450Z.result.json");
 const OUTPUT_DIRECTORY = resolve(ROOT, ".eval-artifacts/semantic-rule-expression-diagnostic-2026-09-18");
 const REFERENCE_COMMIT = "01e073f6dbde651c14661d6b2a093a78ce0bf47b";
-const MODE = process.env.PRAXIS_RULE_EXPRESSION_DIAGNOSTIC_MODE ?? "preflight";
+const MODE = process.env.KEENWAY_RULE_EXPRESSION_DIAGNOSTIC_MODE ?? "preflight";
 const execFileAsync = promisify(execFile);
-if (MODE !== "preflight" && MODE !== "run") throw new Error("PRAXIS_RULE_EXPRESSION_DIAGNOSTIC_MODE must be preflight or run");
+if (MODE !== "preflight" && MODE !== "run") throw new Error("KEENWAY_RULE_EXPRESSION_DIAGNOSTIC_MODE must be preflight or run");
 
 type PartyExpected = { value: number; source: "EXPLICIT" | "INFERRED_CLOSED_PARTY" } | "OMIT";
 type CriterionExpected = { phrase: string; strength: "HARD" | "SOFT" | "UNSPECIFIED" };

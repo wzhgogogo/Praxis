@@ -8,7 +8,7 @@ function atRemaining(f:Fixture,deadline:string,remaining:number){
 }
 async function capture(f:Fixture,label:string){
   const value={label,...await f.artifact()};
-  if(process.env.PRAXIS_B1_RESERVE_CAPTURE==="1")console.log("B1_RESERVE_RAW "+Buffer.from(JSON.stringify(value)).toString("base64"));
+  if(process.env.KEENWAY_B1_RESERVE_CAPTURE==="1")console.log("B1_RESERVE_RAW "+Buffer.from(JSON.stringify(value)).toString("base64"));
   return value;
 }
 const starts=(f:Fixture,event:string)=>f.timeline.filter(x=>x.turn==="SELECTED"&&x.event===event);
@@ -62,7 +62,7 @@ test("B1 measures durable assistant append after optional terms or omission",asy
       assert.ok(ready);assert.ok(ready.elapsedMs<=begin.elapsedMs);assert.ok(end.elapsedMs<=finish.elapsedMs&&finish.elapsedMs<=append.elapsedMs);
       assert.equal(models(f).length,2);
       const value=await capture(f,"assistant-wait-"+delay);
-      if(process.env.PRAXIS_B1_RESERVE_CAPTURE==="1")console.log("B1_ASSISTANT_WAIT "+JSON.stringify({label:value.label,configuredModelDelayMs:delay*2,termsMs:end.elapsedMs-begin.elapsedMs,assistantAfterReadyMs:append.elapsedMs-ready.elapsedMs,appendAfterTermsMs:append.elapsedMs-end.elapsedMs}));
+      if(process.env.KEENWAY_B1_RESERVE_CAPTURE==="1")console.log("B1_ASSISTANT_WAIT "+JSON.stringify({label:value.label,configuredModelDelayMs:delay*2,termsMs:end.elapsedMs-begin.elapsedMs,assistantAfterReadyMs:append.elapsedMs-ready.elapsedMs,appendAfterTermsMs:append.elapsedMs-end.elapsedMs}));
     }finally{await f.close();}
   }
 });

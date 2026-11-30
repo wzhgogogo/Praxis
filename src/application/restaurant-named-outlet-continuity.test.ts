@@ -8,7 +8,7 @@ import {completeRestaurantSearchIntent} from "../domains/restaurant/intent-state
 
 type Fixture=Awaited<ReturnType<typeof bookingTermsComposition>>;
 const input=async()=>JSON.parse(await readFile(new URL("./fixtures/named-outlet-continuity/inputs.json",import.meta.url),"utf8"));
-async function capture(f:Fixture,label:string){const a=await f.artifact();if(process.env.PRAXIS_NAMED_CONTINUITY_CAPTURE==="1")console.log("NAMED_CONTINUITY_RAW "+Buffer.from(JSON.stringify({label,...a})).toString("base64"));return a;}
+async function capture(f:Fixture,label:string){const a=await f.artifact();if(process.env.KEENWAY_NAMED_CONTINUITY_CAPTURE==="1")console.log("NAMED_CONTINUITY_RAW "+Buffer.from(JSON.stringify({label,...a})).toString("base64"));return a;}
 
 test("D6 actual five unrelated source candidates never resolve a specific Ito request merely because AREA is present",async()=>{
   const data=await input();assert.equal(data.thirdOriginalNameState.intentDraft.target.query,"Ito Akabane");assert.ok(data.thirdOriginalNameState.intentDraft.area);
@@ -18,7 +18,7 @@ test("D6 actual five unrelated source candidates never resolve a specific Ito re
     assert.notEqual(candidate.restaurant.sourceIds.googlePlaces,"ChIJwUnGVR2TGGARNAEaZNumYhQ");
     const resolved=namedOutletCandidateResolved(data.thirdOriginalNameState,candidate.restaurant.id);outcomes.push({id:candidate.restaurant.id,name:candidate.restaurant.outletName,resolved});assert.equal(resolved,false,candidate.restaurant.outletName);
   }
-  if(process.env.PRAXIS_NAMED_CONTINUITY_CAPTURE==="1")console.log("NAMED_GUARD_RAW "+Buffer.from(JSON.stringify({requestedName:"Ito Akabane",outcomes})).toString("base64"));
+  if(process.env.KEENWAY_NAMED_CONTINUITY_CAPTURE==="1")console.log("NAMED_GUARD_RAW "+Buffer.from(JSON.stringify({requestedName:"Ito Akabane",outcomes})).toString("base64"));
 });
 
 for(const scenario of ["EXACT","RENAMED"] as const)test(`D6 original semantics and decisions keep the user-selected identity after party reset: ${scenario}`,async()=>{
@@ -74,7 +74,7 @@ test("a source-native selected ID seeds only its old discovery, then requires ne
     const moved=await f.assembly.search.search({intent:{...intent,area:{query:"Ginza"}},readRunId:"native-reference-component"},signal,reference);
     assert.equal(moved.evidence[0]!.claims.areaQuery,"Ginza");assert.equal(moved.evidence[0]!.claims.areaMatch,false);assert.equal(moved.evidence[0]!.claims.distanceMeters,undefined);
     assert.equal(f.sourceCalls.length,0,"Unchanged source identity does not authorize another store or a fabricated area");
-    if(process.env.PRAXIS_NAMED_CONTINUITY_CAPTURE==="1")console.log("NAMED_NATIVE_REFERENCE_RAW "+Buffer.from(JSON.stringify({read,moved,reference,sourceCalls:f.sourceCalls})).toString("base64"));
+    if(process.env.KEENWAY_NAMED_CONTINUITY_CAPTURE==="1")console.log("NAMED_NATIVE_REFERENCE_RAW "+Buffer.from(JSON.stringify({read,moved,reference,sourceCalls:f.sourceCalls})).toString("base64"));
   }finally{await f.close();}
 });
 

@@ -84,6 +84,6 @@ export async function runRecordedRead(config: RecordedReadInput, output: string,
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const [manifest,output]=process.argv.slice(2);if(!manifest||!output)throw new Error("Usage: run-recorded-read.ts frozen-manifest.json output-directory");
   const config:RecordedReadInput=JSON.parse(await readFile(manifest,"utf8"));
-  if(config.modelMode==="REAL"&&process.env.PRAXIS_ALLOW_LIVE_MODEL_EVAL!=="1")throw new Error("Real-model Replay requires explicit authorization and PRAXIS_ALLOW_LIVE_MODEL_EVAL=1");
+  if(config.modelMode==="REAL"&&process.env.KEENWAY_ALLOW_LIVE_MODEL_EVAL!=="1")throw new Error("Real-model Replay requires explicit authorization and KEENWAY_ALLOW_LIVE_MODEL_EVAL=1");
   await runRecordedRead(config,resolve(output),config.modelMode==="REAL"?observe=>DeepSeekModelGateway.fromEnvironment(process.env,{observer:{observe}}):undefined);
 }

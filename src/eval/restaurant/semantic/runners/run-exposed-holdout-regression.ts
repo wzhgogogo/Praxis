@@ -29,9 +29,9 @@ import {
 } from "../../../shared/real-model.js";
 
 const execFileAsync = promisify(execFile);
-const EXPOSED_REGRESSION_CONFIRMATION_ENV = "PRAXIS_CONFIRM_EXPOSED_HOLDOUT_REGRESSION";
-const CURRENT_CANONICAL_GOLD_CONFIRMATION_ENV = "PRAXIS_CONFIRM_CURRENT_EXPOSED_GOLD_VERSION";
-const PREVIOUS_EXPOSED_REGRESSION_ARTIFACT_ENV = "PRAXIS_PREVIOUS_EXPOSED_REGRESSION_ARTIFACT";
+const EXPOSED_REGRESSION_CONFIRMATION_ENV = "KEENWAY_CONFIRM_EXPOSED_HOLDOUT_REGRESSION";
+const CURRENT_CANONICAL_GOLD_CONFIRMATION_ENV = "KEENWAY_CONFIRM_CURRENT_EXPOSED_GOLD_VERSION";
+const PREVIOUS_EXPOSED_REGRESSION_ARTIFACT_ENV = "KEENWAY_PREVIOUS_EXPOSED_REGRESSION_ARTIFACT";
 
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -182,7 +182,7 @@ const configuration = requireRealModelEvalConfiguration(process.env, turnCount);
 if (configuration.caseLimit !== turnCount) {
   throw new Error(
     `Exposed Holdout regression requires exactly ${turnCount} turns. ` +
-      `Set PRAXIS_LIVE_MODEL_EVAL_CASE_LIMIT=${turnCount} or omit it.`,
+      `Set KEENWAY_LIVE_MODEL_EVAL_CASE_LIMIT=${turnCount} or omit it.`,
   );
 }
 

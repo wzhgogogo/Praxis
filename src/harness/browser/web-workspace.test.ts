@@ -11,7 +11,7 @@ import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixtu
 // Only model and source transports are synthetic. This is not a model or live-site evaluation.
 const sizes=[{name:"mobile",width:390,height:844},{name:"desktop",width:1440,height:900}];
 async function capture(page:Page,name:string,scrollTarget?:string){
-  const folder=(name.startsWith("round29-")?process.env.PRAXIS_ROUND29_VISUAL_OUTPUT:undefined)??process.env.PRAXIS_ROUND28_HANDOFF_VISUAL_OUTPUT??process.env.PRAXIS_WORKSPACE_VISUAL_OUTPUT;if(!folder)return;
+  const folder=(name.startsWith("round29-")?process.env.KEENWAY_ROUND29_VISUAL_OUTPUT:undefined)??process.env.KEENWAY_ROUND28_HANDOFF_VISUAL_OUTPUT??process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT;if(!folder)return;
   await mkdir(folder,{recursive:true});await page.evaluate(()=>{window.scrollTo(0,0);return document.fonts.ready.then(()=>undefined);});
   const interrupted=await page.evaluate(async()=>{const finite=document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity),settled=await Promise.allSettled(finite.map(a=>a.finished));return settled.flatMap((r,i)=>r.status==='rejected'?[{kind:finite[i]!.constructor.name,error:String(r.reason?.name)}]:[]);});
   assert.deepEqual(interrupted.filter(row=>row.error!=='AbortError'),[],"only a natively cancelled visual transition may settle without finishing");

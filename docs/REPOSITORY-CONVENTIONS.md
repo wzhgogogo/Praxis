@@ -69,7 +69,7 @@ codex/docs-repository-conventions
 
 - 已进入`POSTGRES_MIGRATIONS`的Migration ID及其SQL语义不可原地修改。修复Schema必须追加新的Migration；即使当前只有本地开发库，也不得改写已经被其他开发环境应用的历史ID。
 - `restaurant-state@7`、`restaurant-state@8`、`restaurant-state@9`、`restaurant-state@11`与当前`restaurant-state@12`不兼容。它们只可能存在于Pilot前的本地开发数据中，绝不自动转换、重放或在应用启动时删除。
-- 如需继续使用同一台本机开发数据库，先备份所需调试信息，再显式执行`PRAXIS_ALLOW_DEV_RESTAURANT_STATE_RESET=1 npm run reset:dev:restaurant-state`。该命令只接受localhost `DATABASE_URL`，且只删除schema version为`7`、`8`或`9`的`restaurant.booking` Task及其级联本地记录。
+- 如需继续使用同一台本机开发数据库，先备份所需调试信息，再显式执行`KEENWAY_ALLOW_DEV_RESTAURANT_STATE_RESET=1 npm run reset:dev:restaurant-state`。该命令只接受localhost `DATABASE_URL`，且只删除schema version为`7`、`8`或`9`的`restaurant.booking` Task及其级联本地记录。
 - 该重置命令不是迁移工具，不得用于Pilot、staging、production或任何含真实进行中Task的数据。出现这类数据时，必须先设计并接受专门的迁移/保留方案。
 
 ## 目录与文件

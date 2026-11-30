@@ -93,7 +93,7 @@ async function alertAboveComposer(page: Page) {
 }
 
 async function screenshot(page: Page, name: string) {
-  const output = process.env.PRAXIS_ROUND8_VISUAL_OUTPUT;
+  const output = process.env.KEENWAY_ROUND8_VISUAL_OUTPUT;
   if (!output) return;
   await mkdir(output, { recursive: true });
   await page.evaluate(() => document.fonts.ready.then(() => undefined));

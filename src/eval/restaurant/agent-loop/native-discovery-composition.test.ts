@@ -327,14 +327,14 @@ async function runScenario(scenario: SourceScenario, options: { postAvailability
   // recorded digest unverifiable from the saved artifact.
   const raw = JSON.stringify(artifact, null, 2);
   const executionPath = `${options.repeatCheckedAvailability ? "P1G-rejection-" : options.unresolvedLocation ? "P1G-unresolved-" : ""}${scenario}${options.availabilityFirst ? "-availability-first" : ""}${options.bareReserveLink ? "-bare-reserve-link" : ""}.execution.json`;
-  if (process.env.PRAXIS_WRITE_NATIVE_STAGE2_ARTIFACTS === "1") {
-    const directory = resolve(".eval-artifacts", process.env.PRAXIS_NATIVE_STAGE2_ARTIFACT_DIR ?? "h001-native-stage2-20260929-review2-final");
+  if (process.env.KEENWAY_WRITE_NATIVE_STAGE2_ARTIFACTS === "1") {
+    const directory = resolve(".eval-artifacts", process.env.KEENWAY_NATIVE_STAGE2_ARTIFACT_DIR ?? "h001-native-stage2-20260929-review2-final");
     await mkdir(directory, { recursive: true });
     await writeFile(resolve(directory, executionPath), raw, { flag: "wx" });
   }
   const evaluation = evaluateRestaurantHybridLiveArtifact(artifact, { path: executionPath, sha256: createHash("sha256").update(raw).digest("hex") });
-  if (process.env.PRAXIS_WRITE_NATIVE_STAGE2_ARTIFACTS === "1") {
-    const directory = resolve(".eval-artifacts", process.env.PRAXIS_NATIVE_STAGE2_ARTIFACT_DIR ?? "h001-native-stage2-20260929-review2-final");
+  if (process.env.KEENWAY_WRITE_NATIVE_STAGE2_ARTIFACTS === "1") {
+    const directory = resolve(".eval-artifacts", process.env.KEENWAY_NATIVE_STAGE2_ARTIFACT_DIR ?? "h001-native-stage2-20260929-review2-final");
     await writeFile(resolve(directory, executionPath.replace(".execution.json", ".evaluation.json")), JSON.stringify(evaluation, null, 2), { flag: "wx" });
   }
   return { postAvailabilityDiscovery, callsBeforeDiscovery, networkRequests, semantic, loop, state: snapshot.domainState, navigations, sessionsOpened, navigationSessionIds, closedSessionIds, googleCalls, model, evaluation, trajectories: composition.trajectories.steps, elapsedMs: Date.now() - startedAt, artifact };
@@ -766,10 +766,10 @@ test("WP-A offline composition captures every model call including a timeout and
     assert.ok(browserCalls >= 2, "normal and failed browser decisions both traverse the production executor");
     assert.ok(rows.some(row => row.browser && row.browser.observationRevision !== row.browser.recordingSnapshot),
       "executor revisions must not be confused with the global Recording snapshot counter");
-    if (process.env.PRAXIS_KEEP_WP_A_CAPTURE === "1") console.log(JSON.stringify({ wpAOfflineArtifact: resultPath,
+    if (process.env.KEENWAY_KEEP_WP_A_CAPTURE === "1") console.log(JSON.stringify({ wpAOfflineArtifact: resultPath,
       modelCalls: rows.length, failures: failed.length, browserCalls, decisionCapture: metadata }));
   } finally {
-    if (process.env.PRAXIS_KEEP_WP_A_CAPTURE !== "1") await rm(directory, { recursive: true, force: true });
+    if (process.env.KEENWAY_KEEP_WP_A_CAPTURE !== "1") await rm(directory, { recursive: true, force: true });
   }
 });
 

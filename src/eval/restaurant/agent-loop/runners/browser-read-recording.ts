@@ -377,7 +377,7 @@ function sanitizePublicHtml(html: string, sourceUrl: string, staticResources?: r
     if (/\btype=(['"])application\/ld\+json\1/i.test(String(attrs))) {
       const sanitized = sanitizePublicJsonLd(script);
       if (sanitized === undefined) return "";
-      const marker = `__PRAXIS_SANITIZED_JSON_LD_${preservedJsonLd.length}__`;
+      const marker = `__KEENWAY_SANITIZED_JSON_LD_${preservedJsonLd.length}__`;
       preservedJsonLd.push(sanitized);
       return `<script${attrs}>${marker}</script>`;
     }
@@ -415,15 +415,15 @@ function sanitizePublicHtml(html: string, sourceUrl: string, staticResources?: r
       || name.toLowerCase() === "href" && reviewedStaticStylesheetUrl(url.toString(), staticResources);
     if (!safe || (!sameDocumentOrigin && !approvedStaticScript)) return "";
     if (approvedStaticScript) {
-      const marker = `__PRAXIS_REVIEWED_STATIC_${preservedStaticUrls.length}__`;
+      const marker = `__KEENWAY_REVIEWED_STATIC_${preservedStaticUrls.length}__`;
       preservedStaticUrls.push(safe);
       return ` ${name}="${marker}"`;
     }
     return ` ${name}="${safe}"`;
   } catch { return ""; } });
   result = result.replace(/\b(?:Bearer\s+\S+|sk-[A-Za-z0-9_-]{8,}|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|(?!\d{4}-\d{2}-\d{2})\+?\d[\d()\s-]{8,}\d)\b/gi, "[REDACTED]");
-  result = preservedStaticUrls.reduce((current, value, index) => current.replaceAll(`__PRAXIS_REVIEWED_STATIC_${index}__`, value), result);
-  return preservedJsonLd.reduce((current, value, index) => current.replaceAll(`__PRAXIS_SANITIZED_JSON_LD_${index}__`, value), result);
+  result = preservedStaticUrls.reduce((current, value, index) => current.replaceAll(`__KEENWAY_REVIEWED_STATIC_${index}__`, value), result);
+  return preservedJsonLd.reduce((current, value, index) => current.replaceAll(`__KEENWAY_SANITIZED_JSON_LD_${index}__`, value), result);
 }
 
 /**

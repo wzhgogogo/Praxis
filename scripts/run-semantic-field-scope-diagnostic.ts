@@ -33,8 +33,8 @@ const SOURCE_ARTIFACT = resolve(
   ".eval-artifacts/restaurant-semantic-targeted-repair/semantic-targeted-repair-2026-09-18T05-51-04-450Z.result.json",
 );
 const OUTPUT_DIRECTORY = resolve(ROOT, ".eval-artifacts/semantic-field-scope-diagnostic-2026-09-18");
-const MODE = process.env.PRAXIS_FIELD_SCOPE_DIAGNOSTIC_MODE ?? "preflight";
-const CURRENT_HEAD = process.env.PRAXIS_CURRENT_HEAD ?? "UNRECORDED";
+const MODE = process.env.KEENWAY_FIELD_SCOPE_DIAGNOSTIC_MODE ?? "preflight";
+const CURRENT_HEAD = process.env.KEENWAY_CURRENT_HEAD ?? "UNRECORDED";
 const REFERENCE_COMMIT = "01e073f6dbde651c14661d6b2a093a78ce0bf47b";
 const PARTY_SAMPLE_IDS = new Set([
   "h002-original",
@@ -44,7 +44,7 @@ const PARTY_SAMPLE_IDS = new Set([
 ]);
 
 if (MODE !== "preflight" && MODE !== "run" && MODE !== "finalize-startup-failure" && MODE !== "finalize-unpersisted-completions") {
-  throw new Error("PRAXIS_FIELD_SCOPE_DIAGNOSTIC_MODE must be preflight, run, finalize-startup-failure, or finalize-unpersisted-completions");
+  throw new Error("KEENWAY_FIELD_SCOPE_DIAGNOSTIC_MODE must be preflight, run, finalize-startup-failure, or finalize-unpersisted-completions");
 }
 
 type ExpectedParty = { value: number; source: "EXPLICIT" | "INFERRED_CLOSED_PARTY" } | "OMIT";

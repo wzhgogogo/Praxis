@@ -21,7 +21,7 @@ test("G6 B1 TableCheck whole read composition emits a same-shop filled-in handof
   }catch(error){
     // Emit the immutable real result before lifecycle cleanup on a product red.
     const raw=await readFile(join(directory,"preflight.json"),"utf8");
-    if(process.env.PRAXIS_G6_COMPOSITION_CAPTURE==="1")console.log("G6_TABLECHECK_COMPOSITION_RAW "+Buffer.from(raw).toString("base64"));
+    if(process.env.KEENWAY_G6_COMPOSITION_CAPTURE==="1")console.log("G6_TABLECHECK_COMPOSITION_RAW "+Buffer.from(raw).toString("base64"));
     throw error;
   }finally{await rm(directory,{recursive:true,force:true});}
 });

@@ -88,7 +88,7 @@ for(const size of [{width:390,height:844},{width:768,height:1024},{width:1440,he
     const availability=await page.locator("#availability-status").evaluate(n=>{const s=getComputedStyle(n),before=getComputedStyle(n,"::before");return{text:n.textContent,font:s.fontSize,weight:s.fontWeight,color:s.color,before:before.content};});
     if(available){assert.match(availability.text!,/^Mon, Nov 2$/);assert.equal(availability.font,"13px");assert.equal(availability.weight,"600");assert.equal(availability.color,"rgb(21, 23, 43)");assert.equal(await page.locator(".slot-time").first().evaluate(n=>getComputedStyle(n).borderRadius),"8px");}
     else{assert.equal(availability.text,"Not checked");assert.equal(availability.font,"13px");assert.equal(availability.weight,"500");assert.equal(availability.color,"rgb(95, 98, 117)");assert.ok(["none","normal"].includes(availability.before));assert.equal(await page.locator("#delivery-slots").isVisible(),false);}
-    const output=process.env.PRAXIS_ROUND6_VISUAL_OUTPUT;
+    const output=process.env.KEENWAY_ROUND6_VISUAL_OUTPUT;
     const name=`style1-${size.width}x${size.height}-${available?"available":"not-checked"}`;
     const cardConditions=await page.locator("#delivery-conditions .condition-status").allTextContents();
     if(output){
@@ -113,7 +113,7 @@ for(const size of [{width:390,height:844},{width:768,height:1024},{width:1440,he
 });
 
 async function captureRound8(page:Page,name:string){
-  const output=process.env.PRAXIS_ROUND8_VISUAL_OUTPUT;
+  const output=process.env.KEENWAY_ROUND8_VISUAL_OUTPUT;
   if(!output)return;
   await mkdir(output,{recursive:true});
   await page.evaluate(()=>document.fonts.ready.then(()=>undefined));

@@ -11,7 +11,7 @@ import {ModelGatewayError} from "../../../../core/model/errors.js";
 import type {ModelRequest} from "../../../../core/model/contracts.js";
 
 const [rootArg,expectedSHA]=process.argv.slice(2);assert.ok(rootArg&&expectedSHA);
-assert.equal(process.env.PRAXIS_D8_MODEL_ONLY,"1");assert.ok(process.env.DEEPSEEK_API_KEY);
+assert.equal(process.env.KEENWAY_D8_MODEL_ONLY,"1");assert.ok(process.env.DEEPSEEK_API_KEY);
 assert.equal(execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim(),expectedSHA);
 assert.equal(execFileSync("git",["status","--porcelain"],{encoding:"utf8"}).trim(),"");
 const root=resolve(rootArg),specRaw=await readFile(join(root,"spec.json")),spec=JSON.parse(specRaw.toString());

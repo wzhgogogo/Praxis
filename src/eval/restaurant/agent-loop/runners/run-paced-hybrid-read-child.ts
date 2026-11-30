@@ -15,9 +15,9 @@ export async function withPacedEval<T>(endpoint: EvalPacingEndpoint, runId: stri
   }
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.env.PRAXIS_BROWSER_ENGINE !== "LOCAL_CHROMIUM") throw new Error("Paced eval requires existing LOCAL_CHROMIUM boundary");
-  const endpoint = JSON.parse(process.env.PRAXIS_EVAL_PACING_ENDPOINT ?? "null");
-  await withPacedEval(endpoint, process.env.PRAXIS_EVAL_PACING_RUN_ID!, process.env.PRAXIS_EVAL_PACING_STATS_PATH!, async () => {
+  if (process.env.KEENWAY_BROWSER_ENGINE !== "LOCAL_CHROMIUM") throw new Error("Paced eval requires existing LOCAL_CHROMIUM boundary");
+  const endpoint = JSON.parse(process.env.KEENWAY_EVAL_PACING_ENDPOINT ?? "null");
+  await withPacedEval(endpoint, process.env.KEENWAY_EVAL_PACING_RUN_ID!, process.env.KEENWAY_EVAL_PACING_STATS_PATH!, async () => {
     const { runHybridLiveRead } = await import("./run-hybrid-live-read.js");await runHybridLiveRead();
   });
   process.exit(process.exitCode ?? 0);

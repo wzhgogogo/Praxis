@@ -9,26 +9,26 @@ import {
 test("real model Eval requires an explicit paid-network gate and validates optional price inputs", () => {
   assert.throws(
     () => requireRealModelEvalConfiguration({}, 8),
-    /PRAXIS_ALLOW_LIVE_MODEL_EVAL=1 is required/,
+    /KEENWAY_ALLOW_LIVE_MODEL_EVAL=1 is required/,
   );
   assert.throws(
     () =>
       requireRealModelEvalConfiguration(
         {
-          PRAXIS_ALLOW_LIVE_MODEL_EVAL: "1",
-          PRAXIS_DEEPSEEK_INPUT_USD_PER_MILLION_TOKENS: "0.2",
+          KEENWAY_ALLOW_LIVE_MODEL_EVAL: "1",
+          KEENWAY_DEEPSEEK_INPUT_USD_PER_MILLION_TOKENS: "0.2",
         },
         8,
       ),
-    /Set both PRAXIS_DEEPSEEK_INPUT_USD_PER_MILLION_TOKENS/,
+    /Set both KEENWAY_DEEPSEEK_INPUT_USD_PER_MILLION_TOKENS/,
   );
   assert.deepEqual(
     requireRealModelEvalConfiguration(
       {
-        PRAXIS_ALLOW_LIVE_MODEL_EVAL: "1",
-        PRAXIS_LIVE_MODEL_EVAL_CASE_LIMIT: "1",
-        PRAXIS_DEEPSEEK_INPUT_USD_PER_MILLION_TOKENS: "0.2",
-        PRAXIS_DEEPSEEK_OUTPUT_USD_PER_MILLION_TOKENS: "0.8",
+        KEENWAY_ALLOW_LIVE_MODEL_EVAL: "1",
+        KEENWAY_LIVE_MODEL_EVAL_CASE_LIMIT: "1",
+        KEENWAY_DEEPSEEK_INPUT_USD_PER_MILLION_TOKENS: "0.2",
+        KEENWAY_DEEPSEEK_OUTPUT_USD_PER_MILLION_TOKENS: "0.8",
       },
       8,
     ),

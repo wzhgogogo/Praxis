@@ -23,7 +23,7 @@ import {traceBrowserRuntime,safeRecord,safeUrl} from './browser-case-slice-evide
 
 const [mode,rootArgument,expectedSHA]=process.argv.slice(2);
 assert.ok(mode&&['TC','TC_SEARCH','D4','D8'].includes(mode));assert.ok(rootArgument&&expectedSHA);
-assert.equal(process.env.PRAXIS_RUN_C_CLOSEOUT_LIVE,'1','Network execution must be explicitly enabled after the frozen gates');
+assert.equal(process.env.KEENWAY_RUN_C_CLOSEOUT_LIVE,'1','Network execution must be explicitly enabled after the frozen gates');
 assert.equal(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),expectedSHA);
 assert.equal(execFileSync('git',['status','--porcelain'],{encoding:'utf8'}).trim(),'','Tracked inputs must remain unchanged');
 const root=resolve(rootArgument),ledger=join(root,'budget-C-live.json');
@@ -150,7 +150,7 @@ if(mode==='TC_SEARCH'){
    await writeFile(join(directory,record.invocationId+'.json'),raw+'\n',{flag:'wx'});
   }}});
   return{model,browser:browser(hooks),clock:{now:()=>new Date()},
-   google:createEvalGooglePlacesClient({apiKey:process.env.GOOGLE_MAPS_API_KEY!,timeoutMs:30_000,...(process.env.PRAXIS_GOOGLE_API_PROXY_SERVER?{proxyServer:process.env.PRAXIS_GOOGLE_API_PROXY_SERVER}:{})},hooks.googleFetch)};
+   google:createEvalGooglePlacesClient({apiKey:process.env.GOOGLE_MAPS_API_KEY!,timeoutMs:30_000,...(process.env.KEENWAY_GOOGLE_API_PROXY_SERVER?{proxyServer:process.env.KEENWAY_GOOGLE_API_PROXY_SERVER}:{})},hooks.googleFetch)};
  }};
  const outcome=await runG6Batch(pack,dependencies,join(root,'runs',mode));
  await writeFile(join(root,mode+'-receipt.json'),JSON.stringify({sourceSHA:expectedSHA,inputSHA:sha(bytes),atCET:stamp(),credentials:'LOADED_IN_NODE_PROCESS_ONLY',outcome},null,2)+'\n',{flag:'wx'});

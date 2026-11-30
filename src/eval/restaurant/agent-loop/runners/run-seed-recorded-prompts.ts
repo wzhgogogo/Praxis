@@ -8,7 +8,7 @@ import {ModelBrowserReadActionDecision} from '../../../../infrastructure/browser
 import {chargeG6} from '../g6/budget.js';
 const flag=(n:string)=>{const i=process.argv.indexOf(n);if(i<0||!process.argv[i+1])throw Error('MISSING_ARGUMENT');return process.argv[i+1]!;};
 const sourceSHA=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();if(sourceSHA!==flag('--source-sha')||execFileSync('git',['status','--porcelain'],{encoding:'utf8'}).trim())throw Error('FROZEN_CLEAN_SOURCE_REQUIRED');
-if(process.env.PRAXIS_RUN_RECORDED_SEED_PROMPTS!=='1'||!process.execArgv.some(a=>a.startsWith('--env-file')))throw Error('MODEL_ONLY_AUTHORIZATION_REQUIRED');
+if(process.env.KEENWAY_RUN_RECORDED_SEED_PROMPTS!=='1'||!process.execArgv.some(a=>a.startsWith('--env-file')))throw Error('MODEL_ONLY_AUTHORIZATION_REQUIRED');
 const sourceText=await readFile(new URL('../../../../integrations/restaurant-search/native-restaurant-search.ts',import.meta.url),'utf8');
 const declarationPrefix='export const NATIVE_DISCOVERY_OBJECTIVE = ';
 const declaration=sourceText.split('\n').find(line=>line.startsWith(declarationPrefix));if(!declaration?.endsWith(';'))throw Error('FROZEN_OBJECTIVE_LITERAL_MISSING');

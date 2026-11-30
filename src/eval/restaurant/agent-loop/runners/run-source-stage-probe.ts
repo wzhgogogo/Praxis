@@ -63,7 +63,7 @@ const manifest = createSourceStageProbeManifest({
 // this matrix.  It deliberately does not provide a fallback runtime.
 const effectiveEnvironment: NodeJS.ProcessEnv = {
   ...environmentWithEffectiveLiveNetwork(process.env, network),
-  PRAXIS_BROWSER_ENGINE: manifest.runtime.browserEngine,
+  KEENWAY_BROWSER_ENGINE: manifest.runtime.browserEngine,
 };
 const manifestFingerprint = sourceStageManifestFingerprint(manifest);
 const stageRunMode = manifest.stage === "REPLAY"
@@ -76,7 +76,7 @@ const matrixJournal = await startDiagnosticRun(artifactDirectory, {
   execution: values.execute
     ? manifest.stage === "REPLAY" ? "OFFLINE_HAR_NO_PREFLIGHT_PENDING" : `LIVE_READ_ONLY_${manifest.stage}_PENDING_PREFLIGHT`
     : "NOT_STARTED_PLAN_ONLY",
-  effectiveNetwork: { proxyMode: network.proxyMode, googleProxyConfigured: Boolean(effectiveEnvironment.PRAXIS_GOOGLE_API_PROXY_SERVER), browserProxyConfigured: Boolean(effectiveEnvironment.PRAXIS_LOCAL_CHROMIUM_PROXY_SERVER) },
+  effectiveNetwork: { proxyMode: network.proxyMode, googleProxyConfigured: Boolean(effectiveEnvironment.KEENWAY_GOOGLE_API_PROXY_SERVER), browserProxyConfigured: Boolean(effectiveEnvironment.KEENWAY_LOCAL_CHROMIUM_PROXY_SERVER) },
   runtime: manifest.runtime,
   evaluator: manifest.evaluator,
 });
@@ -410,8 +410,8 @@ try {
     if (!values["sample-id"]) throw new Error("--resolve-named-location requires --sample-id from the frozen manifest");
     const sample = manifest.samples.find((candidate) => candidate.id === values["sample-id"]);
     if (!sample) throw new Error("Named-location sample id is not in the frozen manifest");
-    if (process.env.PRAXIS_ALLOW_LIVE_RESTAURANT_READ !== "1") {
-      throw new Error("Enable PRAXIS_ALLOW_LIVE_RESTAURANT_READ for an authorized named-location source read");
+    if (process.env.KEENWAY_ALLOW_LIVE_RESTAURANT_READ !== "1") {
+      throw new Error("Enable KEENWAY_ALLOW_LIVE_RESTAURANT_READ for an authorized named-location source read");
     }
     const label = values["resolve-named-location"].trim();
     if (!label || label.length > 120) throw Object.assign(new Error("--resolve-named-location must be a bounded public place label"), { code: "LOCATION_LABEL_NOT_FROZEN" });
@@ -482,8 +482,8 @@ try {
   } else {
     lifecycleStage = "EXECUTION_VALIDATION";
     const offlineReplay = manifest.stage === "REPLAY";
-    if (!offlineReplay && (process.env.PRAXIS_ALLOW_LIVE_RESTAURANT_READ !== "1" || process.env.PRAXIS_ALLOW_BROWSER_RUN !== "1")) {
-      throw new Error("Enable PRAXIS_ALLOW_LIVE_RESTAURANT_READ and PRAXIS_ALLOW_BROWSER_RUN for an authorized source-stage read");
+    if (!offlineReplay && (process.env.KEENWAY_ALLOW_LIVE_RESTAURANT_READ !== "1" || process.env.KEENWAY_ALLOW_BROWSER_RUN !== "1")) {
+      throw new Error("Enable KEENWAY_ALLOW_LIVE_RESTAURANT_READ and KEENWAY_ALLOW_BROWSER_RUN for an authorized source-stage read");
     }
     const matrixStartedAt = Date.now();
     const preflight = offlineReplay ? undefined : await (async () => {

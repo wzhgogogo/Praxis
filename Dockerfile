@@ -10,13 +10,15 @@ RUN ./node_modules/.bin/tsc -p tsconfig.container.json \
 
 FROM node:24-bookworm-slim
 WORKDIR /app
-ARG PRAXIS_APP_SHA
-ENV PRAXIS_APP_SHA=${PRAXIS_APP_SHA}
-ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 PRAXIS_WRITE_READ_ARTIFACTS=0
+ARG KEENWAY_APP_SHA
+ENV KEENWAY_APP_SHA=${KEENWAY_APP_SHA}
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 KEENWAY_WRITE_READ_ARTIFACTS=0
+ENV NODE_EXTRA_CA_CERTS=/app/certs/supabase-ca.crt
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY web-skills ./web-skills
+COPY deploy/certs/supabase-ca.crt ./certs/supabase-ca.crt
 USER node
 EXPOSE 3000
 CMD ["node", "dist/server/local-web-server.js"]

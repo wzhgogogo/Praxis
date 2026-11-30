@@ -50,8 +50,8 @@ export function assertSourceNotCooling(source: RateLimitedSource): void {
 }
 
 export async function acquireSourceRead(source: RateLimitedSource, signal: AbortSignal): Promise<() => void> {
-  const configured = Number(process.env[`PRAXIS_${source}_MAX_CONCURRENT_READS`] ?? 2);
-  if (!Number.isSafeInteger(configured) || configured < 1) throw new Error(`Invalid PRAXIS_${source}_MAX_CONCURRENT_READS`);
+  const configured = Number(process.env[`KEENWAY_${source}_MAX_CONCURRENT_READS`] ?? 2);
+  if (!Number.isSafeInteger(configured) || configured < 1) throw new Error(`Invalid KEENWAY_${source}_MAX_CONCURRENT_READS`);
   const state = limits[source];
   for (;;) {
     signal.throwIfAborted();

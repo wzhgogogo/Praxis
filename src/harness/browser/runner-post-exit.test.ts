@@ -21,7 +21,7 @@ test('each exited slot is independently evaluated before another slot exits, inc
   ]},output,{forkChild:(_entry,args,options)=>{
    const id=args[1]!.split('/').at(-1)!,chunks:Buffer[]=[];logs[id]=chunks;
    const child=fork(fixture,args,{...options,execArgv:['--import',resolve('scripts/test-filesystem-guard.mjs'),'--import','tsx'],silent:true,
-    env:Object.fromEntries(Object.entries(options.env??{}).filter(([key])=>['PATH','HOME','TMPDIR','LANG','PLAYWRIGHT_BROWSERS_PATH'].includes(key)||key.startsWith('PRAXIS_EVAL_PACING_')))});
+    env:Object.fromEntries(Object.entries(options.env??{}).filter(([key])=>['PATH','HOME','TMPDIR','LANG','PLAYWRIGHT_BROWSERS_PATH'].includes(key)||key.startsWith('KEENWAY_EVAL_PACING_')))});
    children.push(child);child.stdout!.on('data',data=>chunks.push(Buffer.from(data)));child.stderr!.on('data',data=>chunks.push(Buffer.from(data)));child.on('message',message=>messages.push({id,message}));return child;
   }});
   assert.equal(summary.exits.find((row:any)=>row.id==='first').code,7);
@@ -34,7 +34,7 @@ test('each exited slot is independently evaluated before another slot exits, inc
   for(const receipt of [first,second]){
    assert.ok(receipt.exitToEvaluationStartMs>=0);assert.equal(receipt.sourceArtifact.sha256,createHash('sha256').update(await readFile(receipt.sourceArtifact.path)).digest('hex'));
    assert.equal(receipt.reviewedReadsSha256,createHash('sha256').update(await readFile(reviewedPath)).digest('hex'));assert.ok(postExitFailed(receipt));
-   const notices=messages.filter(row=>row.id===receipt.id),notice=notices.findIndex(row=>row.message.type==='PRAXIS_EVAL_ARTIFACT_STARTED'),finished=notices.findIndex(row=>row.message.stage==='FINISHED');assert.ok(notice>=0&&finished>notice);
+   const notices=messages.filter(row=>row.id===receipt.id),notice=notices.findIndex(row=>row.message.type==='KEENWAY_EVAL_ARTIFACT_STARTED'),finished=notices.findIndex(row=>row.message.stage==='FINISHED');assert.ok(notice>=0&&finished>notice);
   }
   const secondRoot=join(root,'second',(await readdir(join(root,'second'))).find(name=>name.startsWith('run-'))!);
   assert.deepEqual(JSON.parse(await readFile(join(secondRoot,'observed-first-receipt.json'),'utf8')),first,'causal evidence: second sees the complete first receipt before exiting');
@@ -46,7 +46,7 @@ test('each exited slot is independently evaluated before another slot exits, inc
  }finally{
   for(const child of children)if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');
   for(const [id,chunks] of Object.entries(logs))await writeFile(join(root,`${id}.log`),Buffer.concat(chunks));
-  if(process.env.PRAXIS_KEEP_POST_EXIT_FIXTURE!=='1')await rm(root,{recursive:true,force:true});else console.log(JSON.stringify({postExitFixture:root}));
+  if(process.env.KEENWAY_KEEP_POST_EXIT_FIXTURE!=='1')await rm(root,{recursive:true,force:true});else console.log(JSON.stringify({postExitFixture:root}));
  }
 });
 
@@ -58,7 +58,7 @@ test('single-slot CLI supervisor immediately reports independent review hash fai
   assert.equal(receipt.exit.code,0);assert.equal(receipt.status,'NOT_EVALUATED');assert.equal(receipt.failureCode,'REVIEWED_READS_SHA_MISMATCH');
   assert.equal(receipt.s0.S0_DECLARATION.status,'NOT_EVALUATED');assert.equal(receipt.s0.S0_BOUNDARY.status,'NOT_EVALUATED');assert.equal(postExitFailed(receipt),true);
   t.diagnostic(JSON.stringify({receipt,realCalls:0}));
- }finally{if(process.env.PRAXIS_KEEP_POST_EXIT_FIXTURE!=='1')await rm(root,{recursive:true,force:true});else console.log(JSON.stringify({postExitCliFixture:root}));}
+ }finally{if(process.env.KEENWAY_KEEP_POST_EXIT_FIXTURE!=='1')await rm(root,{recursive:true,force:true});else console.log(JSON.stringify({postExitCliFixture:root}));}
 });
 
 

@@ -26,7 +26,7 @@ const plan = { mode: "EXPOSED_FIXED_SOURCE_MODEL_DIAGNOSTIC", promptVersion: RES
 if (!process.argv.includes("--run")) {
   console.log(JSON.stringify(plan, null, 2));
 } else {
-  if (process.env.PRAXIS_ALLOW_LIVE_MODEL_EVAL !== "1" || process.env.PRAXIS_ALLOW_D1_FACT_JUDGMENT_6 !== "1") throw new Error("D1 six-control model diagnostic has not been authorized");
+  if (process.env.KEENWAY_ALLOW_LIVE_MODEL_EVAL !== "1" || process.env.KEENWAY_ALLOW_D1_FACT_JUDGMENT_6 !== "1") throw new Error("D1 six-control model diagnostic has not been authorized");
   if (!process.env.DEEPSEEK_API_KEY || !process.env.DEEPSEEK_MODEL) throw new Error("D1 model credentials/configuration missing");
   if (D1_FACT_JUDGMENT_CONTROLS.length !== 6) throw new Error("D1 must run exactly six frozen controls");
   const journal = await startDiagnosticRun(resolve(".eval-artifacts/restaurant-fact-targeted"), plan);

@@ -256,7 +256,7 @@ function createLongRunningCaseRuntime(database: SqlDatabase, clock: FakeClock) {
 }
 
 type TestBody = () => void | Promise<void>;
-const runFrozenProbes = process.env.PRAXIS_RUN_FROZEN_PROBES === "1";
+const runFrozenProbes = process.env.KEENWAY_RUN_FROZEN_PROBES === "1";
 
 function currentTest(name: string, body: TestBody): void {
   if (!runFrozenProbes) test(name, body);

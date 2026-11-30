@@ -24,7 +24,7 @@ export class CloudflareBrowserRun implements BrowserRuntime {
   }
 
   static fromEnvironment(environment: NodeJS.ProcessEnv = process.env): CloudflareBrowserRun {
-    const configured = environment.PRAXIS_BROWSER_ENGINE;
+    const configured = environment.KEENWAY_BROWSER_ENGINE;
     const engineMode: BrowserEngineMode = configured === "KITESURF" ? "KITESURF_ONLY"
       : configured === "CHROMIUM" ? "CHROMIUM_ONLY" : "AUTO";
     return new CloudflareBrowserRun({

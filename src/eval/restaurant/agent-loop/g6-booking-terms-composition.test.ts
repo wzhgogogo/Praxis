@@ -32,7 +32,7 @@ test("G6 B1 ordinary composition carries its admitted G1 cancellation quote onto
     "B1 must carry the already admitted same-outlet same-channel G1 cancellation answer and source quote");
   }catch(error){
     const raw=await readFile(join(directory,"preflight.json"),"utf8");
-    if(process.env.PRAXIS_G6_COMPOSITION_CAPTURE==="1")console.log("G6_TERMS_COMPOSITION_RAW "+Buffer.from(raw).toString("base64"));
+    if(process.env.KEENWAY_G6_COMPOSITION_CAPTURE==="1")console.log("G6_TERMS_COMPOSITION_RAW "+Buffer.from(raw).toString("base64"));
     throw error;
   }finally{await rm(directory,{recursive:true,force:true});}
 });

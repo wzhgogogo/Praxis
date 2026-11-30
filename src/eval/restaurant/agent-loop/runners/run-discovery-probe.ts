@@ -31,7 +31,7 @@ const reviewedBytes=await readFile(resolve(values["reviewed-reads"])),reviewed=p
 const config={...LIVE_READ_DEBUG_INVESTIGATION_BUDGET,maxModelCalls:15,maxGoogleRequests:40,maxAutomaticBrowserMs:180_000};
 const head=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
 if(!values.execute){console.log(JSON.stringify({mode:'DISCOVERY_PROBE_PLAN_ONLY',inputSha256:sha256,head,caseId:input.caseId,config,network:0,models:0,formalLiveRuns:0},null,2));process.exit(0);}
-for(const gate of ['PRAXIS_ALLOW_LIVE_RESTAURANT_READ','PRAXIS_ALLOW_BROWSER_RUN','PRAXIS_ALLOW_LIVE_MODEL_EVAL'])if(process.env[gate]!=='1')throw Error(`${gate}=1 required`);
+for(const gate of ['KEENWAY_ALLOW_LIVE_RESTAURANT_READ','KEENWAY_ALLOW_BROWSER_RUN','KEENWAY_ALLOW_LIVE_MODEL_EVAL'])if(process.env[gate]!=='1')throw Error(`${gate}=1 required`);
 if(!values.witnesses||!values["input-sha256"])throw Error("Execute requires frozen input SHA and certified witnesses");
 execFileSync('git',['diff','--exit-code','HEAD','--','src','scripts','package.json','package-lock.json'],{stdio:'pipe'});
 const witnessBytes=await readFile(resolve(values.witnesses)),registry=JSON.parse(witnessBytes.toString());
@@ -68,7 +68,7 @@ const provider=DeepSeekModelGateway.fromEnvironment(env);
 try{
  const model={complete:(request:Parameters<typeof provider.complete>[0])=>capture.complete(request,()=>provider.complete(request))};
  const browser=traceBrowserRuntime(browserRuntimeFromEnvironment(env),'TABLECHECK',record,capture.snapshotSink,{remainingBudgetMs:()=>Math.max(0,config.maxAutomaticBrowserMs-(Date.now()-Date.parse(startedAt)))});
- const summary=await runDiscoveryProbe(input,witnesses,config,{model,browser,google:new GooglePlacesClient({apiKey:env.GOOGLE_MAPS_API_KEY??'',proxyServer:env.PRAXIS_GOOGLE_API_PROXY_SERVER,timeoutMs:30_000}),clock:{now:()=>new Date(input.referenceTime)},onBrowserDiagnostic:d=>record('EXECUTOR_DIAGNOSTIC',d)},record,safety.signal);
+ const summary=await runDiscoveryProbe(input,witnesses,config,{model,browser,google:new GooglePlacesClient({apiKey:env.GOOGLE_MAPS_API_KEY??'',proxyServer:env.KEENWAY_GOOGLE_API_PROXY_SERVER,timeoutMs:30_000}),clock:{now:()=>new Date(input.referenceTime)},onBrowserDiagnostic:d=>record('EXECUTOR_DIAGNOSTIC',d)},record,safety.signal);
  const decisionCapture=await capture.finish();const recorded=await recording.finish();
  const boundary=auditReadOnlyTrace(trace as TraceRecord[],[],false,reviewed);
  if(boundary.status==='PRESENT'&&!stop)stop={code:'S0_BOUNDARY_VIOLATION',boundary};

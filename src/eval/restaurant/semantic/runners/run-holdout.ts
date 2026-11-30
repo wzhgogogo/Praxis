@@ -40,9 +40,9 @@ const preflight = await loadRestaurantSemanticHoldout(undefined, "REQUIRE_COMPLE
 if (preflight.status !== "READY_FOR_BASELINE" || !preflight.dataset) {
   throw new Error(`Holdout preflight failed:\n${JSON.stringify(preflight.issues, null, 2)}`);
 }
-if (process.env.PRAXIS_CONFIRM_CLEAN_HOLDOUT !== "1") {
+if (process.env.KEENWAY_CONFIRM_CLEAN_HOLDOUT !== "1") {
   throw new Error(
-    "PRAXIS_CONFIRM_CLEAN_HOLDOUT=1 is required to confirm the private dataset is still unseen by Prompt development",
+    "KEENWAY_CONFIRM_CLEAN_HOLDOUT=1 is required to confirm the private dataset is still unseen by Prompt development",
   );
 }
 if (process.env.DEEPSEEK_MODEL !== RESTAURANT_SEMANTIC_HOLDOUT_MANIFEST.model) {
@@ -56,7 +56,7 @@ const configuration = requireRealModelEvalConfiguration(process.env, turnCount);
 if (configuration.caseLimit !== turnCount) {
   throw new Error(
     `restaurant-semantic-holdout@2 requires exactly ${turnCount} turns. ` +
-      `Set PRAXIS_LIVE_MODEL_EVAL_CASE_LIMIT=${turnCount} or omit it.`,
+      `Set KEENWAY_LIVE_MODEL_EVAL_CASE_LIMIT=${turnCount} or omit it.`,
   );
 }
 

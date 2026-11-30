@@ -87,13 +87,13 @@ test("no-proxy resolves a copied environment and never probes an inherited 10808
   await withArtifacts(async (directory) => {
     const configuration = resolveEffectiveLiveNetworkConfiguration({
       ...environment,
-      PRAXIS_GOOGLE_API_PROXY_SERVER: "http://127.0.0.1:10808",
-      PRAXIS_LOCAL_CHROMIUM_PROXY_SERVER: "http://127.0.0.1:10808",
+      KEENWAY_GOOGLE_API_PROXY_SERVER: "http://127.0.0.1:10808",
+      KEENWAY_LOCAL_CHROMIUM_PROXY_SERVER: "http://127.0.0.1:10808",
     }, ["node", "runner", "--no-proxy"]);
     assert.deepEqual(configuration, { proxyMode: "DISABLED_BY_CLI" });
     const effective = environmentWithEffectiveLiveNetwork(environment, configuration);
-    assert.equal(effective.PRAXIS_GOOGLE_API_PROXY_SERVER, "");
-    assert.equal(effective.PRAXIS_LOCAL_CHROMIUM_PROXY_SERVER, "");
+    assert.equal(effective.KEENWAY_GOOGLE_API_PROXY_SERVER, "");
+    assert.equal(effective.KEENWAY_LOCAL_CHROMIUM_PROXY_SERVER, "");
     let proxyConnections = 0;
     await runLivePreflight({ runner: "BROWSER_READ_PROBE", targets: ["TABELOG"], network: configuration, timeoutMs: 1_000 }, effective, {
       artifactDirectory: directory,
@@ -232,13 +232,13 @@ test("the actual hybrid runner validates frozen input before source/provider pre
         cwd: directory,
         env: {
           PATH: process.env.PATH,
-          PRAXIS_ALLOW_LIVE_RESTAURANT_READ: "1",
-          PRAXIS_ALLOW_BROWSER_RUN: "1",
-          PRAXIS_ALLOW_LIVE_MODEL_EVAL: "1",
-          PRAXIS_BROWSER_ENGINE: "LOCAL_CHROMIUM",
+          KEENWAY_ALLOW_LIVE_RESTAURANT_READ: "1",
+          KEENWAY_ALLOW_BROWSER_RUN: "1",
+          KEENWAY_ALLOW_LIVE_MODEL_EVAL: "1",
+          KEENWAY_BROWSER_ENGINE: "LOCAL_CHROMIUM",
           DEEPSEEK_API_KEY: "test-only-key",
           GOOGLE_MAPS_API_KEY: "test-only-key",
-          PRAXIS_GOOGLE_API_PROXY_SERVER: "http://127.0.0.1:0",
+          KEENWAY_GOOGLE_API_PROXY_SERVER: "http://127.0.0.1:0",
         },
       }),
       (error: unknown) => {
@@ -257,9 +257,9 @@ test("the actual hybrid runner validates frozen input before source/provider pre
 
 test("split routing preflight keeps the source direct and Google's scoped proxy active", async () => {
   await withArtifacts(async directory => {
-    const env = { ...environment, PRAXIS_LOCAL_CHROMIUM_PROXY_SERVER:"http://127.0.0.1:9", PRAXIS_GOOGLE_API_PROXY_SERVER:"http://127.0.0.1:10808", PRAXIS_DEEPSEEK_API_PROXY_SERVER:"http://127.0.0.1:10808", PRAXIS_LOCAL_CHROMIUM_DIRECT_HOSTS:"tablecheck.com,tablecheck.net,tabelog.com,tblg.k-img.com" };
+    const env = { ...environment, KEENWAY_LOCAL_CHROMIUM_PROXY_SERVER:"http://127.0.0.1:9", KEENWAY_GOOGLE_API_PROXY_SERVER:"http://127.0.0.1:10808", KEENWAY_DEEPSEEK_API_PROXY_SERVER:"http://127.0.0.1:10808", KEENWAY_LOCAL_CHROMIUM_DIRECT_HOSTS:"tablecheck.com,tablecheck.net,tabelog.com,tblg.k-img.com" };
     const network=resolveEffectiveLiveNetworkConfiguration(env,[]), effective=environmentWithEffectiveLiveNetwork(env,network);
-    assert.equal(effective.PRAXIS_LOCAL_CHROMIUM_DIRECT_HOSTS,env.PRAXIS_LOCAL_CHROMIUM_DIRECT_HOSTS);
+    assert.equal(effective.KEENWAY_LOCAL_CHROMIUM_DIRECT_HOSTS,env.KEENWAY_LOCAL_CHROMIUM_DIRECT_HOSTS);
     const connections:string[]=[], routes:Array<{host:string;proxy:boolean}>=[];
     const result=await runLivePreflight({runner:"HYBRID_LIVE_READ",targets:["TABLECHECK","TABELOG","GOOGLE","DEEPSEEK"],network,timeoutMs:1000},effective,{
       artifactDirectory:directory,connectProxy:async origin=>{connections.push(origin);},fetchImplementation:async(url,init)=>{routes.push({host:new URL(String(url)).hostname,proxy:Boolean((init as RequestInit&{dispatcher?:unknown}).dispatcher)});return new Response("",{status:200});},
@@ -268,6 +268,6 @@ test("split routing preflight keeps the source direct and Google's scoped proxy 
     assert.deepEqual(routes,[{host:"www.tablecheck.com",proxy:false},{host:"tabelog.com",proxy:false},{host:"places.googleapis.com",proxy:true},{host:"api.deepseek.com",proxy:true}]);
     assert.equal(result.attempts.filter(a=>a.request.method==='GET').length,4);
     const disabled=resolveEffectiveLiveNetworkConfiguration(env,["--no-proxy"]);assert.deepEqual(disabled,{proxyMode:"DISABLED_BY_CLI"});
-    const direct=environmentWithEffectiveLiveNetwork(env,disabled);assert.equal(direct.PRAXIS_LOCAL_CHROMIUM_DIRECT_HOSTS,"");assert.equal(direct.PRAXIS_LOCAL_CHROMIUM_PROXY_SERVER,"");assert.equal(direct.PRAXIS_GOOGLE_API_PROXY_SERVER,"");assert.equal(direct.PRAXIS_DEEPSEEK_API_PROXY_SERVER,"");
+    const direct=environmentWithEffectiveLiveNetwork(env,disabled);assert.equal(direct.KEENWAY_LOCAL_CHROMIUM_DIRECT_HOSTS,"");assert.equal(direct.KEENWAY_LOCAL_CHROMIUM_PROXY_SERVER,"");assert.equal(direct.KEENWAY_GOOGLE_API_PROXY_SERVER,"");assert.equal(direct.KEENWAY_DEEPSEEK_API_PROXY_SERVER,"");
   });
 });

@@ -53,7 +53,7 @@ export class GooglePlacesClient {
   static fromEnvironment(environment: NodeJS.ProcessEnv = process.env): GooglePlacesClient {
     return new GooglePlacesClient({
       apiKey: environment.GOOGLE_MAPS_API_KEY ?? "",
-      proxyServer: environment.PRAXIS_GOOGLE_API_PROXY_SERVER,
+      proxyServer: environment.KEENWAY_GOOGLE_API_PROXY_SERVER,
     });
   }
 

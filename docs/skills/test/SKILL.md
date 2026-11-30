@@ -38,7 +38,7 @@ Test负责跨阶段行为覆盖、验证方法、检错有效性和故障关闭�
 
 `npm run test:browser:fixture` 先运行 G2 文件（并发 1），接着运行其余 Chromium 文件（并发 4），随后执行 `npm run test:g6:assembly`。保留各组原始输出和计数，任何子进程失败或缺少摘要均使入口失败。G2 的测试生命周期为 180 秒。以录制帧构造一次观察或动作的测试标为 `LOCAL_CONSTRUCTION`，只证明该组件行为。跨阶段组合回归须经生产组装入口连接阶段，并核对最终产物。
 
-G2固定检查为`npm run test:dom-change`，列在五门禁之外。按已冻结保存页与变异规则比较当前结果；G3验收另以`PRAXIS_G2_REQUIRE_PASS=1 npm run test:dom-change`要求全部有效页PASS。诚实退化不冒充查位成功，原页已可知事实不能退化为两边都未知来过关。
+G2固定检查为`npm run test:dom-change`，列在五门禁之外。按已冻结保存页与变异规则比较当前结果；G3验收另以`KEENWAY_G2_REQUIRE_PASS=1 npm run test:dom-change`要求全部有效页PASS。诚实退化不冒充查位成功，原页已可知事实不能退化为两边都未知来过关。
 
 ## 覆盖推导与检错有效性
 
@@ -144,7 +144,7 @@ Smoke只证明启动/连接；脚本化Agent只证明选定路径可执行；模
 
 历史样本缺失先保留 ENOENT，按当前 HEAD 精确补齐文件及导入依赖；不得关闭稀疏检出、全选历史、复制整档案或弱化断言。新增默认依赖与样本清单同步，命令见 [Worktree Creation](../../WORKTREE-CREATION.md)。
 
-普通测试不加载`.env`、不调用付费模型或生产服务、不创建真实预约。`test:browser:fixture`只使用本机浏览器与本地Fixture，不读取个人profile；真实PostgreSQL只使用授权专用测试库及`PRAXIS_ALLOW_TEST_DATABASE_WRITE=1`。Controlled Live-write不得在CI运行，并记录验证与清理结果。
+普通测试不加载`.env`、不调用付费模型或生产服务、不创建真实预约。`test:browser:fixture`只使用本机浏览器与本地Fixture，不读取个人profile；真实PostgreSQL只使用授权专用测试库及`KEENWAY_ALLOW_TEST_DATABASE_WRITE=1`。Controlled Live-write不得在CI运行，并记录验证与清理结果。
 
 默认测试和真实浏览器测试入口预载文件读取检查：输入必须来自当前仓库，产品层测试不得读取`.eval-artifacts`；评测测试读取归档时只使用当前仓库路径。依赖安装资源和测试自行创建的临时文件可读取，历史工作树不在允许范围。门禁脚本每项执行后检查`git status --porcelain`为空，不通过恢复已提交文件掩盖测试写入。
 

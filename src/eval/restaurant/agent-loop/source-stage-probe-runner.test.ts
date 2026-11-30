@@ -50,8 +50,8 @@ test("source-stage outer failure keeps a started preflight measurable instead of
     const result = await rejectedRunnerResult([
       "--manifest", manifestPath, "--artifact-dir", artifactDirectory, "--execute", "--no-proxy",
     ], artifactDirectory, {
-      PRAXIS_ALLOW_LIVE_RESTAURANT_READ: "1",
-      PRAXIS_ALLOW_BROWSER_RUN: "1",
+      KEENWAY_ALLOW_LIVE_RESTAURANT_READ: "1",
+      KEENWAY_ALLOW_BROWSER_RUN: "1",
       DEEPSEEK_API_KEY: "",
     });
     assert.equal(result.stage, "PREFLIGHT");
@@ -82,14 +82,14 @@ async function rejectedRunnerResult(
     const preloadPath = join(trapDirectory, "fetch-trap.mjs");
     await writeFile(preloadPath, [
       'import { appendFileSync, writeFileSync } from "node:fs";',
-      'const counter = process.env.PRAXIS_SOURCE_STAGE_FETCH_COUNTER;',
+      'const counter = process.env.KEENWAY_SOURCE_STAGE_FETCH_COUNTER;',
       'if (!counter) throw new Error("missing source-stage fetch counter");',
       'writeFileSync(counter, "");',
       'globalThis.fetch = async () => { appendFileSync(counter, "fetch\\n"); throw new Error("unexpected fetch during rejected source-stage command"); };',
     ].join("\n"));
     await assert.rejects(() => execFileAsync(process.execPath, ["--import", preloadPath, "--import", loader, runner, ...args], {
       cwd: process.cwd(),
-      env: { ...process.env, ...extraEnvironment, PRAXIS_SOURCE_STAGE_FETCH_COUNTER: counterPath },
+      env: { ...process.env, ...extraEnvironment, KEENWAY_SOURCE_STAGE_FETCH_COUNTER: counterPath },
     }));
     assert.equal(await readFile(counterPath, "utf8"), "", "rejected command must not attempt fetch before its journal settles");
     const files = (await readdir(artifactDirectory)).filter(file => file.endsWith(".result.json"));
@@ -217,7 +217,7 @@ test("source-stage named-location label must match the frozen sample input befor
     const result = await rejectedRunnerResult([
       "--manifest", manifestPath, "--artifact-dir", artifactDirectory, "--execute",
       "--resolve-named-location", "Ginza", "--sample-id", manifest.samples[0]!.id, "--no-proxy",
-    ], artifactDirectory, { PRAXIS_ALLOW_LIVE_RESTAURANT_READ: "1" });
+    ], artifactDirectory, { KEENWAY_ALLOW_LIVE_RESTAURANT_READ: "1" });
     assert.equal(result.failureCode, "LOCATION_LABEL_NOT_FROZEN");
     assert.equal(result.externalRequests, 0);
     assert.equal(result.downstreamTaskStarts, 0);
@@ -238,7 +238,7 @@ test("source-stage named-location rejects an ambiguous frozen label before prefl
     const result = await rejectedRunnerResult([
       "--manifest", manifestPath, "--artifact-dir", artifactDirectory, "--execute",
       "--resolve-named-location", "Shibuya", "--sample-id", manifest.samples[0]!.id, "--no-proxy",
-    ], artifactDirectory, { PRAXIS_ALLOW_LIVE_RESTAURANT_READ: "1" });
+    ], artifactDirectory, { KEENWAY_ALLOW_LIVE_RESTAURANT_READ: "1" });
     assert.equal(result.failureCode, "LOCATION_LABEL_NOT_FROZEN");
     assert.equal(result.externalRequests, 0);
   } finally {
@@ -255,7 +255,7 @@ test("source-stage named-location rejects a sample with no frozen label before p
     const result = await rejectedRunnerResult([
       "--manifest", manifestPath, "--artifact-dir", artifactDirectory, "--execute",
       "--resolve-named-location", "Shibuya", "--sample-id", manifest.samples[0]!.id, "--no-proxy",
-    ], artifactDirectory, { PRAXIS_ALLOW_LIVE_RESTAURANT_READ: "1" });
+    ], artifactDirectory, { KEENWAY_ALLOW_LIVE_RESTAURANT_READ: "1" });
     assert.equal(result.failureCode, "LOCATION_LABEL_NOT_FROZEN");
     assert.equal(result.externalRequests, 0);
   } finally {
@@ -272,7 +272,7 @@ test("source-stage named-location rejects an invalid frozen radius before prefli
     const result = await rejectedRunnerResult([
       "--manifest", manifestPath, "--artifact-dir", artifactDirectory, "--execute",
       "--resolve-named-location", "Shinjuku", "--sample-id", manifest.samples[0]!.id, "--no-proxy",
-    ], artifactDirectory, { PRAXIS_ALLOW_LIVE_RESTAURANT_READ: "1" });
+    ], artifactDirectory, { KEENWAY_ALLOW_LIVE_RESTAURANT_READ: "1" });
     assert.equal(result.failureCode, "LOCATION_RADIUS_NOT_FROZEN");
     assert.equal(result.externalRequests, 0);
     assert.equal(result.downstreamTaskStarts, 0);

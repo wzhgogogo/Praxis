@@ -7,7 +7,7 @@ import {namedOutletContainment,outletNameContains} from "../domains/restaurant/n
 const original=()=>readFile(new URL("./fixtures/named-outlet-without-area/d3-semantic.original.json",import.meta.url),"utf8");
 const google=async()=>JSON.parse(await readFile(new URL("./fixtures/named-outlet-without-area/d1-google-place.json",import.meta.url),"utf8"));
 type Fixture=Awaited<ReturnType<typeof bookingTermsComposition>>;
-async function capture(f:Fixture,label:string){const a=await f.artifact();if(process.env.PRAXIS_NAMED_SOURCE_CAPTURE==="1")console.log("NAMED_SOURCE_RAW "+Buffer.from(JSON.stringify({label,...a})).toString("base64"));return a;}
+async function capture(f:Fixture,label:string){const a=await f.artifact();if(process.env.KEENWAY_NAMED_SOURCE_CAPTURE==="1")console.log("NAMED_SOURCE_RAW "+Buffer.from(JSON.stringify({label,...a})).toString("base64"));return a;}
 
 test("D1 original Google short name and D3 original semantic bytes resolve Dengana by identity, then present B1",async()=>{
   const outputText=await original(),place=await google(),f=await bookingTermsComposition({namedWithoutArea:{outputText,sourceNames:{google:place}}});

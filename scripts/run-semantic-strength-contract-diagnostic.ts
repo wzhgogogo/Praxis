@@ -8,8 +8,8 @@ import { compileRestaurantSemanticProposal } from "../src/domains/restaurant/sem
 import { RestaurantSemanticInterpreter } from "../src/domains/restaurant/semantic-interpreter.js";
 import { DeepSeekModelGateway } from "../src/infrastructure/deepseek/deepseek-model-gateway.js";
 
-const MODE = process.env.PRAXIS_SEMANTIC_STRENGTH_CONTRACT_MODE ?? "preflight";
-if (MODE !== "preflight" && MODE !== "run") throw new Error("PRAXIS_SEMANTIC_STRENGTH_CONTRACT_MODE must be preflight or run");
+const MODE = process.env.KEENWAY_SEMANTIC_STRENGTH_CONTRACT_MODE ?? "preflight";
+if (MODE !== "preflight" && MODE !== "run") throw new Error("KEENWAY_SEMANTIC_STRENGTH_CONTRACT_MODE must be preflight or run");
 const runId = `semantic-strength-contract-v20-${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID()}`;
 const root = resolve(".eval-artifacts", "semantic-strength-contract-2026-09-18", runId);
 type Expected = { text: string; polarity: "POSITIVE" | "NEGATIVE"; strength: "HARD" | "SOFT" | "UNSPECIFIED" };

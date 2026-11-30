@@ -26,7 +26,7 @@ export async function main(args:string[]){
  if(!healthOnly&&['--rounds','--interval-minutes','--health-output','--tabelog-url'].some(f=>args.includes(f)))throw Error('HEALTH_ONLY_ARGUMENT_MODE_INVALID');
  if(healthOnly){
   if(['--original','--manifest','--manifest-sha256','--commitment','--resume','--review','--certify-only','--cases','--repetitions','--output','--validate-only'].some(f=>args.includes(f)))throw Error('HEALTH_ONLY_ARGUMENT_MODE_INVALID');
-  if(process.env.PRAXIS_RUN_HEALTH_ONLY!=='1'||!process.execArgv.some(a=>a.startsWith('--env-file')))throw Error('HEALTH_ONLY_AUTHORIZATION_AND_ENV_FILE_REQUIRED');
+  if(process.env.KEENWAY_RUN_HEALTH_ONLY!=='1'||!process.execArgv.some(a=>a.startsWith('--env-file')))throw Error('HEALTH_ONLY_AUTHORIZATION_AND_ENV_FILE_REQUIRED');
   const sourceSHA=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();if(sourceSHA!==flag('--source-sha')||execFileSync('git',['status','--porcelain'],{encoding:'utf8'}).trim())throw Error('FROZEN_CLEAN_SOURCE_REQUIRED');
   const result=await runHealthOnly({sourceSHA,directory:resolve(flag('--health-output')),budgetPath:resolve(flag('--budget')),rounds:Number(flag('--rounds')),intervalMinutes:Number(flag('--interval-minutes')),tabelogUrl:args.includes('--tabelog-url')?flag('--tabelog-url'):restaurantDiscoveryPacks.find(p=>p.meta.id==='tabelog')!.browser!.startupUrl!},{browser:createG6LiveBrowser(process.env)});
   console.log(JSON.stringify({status:'HEALTH_ONLY_COMPLETE',GETs:result.GETs,models:0,Live:0,rounds:result.rounds.length}));return;
@@ -51,7 +51,7 @@ export async function main(args:string[]){
  const checked=validatePrivateManifest(original,commitment,manifestBytes);
  Object.assign(checked.audit,{commitmentSHA256:holdoutHash(commitmentBytes)},certifyOnly?{}:holdoutExecutionPlan(checked.manifest,selection).audit);
  if(args.includes('--validate-only')){console.log(JSON.stringify(checked.audit));return;}
- if(process.env.PRAXIS_RUN_HOLDOUT_LIVE!=='1'||!process.execArgv.some(a=>a.startsWith('--env-file')))throw Error('HELDOUT_AUTHORIZATION_AND_ENV_FILE_REQUIRED');
+ if(process.env.KEENWAY_RUN_HOLDOUT_LIVE!=='1'||!process.execArgv.some(a=>a.startsWith('--env-file')))throw Error('HELDOUT_AUTHORIZATION_AND_ENV_FILE_REQUIRED');
  const sourceSHA=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
  if(sourceSHA!==flag('--source-sha')||execFileSync('git',['status','--porcelain'],{encoding:'utf8'}).trim())throw Error('FROZEN_CLEAN_SOURCE_REQUIRED');
  // User approved 2026-11-11: seed r3 revalidation models2800 / GET235 / Live43 / environment4.

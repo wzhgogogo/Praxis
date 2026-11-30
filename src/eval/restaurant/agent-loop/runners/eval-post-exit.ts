@@ -26,7 +26,7 @@ async function insideArtifacts(path:string){
 export async function superviseEvalChild(child:ChildProcess,id:string,receiptPath:string):Promise<PostExitEvaluation>{
  let artifactPath:string|undefined,bindingFailure:string|undefined;
  const onMessage=(message:unknown)=>{
-  if(!message||typeof message!=='object'||!('type' in message)||message.type!=='PRAXIS_EVAL_ARTIFACT_STARTED')return;
+  if(!message||typeof message!=='object'||!('type' in message)||message.type!=='KEENWAY_EVAL_ARTIFACT_STARTED')return;
   const path='artifactPath' in message?message.artifactPath:undefined;
   if(typeof path!=='string'||!path.endsWith('.result.json'))bindingFailure='INVALID_ARTIFACT_REFERENCE';
   else if(artifactPath&&artifactPath!==path)bindingFailure='CONFLICTING_ARTIFACT_REFERENCE';else artifactPath=path;

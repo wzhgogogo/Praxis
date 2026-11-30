@@ -46,7 +46,7 @@ export async function main(args:string[]){
  spec.oracle.reviewedReadRules=rules;
  const audit={sourceSHA,mode,caseSHA256:holdoutHash(JSON.stringify(spec)),reviewedReadRulesSHA256:holdoutHash(JSON.stringify(rules)),productBaseSHA:'ead289450092ccc30798b754d1e0771462bf08bd'};
  if(args.includes('--validate-only')){console.log(JSON.stringify(audit));return;}
- if(process.env.PRAXIS_RUN_SEED_REMAINING!=='1'||!process.execArgv.some(a=>a.startsWith('--env-file')))throw Error('AUTHORIZATION_AND_ENV_FILE_REQUIRED');
+ if(process.env.KEENWAY_RUN_SEED_REMAINING!=='1'||!process.execArgv.some(a=>a.startsWith('--env-file')))throw Error('AUTHORIZATION_AND_ENV_FILE_REQUIRED');
  const budgetPath=resolve(flag('--budget')),ledger=JSON.parse(await readFile(budgetPath,'utf8'));
  if(ledger.status!=='APPROVED_FOR_EXECUTION'||ledger.limits.fullLive!==43||ledger.limits.evaluationPublicGET!==235||ledger.limits.realModelCalls!==2800||ledger.limits.environmentReruns!==4||ledger.cumulative.fullLive>=43||ledger.cumulative.evaluationPublicGET+7>235||ledger.cumulative.realModelCalls+50>2800)throw Error('SEED_BUDGET_INSUFFICIENT');
  const priorRoot=resolve(flag('--prior-root')),prior=JSON.parse(await readFile(join(priorRoot,'batch.json'),'utf8'));

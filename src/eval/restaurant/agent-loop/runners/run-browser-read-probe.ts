@@ -8,8 +8,8 @@ import { probeProvider, runBrowserReadProbe, type BrowserReadProbeInput } from "
 import { safeObservedControls, safeRecord, snapshotRecord } from "./browser-case-slice-evidence.js";
 import { environmentWithEffectiveLiveNetwork, resolveEffectiveLiveNetworkConfiguration, runLivePreflight } from "../live-preflight.js";
 
-if (process.env.PRAXIS_ALLOW_LIVE_RESTAURANT_READ !== "1" || process.env.PRAXIS_ALLOW_BROWSER_RUN !== "1") {
-  throw new Error("Enable PRAXIS_ALLOW_LIVE_RESTAURANT_READ and PRAXIS_ALLOW_BROWSER_RUN for an authorized read-only probe");
+if (process.env.KEENWAY_ALLOW_LIVE_RESTAURANT_READ !== "1" || process.env.KEENWAY_ALLOW_BROWSER_RUN !== "1") {
+  throw new Error("Enable KEENWAY_ALLOW_LIVE_RESTAURANT_READ and KEENWAY_ALLOW_BROWSER_RUN for an authorized read-only probe");
 }
 const { values } = parseArgs({ options: {
   url: { type: "string" }, "ready-selector": { type: "string" }, "timeout-ms": { type: "string", default: "20000" },
@@ -25,7 +25,7 @@ const provider = probeProvider(values.url);
 if (values["capture-query-state"] && provider !== "TABELOG") throw new Error("--capture-query-state currently applies only to Tabelog");
 const effectiveNetwork = resolveEffectiveLiveNetworkConfiguration(process.env, process.argv);
 const effectiveEnvironment = environmentWithEffectiveLiveNetwork(process.env, effectiveNetwork);
-if (values["capture-query-state"] && (effectiveEnvironment.PRAXIS_BROWSER_ENGINE !== "LOCAL_CHROMIUM" || browserProxyForUrl(values.url, { ...(effectiveNetwork.browserProxyServer ? { proxyServer: effectiveNetwork.browserProxyServer } : {}), ...(effectiveNetwork.browserDirectHosts ? { directHosts: effectiveNetwork.browserDirectHosts } : {}) }))) {
+if (values["capture-query-state"] && (effectiveEnvironment.KEENWAY_BROWSER_ENGINE !== "LOCAL_CHROMIUM" || browserProxyForUrl(values.url, { ...(effectiveNetwork.browserProxyServer ? { proxyServer: effectiveNetwork.browserProxyServer } : {}), ...(effectiveNetwork.browserDirectHosts ? { directHosts: effectiveNetwork.browserDirectHosts } : {}) }))) {
   throw new Error("Tabelog query-state capture requires LOCAL_CHROMIUM with this source host routed directly");
 }
 if (!["DIRECT", "PROXY", "UNKNOWN"].includes(values["network-path"])) throw new Error("--network-path must be DIRECT, PROXY or UNKNOWN (operator-reported only)");
@@ -74,10 +74,10 @@ const journal = await startDiagnosticRun(resolve(".eval-artifacts", "restaurant-
   mode: "LIVE_READ_ONLY_BROWSER_PROBE", provider, requestedUrl: diagnosticUrl(input.url),
   inputSource: "OPERATOR_SUPPLIED_NOT_DISCOVERY", timeoutMs,
   network: { path: values["network-path"], evidence: "OPERATOR_REPORTED_NOT_VERIFIED" },
-  browserSelection: effectiveEnvironment.PRAXIS_BROWSER_ENGINE ?? "AUTO",
+  browserSelection: effectiveEnvironment.KEENWAY_BROWSER_ENGINE ?? "AUTO",
   preflight: { artifactPath: preflight.artifactPath, elapsedMs: preflight.elapsedMs },
-  profileMode: effectiveEnvironment.PRAXIS_BROWSER_ENGINE === "LOCAL_CHROMIUM"
-    ? effectiveEnvironment.PRAXIS_LOCAL_CHROMIUM_INTERACTIVE === "1" && effectiveEnvironment.PRAXIS_EVAL_ALLOW_BROWSER_MANUAL_INTERVENTION === "1" ? "PERSISTENT_EVAL" : "TEMPORARY"
+  profileMode: effectiveEnvironment.KEENWAY_BROWSER_ENGINE === "LOCAL_CHROMIUM"
+    ? effectiveEnvironment.KEENWAY_LOCAL_CHROMIUM_INTERACTIVE === "1" && effectiveEnvironment.KEENWAY_EVAL_ALLOW_BROWSER_MANUAL_INTERVENTION === "1" ? "PERSISTENT_EVAL" : "TEMPORARY"
     : "REMOTE_SESSION",
   safety: { allowedOperations: ["NAVIGATE", "SNAPSHOT", "WAIT_FOR"], externalSideEffectCount: "NOT_MEASURED" },
   ...(values["capture-query-state"] ? { queryCapture: "SANITIZED_BOOKING_REGION_AND_PASSIVE_VACANCY_RESPONSE" } : {}),

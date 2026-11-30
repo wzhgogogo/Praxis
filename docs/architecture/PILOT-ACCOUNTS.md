@@ -1,26 +1,26 @@
 # 3d 内测账号、配额与数据运维
 
 - Status: Draft
-- Document revision: 0.3
-- Last updated: 2026-11-26
+- Document revision: 0.4
+- Last updated: 2026-11-30
 - Evidence status: draft / not integrated
 - Related ADR: [ADR-0056](../decisions/0056-pilot-identity-and-read-quota.md)
 
 ## 部署和邀请
 
-生产要求 `PRAXIS_AUTH_MODE=PILOT`。在 Wrangler 填写与自定义域名一致的 `PRAXIS_PUBLIC_ORIGIN`，例如 `https://praxis.example.com`，并将 `<origin>/api/auth/google/callback` 注册为 Google Web OAuth 客户端的完整回调 URL。将 `GOOGLE_OAUTH_CLIENT_ID`、`GOOGLE_OAUTH_CLIENT_SECRET`、至少 32 个字符的随机 `PRAXIS_AUTH_SECRET`、`RESEND_API_KEY` 和已验证发送身份 `RESEND_FROM` 注入服务端。如已配置专用的 HTTPS 告警接收器，可注入 `PRAXIS_ALERT_WEBHOOK_URL`。Cloudflare Worker 显式传递这些变量，可为防爆破使用经边缘覆盖的客户端地址。直连 Node 时保留信任开关关闭。
+生产要求 `KEENWAY_AUTH_MODE=PILOT`。Wrangler 的 `KEENWAY_PUBLIC_ORIGIN` 配置为 `https://keenway.app`，Google Web OAuth 客户端应注册 `https://keenway.app/api/auth/google/callback`。将 `GOOGLE_OAUTH_CLIENT_ID`、`GOOGLE_OAUTH_CLIENT_SECRET`、至少 32 个字符的随机 `KEENWAY_AUTH_SECRET`、`RESEND_API_KEY` 和已验证发送身份 `RESEND_FROM` 注入服务端。如已配置专用的 HTTPS 告警接收器，可注入 `KEENWAY_ALERT_WEBHOOK_URL`。Cloudflare Worker 显式传递这些变量，可为防爆破使用经边缘覆盖的客户端地址。直连 Node 时保留信任开关关闭。
 
-默认 `PRAXIS_SIGNUP_MODE=OPEN`。通过邮箱证明的首次登录直接激活账号。设置为 `INVITE_ONLY` 后，首次激活另需白名单或有效邀请码。已禁用用户在两种模式均无法登录。管理员可以在目标已迁移数据库的隔离终端运行 `npm run admin:pilot -- allow-email` 或 `npm run admin:pilot -- issue-invite`，从标准输入传入一个邮箱。邀请码七天有效，只绑定该邮箱，首次验证成功时消费。命令仅向执行它的终端返回邀请码，避免将终端输出送入集中日志。
+默认 `KEENWAY_SIGNUP_MODE=OPEN`。通过邮箱证明的首次登录直接激活账号。设置为 `INVITE_ONLY` 后，首次激活另需白名单或有效邀请码。已禁用用户在两种模式均无法登录。管理员可以在目标已迁移数据库的隔离终端运行 `npm run admin:pilot -- allow-email` 或 `npm run admin:pilot -- issue-invite`，从标准输入传入一个邮箱。邀请码七天有效，只绑定该邮箱，首次验证成功时消费。命令仅向执行它的终端返回邀请码，避免将终端输出送入集中日志。
 
 Google 只请求 `openid email profile`。服务端在比对浏览器 Cookie 与 `state` 后原子消费状态，再以 S256 PKCE 流程交换 code，并向 Google UserInfo 确认严格布尔值 `email_verified` 和稳定 `sub`。Google 对第三方非托管邮箱可能仅确认历史控制权，这类地址走 Resend 证明当前控制权。邮箱统一取去除首尾空白后的小写值，Google 和邮箱验证码共用一个用户 ID。参考 [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect) 和 [Google 邮箱权威说明](https://developers.google.com/identity/sign-in/web/backend-auth)。
 
-邮箱使用 8 位随机码，十分钟过期，单挑战最多试错五次。服务端保存带独立密钥的验证摘要。Resend 请求先经过一次性发送授权，发送幂等键绑定到挑战，结果不明确时不自动重发。对不具备资格的邮箱也显示通用确认页。每邮箱每 15 分钟最多开始三次，每客户端地址每 15 分钟最多 25 个认证请求。`PRAXIS_GLOBAL_DAILY_EMAIL_LIMIT` 默认 80，按 UTC 00:00 重置。发码前预留额度。网络结果不明时保留额度计数。参考 [Resend Send Email](https://resend.com/docs/api-reference/emails/send-email) 和 [Resend 幂等键](https://resend.com/docs/dashboard/emails/idempotency-keys)。
+邮箱使用 8 位随机码，十分钟过期，单挑战最多试错五次。服务端保存带独立密钥的验证摘要。Resend 请求先经过一次性发送授权，发送幂等键绑定到挑战，结果不明确时不自动重发。对不具备资格的邮箱也显示通用确认页。每邮箱每 15 分钟最多开始三次，每客户端地址每 15 分钟最多 25 个认证请求。`KEENWAY_GLOBAL_DAILY_EMAIL_LIMIT` 默认 80，按 UTC 00:00 重置。发码前预留额度。网络结果不明时保留额度计数。参考 [Resend Send Email](https://resend.com/docs/api-reference/emails/send-email) 和 [Resend 幂等键](https://resend.com/docs/dashboard/emails/idempotency-keys)。
 
-未登录时 `/` 和 `/login` 提供同一正式登录页。首次访问的 UTM、推荐码和外部来源主机以 7 天 Cookie 暂存，首次激活时入库。`/privacy` 公开说明数据处理与账号删除。可用 `PRAXIS_CONTACT_EMAIL` 配置运营联系地址，默认取 `RESEND_FROM` 的邮箱。工作区使用既有会话 API，遇到鉴权 401 返回登录页。开发默认 `PRAXIS_AUTH_MODE=FIXTURE`，保留访问令牌和离线 Fixture 数据路径。正式模式拒绝旧 Fixture 令牌及旧无邮箱会话。HTTPS Cookie 使用 Secure、HttpOnly、SameSite=Lax，服务端登出同步撤销当前会话。浏览器写请求必须提供与配置一致的 Origin。
+未登录时 `/` 和 `/login` 提供同一正式登录页。首次访问的 UTM、推荐码和外部来源主机以 7 天 Cookie 暂存，首次激活时入库。`/privacy` 公开说明数据处理与账号删除。可用 `KEENWAY_CONTACT_EMAIL` 配置运营联系地址，默认取 `RESEND_FROM` 的邮箱。工作区使用既有会话 API，遇到鉴权 401 返回登录页。开发默认 `KEENWAY_AUTH_MODE=FIXTURE`，保留访问令牌和离线 Fixture 数据路径。正式模式拒绝旧 Fixture 令牌及旧无邮箱会话。HTTPS Cookie 使用 Secure、HttpOnly、SameSite=Lax，服务端登出同步撤销当前会话。浏览器写请求必须提供与配置一致的 Origin。
 
 ## 读取和隐私
 
-单个 uid 每东京自然日可接纳 10 次触发读取的请求，同时保留最多 5 个在途读取。`PRAXIS_GLOBAL_DAILY_READ_LIMIT` 默认 100 次/东京自然日。拒绝分别返回 `DAILY_QUOTA`、`CONCURRENT_QUOTA` 或 `GLOBAL_DAILY_QUOTA`，所有额度计数保持原值。配置 0 可关闭对应的全局准入。新搜索、条件修改、需要补充来源的换批、空位刷新、G1 和实际启动读取的位置补充均在读前预留。历史、分页、仅用缓存换批、查看图片、B1 出发和反馈不预留配额。一个逻辑请求从语义理解到后台读取及收尾共享一项预留，重复请求不重复扣费。已被接纳并尝试执行的读取计入当日额度。失败、取消和单协调实例重启后释放在途槽位。
+单个 uid 每东京自然日可接纳 10 次触发读取的请求，同时保留最多 5 个在途读取。`KEENWAY_GLOBAL_DAILY_READ_LIMIT` 默认 100 次/东京自然日。拒绝分别返回 `DAILY_QUOTA`、`CONCURRENT_QUOTA` 或 `GLOBAL_DAILY_QUOTA`，所有额度计数保持原值。配置 0 可关闭对应的全局准入。新搜索、条件修改、需要补充来源的换批、空位刷新、G1 和实际启动读取的位置补充均在读前预留。历史、分页、仅用缓存换批、查看图片、B1 出发和反馈不预留配额。一个逻辑请求从语义理解到后台读取及收尾共享一项预留，重复请求不重复扣费。已被接纳并尝试执行的读取计入当日额度。失败、取消和单协调实例重启后释放在途槽位。
 
 内测保存邮箱、登录会话摘要、对话、用户输入的位置、检索及展示结果、反馈和与 uid 关联的最小使用事件。正文、位置、邮箱、IP、凭据、邀请码和 OAuth 参数不进入结构化运行日志或异常 Webhook。会话七天过期，挑战十分钟过期。应用启动或管理员执行 `npm run admin:pilot -- cleanup-sessions` 回收已过期会话、挑战、OAuth 状态、邀请码和短期防爆破桶。日配额及关联业务数据供内测运维和用户自有历史使用，按 uid 删除。数据库备份、供应商日志和实际保留期须由上线环境的隐私运维另行配置。
 

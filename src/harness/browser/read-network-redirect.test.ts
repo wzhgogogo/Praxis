@@ -85,7 +85,7 @@ test('P21 source preflight retains a6.5s result under the production navigation 
     return session;
   };
   try{
-    await runSourceDataPreflight({sourceIds:['tablecheck'],environment:{PRAXIS_BROWSER_ENGINE:'LOCAL_CHROMIUM'},artifactDirectory:directory}).catch(()=>{});
+    await runSourceDataPreflight({sourceIds:['tablecheck'],environment:{KEENWAY_BROWSER_ENGINE:'LOCAL_CHROMIUM'},artifactDirectory:directory}).catch(()=>{});
     const result=JSON.parse(await readFile(join(directory,'source-data-preflight.json'),'utf8'));
     assert.equal(received,1);
     assert.equal(result.attempts[0].count,1,JSON.stringify(result.attempts[0]));

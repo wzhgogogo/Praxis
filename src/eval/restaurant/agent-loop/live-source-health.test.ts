@@ -96,7 +96,7 @@ test('Live source health rejects saved busy/challenge/403 pages and does not mis
 test('actual Hybrid Live Runner stops before provider calls or a formal run after three unhealthy source checks',async()=>{
  const {runHybridLiveRead}=await import('./runners/run-hybrid-live-read.js');
  const {dirname}=await import('node:path');
- const keys={PRAXIS_ALLOW_LIVE_RESTAURANT_READ:'1',PRAXIS_ALLOW_BROWSER_RUN:'1',PRAXIS_ALLOW_LIVE_MODEL_EVAL:'1',PRAXIS_BROWSER_ENGINE:'LOCAL_CHROMIUM',DEEPSEEK_API_KEY:'FIXTURE_NOT_SENT',GOOGLE_MAPS_API_KEY:'FIXTURE_NOT_SENT'};
+ const keys={KEENWAY_ALLOW_LIVE_RESTAURANT_READ:'1',KEENWAY_ALLOW_BROWSER_RUN:'1',KEENWAY_ALLOW_LIVE_MODEL_EVAL:'1',KEENWAY_BROWSER_ENGINE:'LOCAL_CHROMIUM',DEEPSEEK_API_KEY:'FIXTURE_NOT_SENT',GOOGLE_MAPS_API_KEY:'FIXTURE_NOT_SENT'};
  const before=Object.fromEntries(Object.keys(keys).map(k=>[k,process.env[k]])),argv=process.argv,fetch=globalThis.fetch;let external=0,reads=0,artifactPath:string|undefined;const waits:number[]=[];
  try{
   Object.assign(process.env,keys);process.argv=['node','offline-runner-health','--case','h001','--no-proxy'];globalThis.fetch=async()=>{external++;throw Error('No provider/network work is allowed before healthy sources');};

@@ -16,7 +16,7 @@ async function start(page:Page,host:Awaited<ReturnType<typeof startWorkspaceFixt
   await page.locator('#message').fill(datedWorkspaceRequest('Dinner with photos'));await page.getByRole('button',{name:'Send',exact:true}).click();
   await page.waitForFunction(()=>document.getElementById('card-counter')?.textContent==='1 of 3');
 }
-async function capture(page:Page,name:string){const root=process.env.PRAXIS_WORKSPACE_VISUAL_OUTPUT;if(!root)return;await mkdir(root,{recursive:true});await page.evaluate(()=>document.fonts.ready.then(()=>undefined));await page.screenshot({path:join(root,name+'.png'),animations:'disabled'});}
+async function capture(page:Page,name:string){const root=process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT;if(!root)return;await mkdir(root,{recursive:true});await page.evaluate(()=>document.fonts.ready.then(()=>undefined));await page.screenshot({path:join(root,name+'.png'),animations:'disabled'});}
 async function photoLoaded(page:Page,id='cover-image'){await page.waitForFunction(id=>{const image=document.getElementById(id) as HTMLImageElement|null;return !!image?.complete&&image.naturalWidth>0;},id);}
 
 for(const size of sizes){

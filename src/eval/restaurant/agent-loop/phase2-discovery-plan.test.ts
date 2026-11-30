@@ -90,7 +90,7 @@ test("frozen H001-H005 authoritative semantics materialize into auditable source
   assert.equal(rendered[1]!.input.radiusContract, "NAMED_PLACE_NEARBY_RADIUS_METERS_DEFAULT");
   assert.deepEqual(rendered.slice(2).map((item) => item.input.coordinates), Array(3).fill({ latitude: 35.6697, longitude: 139.7670 }));
   assert.deepEqual(rendered[3]!.plan.map((item) => item.pack), ["tabelog", "google-places"], "recommendation excludes reservation-only packs");
-  if (process.env.PRAXIS_WRITE_PHASE2_PLAN_ARTIFACT === "1") {
+  if (process.env.KEENWAY_WRITE_PHASE2_PLAN_ARTIFACT === "1") {
     const directory = resolve(".eval-artifacts", "phase2-source-pack-planning-20261007");
     await mkdir(directory, { recursive: true });
     await writeFile(resolve(directory, "frozen-h001-h005-plans-round2.json"), JSON.stringify({

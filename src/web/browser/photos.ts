@@ -101,7 +101,7 @@ export function renderPhotos(){
   if(entry.listFailed)return;
   if(entry.loading||(entry.result&&(entry.scope==='gallery'||entry.scope===scope)))return;
   entry.loading=true;const target=entry,c=requireView().case.caseId,id=candidate()?.restaurant.id;if(!id)return;
-  actions.api<PhotoResult>('/api/cases/'+encodeURIComponent(c)+'/candidates/'+encodeURIComponent(id)+'/photos?scope='+scope,{headers:target.failedCoverId?{'x-praxis-failed-photo':target.failedCoverId}:{}}).then(result=>{
+  actions.api<PhotoResult>('/api/cases/'+encodeURIComponent(c)+'/candidates/'+encodeURIComponent(id)+'/photos?scope='+scope,{headers:target.failedCoverId?{'x-keenway-failed-photo':target.failedCoverId}:{}}).then(result=>{
     if(result.candidateId!==id)throw new Error('Photo response mismatch');target.result=result;target.scope=scope;
   }).catch(error=>{const status=error&&typeof error==='object'&&'status' in error?error.status:undefined;if(typeof status==='number'&&status>=400&&status<500&&![408,429].includes(status)){target.result={photos:[],expiresAt:new Date(Date.now()+600000).toISOString()};target.scope=scope;}else target.listFailed=true;})
     .finally(()=>{target.loading=false;if(target.resumeAfterCheck&&!target.checking.size){target.resumeAfterCheck=false;if(photoKey()===key)retryAlbum(key,target);}if(photoKey()===key)renderPhotos();});

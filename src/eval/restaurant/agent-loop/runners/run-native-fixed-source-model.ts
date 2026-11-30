@@ -94,7 +94,7 @@ function boundedOption(name: string, maximum: number): number {
   return value;
 }
 
-if (process.env.PRAXIS_ALLOW_LIVE_MODEL_EVAL !== "1") throw new Error("Set PRAXIS_ALLOW_LIVE_MODEL_EVAL=1 for this paid fixed-source model run");
+if (process.env.KEENWAY_ALLOW_LIVE_MODEL_EVAL !== "1") throw new Error("Set KEENWAY_ALLOW_LIVE_MODEL_EVAL=1 for this paid fixed-source model run");
 if (!process.env.DEEPSEEK_API_KEY?.trim()) throw new Error("DEEPSEEK_API_KEY is required");
 if (option("--case") !== "h001") throw new Error("Only the frozen h001 request is registered for native fixed sources");
 const scenarioInput = option("--scenario");

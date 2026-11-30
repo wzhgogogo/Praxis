@@ -610,7 +610,7 @@ export function preflightRestaurantSemanticHoldout(
 }
 
 export async function loadRestaurantSemanticHoldout(
-  inputPath = process.env.PRAXIS_SEMANTIC_HOLDOUT_PATH ?? RESTAURANT_SEMANTIC_HOLDOUT_DEFAULT_PATH,
+  inputPath = process.env.KEENWAY_SEMANTIC_HOLDOUT_PATH ?? RESTAURANT_SEMANTIC_HOLDOUT_DEFAULT_PATH,
   mode: RestaurantSemanticHoldoutPreflightReport["mode"] = "REQUIRE_COMPLETE",
 ): Promise<RestaurantSemanticHoldoutPreflightReport> {
   const datasetPath = resolve(inputPath);

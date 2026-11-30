@@ -16,9 +16,9 @@ async function control(kind:G6FixtureKind,work:(session:G6Session,f:Awaited<Retu
   try {view=await session.create(f.request);await work(session,f,view);}
   catch(e){error=e;throw e;}
   finally {
-    if(process.env.PRAXIS_G6_CAPTURE_DIR){
-      await mkdir(process.env.PRAXIS_G6_CAPTURE_DIR,{recursive:true});
-      await writeFile(join(process.env.PRAXIS_G6_CAPTURE_DIR,kind+".json"),JSON.stringify({kind,mode:"LOCAL_CONSTRUCTION_NOT_REPLAY",status:error?"FAIL":"PASS",error:error instanceof Error?{name:error.name,message:error.message,stack:error.stack}:null,
+    if(process.env.KEENWAY_G6_CAPTURE_DIR){
+      await mkdir(process.env.KEENWAY_G6_CAPTURE_DIR,{recursive:true});
+      await writeFile(join(process.env.KEENWAY_G6_CAPTURE_DIR,kind+".json"),JSON.stringify({kind,mode:"LOCAL_CONSTRUCTION_NOT_REPLAY",status:error?"FAIL":"PASS",error:error instanceof Error?{name:error.name,message:error.message,stack:error.stack}:null,
         ...(view?{view:await session.view(view.case.caseId),artifact:await session.application.exportReadArtifact(view.case.caseId)}:{}),calls:session.calls,sources:f.events,snapshots:f.snapshots,mutation:f.markerMaps},null,2)+"\n",{flag:"wx"});
     }
     await session.close();
@@ -121,7 +121,7 @@ test("G6 capability B1 fee and feedback: source-acquired handoff survives authen
       assert.equal(after.artifacts.some(a=>a.type==="OUTCOME"),false,"A self-report is not a verified booking Outcome");
     }finally{await web.close();}
   }finally{
-    if(process.env.PRAXIS_G6_CAPTURE_DIR&&view){await mkdir(process.env.PRAXIS_G6_CAPTURE_DIR,{recursive:true});await writeFile(join(process.env.PRAXIS_G6_CAPTURE_DIR,"B1_FEE_FEEDBACK.json"),JSON.stringify({view:await session.view(view.case.caseId),calls:session.calls,sources:f.events},null,2)+"\n",{flag:"wx"});}
+    if(process.env.KEENWAY_G6_CAPTURE_DIR&&view){await mkdir(process.env.KEENWAY_G6_CAPTURE_DIR,{recursive:true});await writeFile(join(process.env.KEENWAY_G6_CAPTURE_DIR,"B1_FEE_FEEDBACK.json"),JSON.stringify({view:await session.view(view.case.caseId),calls:session.calls,sources:f.events},null,2)+"\n",{flag:"wx"});}
     await session.close();
   }
 });

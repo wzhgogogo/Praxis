@@ -946,28 +946,28 @@ test("selection-session condition revision preserves shortlist memory but perfor
 
 test("local workspace Live mode is explicit and never falls back to fixture on a misspelled provider mode", () => {
   assert.equal(localRestaurantProviderMode({}), "FIXTURE");
-  assert.equal(localRestaurantProviderMode({ PRAXIS_RESTAURANT_PROVIDER_MODE: "LIVE_READ" }), "LIVE_READ");
+  assert.equal(localRestaurantProviderMode({ KEENWAY_RESTAURANT_PROVIDER_MODE: "LIVE_READ" }), "LIVE_READ");
   assert.throws(
-    () => localRestaurantProviderMode({ PRAXIS_RESTAURANT_PROVIDER_MODE: "live" }),
+    () => localRestaurantProviderMode({ KEENWAY_RESTAURANT_PROVIDER_MODE: "live" }),
     /FIXTURE or LIVE_READ/,
   );
 });
 
 test("local workspace Live mode rejects missing server-only gates and accepts LOCAL_CHROMIUM without Cloudflare credentials", () => {
   assert.throws(
-    () => assertLocalLiveReadEnvironment({ PRAXIS_ALLOW_BROWSER_RUN: "1" }),
-    /PRAXIS_ALLOW_LIVE_RESTAURANT_READ=1/,
+    () => assertLocalLiveReadEnvironment({ KEENWAY_ALLOW_BROWSER_RUN: "1" }),
+    /KEENWAY_ALLOW_LIVE_RESTAURANT_READ=1/,
   );
   assert.throws(
     () => assertLocalLiveReadEnvironment({
-      PRAXIS_ALLOW_LIVE_RESTAURANT_READ: "1", PRAXIS_ALLOW_BROWSER_RUN: "1",
-      DEEPSEEK_API_KEY: "test", DEEPSEEK_MODEL: "test", GOOGLE_MAPS_API_KEY: "test", PRAXIS_BROWSER_ENGINE: "AUTO",
+      KEENWAY_ALLOW_LIVE_RESTAURANT_READ: "1", KEENWAY_ALLOW_BROWSER_RUN: "1",
+      DEEPSEEK_API_KEY: "test", DEEPSEEK_MODEL: "test", GOOGLE_MAPS_API_KEY: "test", KEENWAY_BROWSER_ENGINE: "AUTO",
     }),
     /CLOUDFLARE_ACCOUNT_ID/,
   );
   assert.doesNotThrow(() => assertLocalLiveReadEnvironment({
-    PRAXIS_ALLOW_LIVE_RESTAURANT_READ: "1", PRAXIS_ALLOW_BROWSER_RUN: "1",
-    DEEPSEEK_API_KEY: "test", DEEPSEEK_MODEL: "test", GOOGLE_MAPS_API_KEY: "test", PRAXIS_BROWSER_ENGINE: "LOCAL_CHROMIUM",
+    KEENWAY_ALLOW_LIVE_RESTAURANT_READ: "1", KEENWAY_ALLOW_BROWSER_RUN: "1",
+    DEEPSEEK_API_KEY: "test", DEEPSEEK_MODEL: "test", GOOGLE_MAPS_API_KEY: "test", KEENWAY_BROWSER_ENGINE: "LOCAL_CHROMIUM",
   }));
 });
 
@@ -2136,7 +2136,7 @@ test("B1 ordinary assembly exposes only the exact G3 source link", async t => {
           const result=await api(running.baseUrl,cookie,"/api/cases/"+encodeURIComponent(created.case.caseId));
           const view=result.payload.view as RestaurantCaseView;
           const handoffs=view.restaurant.bookingHandoffs ?? [];
-          if(useJapanese && process.env.PRAXIS_G4_JAPANESE_DIAGNOSTIC === "1"){
+          if(useJapanese && process.env.KEENWAY_G4_JAPANESE_DIAGNOSTIC === "1"){
             const artifact=await running.application.exportReadArtifact(created.case.caseId);
             console.log("G4_JAPANESE_DIAGNOSTIC "+JSON.stringify({phase:view.case.phase,handoffs:handoffs.length,checks:view.restaurant.availabilityChecks,
               evidence:view.restaurant.readEvidence.map(e=>({kind:e.kind,provider:e.provider,sourceEntityId:e.sourceEntityId,confidence:e.entityMatch?.confidence})),
@@ -2150,7 +2150,7 @@ test("B1 ordinary assembly exposes only the exact G3 source link", async t => {
             assert.equal(handoffs[0]!.directLabel,"Book on Tabelog");
             assert.equal(handoffs[0]!.sourceSelection,"UNKNOWN");
             last=view;
-            if(label === "original" && process.env.PRAXIS_B1_UI_SNAPSHOT === "1") console.log("B1_G3_HTTP_VIEW " + Buffer.from(JSON.stringify(view)).toString("base64"));
+            if(label === "original" && process.env.KEENWAY_B1_UI_SNAPSHOT === "1") console.log("B1_G3_HTTP_VIEW " + Buffer.from(JSON.stringify(view)).toString("base64"));
             if(useJapanese){
               assert.deepEqual(navigations.slice(navigationStart).filter(url=>url.includes("rstLst")).map(url=>new URL(url).searchParams.get("sw")),["Fixture Sushi Tokyo","Fixture Sushi","すし本店"]);
               assert.equal(japaneseLookups,1,"one same-ID source name, after both earlier terms fail");
@@ -2657,7 +2657,7 @@ test("3B open signup persists first touch, requires proof, validates telemetry o
       assert.equal(start.status,202);
       const response = await call("/api/auth/email/verify","POST",{code:mail.get(email)},cookieFrom(start)+"; "+attr);
       assert.equal(response.status,201);
-      assert.match(response.headers.get("set-cookie") ?? "",/praxis_attr=;[^,]+Max-Age=0; Secure/);
+      assert.match(response.headers.get("set-cookie") ?? "",/keenway_attr=;[^,]+Max-Age=0; Secure/);
       return {cookie:cookieFrom(response),uid:(await response.json()).user.id as string};
     }
     try {

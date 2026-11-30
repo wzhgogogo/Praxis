@@ -10,7 +10,7 @@ import {buildBrowserReadDecisionSystemPrompt,BROWSER_ACTION_DECISION_STRICT_WIRE
 import type {ModelRequest} from '../../../../core/model/contracts.js';
 import {chargeG6} from '../g6/budget.js';
 const [rootArg,sha]=process.argv.slice(2);assert.ok(rootArg&&sha);
-assert.equal(process.env.PRAXIS_D4_MODEL_ONLY,'1');assert.equal(process.env.DEEPSEEK_MODEL,'deepseek-v4-flash');assert.ok(process.env.DEEPSEEK_API_KEY);
+assert.equal(process.env.KEENWAY_D4_MODEL_ONLY,'1');assert.equal(process.env.DEEPSEEK_MODEL,'deepseek-v4-flash');assert.ok(process.env.DEEPSEEK_API_KEY);
 assert.equal(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),sha);assert.equal(execFileSync('git',['status','--porcelain'],{encoding:'utf8'}).trim(),'');
 const root=resolve(rootArg),specBytes=await readFile(join(root,'model-only-spec.json')),spec=JSON.parse(specBytes.toString()),experimentId=createHash('sha256').update(specBytes).digest('hex').slice(0,12);
 const bytes=await readFile(spec.decisionsFile),hash=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex');assert.equal(hash(bytes),spec.decisionsSHA256);

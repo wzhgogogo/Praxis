@@ -1,7 +1,7 @@
 import { applyPostgresMigrations } from "./migrations.js";
 import { NodePostgresDatabase } from "./node-postgres-database.js";
 
-const DEV_RESET_GATE = "PRAXIS_ALLOW_DEV_RESTAURANT_STATE_RESET";
+const DEV_RESET_GATE = "KEENWAY_ALLOW_DEV_RESTAURANT_STATE_RESET";
 
 function requireLocalDevelopmentDatabase(connectionString: string): void {
   const url = new URL(connectionString);

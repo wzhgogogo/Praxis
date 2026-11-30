@@ -85,8 +85,8 @@ export function resolveEffectiveLiveNetworkConfiguration(
   argv: readonly string[] = process.argv,
 ): EffectiveLiveNetworkConfiguration {
   const noProxy = argv.includes("--no-proxy");
-  const deepseekProxyServer = noProxy ? undefined : nonEmpty(environment.PRAXIS_DEEPSEEK_API_PROXY_SERVER);
-  const googleProxyServer = noProxy ? undefined : nonEmpty(environment.PRAXIS_GOOGLE_API_PROXY_SERVER);
+  const deepseekProxyServer = noProxy ? undefined : nonEmpty(environment.KEENWAY_DEEPSEEK_API_PROXY_SERVER);
+  const googleProxyServer = noProxy ? undefined : nonEmpty(environment.KEENWAY_GOOGLE_API_PROXY_SERVER);
   const browser = noProxy ? {} : localBrowserProxyFromEnvironment(environment);
   const browserProxyServer = browser.proxyServer;
   return {
@@ -105,10 +105,10 @@ export function environmentWithEffectiveLiveNetwork(
 ): NodeJS.ProcessEnv {
   return {
     ...environment,
-    PRAXIS_GOOGLE_API_PROXY_SERVER: configuration.googleProxyServer ?? "",
-    PRAXIS_DEEPSEEK_API_PROXY_SERVER: configuration.deepseekProxyServer ?? "",
-    PRAXIS_LOCAL_CHROMIUM_PROXY_SERVER: configuration.browserProxyServer ?? "",
-    PRAXIS_LOCAL_CHROMIUM_DIRECT_HOSTS: configuration.browserDirectHosts?.join(",") ?? "",
+    KEENWAY_GOOGLE_API_PROXY_SERVER: configuration.googleProxyServer ?? "",
+    KEENWAY_DEEPSEEK_API_PROXY_SERVER: configuration.deepseekProxyServer ?? "",
+    KEENWAY_LOCAL_CHROMIUM_PROXY_SERVER: configuration.browserProxyServer ?? "",
+    KEENWAY_LOCAL_CHROMIUM_DIRECT_HOSTS: configuration.browserDirectHosts?.join(",") ?? "",
   };
 }
 

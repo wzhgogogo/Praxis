@@ -53,3 +53,11 @@ Visual Direction 0.19 和 Test Skill 1.12 记录认证页面的视觉不变量�
 基于 `0c6106ded` 修复手机从后台返回后停留在加载态的问题。交付状态为 draft / not integrated。页面从隐藏恢复可见或从浏览器往返缓存恢复时，替换当前 Plan 的流并接收服务器最新快照。网络恢复只在流未打开时补连。同 Plan 发消息、刷新和换批收到响应时，也检查流状态。
 
 请求进行中的恢复按 Plan 和导航记录一次，解锁并应用最新缓冲快照后再换流。切 Plan 时清除待恢复记录。已发生的断流沿用五秒提示、`CLOSED` 清理、`SSE_RECONNECTED` 和有界相册重试。仍报 `OPEN` 的流仅因前台唤醒而替换时，无额外重连埋点。[离线验收](TEST-LOG.md#phase-3d-sse-resume-20261129)。
+
+<a id="keenway-runtime-deploy-20261130"></a>
+
+## 2026-11-30 · Keenway 运行标识与部署配置
+
+基于 `75a4bda41`，交付状态为 draft / not integrated。Worker 使用 `keenway` 与 `keenway.app`，经 `KEENWAY_CONTAINER` 调用 `KeenwayContainer`，协调实例名为 `keenway-workspace`。运行环境变量使用 `KEENWAY_*`，会话、OAuth、验证码和归因 Cookie 使用 `keenway_` 前缀，自定义 HTTP 头使用 `x-keenway-` 前缀。服务端、浏览器、离线夹具及现行运维说明同步切换，旧配置名和旧 Cookie 不再读取。
+
+保留 `DEEPSEEK_MODEL=deepseek-v4-flash`，设置 `KEENWAY_PUBLIC_ORIGIN=https://keenway.app`。镜像通过 `NODE_EXTRA_CA_CERTS` 加载随镜像打包的公开 Supabase Root 2021 CA，供 `sslmode=verify-full` 验证连接。改动不含密钥，Postgres 迁移保留原样。[离线门禁](TEST-LOG.md#keenway-runtime-deploy-20261130)。

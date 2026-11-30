@@ -120,3 +120,20 @@ Chromium 真实点击后在同一浏览器任务内刷新，随后在 PGlite 核
 首轮浏览器门禁通过 616/622，六条 Round 27 用例在动态导入 `closeStream` 时失败。恢复原有导出后，六条既有用例和三条新回归定向复验 9/9。最终源码顺序复跑全部门禁，失败、取消、跳过均为 0。Round 23 的五秒提示、Round 25 的相册恢复及 PILOT 的重连埋点也通过全量复跑。
 
 验收使用离线夹具和本机 Chromium。手机真机复验待完成。
+
+<a id="keenway-runtime-deploy-20261130"></a>
+
+## 2026-11-30 · Keenway 运行与部署更名验收
+
+在 `codex/feat-3d-release-integration` 稀疏工作树验证基于 `75a4bda41` 的改动。对 `wrangler.toml`、`deploy/`、`Dockerfile`、`.env.example`、`package.json`、`src/` 和 `scripts/` 递归扫描旧环境变量、四种旧 Cookie、旧自定义头及 Worker、容器和协调器名，匹配 0。Postgres 迁移文件逐字一致。用本机夹具核对 Worker 绑定、协调实例、容器变量转发及客户端 IP 头覆盖，并核对公开根证书与镜像配置。
+
+| 命令 | 结果 |
+| --- | --- |
+| `npm run check:worktree` | 通过，非 cone 稀疏检出 |
+| `npm run typecheck` | 通过 |
+| `npm run arch:check` | 通过，禁止依赖 0 |
+| `npm run build` | 通过 |
+| `npm test` | 2,015/2,015 |
+| `npm run test:browser:fixture` | 622/622（G2 5/5、其余 Chromium 617/617），G6 160/160 |
+
+六项门禁均以退出码 0 结束，失败、取消和跳过均为 0。验收使用 Offline、Fixture、既有录制和本机 Chromium。未构建完整 Linux 镜像、部署 Worker 或调用真实数据库和 Live 供应商。

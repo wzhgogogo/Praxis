@@ -10,7 +10,7 @@ for(const mode of ["LINK","SCRIPT","NONE","AMBIGUOUS","OUTSIDE","MERCHANT_ONLY"]
   try{
     assert.equal(f.saved.regions.some((r:{label:string})=>/akabane|赤羽/i.test(r.label)),false,"Original D4 first menu lacks Akabane");
     const read=await f.search();
-    if(process.env.PRAXIS_LOCATION_SUGGESTION_CAPTURE==="1")console.log("LOCATION_SUGGESTION_RESULT "+JSON.stringify({mode,candidates:read.candidates.map(c=>({id:c.restaurant.id,name:c.restaurant.outletName,coordinates:c.restaurant.coordinates,sourceIds:c.restaurant.sourceIds})),actions:f.actions,diagnostics:f.diagnostics,metadata:read.metadata,realCalls:0}));
+    if(process.env.KEENWAY_LOCATION_SUGGESTION_CAPTURE==="1")console.log("LOCATION_SUGGESTION_RESULT "+JSON.stringify({mode,candidates:read.candidates.map(c=>({id:c.restaurant.id,name:c.restaurant.outletName,coordinates:c.restaurant.coordinates,sourceIds:c.restaurant.sourceIds})),actions:f.actions,diagnostics:f.diagnostics,metadata:read.metadata,realCalls:0}));
     assert.ok(f.actions.some(a=>a.operation==="fill"&&a.args[1]==="Akabane"),"Use only authoritative place text in an observed field");
     assert.notEqual(read.metadata.failureCode,"BROWSER_RUNTIME_FAILED","A missing HAR entry is not a valid fallback result");
     const navigated=f.actions.flatMap(a=>a.operation==="navigate"?[a.args[0]]:a.operation==="openLink"?[a.args[1]]:[]);

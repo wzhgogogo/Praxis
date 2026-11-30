@@ -11,7 +11,7 @@ import {bookingTermsComposition,cancellationAnswer} from "./fixtures/booking-ter
 type Fixture=Awaited<ReturnType<typeof bookingTermsComposition>>;
 async function capture(f:Fixture,label:string,detail:unknown={}) {
   const artifact=await f.artifact();
-  if(process.env.PRAXIS_B1_VISIBILITY_CAPTURE==="1")console.log("B1_VISIBILITY_RAW "+Buffer.from(JSON.stringify({label,detail,...artifact})).toString("base64"));
+  if(process.env.KEENWAY_B1_VISIBILITY_CAPTURE==="1")console.log("B1_VISIBILITY_RAW "+Buffer.from(JSON.stringify({label,detail,...artifact})).toString("base64"));
   return artifact;
 }
 async function http(f:Fixture) {

@@ -47,9 +47,9 @@ import { LOCAL_WORKSPACE_PAGE, PILOT_WORKSPACE_PAGE } from "../web/local-workspa
 import { persistWebReadArtifact } from "../eval/restaurant/agent-loop/web-read-artifact.js";
 
 const MAX_BODY_BYTES = 16 * 1024;
-const SESSION_COOKIE = "praxis_session";
-const OAUTH_COOKIE = "praxis_oauth";
-const EMAIL_COOKIE = "praxis_email";
+const SESSION_COOKIE = "keenway_session";
+const OAUTH_COOKIE = "keenway_oauth";
+const EMAIL_COOKIE = "keenway_email";
 const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
 const SHUTDOWN_TIMEOUT_MS = 20_000;
 const photoMeter = new AsyncLocalStorage<{details: number; media: number}>();
@@ -81,23 +81,23 @@ export function localPostgresConnectionString(environment: NodeJS.ProcessEnv = p
 
 /** Explicit mode selection prevents a broken Live configuration from displaying fixture cards. */
 export function localRestaurantProviderMode(environment: NodeJS.ProcessEnv = process.env): LocalRestaurantProviderMode {
-  const configured = environment.PRAXIS_RESTAURANT_PROVIDER_MODE ?? "FIXTURE";
+  const configured = environment.KEENWAY_RESTAURANT_PROVIDER_MODE ?? "FIXTURE";
   if (configured === "FIXTURE" || configured === "LIVE_READ") return configured;
-  throw new Error("PRAXIS_RESTAURANT_PROVIDER_MODE must be FIXTURE or LIVE_READ");
+  throw new Error("KEENWAY_RESTAURANT_PROVIDER_MODE must be FIXTURE or LIVE_READ");
 }
 
 /** Live mode must fail at startup rather than render Fixture data under a Live label. */
 export function assertLocalLiveReadEnvironment(environment: NodeJS.ProcessEnv): void {
-  const gates = ["PRAXIS_ALLOW_LIVE_RESTAURANT_READ", "PRAXIS_ALLOW_BROWSER_RUN"] as const;
+  const gates = ["KEENWAY_ALLOW_LIVE_RESTAURANT_READ", "KEENWAY_ALLOW_BROWSER_RUN"] as const;
   for (const gate of gates) {
     if (environment[gate] !== "1") throw new Error(`Set ${gate}=1 before starting the local Live read-only workspace`);
   }
   for (const key of ["DEEPSEEK_API_KEY", "DEEPSEEK_MODEL", "GOOGLE_MAPS_API_KEY"] as const) {
-    if (!environment[key]?.trim()) throw new Error(`${key} is required for PRAXIS_RESTAURANT_PROVIDER_MODE=LIVE_READ`);
+    if (!environment[key]?.trim()) throw new Error(`${key} is required for KEENWAY_RESTAURANT_PROVIDER_MODE=LIVE_READ`);
   }
-  if (environment.PRAXIS_BROWSER_ENGINE !== "LOCAL_CHROMIUM") {
+  if (environment.KEENWAY_BROWSER_ENGINE !== "LOCAL_CHROMIUM") {
     for (const key of ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"] as const) {
-      if (!environment[key]?.trim()) throw new Error(`${key} is required unless PRAXIS_BROWSER_ENGINE=LOCAL_CHROMIUM`);
+      if (!environment[key]?.trim()) throw new Error(`${key} is required unless KEENWAY_BROWSER_ENGINE=LOCAL_CHROMIUM`);
     }
   }
 }
@@ -217,7 +217,7 @@ function optionalNote(body: Record<string,unknown>, key: string, max: number): s
 function publicOrigin(raw: string, production: boolean): string {
   const url = new URL(raw);
   if (url.origin !== raw || (url.protocol !== "https:" && (production || url.protocol !== "http:" || !["127.0.0.1","localhost","[::1]"].includes(url.hostname))))
-    throw new Error("PRAXIS_PUBLIC_ORIGIN must be an exact HTTPS origin or a local development origin");
+    throw new Error("KEENWAY_PUBLIC_ORIGIN must be an exact HTTPS origin or a local development origin");
   return url.origin;
 }
 
@@ -270,7 +270,7 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
   const sessionForRequest = (request: IncomingMessage) => cookies(request).get(SESSION_COOKIE);
   const allowedOrigin = (request: IncomingMessage) => options.publicOrigin ?? `http://${request.headers.host ?? ""}`;
   const clientIp = (request: IncomingMessage) => {
-    const edge = request.headers["x-praxis-client-ip"];
+    const edge = request.headers["x-keenway-client-ip"];
     return options.trustCloudflareClientIp && typeof edge === "string" && isIP(edge) ? edge : request.socket.remoteAddress ?? "unknown";
   };
   const publicPage = (response: ServerResponse, html: string, status = 200, cookie?: string) => {
@@ -531,7 +531,7 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
             response.end(image.body);
           } catch(error) {const status=recoverablePhotoFailure(error)?503:410;rememberPhotoStatus(statusKey,status);if (!response.destroyed) json(response,status,{error:status===503?"Photo temporarily unavailable":"Photo unavailable"}); }
         } else {
-          try {const result = photos ? await measurePhotoRead(user.id,view.case.caseId,()=>photos.read(view,candidateId,scope as "cover"|"gallery",controller.signal,typeof request.headers["x-praxis-failed-photo"]==="string"&&/^[a-f0-9]{32}$/.test(request.headers["x-praxis-failed-photo"])?request.headers["x-praxis-failed-photo"]:undefined))
+          try {const result = photos ? await measurePhotoRead(user.id,view.case.caseId,()=>photos.read(view,candidateId,scope as "cover"|"gallery",controller.signal,typeof request.headers["x-keenway-failed-photo"]==="string"&&/^[a-f0-9]{32}$/.test(request.headers["x-keenway-failed-photo"])?request.headers["x-keenway-failed-photo"]:undefined))
             : {candidateId,status:"EMPTY",photos:[],expiresAt:new Date(Date.now()+600_000).toISOString()};
           json(response,200,{...result},{"cache-control":"private, no-store"});
           }catch(error){if(!recoverablePhotoFailure(error))throw error;json(response,503,{error:'Photo list temporarily unavailable'},{'cache-control':'private, no-store'});}
@@ -711,10 +711,10 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
 }
 
 function pilotEntriesFromEnvironment(): PilotAccessEntry[] {
-  const encoded = process.env.PRAXIS_PILOT_ACCESS_JSON;
+  const encoded = process.env.KEENWAY_PILOT_ACCESS_JSON;
   if (!encoded) return DEFAULT_FIXTURE_PILOT_ACCESS;
   const value: unknown = JSON.parse(encoded);
-  if (!Array.isArray(value)) throw new Error("PRAXIS_PILOT_ACCESS_JSON must be an array");
+  if (!Array.isArray(value)) throw new Error("KEENWAY_PILOT_ACCESS_JSON must be an array");
   return value.map((entry, index) => {
     if (typeof entry !== "object" || entry === null) {
       throw new Error(`Pilot access entry ${index} must be an object`);
@@ -738,31 +738,31 @@ async function start(): Promise<void> {
   const fixtureMode = providerMode === "FIXTURE";
   const fixtureSearch = fixtureMode ? new FixtureRestaurantSearch() : undefined;
   if (!fixtureMode) assertLocalLiveReadEnvironment(process.env);
-  if (production && (fixtureMode || process.env.PRAXIS_BROWSER_ENGINE === "LOCAL_CHROMIUM")) {
+  if (production && (fixtureMode || process.env.KEENWAY_BROWSER_ENGINE === "LOCAL_CHROMIUM")) {
     throw new Error("Production requires LIVE_READ with Cloudflare Browser Run");
   }
-  const authMode = process.env.PRAXIS_AUTH_MODE ?? (production ? "PILOT" : "FIXTURE");
-  if (!["FIXTURE","PILOT"].includes(authMode) || production && authMode !== "PILOT") throw new Error("Invalid PRAXIS_AUTH_MODE for this environment");
+  const authMode = process.env.KEENWAY_AUTH_MODE ?? (production ? "PILOT" : "FIXTURE");
+  if (!["FIXTURE","PILOT"].includes(authMode) || production && authMode !== "PILOT") throw new Error("Invalid KEENWAY_AUTH_MODE for this environment");
   const pilotMode = authMode === "PILOT";
-  const origin = pilotMode ? publicOrigin(mustEnv("PRAXIS_PUBLIC_ORIGIN"),production) : undefined;
-  const log = pilotObservability(pilotMode ? process.env.PRAXIS_ALERT_WEBHOOK_URL : undefined);
+  const origin = pilotMode ? publicOrigin(mustEnv("KEENWAY_PUBLIC_ORIGIN"),production) : undefined;
+  const log = pilotObservability(pilotMode ? process.env.KEENWAY_ALERT_WEBHOOK_URL : undefined);
   const pilotEntries = pilotMode ? [] : pilotEntriesFromEnvironment();
-  const signupMode = process.env.PRAXIS_SIGNUP_MODE ?? "OPEN";
-  if (signupMode !== "OPEN" && signupMode !== "INVITE_ONLY") throw new Error("Invalid PRAXIS_SIGNUP_MODE");
+  const signupMode = process.env.KEENWAY_SIGNUP_MODE ?? "OPEN";
+  if (signupMode !== "OPEN" && signupMode !== "INVITE_ONLY") throw new Error("Invalid KEENWAY_SIGNUP_MODE");
   const cap = (key: string, fallback: number) => {
     const value = process.env[key];
     if (value === undefined) return fallback;
     if (!/^\d+$/.test(value) || Number(value)>2_147_483_647) throw new Error(`Invalid ${key}`);
     return Number(value);
   };
-  const readLimit = cap("PRAXIS_GLOBAL_DAILY_READ_LIMIT",100);
-  const emailLimit = cap("PRAXIS_GLOBAL_DAILY_EMAIL_LIMIT",80);
+  const readLimit = cap("KEENWAY_GLOBAL_DAILY_READ_LIMIT",100);
+  const emailLimit = cap("KEENWAY_GLOBAL_DAILY_EMAIL_LIMIT",80);
   const database = new NodePostgresDatabase({ connectionString, connectionTimeoutMillis: 5_000 });
   database.pool.on("error", () => console.error("Idle PostgreSQL connection lost"));
   try {
     await applyPostgresMigrations(database);
     const pilotStore = pilotMode ? new PostgresPilotStore(database,{
-      dailyReadLimit:readLimit,dailyEmailLimit:emailLimit,...(process.env.PRAXIS_APP_SHA ? {appSha:process.env.PRAXIS_APP_SHA} : {}),
+      dailyReadLimit:readLimit,dailyEmailLimit:emailLimit,...(process.env.KEENWAY_APP_SHA ? {appSha:process.env.KEENWAY_APP_SHA} : {}),
       onTelemetryFailure:()=>log({event:"PILOT_TELEMETRY_FAILED",code:"PILOT_TELEMETRY_FAILED"}),
     }) : undefined;
     const readQuota = pilotStore && new PilotReadQuota(pilotStore,()=>new Date(),log);
@@ -777,12 +777,12 @@ async function start(): Promise<void> {
     const readAssembly = fixtureMode ? undefined : createLiveReadAssembly(LIVE_READ_DEBUG_INVESTIGATION_BUDGET, {
       model, clock: { now: () => new Date() },
       googlePhotos: new GooglePlacesPhotos({
-        apiKey:process.env.GOOGLE_MAPS_API_KEY??"",proxyServer:process.env.PRAXIS_GOOGLE_API_PROXY_SERVER,
+        apiKey:process.env.GOOGLE_MAPS_API_KEY??"",proxyServer:process.env.KEENWAY_GOOGLE_API_PROXY_SERVER,
         onBillableRequest:kind=>{const meter = photoMeter.getStore(); if (meter) meter[kind]++;},
       }),
       google: new GooglePlacesClient({
         apiKey: process.env.GOOGLE_MAPS_API_KEY ?? "",
-        proxyServer: process.env.PRAXIS_GOOGLE_API_PROXY_SERVER,
+        proxyServer: process.env.KEENWAY_GOOGLE_API_PROXY_SERVER,
         timeoutMs: LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxStructuredReadMs,
       }),
       browser: readQuota ? readQuota.measureBrowser(browserRuntimeFromEnvironment()) : browserRuntimeFromEnvironment(),
@@ -801,8 +801,8 @@ async function start(): Promise<void> {
       const clientId = mustEnv("GOOGLE_OAUTH_CLIENT_ID");
       const clientSecret = mustEnv("GOOGLE_OAUTH_CLIENT_SECRET");
       const redirectUri = origin + "/api/auth/google/callback";
-      const proofSecret = mustEnv("PRAXIS_AUTH_SECRET");
-      if (proofSecret.length < 32) throw new Error("PRAXIS_AUTH_SECRET must contain at least 32 characters");
+      const proofSecret = mustEnv("KEENWAY_AUTH_SECRET");
+      if (proofSecret.length < 32) throw new Error("KEENWAY_AUTH_SECRET must contain at least 32 characters");
       const resend = { apiKey:mustEnv("RESEND_API_KEY"),from:mustEnv("RESEND_FROM") };
       return new PilotAuthentication(pilotStore,{
         clientId,redirectUri,proofSecret,signupMode:signupMode as SignupMode,
@@ -843,9 +843,9 @@ async function start(): Promise<void> {
     await application.recoverInterruptedReads();
     await pilotStore?.finishInterruptedReads(new Date());
     await pilotStore?.cleanup(new Date());
-    const artifactsEnabled = (process.env.PRAXIS_WRITE_READ_ARTIFACTS ?? (production ? "0" : "1")) === "1";
+    const artifactsEnabled = (process.env.KEENWAY_WRITE_READ_ARTIFACTS ?? (production ? "0" : "1")) === "1";
     const resendFrom = process.env.RESEND_FROM?.trim();
-    const contactEmail = process.env.PRAXIS_CONTACT_EMAIL?.trim() || resendFrom?.match(/<([^<>]+)>$/)?.[1] || resendFrom;
+    const contactEmail = process.env.KEENWAY_CONTACT_EMAIL?.trim() || resendFrom?.match(/<([^<>]+)>$/)?.[1] || resendFrom;
     const server = createLocalWebServer({
       application,
       sessions,
@@ -854,7 +854,7 @@ async function start(): Promise<void> {
       },
       secureCookies: production,
       ...(origin && pilotAuth && pilotStore ? {publicOrigin:origin,pilotAuth,pilotStore,log,contactEmail,
-        trustCloudflareClientIp:process.env.PRAXIS_TRUST_CLOUDFLARE_CLIENT_IP==="1"} : {}),
+        trustCloudflareClientIp:process.env.KEENWAY_TRUST_CLOUDFLARE_CLIENT_IP==="1"} : {}),
       ...(artifactsEnabled ? { artifactDirectory: resolve(".eval-artifacts", "restaurant-web-read") } : {}),
       ...(readAssembly ? { readAssembly } : {}),
     });

@@ -10,7 +10,7 @@ for(const mode of ["ONE","NONE","TWO"] as const)test(`D2 identity-only investiga
   const f=await bookingTermsComposition({savedD2Identity:mode});
   try{
     const view=await f.initial();const a=await f.artifact();
-    if(process.env.PRAXIS_NAMED_PREFIX_CAPTURE==="1")console.log("NAMED_PREFIX_RAW "+Buffer.from(JSON.stringify({label:mode,...a})).toString("base64"));
+    if(process.env.KEENWAY_NAMED_PREFIX_CAPTURE==="1")console.log("NAMED_PREFIX_RAW "+Buffer.from(JSON.stringify({label:mode,...a})).toString("base64"));
     assert.equal(view.restaurant.candidates.length,5,"Original Google response has seven places, of which five pass the unchanged possible-name filter");
     assert.deepEqual(view.restaurant.candidates.map(c=>c.restaurant.sourceIds.googlePlaces),data.candidates.map((c:{restaurant:{sourceIds:{googlePlaces:string}}})=>c.restaurant.sourceIds.googlePlaces));
     const first=view.restaurant.candidates.slice(0,3).map(c=>c.restaurant.id);

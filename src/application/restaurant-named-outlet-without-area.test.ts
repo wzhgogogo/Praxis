@@ -9,7 +9,7 @@ type Fixture=Awaited<ReturnType<typeof bookingTermsComposition>>;
 const input=()=>readFile(new URL("./fixtures/named-outlet-without-area/d3-semantic.original.json",import.meta.url),"utf8");
 async function capture(f:Fixture,label:string){
   const a=await f.artifact();
-  if(process.env.PRAXIS_NAMED_AREA_CAPTURE==="1")console.log("NAMED_AREA_RAW "+Buffer.from(JSON.stringify({label,...a})).toString("base64"));
+  if(process.env.KEENWAY_NAMED_AREA_CAPTURE==="1")console.log("NAMED_AREA_RAW "+Buffer.from(JSON.stringify({label,...a})).toString("base64"));
   return a;
 }
 test("D3 original semantic bytes through ordinary composition find the unique named outlet without inventing AREA, then show B1 and terms",async()=>{

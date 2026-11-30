@@ -231,7 +231,7 @@ export async function runDecisionReplay(options: { mode: "original" | "rebuild" 
     const outputPath = join(options.outputDir, `${seed.seedId}.json`);
     // Never overwrite a paid result or issue a second successful call for a seed/round.
     try { await readFile(outputPath); throw new Error(`REPLAY_RESULT_EXISTS:${seed.seedId}`); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-    const result: Record<string, unknown> = { seed, mode: options.mode, realModelCalls: 0, status: "SKIPPED", codeCommit: process.env.PRAXIS_REPLAY_CODE_COMMIT ?? "UNRECORDED" };
+    const result: Record<string, unknown> = { seed, mode: options.mode, realModelCalls: 0, status: "SKIPPED", codeCommit: process.env.KEENWAY_REPLAY_CODE_COMMIT ?? "UNRECORDED" };
     try {
       const path = resolve(options.sourceRoot, seed.origin.runArtifact);
       let rows = rowsByPath.get(path);

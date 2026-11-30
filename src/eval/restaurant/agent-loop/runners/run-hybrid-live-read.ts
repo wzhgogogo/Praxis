@@ -76,7 +76,7 @@ function candidateLimitFromArgs(): number {
 }
 
 function manualTabelogInterventionEnabled(environment: NodeJS.ProcessEnv = process.env): boolean {
-  return environment.PRAXIS_EVAL_ALLOW_BROWSER_MANUAL_INTERVENTION === "1";
+  return environment.KEENWAY_EVAL_ALLOW_BROWSER_MANUAL_INTERVENTION === "1";
 }
 
 function safeGitContext(): { commitSha: string; worktree: "CLEAN" | "DIRTY" | "UNKNOWN" } {
@@ -199,27 +199,27 @@ export function createHybridDecisionCapture(resultPath: string, recording?: Brow
 }
 
 export async function runHybridLiveRead(sourceHealthDependencies?:Parameters<typeof runLiveSourceHealth>[1]): Promise<void> {
-requiredGate("PRAXIS_ALLOW_LIVE_RESTAURANT_READ");
-requiredGate("PRAXIS_ALLOW_BROWSER_RUN");
-requiredGate("PRAXIS_ALLOW_LIVE_MODEL_EVAL");
+requiredGate("KEENWAY_ALLOW_LIVE_RESTAURANT_READ");
+requiredGate("KEENWAY_ALLOW_BROWSER_RUN");
+requiredGate("KEENWAY_ALLOW_LIVE_MODEL_EVAL");
 requiredValue("DEEPSEEK_API_KEY");
 requiredValue("GOOGLE_MAPS_API_KEY");
 // Resolve the CLI transport override once. Preflight and all actual provider/browser factories below receive this copied environment.
 const effectiveNetwork = resolveEffectiveLiveNetworkConfiguration(process.env);
 const effectiveEnvironment = environmentWithEffectiveLiveNetwork(process.env, effectiveNetwork);
-if (effectiveEnvironment.PRAXIS_BROWSER_ENGINE !== "LOCAL_CHROMIUM") {
+if (effectiveEnvironment.KEENWAY_BROWSER_ENGINE !== "LOCAL_CHROMIUM") {
   requiredValue("CLOUDFLARE_ACCOUNT_ID");
   requiredValue("CLOUDFLARE_API_TOKEN");
 }
 const manualTabelogIntervention = manualTabelogInterventionEnabled();
-if (manualTabelogIntervention && effectiveEnvironment.PRAXIS_BROWSER_ENGINE !== "LOCAL_CHROMIUM") {
-  throw new Error("PRAXIS_EVAL_ALLOW_BROWSER_MANUAL_INTERVENTION=1 requires PRAXIS_BROWSER_ENGINE=LOCAL_CHROMIUM");
+if (manualTabelogIntervention && effectiveEnvironment.KEENWAY_BROWSER_ENGINE !== "LOCAL_CHROMIUM") {
+  throw new Error("KEENWAY_EVAL_ALLOW_BROWSER_MANUAL_INTERVENTION=1 requires KEENWAY_BROWSER_ENGINE=LOCAL_CHROMIUM");
 }
-if (manualTabelogIntervention && effectiveEnvironment.PRAXIS_LOCAL_CHROMIUM_INTERACTIVE !== "1") {
-  throw new Error("PRAXIS_EVAL_ALLOW_BROWSER_MANUAL_INTERVENTION=1 requires PRAXIS_LOCAL_CHROMIUM_INTERACTIVE=1");
+if (manualTabelogIntervention && effectiveEnvironment.KEENWAY_LOCAL_CHROMIUM_INTERACTIVE !== "1") {
+  throw new Error("KEENWAY_EVAL_ALLOW_BROWSER_MANUAL_INTERVENTION=1 requires KEENWAY_LOCAL_CHROMIUM_INTERACTIVE=1");
 }
 if (manualTabelogIntervention && !process.stdin.isTTY) {
-  throw new Error("PRAXIS_EVAL_ALLOW_BROWSER_MANUAL_INTERVENTION=1 requires an interactive terminal");
+  throw new Error("KEENWAY_EVAL_ALLOW_BROWSER_MANUAL_INTERVENTION=1 requires an interactive terminal");
 }
 const defaultSourcePath = resolve(RESTAURANT_READ_DEVELOPMENT_CASE_PATH);
 const customCaseSourcePath = caseSourceFromArgs();
@@ -251,8 +251,8 @@ const customVariant = customCaseSourcePath !== undefined;
 const variantParent = frozen.parent;
 if (!customVariant && frozen.dataset !== RESTAURANT_READ_DEVELOPMENT_DATASET_VERSION) throw new Error("Development case dataset version does not match the Runner");
 const cohort = customVariant ? await customLiveCaseCohort(frozen) : "DEVELOPMENT_DIAGNOSTIC";
-if ((process.env.PRAXIS_EVAL_USER_LAT && !process.env.PRAXIS_EVAL_USER_LNG) || (!process.env.PRAXIS_EVAL_USER_LAT && process.env.PRAXIS_EVAL_USER_LNG)) {
-  throw new Error("PRAXIS_EVAL_USER_LAT and PRAXIS_EVAL_USER_LNG must be set together");
+if ((process.env.KEENWAY_EVAL_USER_LAT && !process.env.KEENWAY_EVAL_USER_LNG) || (!process.env.KEENWAY_EVAL_USER_LAT && process.env.KEENWAY_EVAL_USER_LNG)) {
+  throw new Error("KEENWAY_EVAL_USER_LAT and KEENWAY_EVAL_USER_LNG must be set together");
 }
 
 const runtimeContext = {
@@ -266,7 +266,7 @@ const runtimeContext = {
     contaminationStatus: "PROMPT_AND_RESULT_EXPOSED",
     baselineEligible: false,
   },
-  browserEngine: effectiveEnvironment.PRAXIS_BROWSER_ENGINE ?? "AUTO",
+  browserEngine: effectiveEnvironment.KEENWAY_BROWSER_ENGINE ?? "AUTO",
   preflight: { artifactPath: preflight.artifactPath, elapsedMs: preflight.elapsedMs, targetCount: preflight.attempts.length, sourceHealthArtifactPath:sourceHealth.artifactPath, sourceHealthAttempts:sourceHealth.attempts.length, reviewedReadsPath:relative(process.cwd(),reviewedReadsPath), reviewedReadsSha256:reviewedReads.sha256 },
   nodeVersion: process.version,
   skillHashes: {
@@ -295,13 +295,13 @@ const liveReadLimits = {
   maxCandidateBrowserMs: runCeiling("--max-candidate-browser-ms", LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxCandidateBrowserMs),
   maxProviderBrowserMs: runCeiling("--max-provider-browser-ms", LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxProviderBrowserMs),
 };
-const evaluationLocation = process.env.PRAXIS_EVAL_USER_LAT && process.env.PRAXIS_EVAL_USER_LNG
+const evaluationLocation = process.env.KEENWAY_EVAL_USER_LAT && process.env.KEENWAY_EVAL_USER_LNG
     ? {
         label: "Explicit evaluation coordinate",
-        latitude: Number(process.env.PRAXIS_EVAL_USER_LAT),
-        longitude: Number(process.env.PRAXIS_EVAL_USER_LNG),
+        latitude: Number(process.env.KEENWAY_EVAL_USER_LAT),
+        longitude: Number(process.env.KEENWAY_EVAL_USER_LNG),
         radiusMeters: HIGASHI_GINZA_EVALUATION_LOCATION.radiusMeters,
-        source: "PRAXIS_EVAL_USER_LAT/PRAXIS_EVAL_USER_LNG",
+        source: "KEENWAY_EVAL_USER_LAT/KEENWAY_EVAL_USER_LNG",
       }
     : requiresEvaluationLocation(frozen) ? HIGASHI_GINZA_EVALUATION_LOCATION : undefined;
 await runHybridReadDiagnostic({ frozen, runtimeContext, limits: liveReadLimits,
@@ -311,7 +311,7 @@ await runHybridReadDiagnostic({ frozen, runtimeContext, limits: liveReadLimits,
   ...(manualTabelogIntervention ? { onTabelogUserIntervention: waitForManualTabelogIntervention } : {}),
 }, {
   createModel: observe => DeepSeekModelGateway.fromEnvironment(effectiveEnvironment, { observer: { observe } }),
-  google: { apiKey: effectiveEnvironment.GOOGLE_MAPS_API_KEY ?? "", proxyServer: effectiveEnvironment.PRAXIS_GOOGLE_API_PROXY_SERVER, timeoutMs: liveReadLimits.maxStructuredReadMs },
+  google: { apiKey: effectiveEnvironment.GOOGLE_MAPS_API_KEY ?? "", proxyServer: effectiveEnvironment.KEENWAY_GOOGLE_API_PROXY_SERVER, timeoutMs: liveReadLimits.maxStructuredReadMs },
   browser: browserRuntimeFromEnvironment(effectiveEnvironment),
 });
 }
@@ -376,7 +376,7 @@ const journal = await startDiagnosticRun(input.directory ?? resolve(".eval-artif
 // Announce the immutable result location before model execution, including runs
 // that will later be interrupted. IPC carries no source content or credentials.
 if(process.send&&process.connected){
-  try{process.send({type:"PRAXIS_EVAL_ARTIFACT_STARTED",artifactPath:journal.resultPath},error=>{if(error)console.error(JSON.stringify({artifactNotification:"IPC_SEND_FAILED"}));});}
+  try{process.send({type:"KEENWAY_EVAL_ARTIFACT_STARTED",artifactPath:journal.resultPath},error=>{if(error)console.error(JSON.stringify({artifactNotification:"IPC_SEND_FAILED"}));});}
   catch{console.error(JSON.stringify({artifactNotification:"IPC_SEND_FAILED"}));}
 }
 const decisionCapture = input.recordDecisions

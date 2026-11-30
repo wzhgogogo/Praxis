@@ -262,7 +262,7 @@ async function controlTypography(page: Page) {
   await page.locator('#brand').hover();assert.equal(await page.locator('#brand').evaluate(e => getComputedStyle(e).textDecorationLine), 'none');await proseTypography(page);
 }
 async function geometryCapture(page: Page, width: number, stage: string) {
-  const folder = process.env.PRAXIS_WORKSPACE_VISUAL_OUTPUT;if (!folder) return;await mkdir(folder, { recursive: true });
+  const folder = process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT;if (!folder) return;await mkdir(folder, { recursive: true });
   await page.mouse.move(page.viewportSize()!.width - 2, 2);await page.screenshot({ path: join(folder, `geometry-${width}-${stage}.png`), animations: 'disabled' });
 }
 async function geometrySides(page: Page, width: number, stage: 'home'|'details') {

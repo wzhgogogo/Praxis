@@ -6,12 +6,12 @@ export interface LocalBrowserProxySettings {
 }
 
 export function localBrowserProxyFromEnvironment(environment: NodeJS.ProcessEnv = process.env): LocalBrowserProxySettings {
-  const proxyServer = environment.PRAXIS_LOCAL_CHROMIUM_PROXY_SERVER?.trim();
-  const directHosts = [...new Set((environment.PRAXIS_LOCAL_CHROMIUM_DIRECT_HOSTS ?? "").split(",").map(host => host.trim().toLowerCase()).filter(Boolean))];
+  const proxyServer = environment.KEENWAY_LOCAL_CHROMIUM_PROXY_SERVER?.trim();
+  const directHosts = [...new Set((environment.KEENWAY_LOCAL_CHROMIUM_DIRECT_HOSTS ?? "").split(",").map(host => host.trim().toLowerCase()).filter(Boolean))];
   for (const host of directHosts) {
     const parsed = new URL(`http://${host}`);
     if (!/^[a-z0-9.-]+$/.test(host) || host.split(".").some(part => !part) || parsed.hostname !== host || parsed.port || parsed.pathname !== "/") {
-      throw new Error("PRAXIS_LOCAL_CHROMIUM_DIRECT_HOSTS requires comma-separated hostnames, without URLs, ports or wildcards");
+      throw new Error("KEENWAY_LOCAL_CHROMIUM_DIRECT_HOSTS requires comma-separated hostnames, without URLs, ports or wildcards");
     }
   }
   return { ...(proxyServer ? { proxyServer } : {}), ...(directHosts.length ? { directHosts } : {}) };

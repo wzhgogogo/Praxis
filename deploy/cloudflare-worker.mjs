@@ -1,19 +1,19 @@
 import { DurableObject } from "cloudflare:workers";
 
 const PORT = 3000;
-const coordinator = "praxis-workspace";
+const coordinator = "keenway-workspace";
 const forwardedKeys = [
   "DATABASE_URL", "DEEPSEEK_API_KEY", "DEEPSEEK_MODEL", "GOOGLE_MAPS_API_KEY",
   "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN",
-  "PRAXIS_AUTH_MODE", "PRAXIS_PUBLIC_ORIGIN", "PRAXIS_AUTH_SECRET", "PRAXIS_TRUST_CLOUDFLARE_CLIENT_IP",
-  "PRAXIS_SIGNUP_MODE", "PRAXIS_GLOBAL_DAILY_READ_LIMIT", "PRAXIS_GLOBAL_DAILY_EMAIL_LIMIT", "PRAXIS_CONTACT_EMAIL", "PRAXIS_APP_SHA",
-  "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "RESEND_API_KEY", "RESEND_FROM", "PRAXIS_ALERT_WEBHOOK_URL",
-  "PRAXIS_RESTAURANT_PROVIDER_MODE", "PRAXIS_ALLOW_LIVE_RESTAURANT_READ",
-  "PRAXIS_ALLOW_BROWSER_RUN", "PRAXIS_BROWSER_ENGINE",
-  "PRAXIS_TABELOG_MAX_CONCURRENT_READS", "PRAXIS_TABLECHECK_MAX_CONCURRENT_READS",
+  "KEENWAY_AUTH_MODE", "KEENWAY_PUBLIC_ORIGIN", "KEENWAY_AUTH_SECRET", "KEENWAY_TRUST_CLOUDFLARE_CLIENT_IP",
+  "KEENWAY_SIGNUP_MODE", "KEENWAY_GLOBAL_DAILY_READ_LIMIT", "KEENWAY_GLOBAL_DAILY_EMAIL_LIMIT", "KEENWAY_CONTACT_EMAIL", "KEENWAY_APP_SHA",
+  "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "RESEND_API_KEY", "RESEND_FROM", "KEENWAY_ALERT_WEBHOOK_URL",
+  "KEENWAY_RESTAURANT_PROVIDER_MODE", "KEENWAY_ALLOW_LIVE_RESTAURANT_READ",
+  "KEENWAY_ALLOW_BROWSER_RUN", "KEENWAY_BROWSER_ENGINE",
+  "KEENWAY_TABELOG_MAX_CONCURRENT_READS", "KEENWAY_TABLECHECK_MAX_CONCURRENT_READS",
 ];
 
-export class PraxisContainer extends DurableObject {
+export class KeenwayContainer extends DurableObject {
   async fetch(request) {
     const container = this.ctx.container;
     const port = container.getTcpPort(PORT);
@@ -56,11 +56,11 @@ export class PraxisContainer extends DurableObject {
 
 export default {
   fetch(request, env) {
-    const id = env.PRAXIS_CONTAINER.idFromName(coordinator);
+    const id = env.KEENWAY_CONTAINER.idFromName(coordinator);
     const headers = new Headers(request.headers);
-    headers.delete("x-praxis-client-ip");
+    headers.delete("x-keenway-client-ip");
     const ip = request.headers.get("cf-connecting-ip");
-    if (ip) headers.set("x-praxis-client-ip", ip);
-    return env.PRAXIS_CONTAINER.get(id, { locationHint: "apac-ne" }).fetch(new Request(request,{headers}));
+    if (ip) headers.set("x-keenway-client-ip", ip);
+    return env.KEENWAY_CONTAINER.get(id, { locationHint: "apac-ne" }).fetch(new Request(request,{headers}));
   },
 };

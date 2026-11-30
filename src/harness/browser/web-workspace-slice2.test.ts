@@ -28,7 +28,7 @@ async function start(page:Page,host:Awaited<ReturnType<typeof startWorkspaceFixt
 }
 async function ready(page:Page,count=3){await page.waitForFunction(value=>document.getElementById("card-counter")?.textContent===value,"1 of "+count);await page.locator("#progress").waitFor({state:"hidden"});}
 async function capture(page:Page,name:string){
-  const folder=process.env.PRAXIS_WORKSPACE_VISUAL_OUTPUT;if(!folder)return;
+  const folder=process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT;if(!folder)return;
   await mkdir(folder,{recursive:true});await page.evaluate(()=>document.fonts.ready.then(()=>undefined));
   await page.screenshot({path:join(folder,name+".png"),fullPage:false,animations:"disabled"});
 }
@@ -143,7 +143,7 @@ async function eventually(condition:()=>boolean){const deadline=Date.now()+5_000
 async function failureDiagnostic(page:Page,host:Awaited<ReturnType<typeof startWorkspaceFixture>>){
   if(diagnosed.has(page))return;diagnosed.add(page);
   // mkdtemp registers this output root with test-filesystem-guard; no worktree artifacts.
-  const directory=await mkdtemp(join(tmpdir(),'praxis-workspace-slice2-'));
+  const directory=await mkdtemp(join(tmpdir(),'keenway-workspace-slice2-'));
   const screenshot=join(directory,'failure.png'),trace=join(directory,'trace.zip');
   const errors:string[]=[];
   try{await page.screenshot({path:screenshot,timeout:5000});}catch(error){errors.push(String(error));}

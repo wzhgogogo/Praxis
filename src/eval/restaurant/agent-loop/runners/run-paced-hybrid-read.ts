@@ -11,7 +11,7 @@ export async function runPacedHybridBatch(manifest: PacedEvalBatch, output: stri
   if (!manifest.runs.length || manifest.runs.some(r => !/^[\w.-]{1,120}$/.test(r.id) || r.args.some(a => typeof a !== "string")) || new Set(manifest.runs.map(r => r.id)).size !== manifest.runs.length) throw new Error("Invalid paced eval manifest");
   await mkdir(output, { recursive: true });const coordinator = await createEvalPacingCoordinator(manifest);
   const children = manifest.runs.map(run => ({ run, child: (dependencies.forkChild??fork)(fileURLToPath(new URL("./run-paced-hybrid-read-child.ts", import.meta.url)), run.args, {
-    execArgv: ["--import", "tsx"], env: { ...process.env, PRAXIS_EVAL_PACING_ENDPOINT: JSON.stringify(coordinator.endpoint), PRAXIS_EVAL_PACING_RUN_ID: run.id, PRAXIS_EVAL_PACING_STATS_PATH: resolve(output, `${run.id}.pacing.json`) },
+    execArgv: ["--import", "tsx"], env: { ...process.env, KEENWAY_EVAL_PACING_ENDPOINT: JSON.stringify(coordinator.endpoint), KEENWAY_EVAL_PACING_RUN_ID: run.id, KEENWAY_EVAL_PACING_STATS_PATH: resolve(output, `${run.id}.pacing.json`) },
   }) }));
   let grace: ReturnType<typeof setTimeout> | undefined;
   const stop = () => { for (const {child} of children) child.kill("SIGTERM");grace ??= setTimeout(() => { for (const {child} of children) child.kill("SIGKILL"); }, 10_000); };

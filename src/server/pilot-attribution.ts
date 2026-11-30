@@ -1,6 +1,6 @@
 import type { PilotAcquisition } from "../infrastructure/postgres/postgres-pilot-store.js";
 
-export const ATTRIBUTION_COOKIE = "praxis_attr";
+export const ATTRIBUTION_COOKIE = "keenway_attr";
 const fields = ["utm_source","utm_medium","utm_campaign","utm_content","ref"] as const;
 
 function label(value: string | null): string | undefined {

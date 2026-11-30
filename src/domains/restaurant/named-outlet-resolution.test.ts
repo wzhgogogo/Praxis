@@ -92,6 +92,6 @@ for(const mode of ["D8_ORIGINAL","UNKNOWN_GOOGLE_EQUAL","UNKNOWN_JAPANESE_EQUAL"
     const expected=mode==="D8_ORIGINAL"||mode==="FOREIGN_PLACE_NAME";
     assert.equal(namedOutletCandidateResolved(state,first),expected);
     assert.ok(state.candidates.slice(1).every(c=>!namedOutletCandidateResolved(state,c.restaurant.id)),"No other candidate becomes a substitute");
-    if(process.env.PRAXIS_D8_RESOLUTION_CAPTURE==="1")console.log("D8_RESOLUTION_RESULT "+JSON.stringify({mode,query,resolved:namedOutletCandidateResolved(state,first),expected}));
+    if(process.env.KEENWAY_D8_RESOLUTION_CAPTURE==="1")console.log("D8_RESOLUTION_RESULT "+JSON.stringify({mode,query,resolved:namedOutletCandidateResolved(state,first),expected}));
   });
 }

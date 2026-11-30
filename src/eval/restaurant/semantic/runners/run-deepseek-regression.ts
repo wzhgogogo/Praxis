@@ -21,7 +21,7 @@ const configuration = requireRealModelEvalConfiguration(
 if (configuration.caseLimit !== restaurantSemanticRegressionTurnCount) {
   throw new Error(
     `Restaurant Semantic Regression requires exactly ${restaurantSemanticRegressionTurnCount} turns. ` +
-      `Set PRAXIS_LIVE_MODEL_EVAL_CASE_LIMIT=${restaurantSemanticRegressionTurnCount} or omit it.`,
+      `Set KEENWAY_LIVE_MODEL_EVAL_CASE_LIMIT=${restaurantSemanticRegressionTurnCount} or omit it.`,
   );
 }
 

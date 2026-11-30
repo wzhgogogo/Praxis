@@ -11,7 +11,7 @@ import { bookingTermsComposition } from "../../../../application/fixtures/bookin
 import { createG6Session } from "./session.js";
 import { g6Fixture } from "./fixtures.js";
 
-async function capture(name:string,value:unknown){if(process.env.PRAXIS_G6_CAPTURE_DIR){await mkdir(process.env.PRAXIS_G6_CAPTURE_DIR,{recursive:true});await writeFile(join(process.env.PRAXIS_G6_CAPTURE_DIR,name+".json"),JSON.stringify(value,null,2)+"\n",{flag:"wx"});}}
+async function capture(name:string,value:unknown){if(process.env.KEENWAY_G6_CAPTURE_DIR){await mkdir(process.env.KEENWAY_G6_CAPTURE_DIR,{recursive:true});await writeFile(join(process.env.KEENWAY_G6_CAPTURE_DIR,name+".json"),JSON.stringify(value,null,2)+"\n",{flag:"wx"});}}
 
 test("G6 capability Guard: actual production assembly admits current public data and blocks workflow before source transport",async()=>{
   const f=await g6Fixture(),arrivals:Array<{url:string;method:string}>=[],pages:unknown[]=[];

@@ -76,8 +76,8 @@ test("environment gates keep ordinary profiles temporary and enable persistence 
     ["1", "1", { headless: false, userDataDir: resolve(".eval-artifacts", "local-chromium-profile") }],
   ] as const) {
     const runtime = LocalPlaywrightChromium.fromEnvironment({
-      PRAXIS_LOCAL_CHROMIUM_INTERACTIVE: interactive,
-      PRAXIS_EVAL_ALLOW_BROWSER_MANUAL_INTERVENTION: manual,
+      KEENWAY_LOCAL_CHROMIUM_INTERACTIVE: interactive,
+      KEENWAY_EVAL_ALLOW_BROWSER_MANUAL_INTERVENTION: manual,
     });
     const session = await runtime.openSession({ signal: new AbortController().signal });
     await session.close();
@@ -86,10 +86,10 @@ test("environment gates keep ordinary profiles temporary and enable persistence 
   assert.deepEqual(counts, { page: 4, context: 4, browser: 3 });
   for (const interactive of ["0", "1"]) {
     const runtime = LocalPlaywrightChromium.fromEnvironment({
-      PRAXIS_LOCAL_CHROMIUM_INTERACTIVE: interactive,
-      PRAXIS_EVAL_ALLOW_BROWSER_MANUAL_INTERVENTION: interactive,
-      PRAXIS_LOCAL_CHROMIUM_PROXY_SERVER: "http://127.0.0.1:10808",
-      PRAXIS_LOCAL_CHROMIUM_DIRECT_HOSTS: "tablecheck.com,tabelog.com",
+      KEENWAY_LOCAL_CHROMIUM_INTERACTIVE: interactive,
+      KEENWAY_EVAL_ALLOW_BROWSER_MANUAL_INTERVENTION: interactive,
+      KEENWAY_LOCAL_CHROMIUM_PROXY_SERVER: "http://127.0.0.1:10808",
+      KEENWAY_LOCAL_CHROMIUM_DIRECT_HOSTS: "tablecheck.com,tabelog.com",
     });
     const session = await runtime.openSession({ signal: new AbortController().signal });
     await session.close();

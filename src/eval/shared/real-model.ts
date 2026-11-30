@@ -1,6 +1,6 @@
 import type { ModelInvocationRecord, ModelUsage } from "../../core/model/contracts.js";
 
-export const LIVE_MODEL_EVAL_ENABLE_ENV = "PRAXIS_ALLOW_LIVE_MODEL_EVAL";
+export const LIVE_MODEL_EVAL_ENABLE_ENV = "KEENWAY_ALLOW_LIVE_MODEL_EVAL";
 
 export interface RealModelEvalPricing {
   inputUsdPerMillionTokens: number;
@@ -75,19 +75,19 @@ export function requireRealModelEvalConfiguration(
     );
   }
   const caseLimit =
-    parsePositiveInteger(environment.PRAXIS_LIVE_MODEL_EVAL_CASE_LIMIT, "PRAXIS_LIVE_MODEL_EVAL_CASE_LIMIT", maxCases) ??
+    parsePositiveInteger(environment.KEENWAY_LIVE_MODEL_EVAL_CASE_LIMIT, "KEENWAY_LIVE_MODEL_EVAL_CASE_LIMIT", maxCases) ??
     maxCases;
   const inputUsdPerMillionTokens = parseNonNegativeNumber(
-    environment.PRAXIS_DEEPSEEK_INPUT_USD_PER_MILLION_TOKENS,
-    "PRAXIS_DEEPSEEK_INPUT_USD_PER_MILLION_TOKENS",
+    environment.KEENWAY_DEEPSEEK_INPUT_USD_PER_MILLION_TOKENS,
+    "KEENWAY_DEEPSEEK_INPUT_USD_PER_MILLION_TOKENS",
   );
   const outputUsdPerMillionTokens = parseNonNegativeNumber(
-    environment.PRAXIS_DEEPSEEK_OUTPUT_USD_PER_MILLION_TOKENS,
-    "PRAXIS_DEEPSEEK_OUTPUT_USD_PER_MILLION_TOKENS",
+    environment.KEENWAY_DEEPSEEK_OUTPUT_USD_PER_MILLION_TOKENS,
+    "KEENWAY_DEEPSEEK_OUTPUT_USD_PER_MILLION_TOKENS",
   );
   if ((inputUsdPerMillionTokens === undefined) !== (outputUsdPerMillionTokens === undefined)) {
     throw new Error(
-      "Set both PRAXIS_DEEPSEEK_INPUT_USD_PER_MILLION_TOKENS and PRAXIS_DEEPSEEK_OUTPUT_USD_PER_MILLION_TOKENS, or neither",
+      "Set both KEENWAY_DEEPSEEK_INPUT_USD_PER_MILLION_TOKENS and KEENWAY_DEEPSEEK_OUTPUT_USD_PER_MILLION_TOKENS, or neither",
     );
   }
   return {

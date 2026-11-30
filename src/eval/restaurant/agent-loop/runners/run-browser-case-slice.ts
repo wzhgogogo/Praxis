@@ -88,12 +88,12 @@ const plan = { mode: "BROWSER_EXECUTION_SLICE_PLAN", caseId, dataset: frozen.dat
   limits: { browserReadMs: 45_000, providerMs: 30_000, modelCalls: 5 },
   boundaries: ["No semantic interpretation", "No Google discovery or geocoding", "No cross-source matching or facts", "No booking write", "No Case qualification"] };
 if (!execute || process.argv.includes("--plan")) { console.log(JSON.stringify(plan, null, 2)); process.exit(0); }
-for (const gate of ["PRAXIS_ALLOW_LIVE_RESTAURANT_READ", "PRAXIS_ALLOW_BROWSER_RUN", "PRAXIS_ALLOW_LIVE_MODEL_EVAL"] as const) {
+for (const gate of ["KEENWAY_ALLOW_LIVE_RESTAURANT_READ", "KEENWAY_ALLOW_BROWSER_RUN", "KEENWAY_ALLOW_LIVE_MODEL_EVAL"] as const) {
   if (process.env[gate] !== "1") throw new Error(`${gate}=1 is required for the explicit browser-only read`);
 }
 const effectiveNetwork = resolveEffectiveLiveNetworkConfiguration(process.env);
 const effectiveEnvironment = environmentWithEffectiveLiveNetwork(process.env, effectiveNetwork);
-if (effectiveEnvironment.PRAXIS_BROWSER_ENGINE !== "LOCAL_CHROMIUM" || browserProxyForUrl(source.url, { ...(effectiveNetwork.browserProxyServer ? { proxyServer: effectiveNetwork.browserProxyServer } : {}), ...(effectiveNetwork.browserDirectHosts ? { directHosts: effectiveNetwork.browserDirectHosts } : {}) })) {
+if (effectiveEnvironment.KEENWAY_BROWSER_ENGINE !== "LOCAL_CHROMIUM" || browserProxyForUrl(source.url, { ...(effectiveNetwork.browserProxyServer ? { proxyServer: effectiveNetwork.browserProxyServer } : {}), ...(effectiveNetwork.browserDirectHosts ? { directHosts: effectiveNetwork.browserDirectHosts } : {}) })) {
   throw new Error("Use LOCAL_CHROMIUM with this source host routed directly");
 }
 if (elapsedWindow) throw new Error(`The materialized ${caseId} request window has elapsed; no stale inventory query was sent`);

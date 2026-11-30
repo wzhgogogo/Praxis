@@ -7,7 +7,7 @@ import { ModelGatewayError } from "../src/core/model/errors.js";
 import { RESTAURANT_PARTY_SIZE_SUPPLEMENT_PROMPT_VERSION, RESTAURANT_PARTY_SIZE_SUPPLEMENT_SCHEMA, RestaurantPartySizeSupplementResolver, type RestaurantPartySizeSupplementResult } from "../src/domains/restaurant/party-size-supplement-resolver.js";
 import { DeepSeekModelGateway } from "../src/infrastructure/deepseek/deepseek-model-gateway.js";
 
-const MODE = process.env.PRAXIS_PARTY_SIZE_SUPPLEMENT_DIAGNOSTIC_MODE ?? "run";
+const MODE = process.env.KEENWAY_PARTY_SIZE_SUPPLEMENT_DIAGNOSTIC_MODE ?? "run";
 const runId = `party-size-wire-gate-${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID()}`;
 const root = resolve(".eval-artifacts", "party-size-supplement-wire-gate-2026-09-18", runId);
 type Expected = { status: "RESOLVED"; partySize: number } | { status: "UNKNOWN" };

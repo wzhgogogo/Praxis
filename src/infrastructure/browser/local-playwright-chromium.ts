@@ -261,8 +261,8 @@ export class LocalPlaywrightChromium implements BrowserRuntime {
   constructor(private readonly config: LocalPlaywrightChromiumConfig = {}) {}
 
   static fromEnvironment(environment: NodeJS.ProcessEnv = process.env): LocalPlaywrightChromium {
-    const interactive = environment.PRAXIS_LOCAL_CHROMIUM_INTERACTIVE === "1";
-    const persistent = interactive && environment.PRAXIS_EVAL_ALLOW_BROWSER_MANUAL_INTERVENTION === "1";
+    const interactive = environment.KEENWAY_LOCAL_CHROMIUM_INTERACTIVE === "1";
+    const persistent = interactive && environment.KEENWAY_EVAL_ALLOW_BROWSER_MANUAL_INTERVENTION === "1";
     return new LocalPlaywrightChromium({
       ...localBrowserProxyFromEnvironment(environment),
       ...(interactive ? {
@@ -321,7 +321,7 @@ export class LocalPlaywrightChromium implements BrowserRuntime {
       if (error instanceof BrowserRuntimeError) throw error;
       throw new BrowserRuntimeError(
         "BROWSER_RUNTIME_UNAVAILABLE",
-        "Local Playwright Chromium could not launch a browser; install a Playwright Chromium browser binary before using PRAXIS_BROWSER_ENGINE=LOCAL_CHROMIUM",
+        "Local Playwright Chromium could not launch a browser; install a Playwright Chromium browser binary before using KEENWAY_BROWSER_ENGINE=LOCAL_CHROMIUM",
         error,
       );
     }

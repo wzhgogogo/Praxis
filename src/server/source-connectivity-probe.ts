@@ -13,15 +13,15 @@ function formatProbeError(stage: "open" | "read", err: unknown): string {
 }
 
 async function main(): Promise<void> {
-  if (process.env.PRAXIS_ALLOW_BROWSER_RUN !== "1" || process.env.PRAXIS_RUN_SOURCE_CONNECTIVITY_PROBE !== "1") {
-    throw new Error("Set PRAXIS_ALLOW_BROWSER_RUN=1 and PRAXIS_RUN_SOURCE_CONNECTIVITY_PROBE=1 to run the paid read-only probe");
+  if (process.env.KEENWAY_ALLOW_BROWSER_RUN !== "1" || process.env.KEENWAY_RUN_SOURCE_CONNECTIVITY_PROBE !== "1") {
+    throw new Error("Set KEENWAY_ALLOW_BROWSER_RUN=1 and KEENWAY_RUN_SOURCE_CONNECTIVITY_PROBE=1 to run the paid read-only probe");
   }
   const samples = Number(process.argv[2] ?? 3);
   if (!Number.isSafeInteger(samples) || samples < 1 || samples > 5) throw new Error("Sample count must be 1 through 5");
   const delayMs = Number(process.argv[3] ?? 2_000);
   if (!Number.isSafeInteger(delayMs) || delayMs < 0 || delayMs > 60_000) throw new Error("Delay ms must be 0 through 60000");
   const runtime = CloudflareBrowserRun.fromEnvironment({
-    ...process.env, PRAXIS_BROWSER_ENGINE: process.env.PRAXIS_BROWSER_ENGINE ?? "CHROMIUM",
+    ...process.env, KEENWAY_BROWSER_ENGINE: process.env.KEENWAY_BROWSER_ENGINE ?? "CHROMIUM",
   });
   let attemptedTotal = 0;
   for (const [source, pack] of [["TABELOG", tabelogDiscoveryPack], ["TABLECHECK", tableCheckDiscoveryPack]] as const) {

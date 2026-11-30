@@ -10,7 +10,7 @@ import {readQuotedRestaurantSourceFacts,quotedRestaurantSourceEvidence,type Rest
 import {datedWorkspaceRequest, startWorkspaceFixture} from '../workspace-fixture-server.js';
 
 type Host=Awaited<ReturnType<typeof startWorkspaceFixture>>;
-async function capture(page:Page,name:string){const root=(name.startsWith('round29-')?process.env.PRAXIS_ROUND29_VISUAL_OUTPUT:undefined)??process.env.PRAXIS_ROUND24_VISUAL_OUTPUT??process.env.PRAXIS_ROUND8_VISUAL_OUTPUT??process.env.PRAXIS_WORKSPACE_VISUAL_OUTPUT;if(!root)return;await mkdir(root,{recursive:true});await page.evaluate(()=>document.fonts.ready.then(()=>undefined));await page.screenshot({path:join(root,name+'.png'),animations:'disabled'});}
+async function capture(page:Page,name:string){const root=(name.startsWith('round29-')?process.env.KEENWAY_ROUND29_VISUAL_OUTPUT:undefined)??process.env.KEENWAY_ROUND24_VISUAL_OUTPUT??process.env.KEENWAY_ROUND8_VISUAL_OUTPUT??process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT;if(!root)return;await mkdir(root,{recursive:true});await page.evaluate(()=>document.fonts.ready.then(()=>undefined));await page.screenshot({path:join(root,name+'.png'),animations:'disabled'});}
 // Controlled persisted-view fixture: the live local HTTP server and PGlite remain real.
 // Only the historical snapshot is seeded; this does not claim semantic or source-fetch quality.
 async function projected(width:number,run:(page:Page,host:Host,id:string,state:RestaurantTaskState,persist:()=>Promise<void>)=>Promise<void>){

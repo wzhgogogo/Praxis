@@ -12,7 +12,7 @@ test("D3 saved pending fact page reaches G1 after bounded readiness and records 
   try{
     const initial=await f.initial();assert.equal(initial.case.phase,"PRESENT_RESULTS");
     const view=await f.select();const artifact=await f.artifact();
-    if(process.env.PRAXIS_SAVED_TERMS_CAPTURE==="1")console.log("SAVED_TERMS_RAW "+Buffer.from(JSON.stringify({label:"D3_PENDING",...artifact})).toString("base64"));
+    if(process.env.KEENWAY_SAVED_TERMS_CAPTURE==="1")console.log("SAVED_TERMS_RAW "+Buffer.from(JSON.stringify({label:"D3_PENDING",...artifact})).toString("base64"));
     assert.equal(view.case.phase,"PRESENT_RESULTS");assert.ok(view.restaurant.selectedCandidateId);
     assert.equal(view.restaurant.bookingHandoffs?.length,1,"Current bound B1 link is independent of the optional terms");
     const queries=f.requests.filter(q=>q.turn==="SELECTED"&&q.request.purpose==="restaurant_page_question");
@@ -30,7 +30,7 @@ test("D3 current source data still loading is omitted with a reason and never be
   const f=await bookingTermsComposition({savedD3Terms:"BUSY"});
   try{
     await f.initial();const view=await f.select();const a=await f.artifact();
-    if(process.env.PRAXIS_SAVED_TERMS_CAPTURE==="1")console.log("SAVED_TERMS_RAW "+Buffer.from(JSON.stringify({label:"D3_BUSY",...a})).toString("base64"));
+    if(process.env.KEENWAY_SAVED_TERMS_CAPTURE==="1")console.log("SAVED_TERMS_RAW "+Buffer.from(JSON.stringify({label:"D3_BUSY",...a})).toString("base64"));
     assert.equal(view.case.phase,"PRESENT_RESULTS");assert.ok(view.restaurant.bookingHandoffs?.length);
     assert.deepEqual(view.restaurant.bookingHandoffs![0]!.terms,[]);
     assert.equal(f.requests.filter(q=>q.request.purpose==="restaurant_page_question").length,0);

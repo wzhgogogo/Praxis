@@ -6,7 +6,7 @@ import { chromium, type Page } from "playwright-core";
 import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixture-server.js";
 
 async function capture(page:Page,name:string) {
-  const root=process.env.PRAXIS_WORKSPACE_VISUAL_OUTPUT;if(!root)return;
+  const root=process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT;if(!root)return;
   await mkdir(root,{recursive:true});await page.evaluate(()=>document.fonts.ready);
   await page.mouse.move(0,0);await page.screenshot({path:join(root,name+".png"),animations:"disabled",caret:"hide"});
 }

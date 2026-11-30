@@ -293,7 +293,7 @@ export class DeepSeekModelGateway implements ModelGateway {
     return new DeepSeekModelGateway({
       apiKey: nonBlankEnvironmentValue(environment, "DEEPSEEK_API_KEY"),
       model: nonBlankEnvironmentValue(environment, "DEEPSEEK_MODEL"),
-      proxyServer: environment.PRAXIS_DEEPSEEK_API_PROXY_SERVER,
+      proxyServer: environment.KEENWAY_DEEPSEEK_API_PROXY_SERVER,
       ...dependencies,
     });
   }

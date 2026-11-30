@@ -49,13 +49,13 @@ const definition: TaskDefinition<SmokeState, SmokeEvent, SmokeCommand, number> =
   },
 };
 
-const connectionString = process.env.PRAXIS_TEST_DATABASE_URL;
+const connectionString = process.env.KEENWAY_TEST_DATABASE_URL;
 if (!connectionString) {
-  throw new Error("PRAXIS_TEST_DATABASE_URL is required for the real PostgreSQL smoke test");
+  throw new Error("KEENWAY_TEST_DATABASE_URL is required for the real PostgreSQL smoke test");
 }
-if (process.env.PRAXIS_ALLOW_TEST_DATABASE_WRITE !== "1") {
+if (process.env.KEENWAY_ALLOW_TEST_DATABASE_WRITE !== "1") {
   throw new Error(
-    "Set PRAXIS_ALLOW_TEST_DATABASE_WRITE=1 to acknowledge schema and temporary row writes",
+    "Set KEENWAY_ALLOW_TEST_DATABASE_WRITE=1 to acknowledge schema and temporary row writes",
   );
 }
 

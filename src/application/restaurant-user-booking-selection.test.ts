@@ -17,7 +17,7 @@ async function replay(id:"P1-0-8"|"P2-0-10"):Promise<ModelResponse>{
 }
 async function capture(f:Fixture,label:string){
   const artifact=await f.artifact();
-  if(process.env.PRAXIS_USER_SELECTION_CAPTURE==="1")console.log("USER_SELECTION_RAW "+Buffer.from(JSON.stringify({label,...artifact})).toString("base64"));
+  if(process.env.KEENWAY_USER_SELECTION_CAPTURE==="1")console.log("USER_SELECTION_RAW "+Buffer.from(JSON.stringify({label,...artifact})).toString("base64"));
   return artifact;
 }
 function noBooking(artifact:Awaited<ReturnType<Fixture["artifact"]>>){

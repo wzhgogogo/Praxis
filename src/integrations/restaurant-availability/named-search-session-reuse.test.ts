@@ -142,7 +142,7 @@ test("ordinary assembly retains correct source identities while a reused search 
   assert.equal(sessions[0]!.navigations.filter(u=>u==="https://tabelog.com/en/").length,4);
   assert.ok(sessions[0]!.submissions.includes("Beta Sushi"));
   assert.equal(sourceModelCalls,2,"only the unchanged fragment fallback for the two unresolved identities");
-  if(process.env.PRAXIS_SESSION_REUSE_CAPTURE==="1")console.log("SESSION_REUSE_RESULT "+JSON.stringify({mode:"LOCAL_CONSTRUCTION_PRODUCTION_FACT_COMPOSITION",costs,conclusions,sessionOpens:sessions.length,entranceNavigations:4,submissions:sessions[0]!.submissions,sourceModelCalls,externalCalls:0}));
+  if(process.env.KEENWAY_SESSION_REUSE_CAPTURE==="1")console.log("SESSION_REUSE_RESULT "+JSON.stringify({mode:"LOCAL_CONSTRUCTION_PRODUCTION_FACT_COMPOSITION",costs,conclusions,sessionOpens:sessions.length,entranceNavigations:4,submissions:sessions[0]!.submissions,sourceModelCalls,externalCalls:0}));
 });
 
 test("recorded R2-07 stale detail and absent search each return to the reviewed entrance before the next named query",async()=>{

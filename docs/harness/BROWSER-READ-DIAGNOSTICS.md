@@ -99,19 +99,19 @@ TableCheck 的单页诊断把 `Venue Availability` 视为唯一当前库存区�
 入口`probe:restaurant:browser:read`复用Runtime Factory，只接受TableCheck或Tabelog的HTTPS单URL。一次运行一个Session、一次导航、最多60秒；允许snapshot与有界ready-selector等待，不点击、不填写、不提交、不刷新挑战页。无需Semantic、Agent或Google调用。页面可读仅表示`CONTENT_OBSERVED`，不生成Task、Offer或预约成功结论。
 
 ```bash
-PRAXIS_ALLOW_LIVE_RESTAURANT_READ=1 PRAXIS_ALLOW_BROWSER_RUN=1 \
-PRAXIS_BROWSER_ENGINE=LOCAL_CHROMIUM PRAXIS_LOCAL_CHROMIUM_INTERACTIVE=1 \
+KEENWAY_ALLOW_LIVE_RESTAURANT_READ=1 KEENWAY_ALLOW_BROWSER_RUN=1 \
+KEENWAY_BROWSER_ENGINE=LOCAL_CHROMIUM KEENWAY_LOCAL_CHROMIUM_INTERACTIVE=1 \
 npm run probe:restaurant:browser:read -- --url 'https://www.tablecheck.com/实际公开入口' --network-path DIRECT --timeout-ms 20000
 ```
 
 本地Chromium的测试分流由显式环境配置控制，通过Playwright原有proxy/bypass同时应用于浏览器原生请求和Guard的Node `route.fetch`。默认不配置时保持原网络路径；不改变系统代理、VPN/TUN、证书、Guard准入、传输方式或时限，不重试/回退。
 
 ```dotenv
-PRAXIS_BROWSER_ENGINE=LOCAL_CHROMIUM
-PRAXIS_LOCAL_CHROMIUM_PROXY_SERVER=http://127.0.0.1:10808
-PRAXIS_LOCAL_CHROMIUM_DIRECT_HOSTS=localhost,127.0.0.1
-PRAXIS_GOOGLE_API_PROXY_SERVER=http://127.0.0.1:10808
-PRAXIS_DEEPSEEK_API_PROXY_SERVER= # DeepSeek直连
+KEENWAY_BROWSER_ENGINE=LOCAL_CHROMIUM
+KEENWAY_LOCAL_CHROMIUM_PROXY_SERVER=http://127.0.0.1:10808
+KEENWAY_LOCAL_CHROMIUM_DIRECT_HOSTS=localhost,127.0.0.1
+KEENWAY_GOOGLE_API_PROXY_SERVER=http://127.0.0.1:10808
+KEENWAY_DEEPSEEK_API_PROXY_SERVER= # DeepSeek直连
 ```
 
 当前本机测试配置只在应用层绕过本地回环；公网站点、CDN和API全部先进入现有xray10808，由其现有规则决定direct/proxy，不修改系统或xray规则。若以后明确选择应用层直连，可将对应域名加入名单；名单只接受逗号分隔主机名，同时匹配本域及其子域，不接受URL、路径、端口或通配符。不要把需要xray分流的CDN加入应用直连名单，否则会在进入xray前被绕过。Google API仍使用服务端显式代理；DeepSeek代理留空、保持直连，两者不受浏览器名单影响。所有请求仍须通过各自原有权限/授权检查。

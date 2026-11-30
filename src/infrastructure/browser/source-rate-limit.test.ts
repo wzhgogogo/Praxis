@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { acquireSourceRead, recordSourceRateLimit, sourceCooldownRemaining } from "./source-rate-limit.js";
 
 test("source concurrency is shared, separately configurable, and abort releases queued work", async (t) => {
-  const key = "PRAXIS_TABELOG_MAX_CONCURRENT_READS";
+  const key = "KEENWAY_TABELOG_MAX_CONCURRENT_READS";
   const previous = process.env[key];
   process.env[key] = "1";
   t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });

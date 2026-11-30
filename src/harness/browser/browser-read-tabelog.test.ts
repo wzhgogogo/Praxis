@@ -204,11 +204,11 @@ for (const [runtimeKind,lateDispatch] of [["LOCAL",false],["CLOUDFLARE_SESSION",
       assert.match((await executor.snapshot({ source: "TABLECHECK", stage: "IDENTITY", session: freshSession, signal })).text, /New candidate/);
       if(lateDispatch){
         await retired;
-        if(process.env.PRAXIS_G6_NAV_TRACE==="1")console.log("G6_NAVIGATION_OLD_SESSION_RETIRED_BEFORE_DISPATCH");
+        if(process.env.KEENWAY_G6_NAV_TRACE==="1")console.log("G6_NAVIGATION_OLD_SESSION_RETIRED_BEFORE_DISPATCH");
       }
       releaseDispatch();
       releaseOld();
-      if(lateDispatch&&process.env.PRAXIS_G6_NAV_TRACE==="1")console.log("G6_NAVIGATION_WAITING_FOR_OLD_FIXTURE_FINISHED");
+      if(lateDispatch&&process.env.KEENWAY_G6_NAV_TRACE==="1")console.log("G6_NAVIGATION_WAITING_FOR_OLD_FIXTURE_FINISHED");
       await finished;
       assert.match((await executor.snapshot({ source: "TABLECHECK", stage: "IDENTITY", session: freshSession, signal })).text, /New candidate/);
     } finally { await executor.close(); }
