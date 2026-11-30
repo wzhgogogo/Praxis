@@ -434,12 +434,19 @@ export class BrowserTaskExecutor {
   private networkPolicy: BrowserReadNetworkPolicy | undefined;
 
   async acquire(signal: AbortSignal, source: BrowserExecutionDiagnostic["source"], stage: BrowserExecutionDiagnostic["stage"], networkPolicy?: BrowserReadNetworkPolicy, preserveProviderWindow = false): Promise<BrowserSession> {
+    this.detachClosedSession();
     if (this.options.reuseSourceSessions && this.sessionSource !== source) {
       if (this.session && this.sessionSource) this.parkedSessions.set(this.sessionSource, {
         session:this.session,signal:this.sessionSignal,cleanup:this.sessionAbortCleanup,unsettled:this.pageUnsettled,responseScope:this.activeResponseScope,
       });
-      const parked=this.parkedSessions.get(source);
+      let parked=this.parkedSessions.get(source);
       this.parkedSessions.delete(source);
+      if (parked?.session.isClosed?.() === true) {
+        const dead = parked.session;
+        parked.cleanup?.();
+        parked = undefined;
+        void Promise.resolve().then(() => dead.close()).catch(() => undefined);
+      }
       this.session=parked?.session;this.sessionSignal=parked?.signal;this.sessionAbortCleanup=parked?.cleanup;
       this.pageUnsettled=parked?.unsettled??false;
       this.activeResponseScope=parked?.responseScope;
@@ -467,6 +474,7 @@ export class BrowserTaskExecutor {
       throw error;
     }
     if (networkPolicy) this.networkPolicy = networkPolicy;
+    this.detachClosedSession();
     if (this.session) return this.session;
     // Session acquisition is provider work too. Race it against the candidate
     // deadline without passing a disposable candidate timer into the runtime:
@@ -1206,19 +1214,33 @@ export class BrowserTaskExecutor {
     }
   }
 
-  async close(reason: BrowserExecutionReason = "EXECUTOR_CLOSED"): Promise<void> {
-    const outcome = reason === "PARENT_ABORTED" || reason === "DEADLINE_EXCEEDED" ? "ABANDONED" : reason === "RUNTIME_FAILURE" ? "FAILED" : "FINISHED";
-    if (!this.session) {
-      this.finishProvider(outcome, reason);
-      this.finishCandidate(outcome, reason);
-      return;
-    }
+  private detachSession(): BrowserSession | undefined {
     const session = this.session;
     this.session = undefined;
     this.activeResponseScope = undefined;
     this.sessionSignal = undefined;
     this.sessionAbortCleanup?.();
     this.sessionAbortCleanup = undefined;
+    this.pageUnsettled = false;
+    return session;
+  }
+
+  private detachClosedSession(): void {
+    const dead = this.session;
+    if (dead?.isClosed?.() !== true) return;
+    // Acquisition can already belong to the successor candidate and provider.
+    this.detachSession();
+    void Promise.resolve().then(() => dead.close()).catch(() => undefined);
+  }
+
+  async close(reason: BrowserExecutionReason = "EXECUTOR_CLOSED"): Promise<void> {
+    const outcome = reason === "PARENT_ABORTED" || reason === "DEADLINE_EXCEEDED" ? "ABANDONED" : reason === "RUNTIME_FAILURE" ? "FAILED" : "FINISHED";
+    const session = this.detachSession();
+    if (!session) {
+      this.finishProvider(outcome, reason);
+      this.finishCandidate(outcome, reason);
+      return;
+    }
     const lifecycle = this.activeLifecycle;
     if (lifecycle) this.record({ ...lifecycle, event: "CLOSED", detail: "SESSION_RETIRED" });
     this.finishProvider(outcome, reason);
@@ -1746,7 +1768,8 @@ export class BrowserTaskExecutor {
     this.record({ source: input.source, stage: input.stage, event: "OPERATION_STARTED", detail: label });
     try {
       this.checkSourceRateLimit(input.source);
-      const value = await this.bounded(input, label, operation);
+      // Classify a worker failure while the source lease still identifies its 429.
+      const value = await this.bounded(input, label, operation, false);
       this.checkSourceRateLimit(input.source);
       this.assertActive(input.signal);
       this.record({ source: input.source, stage: input.stage, event: "OPERATION_FINISHED", detail: label });
@@ -1761,9 +1784,10 @@ export class BrowserTaskExecutor {
           ? new BrowserRuntimeError("RATE_LIMITED", `${input.source} public read returned HTTP 429`)
         : timedNavigation ? new BrowserRuntimeError("BROWSER_TIMEOUT", "Browser navigation exceeded its bounded navigation timeout", error) : error;
       this.recordLifecycleFailure(input.source, input.stage, "OPERATION_FAILED", failure);
-      const invalidSession = this.options.reuseSourceSessions && this.session?.isClosed?.() === true;
-      if ((navigation || invalidSession) && failure instanceof BrowserRuntimeError && (failure.code === "BROWSER_RUNTIME_FAILED" || failure.code === "BROWSER_TIMEOUT")) {
-        void this.close("RUNTIME_FAILURE");
+      const navigationFailure = navigation && failure instanceof BrowserRuntimeError
+        && (failure.code === "BROWSER_RUNTIME_FAILED" || failure.code === "BROWSER_TIMEOUT");
+      if (this.session?.isClosed?.() === true || navigationFailure) {
+        void this.close("RUNTIME_FAILURE").catch(() => undefined);
       }
       throw failure;
     }
@@ -1792,6 +1816,7 @@ export class BrowserTaskExecutor {
     input: Pick<BrowserSkillReadInput, "signal">,
     label: string,
     work: () => Promise<Value>,
+    retireClosedSession = true,
   ): Promise<Value> {
     this.assertActive(input.signal);
     const timeoutMs = this.remaining(Number.MAX_SAFE_INTEGER);
@@ -1817,6 +1842,8 @@ export class BrowserTaskExecutor {
       if (timedOut || input.signal.aborted) {
         void pending.catch(() => undefined);
         void this.close(timedOut ? "DEADLINE_EXCEEDED" : "PARENT_ABORTED").catch(() => undefined);
+      } else if (retireClosedSession && this.session?.isClosed?.() === true) {
+        void this.close("RUNTIME_FAILURE").catch(() => undefined);
       }
       throw error;
     } finally {

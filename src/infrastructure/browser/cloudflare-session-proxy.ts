@@ -14,6 +14,7 @@ export class IsolatedCloudflareSession implements BrowserSession {
   this.worker=new Worker(bootstrap,{eval:true,execArgv:[],workerData:{...config,record:!!record,observeResponseHeaders:!!onResponseHeaders,source,module:new URL(source?'./cloudflare-browser-worker.ts':'./cloudflare-browser-worker.js',import.meta.url).href,...(source?{tsx:import.meta.resolve('tsx/esm/api')}:{})}});
   this.ready=new Promise<void>((resolve,reject)=>{const timer=setTimeout(()=>this.fail(new BrowserRuntimeError('BROWSER_TIMEOUT','Remote browser initialization timed out')),config.timeoutMs+5000);this.worker.once('error',error=>{clearTimeout(timer);reject(new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser worker failed',browserTransportError(error)));});this.worker.once('exit',()=>{clearTimeout(timer);if(!this.metadata)reject(this.failure??new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser worker exited'));});
    this.worker.on('message',(message:Reply)=>{
+    if(this.failure)return;
     if(message.kind==='ready'){clearTimeout(timer);this.metadata=message.metadata;resolve();return;}
     if(message.kind==='response-headers'){
       try { onResponseHeaders?.(message.value); } catch { /* Passive observation cannot interrupt browser work. */ }
@@ -31,7 +32,7 @@ export class IsolatedCloudflareSession implements BrowserSession {
  private async call<K extends RemoteMethod>(method:K,args:Parameters<Methods[K]>):Promise<Awaited<ReturnType<Methods[K]>>>{if(this.failure)throw this.failure;const id=++this.sequence;const timeout=args.find(arg=>typeof arg==='object'&&arg!==null&&'timeoutMs'in arg) as {timeoutMs?:number}|undefined;return new Promise<Awaited<ReturnType<Methods[K]>>>((resolve,reject)=>{const timer=setTimeout(()=>this.fail(new BrowserRuntimeError('BROWSER_TIMEOUT','Remote browser operation timed out')),(timeout?.timeoutMs??30000)+2000);this.pending.set(id,{resolve:value=>resolve(value as Awaited<ReturnType<Methods[K]>>),reject,timer});this.worker.postMessage({kind:'call',id,method,args});});}
  entryNavigationEvents(){return this.state.entries;}
  settlementDiagnostics(){return this.state.settlement;}
- isClosed(){return this.state.closed;}
+ isClosed(){return this.state.closed || this.failure !== undefined;}
  beginReadScope(){void this.call('beginReadScope',[]).catch(error=>this.fail(error as BrowserRuntimeError));}
  async close(){if(!this.state.closed){try{await Promise.race([this.call('close',[]),new Promise<void>(resolve=>{const timer=setTimeout(resolve,2500);timer.unref();})]);}catch{/* damaged worker already retired */}}this.fail(new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser session closed'));await this.worker.terminate();}
  navigate(...args:Parameters<Methods['navigate']>){return this.call('navigate',args);}

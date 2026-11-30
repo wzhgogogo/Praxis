@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import { test } from "node:test";
 
-import type { BrowserPageControl, BrowserReadNetworkPolicy, BrowserRuntime, BrowserSession, BrowserSnapshot } from "./browser-runtime.js";
+import type { BrowserPageControl, BrowserReadNetworkPolicy, BrowserResponseHeaders, BrowserRuntime, BrowserSession, BrowserSnapshot } from "./browser-runtime.js";
 import { BrowserTaskExecutor } from "./browser-task-executor.js";
 import { BrowserReadDecisionError, type BrowserReadActionDecisionPort, type BrowserReadDecisionInput } from "./browser-action-decision.js";
 import { BrowserRuntimeError } from "./browser-runtime-errors.js";
@@ -475,6 +475,107 @@ test("a runtime navigation failure retires its session before the next candidate
   assert.equal(opens, 2);
   assert.equal(budget.totalModelCalls, 3);
   await executor.close();
+});
+
+class RetirableFixtureSession extends FixtureSession {
+  private failure: BrowserRuntimeError | undefined;
+
+  fail(): never {
+    this.failure = new BrowserRuntimeError("BROWSER_TIMEOUT", "Remote browser worker timed out");
+    throw this.failure;
+  }
+
+  isClosed(): boolean { return this.failure !== undefined || this.closed > 0; }
+
+  async captureResponses(): Promise<void> {
+    if (this.failure) throw this.failure;
+    this.fail();
+  }
+}
+
+const reuseLimits = {maxAutomaticElapsedMs:90_000,maxModelCallsPerCandidate:6,maxModelCallsTotal:12,maxOperationsPerCandidate:24};
+const settledPage: BrowserSnapshot = {url:"https://www.tablecheck.com/en/japan",title:"Ready",text:"Fresh result",html:"",settlement:"SETTLED"};
+
+test("closed browser session: a direct capture failure is replaced without ending the next candidate", async () => {
+  const first = new RetirableFixtureSession([settledPage]);
+  const next = new FixtureSession([settledPage]);
+  const diagnostics: import("./browser-task-executor.js").BrowserExecutionDiagnostic[] = [];
+  const budget = {totalModelCalls:3};
+  let opens = 0;
+  const executor = new BrowserTaskExecutor({openSession:async () => ++opens === 1 ? first : next}, {
+    ...reuseLimits,reuseSourceSessions:true,budget,onDiagnostic:diagnostic => diagnostics.push(diagnostic),
+  });
+  const signal = new AbortController().signal;
+  try {
+    executor.beginProvider("first","TABLECHECK");
+    const session = await executor.acquire(signal,"TABLECHECK","DISCOVERY");
+    await assert.rejects(session.captureResponses!([]),{code:"BROWSER_TIMEOUT"});
+    await assert.rejects(session.captureResponses!([]),{code:"BROWSER_TIMEOUT"});
+    executor.endProvider();
+    executor.beginProvider("next","TABLECHECK");
+    const recovered = await executor.acquire(signal,"TABLECHECK","DISCOVERY");
+    assert.equal(recovered,next);
+    assert.equal(opens,2);
+    assert.equal(first.closed,1);
+    assert.equal((await executor.snapshot(input(recovered,signal))).text,"Fresh result");
+    const nextEvents = () => diagnostics.filter(event => event.candidateId === "next");
+    assert.equal(nextEvents().filter(event => event.event === "CANDIDATE_STARTED").length,1);
+    assert.equal(nextEvents().some(event => event.event === "CANDIDATE_FINISHED" || event.event === "PROVIDER_FINISHED"),false);
+    assert.equal(budget.totalModelCalls,3);
+    executor.endReadScope();
+    assert.equal(nextEvents().find(event => event.event === "CANDIDATE_FINISHED")?.lifecycle.outcome,"FINISHED");
+  } finally { await executor.closeAll(); }
+});
+
+test("closed browser session: direct settlement retires the session and clears pending page state", async () => {
+  const first = new RetirableFixtureSession([settledPage]);
+  const next = new FixtureSession([settledPage]);
+  let waits = 0, opens = 0;
+  first.waitForSettled = async () => ++waits === 1 ? false : first.fail();
+  const executor = new BrowserTaskExecutor({openSession:async () => ++opens === 1 ? first : next}, {
+    ...reuseLimits,reuseSourceSessions:true,
+  });
+  const signal = new AbortController().signal;
+  try {
+    executor.beginProvider("first","TABLECHECK");
+    const session = await executor.acquire(signal,"TABLECHECK","DISCOVERY");
+    const navigate = {...input(session,signal),url:settledPage.url,observed:true};
+    await executor.navigate(navigate);
+    assert.equal((await executor.snapshot(input(session,signal))).settlement,"PENDING");
+    await assert.rejects(executor.navigate(navigate),{code:"BROWSER_TIMEOUT"});
+    assert.equal(first.closed,1,"the direct settlement path retires the session before the next acquire");
+    executor.beginProvider("next","TABLECHECK");
+    const recovered = await executor.acquire(signal,"TABLECHECK","DISCOVERY");
+    assert.equal(recovered,next);
+    assert.equal((await executor.snapshot(input(recovered,signal))).settlement,"SETTLED");
+  } finally { await executor.closeAll(); }
+});
+
+test("closed browser session: source switching discards both active and parked dead sessions", async () => {
+  const firstA = new RetirableFixtureSession([settledPage]);
+  const firstB = new RetirableFixtureSession([settledPage]);
+  const nextA = new FixtureSession([settledPage]), nextB = new FixtureSession([settledPage]);
+  const sessions = [firstA,firstB,nextA,nextB];
+  let opens = 0;
+  const executor = new BrowserTaskExecutor({openSession:async () => sessions[opens++]!}, {...reuseLimits,reuseSourceSessions:true});
+  const signal = new AbortController().signal;
+  const acquire = (source: "TABELOG" | "TABLECHECK") => {
+    executor.beginProvider("candidate",source);
+    return executor.acquire(signal,source,"DISCOVERY");
+  };
+  try {
+    assert.equal(await acquire("TABELOG"),firstA);
+    await assert.rejects(firstA.captureResponses(),{code:"BROWSER_TIMEOUT"});
+    assert.equal(await acquire("TABLECHECK"),firstB);
+    assert.equal(firstA.closed,1,"a dead active session is retired instead of parked");
+    assert.equal(await acquire("TABELOG"),nextA);
+    assert.equal(firstB.closed,0);
+    await assert.rejects(firstB.captureResponses(),{code:"BROWSER_TIMEOUT"});
+    assert.equal(await acquire("TABLECHECK"),nextB);
+    assert.equal(firstB.closed,1,"a session that dies while parked is retired on retrieval");
+    assert.equal(await acquire("TABELOG"),nextA);
+    assert.equal(opens,4);
+  } finally { await executor.closeAll(); }
 });
 
 test("a stuck old close cannot delay cancellation or overwrite the next candidate", async t => {
@@ -1319,4 +1420,31 @@ for(const stable of [true,false])test(`snapshot-only pending terminal result sti
  const session=new FixtureSession([page],false,true);const originalObserve=session.observeControls.bind(session);const initial=await originalObserve();session.click=async()=>{acted=true;};session.waitForSettled=async()=>false;session.snapshot=async()=>{if(acted)postSnapshots++;return{...page,text:acted?(stable||postSnapshots===1?'ready':'rotated'):'before',settlement:acted?'PENDING':'SETTLED'};};session.observeControls=async()=>{scans++;return originalObserve();};
  const executor=new BrowserTaskExecutor({openSession:async()=>session},{maxAutomaticElapsedMs:5000,maxModelCallsPerCandidate:1,maxModelCallsTotal:3,maxOperationsPerCandidate:16,onDiagnostic:d=>{if(d.detail)events.push(d.detail);},modelDecision:{async decide(i){return{type:'CLICK',targetRef:i.observation.targets[0]!.ref,reason:'Read source result'};}}});
  try{const result=await executor.runSkill({...input(session),source:'fixture',allowedOrigins:[new URL(url).origin],initialObservation:{snapshot:page,controls:initial},completionUsesControls:false,completion:s=>({complete:acted,reason:'Bound current result',resultKey:s.text,resultBusy:false})});assert.equal(result.status==='COMPLETED',stable);assert.equal(postSnapshots,2);assert.equal(scans,stable?0:1);assert.equal(events.filter(x=>x==='COMPLETION_RESULT_BUSY').length,0);assert.ok(events.includes('VERIFY_RESULT_STABILITY'));if(stable)assert.equal(result.snapshot.settlement,'SETTLED');}finally{await executor.closeAll();}
+});
+
+// Keep this last so its process-wide cooldown cannot affect other tests using a fake clock.
+test("closed browser session: ordinary operations classify an observed 429 before retirement", async t => {
+  t.mock.timers.enable({apis:["Date"],now:0});
+  const first = new RetirableFixtureSession([settledPage]);
+  let reportHeaders: ((event: BrowserResponseHeaders) => void) | undefined;
+  const diagnostics: import("./browser-task-executor.js").BrowserExecutionDiagnostic[] = [];
+  first.snapshot = async () => {
+    assert.ok(reportHeaders);
+    reportHeaders({url:settledPage.url,status:429,retryAfter:"3",method:"GET",resourceType:"document",mainDocument:true});
+    return first.fail();
+  };
+  const executor = new BrowserTaskExecutor({openSession:async options => {
+    reportHeaders = options.onResponseHeaders;
+    return first;
+  }},{...reuseLimits,reuseSourceSessions:false,onDiagnostic:event => diagnostics.push(event)});
+  const signal = new AbortController().signal;
+  try {
+    executor.beginProvider("limited","TABLECHECK");
+    const session = await executor.acquire(signal,"TABLECHECK","DISCOVERY");
+    await assert.rejects(executor.snapshot(input(session,signal)),{code:"RATE_LIMITED"});
+    assert.equal(first.closed,1);
+    const failure = diagnostics.findIndex(event => event.event === "OPERATION_FAILED" && event.lifecycle.failureCode === "RATE_LIMITED");
+    const retired = diagnostics.findIndex(event => event.event === "PROVIDER_FINISHED");
+    assert.ok(failure >= 0 && retired > failure);
+  } finally { await executor.closeAll(); }
 });

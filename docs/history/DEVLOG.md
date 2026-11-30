@@ -69,3 +69,12 @@ Visual Direction 0.19 和 Test Skill 1.12 记录认证页面的视觉不变量�
 基于 `ec8b8e27f`，交付状态为 draft / not integrated。生产 PILOT 在连接数据库前校验 Turnstile 密钥对，Worker 转发两个配置。邮箱发码前验证 token 和公网域名，Siteverify 请求限时五秒且禁止重定向。邮件表单和对应的 CSP 使用同一个启用条件。启动诊断保留阶段、错误名和错误码。
 
 新账号和 `Pilot member` 占位账号在验证成功时按登录渠道设置展示名。Google 优先使用清洗后的名字，缺失时与邮箱登录一样取邮箱前缀。侧栏单行省略长名字并显示首字母，结果空态文字居中。[离线验收](TEST-LOG.md#keenway-turnstile-profile-20261130)。
+
+
+<a id="keenway-dead-session-retirement-20261130"></a>
+
+## 2026-11-30 · 浏览器死会话退役
+
+基于 `20fc3adab`，交付状态为 draft / not integrated。线上一次 Cloudflare Browser Run 超时后，后续候选反复取得已关闭的会话。缓存命中和跨来源切换时，执行器现在丢弃已关闭的会话并异步清理，按既有预算获取新会话。更换旧会话保留新候选已经开始的读取生命周期。
+
+执行器在操作或直接结算发现会话已关闭时立即退役，常规操作仍先归类已观察到的 HTTP 429。Cloudflare 会话进入失败后保持关闭，忽略迟到的 worker 回包。Tabelog 与 TableCheck 继续使用各自的会话预算和读取期限。[离线验收](TEST-LOG.md#keenway-dead-session-retirement-20261130)。

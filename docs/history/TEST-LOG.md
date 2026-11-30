@@ -156,3 +156,21 @@ Chromium 真实点击后在同一浏览器任务内刷新，随后在 PGlite 核
 | `npm run test:browser:fixture` | 624/624（G2 5/5、其余 Chromium 619/619），G6 160/160 |
 
 六项门禁均为退出码 0。目检 `1440×900` 和 `390×844` 共六张本机 Chromium 截图，登录按钮可见可点，页面无横向溢出，侧栏长名省略和头像首字母正确，空态文案居中。截图保存在工作树外。截图拦截了第三方脚本，实际 Turnstile 控件和云部署待实测。
+
+
+<a id="keenway-dead-session-retirement-20261130"></a>
+
+## 2026-11-30 · 浏览器死会话退役验收
+
+在 `codex/feat-3d-release-integration` 稀疏工作树验证基于 `20fc3adab` 的修复。五条新增回归在旧版均复现失败，修复后执行器与本机 CDP 定向套件共 89/89 通过。覆盖直接响应捕获失败、下一候选换会话并继续读、直接结算失败、跨来源停放与取回、HTTP 429 归类，以及迟到 worker 回包。首轮定向复跑中，429 夹具的进程级冷却影响了四条模拟时钟用例。将该用例放在同文件末尾后，定向与全量回归均通过。
+
+| 命令 | 结果 |
+| --- | --- |
+| `npm run check:worktree` | 通过，非 cone 稀疏检出 |
+| `npm run typecheck` | 通过 |
+| `npm run arch:check` | 通过，禁止依赖 0 |
+| `npm run build` | 通过 |
+| `npm test` | 2,021/2,021 |
+| `npm run test:browser:fixture` | 625/625（G2 5/5、其余 Chromium 620/620），G6 160/160 |
+
+六项门禁均以退出码 0 结束，失败、取消和跳过均为 0。门禁期间源码与测试一致，两处既有侧栏改动保留在未暂存区。本次证据来自 Offline 与本机 Fixture，修复后的线上 Cloudflare Browser Run 仍待复验。

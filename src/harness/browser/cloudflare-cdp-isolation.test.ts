@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {fork} from 'node:child_process';
 import {once} from 'node:events';
+import type {Worker} from 'node:worker_threads';
 import {loopbackCdp} from './fixtures/cdp-faults/loopback-cdp.js';
 import {CloudflareBrowserRun} from '../../infrastructure/browser/cloudflare-browser-run.js';
 type HostMessage={kind:string;url?:string;uncaughtListeners?:number;reports?:Array<{status:string;code?:string;engine?:string;title?:string;isRuntimeFailure?:boolean}>};
@@ -67,6 +68,28 @@ test("isolated CDP forwards 429 status and Retry-After to the host", { timeout: 
     assert.deepEqual(observed.find(event => event.status === 429), {
       url, status: 429, retryAfter: "60", method: "GET", resourceType: "document", mainDocument: true,
     });
+  } finally {
+    await session?.close();
+    await cdp.close();
+  }
+});
+
+test("isolated CDP keeps a failed session closed after a queued worker reply", {timeout:20_000}, async () => {
+  const cdp = await loopbackCdp();
+  const runtime = new CloudflareBrowserRun({accountId:"fixture",apiToken:"fixture",engineMode:"CHROMIUM_ONLY",cdpEndpoint:cdp.endpoint});
+  const controller = new AbortController();
+  let session: Awaited<ReturnType<typeof runtime.openSession>> | undefined;
+  try {
+    session = await runtime.openSession({signal:controller.signal});
+    const worker = (session as unknown as {worker:Worker}).worker;
+    const entries = session.entryNavigationEvents?.();
+    controller.abort();
+    assert.equal(session.isClosed?.(),true);
+    // Deliver a queued reply on the same turn, before worker exit removes the listener.
+    assert.equal(worker.emit("message",{kind:"reply",id:1,value:undefined,state:{closed:false,entries:[]}}),true);
+    assert.equal(session.isClosed?.(),true);
+    assert.equal(session.entryNavigationEvents?.(),entries);
+    await assert.rejects(session.snapshot(),{code:"BROWSER_ABORTED"});
   } finally {
     await session?.close();
     await cdp.close();
