@@ -23,7 +23,7 @@ for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
     await context.route("https://accounts.google.com/**",route => route.fulfill({contentType:"text/plain",body:"Offline Google redirect"}));
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
-    const output = process.env.PRAXIS_WORKSPACE_VISUAL_OUTPUT;
+    const output = process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT;
     const capture = async (name: string) => {
       if (!output) return;
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
@@ -76,8 +76,41 @@ for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
         const style = getComputedStyle(label);
         return {ellipsis:style.textOverflow,wrap:style.whiteSpace,clipped:label.scrollWidth > label.clientWidth};
       }),{ellipsis:"ellipsis",wrap:"nowrap",clipped:true});
+      await page.locator('#profile summary').click();
+      await page.locator('#logout').waitFor();
+      const assertCenteredProfile = async () => {
+        const geometry = await page.locator('#plans').evaluate(drawer => {
+          const bounds = drawer.getBoundingClientRect();
+          const avatar = drawer.querySelector('#profile-avatar')!.getBoundingClientRect();
+          const label = drawer.querySelector('#profile-label')!;
+          const note = drawer.querySelector('.pilot-feedback')!;
+          const logout = drawer.querySelector('#logout')!.getBoundingClientRect();
+          const noteBox = note.getBoundingClientRect();
+          return {
+            account: (avatar.left + label.getBoundingClientRect().right) / 2,
+            note: (noteBox.left + noteBox.right) / 2,
+            logout: (logout.left + logout.right) / 2,
+            center: (bounds.left + bounds.right) / 2,
+            noteAlign: getComputedStyle(note).textAlign,
+            labelClipped: label.scrollWidth > label.clientWidth,
+            viewportWidths: [document.documentElement.scrollWidth, innerWidth] as const,
+            drawerWidths: [drawer.scrollWidth, drawer.clientWidth] as const,
+          };
+        });
+        for (const center of [geometry.account, geometry.note, geometry.logout]) assert.ok(Math.abs(center - geometry.center) < 1, JSON.stringify(geometry));
+        assert.equal(geometry.noteAlign,'center');
+        assert.equal(geometry.labelClipped,true);
+        assert.ok(geometry.viewportWidths[0] <= geometry.viewportWidths[1] && geometry.drawerWidths[0] <= geometry.drawerWidths[1], JSON.stringify(geometry));
+      };
+      await assertCenteredProfile();
       await capture("profile");
-      if (mobile) await page.locator("#collapse-plans").click();
+      if (mobile) {
+        await page.setViewportSize({width:320,height:844});
+        await assertCenteredProfile();
+        await capture('profile-320');
+        await page.setViewportSize(viewport);
+        await page.locator("#collapse-plans").click();
+      }
 
       await page.locator("#message").fill(datedWorkspaceRequest("Find sushi for dinner in Tokyo"));
       await page.locator("#send").click();

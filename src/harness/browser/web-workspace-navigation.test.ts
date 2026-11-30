@@ -111,13 +111,13 @@ for (const width of [390, 960, 1440]) test(`Workspace navigation ${width}: respo
       await page.evaluate(() => { (window as any).__mobileBrand = document.getElementById('brand'); });
       await page.locator('#menu').click();assert.equal(await page.locator('#plans').isVisible(), true);
       const drawer = await page.locator('#plans').boundingBox(), backdrop = await page.locator('#backdrop').boundingBox();assert.ok(drawer && backdrop);
-      assert.deepEqual([drawer.x, drawer.y, drawer.width, drawer.height], [0, 0, 240, 844]);
+      assert.deepEqual([drawer.x, drawer.y, drawer.width, drawer.height], [0, 0, 208, 844]);
       assert.deepEqual([backdrop.x, backdrop.y, backdrop.width, backdrop.height], [0, 0, width, 844]);
       assert.equal(await page.evaluate(() => document.elementFromPoint(innerWidth - 4, 12)?.id), 'backdrop', 'the scrim covers the topbar too');
       await sidebarHeader(page);assert.equal(await page.locator('#menu').getAttribute('aria-expanded'), 'true');
       await page.setViewportSize({width:320,height:844});
       const narrowDrawer = await page.locator('#plans').boundingBox();
-      assert.ok(narrowDrawer && Math.abs(narrowDrawer.width - 217.6) < 1, 'the drawer shrinks with a narrow screen');
+      assert.ok(narrowDrawer && Math.abs(narrowDrawer.width - 179.2) < 1, 'the drawer shrinks with a narrow screen');
       assert.equal(await page.locator('#profile-label').evaluate(label => label.scrollWidth <= label.clientWidth), true);
       await noOverflow(page);
       await page.setViewportSize({width,height:844});
@@ -186,6 +186,16 @@ async function geometryBox(page: Page, selector: string) {
   const box = await page.locator(selector).first().boundingBox();assert.ok(box, selector + ' is visible');return box;
 }
 function withinPixel(actual: number, expected: number, label: string) {assert.ok(Math.abs(actual - expected) < 1, `${label}: ${actual} vs ${expected}`);}
+
+async function centeredProfile(page: Page) {
+  const drawer = await geometryBox(page, '#plans');
+  const summary = await geometryBox(page, '#profile summary');
+  const avatar = await geometryBox(page, '#profile-avatar');
+  const label = await geometryBox(page, '#profile-label');
+  const center = drawer.x + drawer.width / 2;
+  withinPixel(summary.x + summary.width / 2, center, 'profile summary');
+  withinPixel((avatar.x + label.x + label.width) / 2, center, 'profile account group');
+}
 async function sameGrid(page: Page, selectors: string[]) {
   const edge = await geometryBox(page, '.workspace-head');
   for (const selector of selectors) {const box = await geometryBox(page, selector);withinPixel(box.x, edge.x, selector + ' left');withinPixel(box.x + box.width, edge.x + edge.width, selector + ' right');}
@@ -271,6 +281,80 @@ async function geometryCapture(page: Page, width: number, stage: string) {
   const folder = process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT;if (!folder) return;await mkdir(folder, { recursive: true });
   await page.mouse.move(page.viewportSize()!.width - 2, 2);await page.screenshot({ path: join(folder, `geometry-${width}-${stage}.png`), animations: 'disabled' });
 }
+
+test('Workspace plan title wraps naturally and expands only when clipped', {timeout:35_000}, async () => {
+  const host = await startWorkspaceFixture();
+  const browser = await chromium.launch({headless:true});
+  const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true,reducedMotion:'reduce'});
+  page.setDefaultTimeout(7_000);
+  const title = page.locator('#case-title');
+  const width = (value: number) => page.setViewportSize({width:value,height:844});
+  const measure = () => title.evaluate(node => {
+    const style = getComputedStyle(node);
+    return { height:node.clientHeight, full:node.scrollHeight, line:parseFloat(style.lineHeight), wrap:style.textWrap };
+  });
+  const state = (value: boolean) => page.locator('#case-title[aria-expanded="'+value+'"]').waitFor();
+  const submit = async (message: string) => {
+    await page.locator('#message').fill(message);
+    await page.locator('#send').click();
+    await page.locator('#candidate-panel').waitFor();
+  };
+  try {
+    await page.clock.install({time:host.clock.now()});
+    await page.goto(host.baseUrl);
+    await page.getByLabel('Access token',{exact:true}).fill('workspace-fixture');
+    await page.getByRole('button',{name:'Sign in',exact:true}).click();
+    await page.locator('#home').waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    const long = datedWorkspaceRequest('Sushi WWWWWW WWWWWW WWWWWW WWWWWW WWWWWW WWWWWW');
+    await submit(long);
+    const longId = await page.locator('.case-link.active').getAttribute('data-case-id');
+    assert.equal(await title.textContent(),long);
+    await state(false);
+    assert.equal(await title.getAttribute('role'),'button');
+    assert.equal(await title.getAttribute('tabindex'),'0');
+    const collapsed = await measure();
+    assert.equal(collapsed.wrap,'wrap');
+    assert.ok(Math.abs(collapsed.height - 2 * collapsed.line) < 1);
+    assert.ok(collapsed.full > collapsed.height + 1);
+    await geometryCapture(page,390,'plan-title-collapsed');
+    await title.tap();await state(true);
+    const opened = await measure();
+    assert.ok(opened.height > collapsed.height && opened.full <= opened.height + 1);
+    await geometryCapture(page,390,'plan-title-expanded');
+    await title.tap();await state(false);
+    await title.press('Enter');await state(true);
+    await title.press('Space');await state(false);
+
+    await width(1440);
+    await page.waitForFunction(() => !document.querySelector('#case-title')?.hasAttribute('aria-expanded'));
+    assert.equal((await measure()).wrap,'wrap');
+    await geometryCapture(page,1440,'plan-title-wrap');
+    await width(390);await state(false);
+    await title.tap();await state(true);
+    await page.locator('#new-case').click();
+    await page.locator('#home').waitFor();
+    assert.equal(await page.locator('#home h1').evaluate(node => getComputedStyle(node).textWrapStyle),'balance');
+    await submit(datedWorkspaceRequest('Sushi'));
+    assert.equal(await title.getAttribute('role'),null);
+    assert.equal(await title.getAttribute('tabindex'),null);
+    await title.tap();
+    assert.equal(await title.getAttribute('aria-expanded'),null);
+    await page.locator('#menu').tap();
+    await page.locator('.case-link[data-case-id="'+longId+'"]').tap();
+    await state(false);
+    await title.tap();await state(true);
+    await page.locator('#menu').tap();
+    await page.locator('.case-link').filter({hasText:datedWorkspaceRequest('Sushi')}).tap();
+    await page.waitForFunction(expected => document.querySelector('#case-title')?.textContent === expected, datedWorkspaceRequest('Sushi'));
+    assert.equal(await title.getAttribute('aria-expanded'),null);
+    await noOverflow(page);
+  } finally {
+    await browser.close();
+    await host.close();
+  }
+});
+
 async function geometrySides(page: Page, width: number, stage: 'home'|'details') {
   if(width>=960){await geometryCapture(page,width,stage+'-expanded');await pointerControl(page,'#collapse-plans',false);if(stage==='details')await sameGrid(page,['#details','#workspace-composer']);await geometryCapture(page,width,stage+'-collapsed');await pointerControl(page,'#menu',false);}
   else {await geometryCapture(page,width,stage+'-collapsed');await pointerControl(page,'#menu',true);await geometryCapture(page,width,stage+'-expanded');await pointerControl(page,'#collapse-plans',true);}
@@ -289,7 +373,7 @@ for (const width of [390, 960, 1440]) test(`Workspace geometry ${width}: shared 
     assert.equal(await page.locator('#menu .drawer-icon').count(),0);assert.equal(await page.locator('body').evaluate(e=>getComputedStyle(e).lineHeight),'22.5px');
     if(width>=960)await pointerControl(page,'#collapse-plans',false);
     await pointerControl(page,'#menu',width===390);
-    const brand=await geometryBox(page,'#brand'),heading=await geometryBox(page,'#plans-heading h2'),profile=await geometryBox(page,'#profile summary');withinPixel(heading.x,brand.x,'sidebar heading');withinPixel(profile.x,brand.x,'sidebar profile');
+    const brand=await geometryBox(page,'#brand'),heading=await geometryBox(page,'#plans-heading h2');withinPixel(heading.x,brand.x,'sidebar heading');await centeredProfile(page);
     for(const selector of ['#menu','#collapse-plans']){const style=await page.locator(selector).evaluate(e=>{const s=getComputedStyle(e);return{width:s.width,height:s.height,color:s.color,background:s.backgroundColor};});assert.deepEqual([style.width,style.height,style.color],['32px','32px','rgb(95, 98, 117)']);if(width===390)assert.equal(style.background,'rgba(0, 0, 0, 0)','touch has no sticky hover fill');}
     await pointerControl(page,'#collapse-plans',width===390);await page.locator('#menu').focus();await page.keyboard.press('Space');assert.equal(await page.locator('#collapse-plans').evaluate(e=>e.matches(':focus-visible')),true,'keyboard opening keeps focus ring');
     if(width===390)await page.keyboard.press('Escape');else await pointerControl(page,'#collapse-plans',false);
@@ -298,7 +382,7 @@ for (const width of [390, 960, 1440]) test(`Workspace geometry ${width}: shared 
     stage='candidates';await sameGrid(page,['.workspace-conditions','#candidate-panel','#candidate-card','#workspace-composer']);await centered(page,'#request-conditions>button','#saved');await centered(page,'#message','#send');
     if(width===390)await pointerControl(page,'#menu',true);
     for(const row of await page.locator('.case-link span').all())withinPixel((await row.boundingBox())!.x,(await geometryBox(page,'#brand')).x,'sidebar plan');
-    withinPixel((await geometryBox(page,'#profile summary')).x,(await geometryBox(page,'#brand')).x,'profile baseline');if(width===390)await pointerControl(page,'#collapse-plans',true);
+    await centeredProfile(page);if(width===390)await pointerControl(page,'#collapse-plans',true);
     await geometryCapture(page,width,stage);await controlTypography(page);
     await pointerControl(page,'.slot-time[data-offer-id]:nth-child(2)',width===390);assert.equal(await page.locator('.slot-time[aria-pressed=true]').textContent(),'19:30');
     await revealControl(page,'.slot-time:nth-child(2)');await page.locator('.slot-time:nth-child(2)').focus();await page.keyboard.press('Space');assert.equal(await page.locator('.slot-time[aria-pressed=true]').evaluate(e=>e.matches(':focus-visible')),true,'keyboard time selection restores focused option');

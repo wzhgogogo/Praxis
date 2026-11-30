@@ -188,3 +188,20 @@ Chromium 真实点击后在同一浏览器任务内刷新，随后在 PGlite 核
 | 改后 `dist/` | 7（2） | 7（3） |
 
 `check:worktree`、`typecheck`、`arch:check`、`build` 均通过。源码 Chromium/CDP 定向回归 15/15，编译产物同一大 DOM 夹具 1/1。覆盖开放 Shadow DOM、`display: contents`、隐藏控件、提示去重、日期、选项和 combobox 回读、跨轮节点身份、文档切换，以及点击、填入、选择和拒绝已替换的同名节点。全量运行发现两条旧测试仍在逐句柄 API 注入故障。将注入移到浏览器 DOM 入口后，日历与控件观察套件 12/12，继续验证脱离节点被丢弃且已连接控件的读取错误向上传播。证据为 Offline / 本机回环 Fixture，云端时延未实测。
+
+<a id="keenway-plan-title-sidebar-20261130"></a>
+
+## 2026-11-30 · 计划标题与侧栏验收
+
+Chromium 定向测试 4/4。验证标题自然折行、两行截断、触控和键盘展开收起、视口变化重测、短标题不可点、切换计划后重置。移动抽屉在 `390px` 时为 `208px`，在 `320px` 时约 `179.2px`。PILOT 的头像与用户名、提示和登出在 `1440px`、`390px`、`320px` 视口居中，长名字省略，无横向溢出。核对这些尺寸的本机截图，均保存在工作树外。
+
+| 命令 | 最终结果 |
+| --- | --- |
+| `npm run check:worktree` | 通过，非 cone 稀疏检出 |
+| `npm run typecheck` | 通过 |
+| `npm run arch:check` | 通过，禁止依赖 0 |
+| `npm run build` | 通过 |
+| `npm test` | 2,021/2,021 |
+| `npm run test:browser:fixture` | 627/627（G2 5/5、其余 Chromium 622/622），G6 160/160 |
+
+六项门禁均以退出码 0 结束，失败、取消和跳过均为 0。首轮浏览器门禁在已发现两条陈旧的 CDP 故障注入后中止，调整夹具后完整重跑。验收使用 Offline、既有录制和本机 Chromium / CDP 夹具，线上 Cloudflare 容器与 Browser Run 表现仍待实测。

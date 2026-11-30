@@ -13,6 +13,32 @@ import { availabilityTime, displayDate, displayTime, displayTitle, link, money, 
 import { resizeMessage, syncComposerPlaceholder, updateComposerClearance } from "./composer.js";
 import { actions } from "./actions.js";
 const caseScroller=$("case-workspace");
+let titlePlan: string | {title: string} | undefined;
+
+export function syncCaseTitle() {
+ const title=$('case-title');
+ if(!title.clientWidth)return;
+ const wasExpanded=title.classList.contains('expanded');
+ title.classList.remove('expanded');
+ const canExpand=title.scrollHeight>title.clientHeight+1;
+ if(canExpand){
+  title.classList.toggle('expanded',wasExpanded);
+  title.setAttribute('role','button');title.tabIndex=0;
+  title.setAttribute('aria-expanded',String(wasExpanded));
+ }else{
+  for(const attribute of ['role','tabindex','aria-expanded'])title.removeAttribute(attribute);
+ }
+}
+
+function renderCaseTitle(value: string, plan?: typeof titlePlan) {
+ const title=$('case-title');
+ if(plan!==titlePlan)title.classList.remove('expanded');
+ titlePlan=plan;
+ const label=displayTitle(value);
+ if(title.textContent!==label)title.textContent=label;
+ title.title=value;
+ syncCaseTitle();
+}
 
 export function renderProgress(){
  const view=state.deferredView?.view??state.view;
@@ -296,12 +322,12 @@ export function render(){
   const waiting=state.asking||questionPending();
   $('send').setAttribute('aria-busy',String(Boolean(state.sending||waiting)));
   $('send').disabled=state.blocked||waiting||(asking&&!canAskCurrentPlace());
-  if(!has){pilotView("HOME");renderPilotFeedback(undefined,false);$('brand').classList.remove('working');show('progress',false);show('feedback',false);renderPhotos();syncComposerPlaceholder();return;}
+  if(!has){renderCaseTitle('');pilotView("HOME");renderPilotFeedback(undefined,false);$('brand').classList.remove('working');show('progress',false);show('feedback',false);renderPhotos();syncComposerPlaceholder();return;}
   if(pending){
    pilotView("READING");renderPilotFeedback(undefined,false);
    caseScroller.scrollTop=0;delete caseScroller.dataset.caseId;
    reconcileSlot();
-  text('case-title',displayTitle(pending.title));$('case-title').title=pending.title;
+   renderCaseTitle(pending.title,pending);
    for(const id of ['candidate-panel','details','handoff','saved-panel','batch-end','empty-state','understanding-error','revision-changes','partial-source-note','clarification-reply','messages','feedback','mode-note','use-location','saved'])show(id,false);
    $('request-conditions').replaceChildren();delete $('request-conditions').dataset.signature;conditionRow.hidden=false;conditionRow.style.visibility='hidden';renderProgress();syncComposerPlaceholder();return;
   }
@@ -317,7 +343,7 @@ export function render(){
     state.ui.candidateId=currentId;clearSlotSelection();state.detailKey='';state.handoffKey='';
   }
   reconcileSlot();
-  text('case-title',displayTitle(requireView().case.title));$('case-title').title=requireView().case.title;const savedCount=(r.shortlistCandidateIds||[]).length;text('saved-count',savedCount);show('saved-count',savedCount>0);$('saved').setAttribute('aria-label',savedCount>0?'Saved '+savedCount:'Saved');
+  renderCaseTitle(requireView().case.title,requireView().case.caseId);const savedCount=(r.shortlistCandidateIds||[]).length;text('saved-count',savedCount);show('saved-count',savedCount>0);$('saved').setAttribute('aria-label',savedCount>0?'Saved '+savedCount:'Saved');
   renderConditions();renderChanges();renderProgress();const end=mode==='CANDIDATES'&&state.ui.atEnd&&!r.progress.active&&requireView().case.phase==='PRESENT_RESULTS';
   show('candidate-panel',mode==='CANDIDATES'&&!!candidate()&&!end&&(!state.preview||state.preview.phase==='card'));show('batch-end',!!end);show('details',mode==='DETAILS'&&!!candidate());show('saved-panel',mode==='SAVED');show('saved',mode!=='SAVED');conditionRow.hidden=['SAVED','HANDOFF'].includes(mode);conditionRow.style.visibility=mode==='CANDIDATES'&&(state.preview&&state.preview.phase==='understanding'||!candidate()&&!$('request-conditions').childElementCount&&(r.progress.active||requireView().case.phase==='UNDERSTANDING'))?'hidden':'';show('handoff',mode==='HANDOFF'&&!!candidate());
   $('find-more').disabled=state.blocked;

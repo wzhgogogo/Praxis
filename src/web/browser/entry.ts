@@ -7,7 +7,7 @@ import { connectWorkspace } from "./actions.js";
 import { bindPhotoGestures, closePhotos, movePhoto, observePhotoCredits, openPhotos } from "./photos.js";
 import { accept, api, casePath, currentCase, openStream, receiveCase, recoverCaseStream, refreshCaseLinks, reportCaseError, resetCaseRequests, resumeCase, scheduleCaseListSync, updateCases } from "./transport.js";
 import { $, clearError, desktopLayout, element, report, requestId, requireView, show, state, text } from "./runtime.js";
-import { render, renderAnswer, renderConditions } from "./views.js";
+import { render, renderAnswer, renderConditions, syncCaseTitle } from "./views.js";
 import { availabilityExpired, clearSlotSelection, currentHandoff, forgetSlotSelection, needsSlotReselection, offerFor, selectSlot } from "./selected-slot.js";
 import { closePlans, loadCase, moveCard, newPlan, setView, syncBrand, syncSidebar } from "./navigation.js";
 import { canAskCurrentPlace, canRefresh, canShortlist, candidate, ids } from "./queries.js";
@@ -99,6 +99,16 @@ window.visualViewport?.addEventListener('scroll',syncComposerViewport);
 $('message').addEventListener('input',resizeMessage);
 $('message').addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();$('composer').requestSubmit();}});
 new ResizeObserver(updateComposerClearance).observe($('workspace-composer'));window.addEventListener('resize',()=>{syncComposerViewport();resizeMessage();updateComposerClearance();if(state.conditionEditor)state.conditionEditor.position();});
+const caseTitle=$('case-title');
+new ResizeObserver(syncCaseTitle).observe(caseTitle);
+caseTitle.onclick=()=>{
+ if(caseTitle.hasAttribute('aria-expanded'))caseTitle.setAttribute('aria-expanded',String(caseTitle.classList.toggle('expanded')));
+};
+caseTitle.onkeydown=event=>{
+ if(!caseTitle.hasAttribute('aria-expanded')||!['Enter',' '].includes(event.key))return;
+ event.preventDefault();
+ if(!event.repeat)caseTitle.click();
+};
 const caseScroller=$('case-workspace');
 caseScroller.addEventListener('wheel',cancelClarificationReveal,{passive:true});caseScroller.addEventListener('touchmove',cancelClarificationReveal,{passive:true});
 new IntersectionObserver(entries=>{$('topbar').classList.toggle('scrolled',!caseScroller.hidden&&!entries[0].isIntersecting);},{root:caseScroller,threshold:0}).observe($('topbar-sentinel'));
