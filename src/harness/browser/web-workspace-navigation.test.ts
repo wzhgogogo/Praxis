@@ -111,10 +111,16 @@ for (const width of [390, 960, 1440]) test(`Workspace navigation ${width}: respo
       await page.evaluate(() => { (window as any).__mobileBrand = document.getElementById('brand'); });
       await page.locator('#menu').click();assert.equal(await page.locator('#plans').isVisible(), true);
       const drawer = await page.locator('#plans').boundingBox(), backdrop = await page.locator('#backdrop').boundingBox();assert.ok(drawer && backdrop);
-      assert.deepEqual([drawer.x, drawer.y, drawer.width, drawer.height], [0, 0, 264, 844]);
+      assert.deepEqual([drawer.x, drawer.y, drawer.width, drawer.height], [0, 0, 240, 844]);
       assert.deepEqual([backdrop.x, backdrop.y, backdrop.width, backdrop.height], [0, 0, width, 844]);
       assert.equal(await page.evaluate(() => document.elementFromPoint(innerWidth - 4, 12)?.id), 'backdrop', 'the scrim covers the topbar too');
       await sidebarHeader(page);assert.equal(await page.locator('#menu').getAttribute('aria-expanded'), 'true');
+      await page.setViewportSize({width:320,height:844});
+      const narrowDrawer = await page.locator('#plans').boundingBox();
+      assert.ok(narrowDrawer && Math.abs(narrowDrawer.width - 217.6) < 1, 'the drawer shrinks with a narrow screen');
+      assert.equal(await page.locator('#profile-label').evaluate(label => label.scrollWidth <= label.clientWidth), true);
+      await noOverflow(page);
+      await page.setViewportSize({width,height:844});
       const close = await page.locator('#collapse-plans').boundingBox();assert.ok(close);
       assert.equal(await page.evaluate(({ x, y, height }) => document.elementFromPoint(x - 5, y + height / 2)?.id, close), 'collapse-plans', '32px visual control keeps a 44px touch target');
       await page.mouse.click(close.x - 5, close.y + close.height / 2);assert.equal(await page.locator('#plans').isVisible(), false);
