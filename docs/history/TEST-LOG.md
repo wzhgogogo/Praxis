@@ -253,3 +253,27 @@ macOS arm64，Node `v24.4.1`。基线为 `fee0b15b1`，修复版用相同工作�
 | `npm run test:browser:fixture` | Chromium 627/627（G2 5/5，其余 622/622），G6 160/160 | 0 |
 
 失败、跳过、取消均为 0。门禁使用 Offline 与本机 Chromium 夹具，另复用已有来源 HTML 和回包。Cloudflare Browser Run 的线上时延与实际结果交付待验证。
+
+<a id="keenway-remote-public-query-click-20261201"></a>
+
+## 2026-12-01 · 远程公开查询点击恢复验收
+
+基线 `ae4b4f65d` 的定向反例复现了跨 worker 丢失点击阶段与超时分类。修复后错误/执行器定向用例 88/88，真实隔离 worker 回环 CDP 及 PGlite 埋点定向用例 3/3。
+
+| 用例 | 本机观察 |
+| --- | --- |
+| 持续遮挡 | `BEFORE_DISPATCH`、`ACTION_OBSTRUCTED`，首次失败时目标结果页收到 0 个请求，会话保持存活 |
+| 清除遮挡后继续 | 同一 worker/CDP 会话恢复一次并重新观察，之后目标收到恰好 1 个 GET，到结果页，Guard 留下含具名按钮字段的 `formSubmission` |
+| 先遮挡后派发，结果导航挂起 | 回环确认真实命中遮挡后再清除，目标收到 1 个 GET。主文档导航事件固定为 `AFTER_DISPATCH`，错误为 `ACTION_POST_CLICK_TIMEOUT` / `BROWSER_TIMEOUT`，会话关闭，恢复与重提次数均为 0 |
+| 脱敏与零 PII 计数 | 多行 Playwright 诊断的 DOM、URL、邮箱和测试 secret 未进入传输详情或模型历史。PGlite 落库核对 8 个固定拒绝标签，未知明细仍汇总到 `OTHER` |
+
+| 命令 | 结果 | 退出码 |
+| --- | --- | ---: |
+| `npm run check:worktree` | 通过，`sparse: true` | 0 |
+| `npm run typecheck` | 通过 | 0 |
+| `npm run arch:check` | 通过，禁止依赖 0 | 0 |
+| `npm run build` | 通过 | 0 |
+| `npm test` | 2,031/2,031 | 0 |
+| `npm run test:browser:fixture` | Chromium 629/629（G2 5/5，其余 624/624），G6 160/160 | 0 |
+
+全部门禁零失败、零跳过、零取消。覆盖为 Offline、PGlite 和本机 Chromium 回环 CDP。线上环境的耗时节省及超时分布待部署后实测。

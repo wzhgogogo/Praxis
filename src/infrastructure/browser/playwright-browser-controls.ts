@@ -1,7 +1,7 @@
-import type { ElementHandle, JSHandle, Page } from "playwright-core";
+import type { ElementHandle, JSHandle, Page, Request } from "playwright-core";
 
 import type { BrowserControlHint, BrowserPageControl, BrowserSnapshot } from "./browser-runtime.js";
-import { BrowserRuntimeError } from "./browser-runtime-errors.js";
+import { BrowserRuntimeError, classifyBrowserActionError, type BrowserTransportError } from "./browser-runtime-errors.js";
 import { hasSelectedControlState } from "./control-selected-state.js";
 
 const CONTROL_GROUPS: Array<{ selector: string; kind: BrowserPageControl["kind"]; defaultRole: string }> = [
@@ -808,6 +808,35 @@ export async function interactiveState(page: Page): Promise<string> {
       expanded: element.getAttribute("aria-expanded"),
     });
   }).join("\n"));
+}
+
+/** A main-frame document request is independent evidence that an action may
+ * already have navigated. Ordinary resource and subframe requests do not count. */
+export async function watchClickNavigation(page: Page, click: () => Promise<void>): Promise<void> {
+  const mainFrame = page.mainFrame();
+  let requested = false;
+  const observeRequest = (request: Request) => {
+    if (!request.isNavigationRequest() || request.resourceType() !== "document") return;
+    // Requests from frames the session has not attached to yet have no frame.
+    try { requested ||= request.frame() === mainFrame; } catch { /* No current main frame. */ }
+  };
+  const observeNavigation = (frame: ReturnType<Page["mainFrame"]>) => { requested ||= frame === mainFrame; };
+  page.on("request", observeRequest);
+  page.on("framenavigated", observeNavigation);
+  try {
+    await click();
+  } catch (error) {
+    if (!requested) throw error;
+    const detail: BrowserTransportError = {
+      name: "Error", message: "The browser observed a main-frame navigation during the click",
+      timeout: classifyBrowserActionError(error).timeout, clickPhase: "AFTER_DISPATCH",
+    };
+    throw new BrowserRuntimeError(error instanceof BrowserRuntimeError ? error.code : "BROWSER_RUNTIME_FAILED",
+      "Browser click failed after a navigation request", detail);
+  } finally {
+    page.off("request", observeRequest);
+    page.off("framenavigated", observeNavigation);
+  }
 }
 
 /** Read-only ARIA inputs may be tiny focus proxies rather than pointer targets.

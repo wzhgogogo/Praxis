@@ -1,4 +1,4 @@
-import {createServer} from 'node:http';
+import {createServer, type IncomingMessage, type ServerResponse} from 'node:http';
 import type {Duplex} from 'node:stream';
 import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
@@ -49,12 +49,18 @@ async function launchFixtureChromium() {
  }
 }
 
-export async function loopbackCdp(pageHtml = '<title>Healthy CDP source</title><h1>Controlled read succeeded</h1>'){
+export async function loopbackCdp(
+ pageHtml = '<title>Healthy CDP source</title><h1>Controlled read succeeded</h1>',
+ handleRequest?: (request: IncomingMessage, response: ServerResponse) => boolean,
+){
  // Each Browser Run connection owns the Chromium process affected by Browser.close.
  const browsers = new Set<Promise<Awaited<ReturnType<typeof launchFixtureChromium>>>>();
  const queue:Mode[]=[],sockets=new Set<Duplex>(),upstreams=new Set<WebSocket>(),events:Array<{connection:number;mode:Mode;event:string;sessionId?:string;targetId?:string}>=[];let count=0,held:(()=>void)|undefined,waiting=latch();
  const requestCounts = new Map<string, number>();
+ const uncoverCommandId = 2_000_000_000;
+ let uncoverId: string | undefined;
  const server=createServer((request,response)=>{
+  if (handleRequest?.(request, response)) return;
   response.setHeader('content-type','text/html');
   if(request.url==='/rate-limited'){
    response.writeHead(429,{'retry-after':'60'});
@@ -80,10 +86,30 @@ export async function loopbackCdp(pageHtml = '<title>Healthy CDP source</title><
   };
   const wire=new Wire(socket,text=>{const message=JSON.parse(text) as {method?:string;sessionId?:string};if(message.method==='Page.navigate')navigated=true;const attachment=message.sessionId?attachments.get(message.sessionId):undefined;if(mode==='READ'&&navigated&&!faulted&&attachment&&message.method==='Runtime.callFunctionOn'){faulted=true;const sessionId=message.sessionId!,targetId=attachment.targetId,duplicate=attachment.text;events.push({connection,mode,event:'HELD_READ',sessionId,targetId});held=()=>{events.push({connection,mode,event:'DUPLICATE_DURING_READ',sessionId,targetId});wire.send(duplicate);forward(text);};waiting.resolve();return;}forward(text);});if(head.length)wire.feed(head);
   upstream.addEventListener('open',()=>{for(const text of pending.splice(0))upstream.send(text);});
-  upstream.addEventListener('message',event=>{const text=String(event.data),message=JSON.parse(text) as {method?:string;sessionId?:string;params?:{sessionId?:string;targetInfo?:{type?:string;targetId?:string}}};wire.send(text);if(message.method==='Target.attachedToTarget'&&message.sessionId===undefined&&message.params?.targetInfo?.type==='page'){if(message.params.sessionId&&message.params.targetInfo.targetId)attachments.set(message.params.sessionId,{text,targetId:message.params.targetInfo.targetId});if(mode==='INIT'&&!faulted){faulted=true;events.push({connection,mode,event:'DUPLICATE_DURING_INIT'});wire.send(text);}}});
+  upstream.addEventListener('message',event=>{
+   const text=String(event.data);
+   const message=JSON.parse(text) as {id?:number;method?:string;sessionId?:string;result?:{result?:{value?:unknown}};params?:{sessionId?:string;targetInfo?:{type?:string;targetId?:string}}};
+   if (message.id === uncoverCommandId) return;
+   wire.send(text);
+   const value = message.result?.result?.value;
+   // Let Playwright receive the actual failed hit test, then remove the
+   // fixture layer before its own retry. No error or receipt is injected.
+   if (uncoverId && message.sessionId && typeof value === "string" && value.startsWith('<div') && value.includes('id="' + uncoverId + '"')) {
+    upstream.send(JSON.stringify({id:uncoverCommandId,sessionId:message.sessionId,method:"Runtime.evaluate",
+      params:{expression:"document.getElementById(" + JSON.stringify(uncoverId) + ")?.remove()"}}));
+    events.push({connection,mode,event:"OBSTRUCTION_HIT",sessionId:message.sessionId});
+    uncoverId = undefined;
+   }
+   if(message.method==='Target.attachedToTarget'&&message.sessionId===undefined&&message.params?.targetInfo?.type==='page'){
+    if(message.params.sessionId&&message.params.targetInfo.targetId)attachments.set(message.params.sessionId,{text,targetId:message.params.targetInfo.targetId});
+    if(mode==='INIT'&&!faulted){faulted=true;events.push({connection,mode,event:'DUPLICATE_DURING_INIT'});wire.send(text);}
+   }
+  });
   upstream.addEventListener('close',()=>{upstreams.delete(upstream);socket.end();});upstream.addEventListener('error',()=>socket.destroy());socket.on('close',()=>upstream.close());
  });server.listen(0,'127.0.0.1');await once(server,'listening');const origin='http://127.0.0.1:'+(server.address() as import('node:net').AddressInfo).port;
- return {endpoint:origin.replace('http:','ws:')+'/devtools',page:origin+'/page',events,requestCounts,plan(...modes:Mode[]){queue.push(...modes);},waitForRead(){return Promise.race([waiting.promise,new Promise<never>((_,reject)=>{const timer=setTimeout(()=>reject(Error('No held CDP read')),10000);timer.unref();})]);},releaseRead(){held?.();held=undefined;waiting=latch();},async close(){
+ return {endpoint:origin.replace('http:','ws:')+'/devtools',page:origin+'/page',events,requestCounts,
+  uncoverAfterHit(id:string){uncoverId=id;},
+  plan(...modes:Mode[]){queue.push(...modes);},waitForRead(){return Promise.race([waiting.promise,new Promise<never>((_,reject)=>{const timer=setTimeout(()=>reject(Error('No held CDP read')),10000);timer.unref();})]);},releaseRead(){held?.();held=undefined;waiting=latch();},async close(){
   held?.();
   for(const u of upstreams)u.close();
   for(const s of sockets)s.destroy();

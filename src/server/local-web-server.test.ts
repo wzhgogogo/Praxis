@@ -2792,6 +2792,10 @@ test("READ_FINISHED stores browser attempt durations and bounded detail counts f
       const sensitive = "fixture-person@example.invalid https://example.invalid/private?token=fixture-secret";
       const scope = {source:"TABLECHECK",stage:"AVAILABILITY" as const,signal:new AbortController().signal};
       const events: BrowserExecutionDiagnostic[] = [];
+      const actionLabels = [
+        "ACTION_OBSTRUCTED", "ACTION_POST_CLICK_TIMEOUT", "ACTION_NOT_VISIBLE", "ACTION_NOT_ENABLED",
+        "ACTION_NOT_STABLE", "ACTION_DETACHED", "ACTION_OUTSIDE_VIEWPORT", "ACTION_TIMEOUT",
+      ];
       const limits = {maxAutomaticElapsedMs:90_000,maxModelCallsPerCandidate:4,maxModelCallsTotal:4,maxOperationsPerCandidate:12,
         onDiagnostic(event: BrowserExecutionDiagnostic) { events.push(event); quota.observeSource(event); }};
       const session = timingFixtureSession({
@@ -2826,6 +2830,7 @@ test("READ_FINISHED stores browser attempt durations and bounded detail counts f
           await assert.rejects(failedOpen.acquire(scope.signal,scope.source,scope.stage),{code:"BROWSER_TIMEOUT"});
           const diagnostic = events[0]!;
           quota.observeSource({...diagnostic,event:"REJECTED",detail:`MODEL_WIRE_REJECTED:${sensitive}`,url:sensitive});
+          for (const label of actionLabels) quota.observeSource({...diagnostic,event:"REJECTED",detail:`${label}:${sensitive}`});
           for (let i=0;i<24;i++) quota.observeSource({...diagnostic,event:"REJECTED",detail:`${sensitive} ${i}`});
           quota.observeSource({...diagnostic,event:"METHOD_INCOMPLETE",detail:"ADVANCE_NO_PROGRESS"});
           quota.observeSource({...diagnostic,event:"POST_ACTION_VERIFIED",detail:"BOUND_RESULT_STABLE"});
@@ -2845,7 +2850,7 @@ test("READ_FINISHED stores browser attempt durations and bounded detail counts f
         OBSERVE_CONTROLS:{count:2,totalMs:38,maxMs:27,failed:1},
         WAIT_FOR_SETTLED:{count:1,totalMs:6,maxMs:6,failed:0},
         ASYNC_WAIT:{count:2,totalMs:12,maxMs:6,unsettled:1},
-        REJECTED:{MODEL_WIRE_REJECTED:1,OTHER:24},
+        REJECTED:{MODEL_WIRE_REJECTED:1,OTHER:24,...Object.fromEntries(actionLabels.map(label => [label, 1]))},
         METHOD_INCOMPLETE:{ADVANCE_NO_PROGRESS:1},
         POST_ACTION_VERIFIED:{BOUND_RESULT_STABLE:1},
       });

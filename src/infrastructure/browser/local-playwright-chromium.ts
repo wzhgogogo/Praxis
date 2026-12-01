@@ -10,7 +10,7 @@ import { BrowserRuntimeError } from "./browser-runtime-errors.js";
 import { PlaywrightReadNetworkGuard } from "./playwright-read-network-guard.js";
 import { assertPublicReadInput, traceFormEvidence } from "./playwright-observed-get-forms.js";
 import { PlaywrightResponseObserver } from "./playwright-response-observer.js";
-import { PlaywrightControlRegistry, waitForPageSettled, pageBusyDiagnostics, interactiveState, activateObservedControl, observedLinkCovered } from "./playwright-browser-controls.js";
+import { PlaywrightControlRegistry, waitForPageSettled, pageBusyDiagnostics, interactiveState, activateObservedControl, observedLinkCovered, watchClickNavigation } from "./playwright-browser-controls.js";
 
 const INTERACTIVE_ACTION_TIMEOUT_MS = 5_000;
 
@@ -140,8 +140,10 @@ class LocalPlaywrightChromiumSession implements BrowserSession {
       if (locator) await this.networkGuard?.forms.beforeClick(this.page, locator);
       // Only BrowserTaskExecutor passes opaque `dom:` references. Existing deterministic
       // adapter and local-fixture code keeps its explicit, code-owned locator capability.
-      if (locator) await traceFormEvidence("CLICK", () => activateObservedControl(locator, timeout));
-      else await this.page.locator(target).click({ timeout });
+      const page = this.page;
+      await watchClickNavigation(page, () => locator
+        ? traceFormEvidence("CLICK", () => activateObservedControl(locator, timeout))
+        : page.locator(target).click({ timeout }));
     });
   }
   async openLink(target: string, observedHref?: string, options: BrowserActionOptions = {}): Promise<void> {

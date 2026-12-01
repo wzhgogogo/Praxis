@@ -5,6 +5,10 @@ import {once} from 'node:events';
 import type {Worker} from 'node:worker_threads';
 import {loopbackCdp} from './fixtures/cdp-faults/loopback-cdp.js';
 import {CloudflareBrowserRun} from '../../infrastructure/browser/cloudflare-browser-run.js';
+import {BrowserRuntimeError, type BrowserTransportError} from '../../infrastructure/browser/browser-runtime-errors.js';
+import {IsolatedCloudflareSession} from '../../infrastructure/browser/cloudflare-session-proxy.js';
+import {BrowserTaskExecutor, type BrowserExecutionDiagnostic} from '../../infrastructure/browser/browser-task-executor.js';
+import {setTimeout as delay} from 'node:timers/promises';
 type HostMessage={kind:string;url?:string;uncaughtListeners?:number;reports?:Array<{status:string;code?:string;engine?:string;title?:string;isRuntimeFailure?:boolean}>};
 async function service(cdp:Awaited<ReturnType<typeof loopbackCdp>>,auto=false){
  const built=process.env.KEENWAY_CDP_DIST==='1',file=new URL(built?'../../../dist/harness/fixtures/cdp-service-host.js':'../fixtures/cdp-service-host.ts',import.meta.url);let stderr='',reports:NonNullable<HostMessage['reports']>=[];
@@ -167,3 +171,121 @@ test("remote CDP observes hundreds of controls with bounded requests and preserv
     await cdp.close();
   }
 });
+
+for (const mode of ["BLOCK_THEN_RECOVER", "DISPATCH_THEN_TIMEOUT"] as const) {
+  test(`isolated CDP native GET submit: ${mode}`, { timeout: 25_000 }, async () => {
+    const overlay = "query-overlay";
+    const requests: string[] = [];
+    const rejected: Array<{ detail: string | undefined; requests: number; closed: boolean | undefined }> = [];
+    const diagnostics: BrowserExecutionDiagnostic[] = [];
+    const cdp = await loopbackCdp(`<!doctype html><title>Public query</title>
+      <form method="get" action="/results">
+        <input type="hidden" name="area" value="Tokyo">
+        <button type="submit" name="search_type" value="restaurants">Find results</button>
+      </form>
+      <div id="${overlay}" style="position:fixed; inset:0; z-index:1; background:#fff"></div>
+      <script>document.addEventListener('keydown', event => {
+        if (event.key === 'Escape') document.getElementById('${overlay}')?.remove();
+      });</script>`, (request, response) => {
+      if (!request.url?.startsWith("/results?")) return false;
+      requests.push(request.url);
+      if (mode === "BLOCK_THEN_RECOVER") {
+        response.writeHead(200, { "content-type": "text/html" });
+        response.end("<title>Public result</title><h1>Search completed</h1>");
+      }
+      // In timeout mode the admitted navigation reaches the receiver and
+      // leaves its response pending until the browser abandons the document.
+      return true;
+    });
+    const runtime = new CloudflareBrowserRun({ accountId: "fixture", apiToken: "fixture", engineMode: "CHROMIUM_ONLY", cdpEndpoint: cdp.endpoint });
+    const signal = new AbortController().signal;
+    const origin = new URL(cdp.page).origin;
+    let session: Awaited<ReturnType<typeof runtime.openSession>> | undefined;
+    let attempts = 0;
+    const executor = new BrowserTaskExecutor(runtime, {
+      maxAutomaticElapsedMs: 22_000, maxModelCallsPerCandidate: 4, maxModelCallsTotal: 4, maxOperationsPerCandidate: 32,
+      modelDecision: { async decide(value) {
+        const target = value.observation.targets.find(item => item.label === "Find results");
+        assert.ok(target && target.availableActions?.includes("CLICK"), JSON.stringify(value.observation.targets));
+        if (++attempts > 2) throw new Error("Unexpected extra submit decision");
+        return { type: "CLICK", targetRef: target.ref, reason: "Read the current public search" };
+      } },
+      onDiagnostic(event) {
+        diagnostics.push(event);
+        if (event.event === "REJECTED") rejected.push({ detail: event.detail, requests: requests.length, closed: session?.isClosed?.() });
+      },
+    });
+    try {
+      session = await executor.acquire(signal, "CDP_FIXTURE", "DISCOVERY", {
+        documentOrigins: [origin], startupDocuments: [cdp.page], genericPublicRead: true, staticResources: [], dynamicReads: [],
+      });
+      assert.ok(session instanceof IsolatedCloudflareSession);
+      await session.prepareNavigation?.(cdp.page);
+      await session.navigate(cdp.page);
+      // Shorten only this fixture's real worker operation. The executor still
+      // supplies its normal production navigation budget.
+      const click = session.click.bind(session);
+      let workerFailure: BrowserTransportError | undefined;
+      session.click = async (target, options) => {
+        try { await click(target, { ...options, timeoutMs: 2_500 }); }
+        catch (error) {
+          assert.ok(error instanceof BrowserRuntimeError);
+          workerFailure = error.cause as BrowserTransportError;
+          throw error;
+        }
+      };
+      const run = executor.runSkill({
+        taskId: "remote-get-form", session, signal, source: "CDP_FIXTURE", stage: "DISCOVERY",
+        allowedOrigins: [origin], objective: "Read the observed public GET result", goal: { outlet: { name: "Public fixture" }, hardCriteria: [] },
+        onBeforeClick: () => {
+          if (mode === "DISPATCH_THEN_TIMEOUT") cdp.uncoverAfterHit(overlay);
+        },
+        completion: page => ({
+          complete: page.text.includes("Search completed"), reason: "Wait for the public result",
+          resultBusy: false, resultKey: page.url,
+        }),
+      });
+      if (mode === "BLOCK_THEN_RECOVER") {
+        const result = await run;
+        assert.equal(result.status, "COMPLETED");
+        assert.deepEqual(rejected, [{ detail: "ACTION_OBSTRUCTED", requests: 0, closed: false }]);
+        assert.equal(requests.length, 1);
+        assert.equal(attempts, 2);
+        assert.equal(session.isClosed(), false);
+        assert.equal(workerFailure?.clickPhase, "BEFORE_DISPATCH");
+        assert.equal(workerFailure?.actionability, "POINTER_OBSTRUCTED");
+        assert.equal(workerFailure?.timeout, true);
+        assert.doesNotMatch(JSON.stringify(workerFailure), /query-overlay|<div|Call log/);
+        const receipt = result.snapshot.networkRequests?.find(row => row.pathname === "/results" && row.formSubmission)?.formSubmission;
+        assert.ok(receipt, "the Guard admits the named submitter with a form receipt");
+        assert.equal(receipt.actionPathname, "/results");
+        assert.deepEqual(receipt.fields.map(field => [field.key, field.source]), [["area", "PAGE"], ["search_type", "PAGE"]]);
+        const received = new URL(requests[0]!, origin);
+        assert.equal(received.searchParams.get("area"), "Tokyo");
+        assert.equal(received.searchParams.get("search_type"), "restaurants");
+      } else {
+        await assert.rejects(run, { code: "BROWSER_TIMEOUT" });
+        assert.ok(cdp.events.some(event => event.event === "OBSTRUCTION_HIT"), "Playwright saw the overlay before dispatch");
+        assert.deepEqual(rejected.map(({detail, requests}) => ({detail, requests})), [{ detail: "ACTION_POST_CLICK_TIMEOUT", requests: 1 }]);
+        assert.equal(requests.length, 1);
+        assert.equal(attempts, 1);
+        assert.equal(workerFailure?.clickPhase, "AFTER_DISPATCH");
+        assert.equal(workerFailure?.actionability, undefined);
+        assert.equal(workerFailure?.timeout, true);
+        assert.equal(workerFailure?.cause?.message, "The browser observed a main-frame navigation during the click");
+        for (let i = 0; i < 100 && !session.isClosed(); i++) await delay(25);
+        assert.equal(session.isClosed(), true);
+        assert.equal(diagnostics.some(event => event.detail?.startsWith("ACTION_OBSTRUCTION_RECOVERED")), false);
+      }
+      const submits = diagnostics.filter(event => event.event === "OPERATION_STARTED" && event.detail === "SUBMIT_PUBLIC_QUERY");
+      const dismisses = diagnostics.filter(event => event.event === "OPERATION_STARTED" && event.detail === "DISMISS_TRANSIENT_OBSTRUCTION");
+      assert.equal(submits.length, mode === "BLOCK_THEN_RECOVER" ? 2 : 1);
+      assert.equal(dismisses.length, mode === "BLOCK_THEN_RECOVER" ? 1 : 0);
+      assert.equal(cdp.events.filter(event => event.event === "CONNECTED").length, 1);
+    } finally {
+      await executor.closeAll();
+      await session?.close();
+      await cdp.close();
+    }
+  });
+}

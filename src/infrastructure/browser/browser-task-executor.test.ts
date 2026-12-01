@@ -5,7 +5,7 @@ import { test } from "node:test";
 import type { BrowserPageControl, BrowserReadNetworkPolicy, BrowserResponseHeaders, BrowserRuntime, BrowserSession, BrowserSnapshot } from "./browser-runtime.js";
 import { BrowserTaskExecutor } from "./browser-task-executor.js";
 import { BrowserReadDecisionError, type BrowserReadActionDecisionPort, type BrowserReadDecisionInput } from "./browser-action-decision.js";
-import { BrowserRuntimeError } from "./browser-runtime-errors.js";
+import { BrowserRuntimeError, browserTransportError } from "./browser-runtime-errors.js";
 
 class FixtureSession implements BrowserSession {
   readonly metadata: BrowserSession["metadata"];
@@ -203,6 +203,75 @@ test("BrowserTaskExecutor applies one obstruction recovery and re-observes inste
     await executor.close();
   }
 });
+
+test("BrowserTaskExecutor keeps remote obstruction text out of the next model observation", async () => {
+  const page = { url: "https://www.tablecheck.com/en/query", title: "Query", text: "Typed",
+    html: '<button type="submit" formmethod="get">Find availability</button>' };
+  const session = new FixtureSession([page], false, true);
+  let decisions = 0;
+  session.click = async () => {
+    session.clicks++;
+    throw new BrowserRuntimeError("BROWSER_RUNTIME_FAILED", "Remote browser operation failed", {
+      name: "TimeoutError", message: "https://example.invalid/?token=fixture-secret <div> fixture@example.invalid",
+      timeout: true, clickPhase: "BEFORE_DISPATCH", actionability: "POINTER_OBSTRUCTED",
+    });
+  };
+  const executor = new BrowserTaskExecutor({ openSession: async () => session }, {
+    maxAutomaticElapsedMs: 30_000, maxModelCallsPerCandidate: 4, maxModelCallsTotal: 4, maxOperationsPerCandidate: 24,
+    modelDecision: { async decide(value) {
+      if (++decisions === 1) {
+        return { type: "CLICK", targetRef: value.observation.targets[0]!.ref, reason: "Read public results" };
+      }
+      assert.match(JSON.stringify(value), /ACTION_OBSTRUCTED/);
+      assert.doesNotMatch(JSON.stringify(value), /fixture-secret|fixture@example|example\.invalid|<div>/);
+      return { type: "REQUEST_HUMAN_HELP", reason: "Stop the fixture" };
+    } },
+  });
+  const signal = new AbortController().signal;
+  const acquired = await executor.acquire(signal, "TABLECHECK", "DISCOVERY");
+  try {
+    await executor.runSkill(input(acquired, signal));
+    assert.equal(decisions, 2);
+    assert.equal(session.clicks, 1);
+    assert.equal(session.dismisses, 1);
+    assert.equal(session.closed, 0);
+  } finally { await executor.closeAll(); }
+});
+
+for (const phase of ["AFTER_DISPATCH", "UNKNOWN"] as const) {
+  test(`BrowserTaskExecutor closes a remote submit timeout at ${phase} without dismissing`, async () => {
+    const session = new FixtureSession([{ url: "https://www.tablecheck.com/en/query", title: "Query",
+      text: "Typed", html: '<button type="submit" formmethod="get">Find availability</button>' }], false, true);
+    session.click = async () => {
+      session.clicks++;
+      const log = phase === "AFTER_DISPATCH"
+        ? "Timeout 20000ms exceeded.\nCall log:\n<div> intercepts pointer events\nperforming click action\nwaiting for scheduled navigations"
+        : "Timeout 20000ms exceeded.";
+      const cause = phase === "AFTER_DISPATCH"
+        ? browserTransportError(Object.assign(new Error(log), { name: "TimeoutError" }))
+        : { name: "Error", message: log, timeout: true, clickPhase: "UNKNOWN" };
+      throw new BrowserRuntimeError("BROWSER_RUNTIME_FAILED", "Remote browser operation failed", structuredClone(cause));
+    };
+    const diagnostics: import("./browser-task-executor.js").BrowserExecutionDiagnostic[] = [];
+    const executor = new BrowserTaskExecutor({ openSession: async () => session }, {
+      maxAutomaticElapsedMs: 30_000, maxModelCallsPerCandidate: 4, maxModelCallsTotal: 4, maxOperationsPerCandidate: 24,
+      modelDecision: { async decide(value) {
+        return { type: "CLICK", targetRef: value.observation.targets[0]!.ref, reason: "Read public results" };
+      } },
+      onDiagnostic: event => diagnostics.push(event),
+    });
+    const signal = new AbortController().signal;
+    const acquired = await executor.acquire(signal, "TABLECHECK", "DISCOVERY");
+    try {
+      await assert.rejects(executor.runSkill(input(acquired, signal)), { code: "BROWSER_TIMEOUT" });
+      assert.equal(session.clicks, 1);
+      assert.equal(session.dismisses, 0);
+      assert.equal(session.closed, 1);
+      assert.deepEqual(diagnostics.filter(item => item.event === "REJECTED").map(item => item.detail),
+        [phase === "AFTER_DISPATCH" ? "ACTION_POST_CLICK_TIMEOUT" : "ACTION_TIMEOUT"]);
+    } finally { await executor.closeAll(); }
+  });
+}
 
 test("BrowserTaskExecutor exposes an ordinary observed query submit only in an installed read boundary", async () => {
   const pages = [

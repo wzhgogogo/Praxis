@@ -1,15 +1,76 @@
 import type { BrowserReadNetworkObservation } from "./browser-runtime.js";
 
+export type BrowserActionabilityIssue =
+  | "POINTER_OBSTRUCTED" | "NOT_VISIBLE" | "NOT_ENABLED" | "NOT_STABLE" | "DETACHED" | "OUTSIDE_VIEWPORT";
+
+export type BrowserClickPhase = "BEFORE_DISPATCH" | "AFTER_DISPATCH" | "UNKNOWN";
+
+interface BrowserActionFailure {
+  timeout: boolean;
+  actionability?: BrowserActionabilityIssue;
+  clickPhase: BrowserClickPhase;
+}
+
 /** Bounded diagnostic projection: no stack, headers, body, or request query values. */
 export interface BrowserTransportError {
   name: string;
   message: string;
   code?: string;
   cause?: BrowserTransportError;
+  timeout?: boolean;
+  actionability?: BrowserActionabilityIssue;
+  clickPhase?: BrowserClickPhase;
+}
+
+const actionabilityPattern = /(?<obstructed>intercepts pointer events|would receive the pointer event|another element would receive)|(?<visible>not visible)|(?<enabled>not enabled)|(?<stable>not stable)|(?<detached>not attached)|(?<viewport>outside of the viewport)/gi;
+const actionabilityReasons: Record<string, BrowserActionabilityIssue> = {
+  obstructed: "POINTER_OBSTRUCTED",
+  visible: "NOT_VISIBLE",
+  enabled: "NOT_ENABLED",
+  stable: "NOT_STABLE",
+  detached: "DETACHED",
+  viewport: "OUTSIDE_VIEWPORT",
+};
+const dispatchPattern = /performing click action|click action done|waiting for scheduled navigations/i;
+
+type ErrorFields = { name?: unknown; message?: unknown; code?: unknown; cause?: unknown;
+  timeout?: unknown; actionability?: unknown; clickPhase?: unknown };
+
+function errorFields(value: unknown): ErrorFields {
+  return value && typeof value === "object" ? value as ErrorFields : {};
+}
+
+/** Inspect the cause chain without publishing any Playwright call log. A
+ * dispatch receipt or log marker anywhere takes precedence over earlier hits. */
+export function classifyBrowserActionError(value: unknown): BrowserActionFailure {
+  let timeout = false;
+  let afterDispatch = false;
+  let actionability: BrowserActionabilityIssue | undefined;
+  const seen = new Set<unknown>();
+  for (let current = value; current && typeof current === "object" && !seen.has(current);) {
+    seen.add(current);
+    const item = errorFields(current);
+    current = item.cause;
+    timeout ||= item.timeout === true || item.name === "TimeoutError";
+    afterDispatch ||= item.clickPhase === "AFTER_DISPATCH" || typeof item.message === "string" && dispatchPattern.test(item.message);
+    if (afterDispatch) continue;
+    const fixed = Object.values(actionabilityReasons).find(reason => item.actionability === reason);
+    if (fixed && item.clickPhase === "BEFORE_DISPATCH") {
+      actionability = fixed;
+    } else if (typeof item.message === "string") {
+      for (const match of item.message.matchAll(actionabilityPattern)) {
+        const reason = Object.keys(actionabilityReasons).find(key => match.groups?.[key] !== undefined);
+        if (reason) actionability = actionabilityReasons[reason];
+      }
+    }
+  }
+  if (afterDispatch) return { timeout, clickPhase: "AFTER_DISPATCH" };
+  return actionability ? { timeout, actionability, clickPhase: "BEFORE_DISPATCH" } : { timeout, clickPhase: "UNKNOWN" };
 }
 
 export function browserTransportError(value: unknown, depth = 0, seen = new Set<unknown>()): BrowserTransportError {
-  const item = value && typeof value === "object" ? value as { name?: unknown; message?: unknown; code?: unknown; cause?: unknown } : {};
+  const item = errorFields(value);
+  const classification = classifyBrowserActionError(value);
   const firstLine = typeof item.message === "string" ? item.message.split(/[\r\n]/, 1)[0]! : "Unknown transport failure";
   const message = firstLine
     .replace(/https?:\/\/[^\s"'<>]+/gi, "[URL]")
@@ -21,7 +82,7 @@ export function browserTransportError(value: unknown, depth = 0, seen = new Set<
   const cause = depth < 3 && item.cause !== undefined && !seen.has(item.cause) ? browserTransportError(item.cause, depth + 1, seen) : undefined;
   return { name: typeof item.name === "string" && /^[A-Za-z][A-Za-z0-9_.]{0,63}$/.test(item.name) ? item.name : "Error", message,
     ...(typeof item.code === "string" && /^(?:E[A-Z0-9_]{1,50}|ERR_[A-Z0-9_]{1,50})$/.test(item.code) ? { code: item.code } : {}),
-    ...(cause ? { cause } : {}) };
+    ...classification, ...(cause ? { cause } : {}) };
 }
 
 export type BrowserRuntimeFailureCode =

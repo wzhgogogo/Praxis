@@ -15,7 +15,7 @@ import type {
 import { BrowserRuntimeError } from "./browser-runtime-errors.js";
 import { PlaywrightReadNetworkGuard } from "./playwright-read-network-guard.js";
 import { PlaywrightResponseObserver } from "./playwright-response-observer.js";
-import { PlaywrightControlRegistry, waitForPageSettled, pageBusyDiagnostics, interactiveState, activateObservedControl, observedLinkCovered } from "./playwright-browser-controls.js";
+import { PlaywrightControlRegistry, waitForPageSettled, pageBusyDiagnostics, interactiveState, activateObservedControl, observedLinkCovered, watchClickNavigation } from "./playwright-browser-controls.js";
 
 const INTERACTIVE_ACTION_TIMEOUT_MS = 5_000;
 
@@ -153,10 +153,12 @@ export class CloudflareBrowserSession implements BrowserSession {
     await this.run(async () => {
       const timeout = actionTimeout(options);
       const locator = await this.controls.target(target);
+      if (locator) await this.networkGuard?.forms.beforeClick(this.page, locator);
       // Only BrowserTaskExecutor passes opaque `dom:` references. Existing deterministic
       // adapter code keeps its explicit, code-owned locator capability.
-      if (locator) await activateObservedControl(locator, timeout);
-      else await this.page.locator(target).click({ timeout });
+      const page = this.page;
+      await watchClickNavigation(page, () => locator
+        ? activateObservedControl(locator, timeout) : page.locator(target).click({ timeout }));
     });
   }
   async openLink(target: string, observedHref?: string, options: BrowserActionOptions = {}): Promise<void> {

@@ -9,7 +9,7 @@ import {isBrowserReadPathProhibited} from "./browser-read-policy.js";
 import {normalizedTextKey} from "../../core/text-key.js";
 import { setTimeout as wait } from "node:timers/promises";
 import type { BrowserControlHint, BrowserPageControl, BrowserReadBoundary, BrowserReadNetworkPolicy, BrowserRuntime, BrowserSession, BrowserSnapshot } from "./browser-runtime.js";
-import { BrowserRuntimeError, type BrowserDeadlineScope, type BrowserRuntimeFailureCode } from "./browser-runtime-errors.js";
+import { BrowserRuntimeError, classifyBrowserActionError, type BrowserActionabilityIssue, type BrowserDeadlineScope, type BrowserRuntimeFailureCode } from "./browser-runtime-errors.js";
 import {
   type BrowserReadAction,
   type BrowserReadActionDecisionPort,
@@ -221,7 +221,27 @@ function operationTiming(name: BrowserTimedOperation, started: number): BrowserO
   return { name, durationMs: Math.round(performance.now() - started) };
 }
 
+const actionabilityLabels: Record<BrowserActionabilityIssue, string> = {
+  POINTER_OBSTRUCTED: "ACTION_OBSTRUCTED",
+  NOT_VISIBLE: "ACTION_NOT_VISIBLE",
+  NOT_ENABLED: "ACTION_NOT_ENABLED",
+  NOT_STABLE: "ACTION_NOT_STABLE",
+  DETACHED: "ACTION_DETACHED",
+  OUTSIDE_VIEWPORT: "ACTION_OUTSIDE_VIEWPORT",
+};
+
+function actionRejectionLabel(error: unknown): string | undefined {
+  const { actionability, clickPhase, timeout } = classifyBrowserActionError(error);
+  if (clickPhase === "BEFORE_DISPATCH" && actionability) return actionabilityLabels[actionability];
+  if (clickPhase === "AFTER_DISPATCH" && timeout) return "ACTION_POST_CLICK_TIMEOUT";
+  if (timeout || error instanceof BrowserRuntimeError && error.code === "BROWSER_TIMEOUT") return "ACTION_TIMEOUT";
+  return undefined;
+}
+
 function safeErrorDetail(error: unknown, limit = 360): string {
+  const label = actionRejectionLabel(error);
+  if (label) return label;
+  // A cross-worker cause is a transport object, never a printable Error.
   const cause = error instanceof BrowserRuntimeError && error.cause instanceof Error ? `: ${error.cause.message}` : "";
   const message = error instanceof Error ? `${error.message}${cause}` : "Browser action rejected";
   return safeText(message.replace(/(?:authorization|bearer|api[_-]?key|token)\s*[:=]\s*\S+/ig, "$1=<redacted>"), limit);
@@ -241,11 +261,8 @@ function safeWireRejectionDetail(rejection: BrowserActionWireRejection | undefin
   })}`;
 }
 
-/** Playwright includes this stable actionability class when a visible layer owns the click point. */
-function pointerObstruction(error: unknown): boolean {
-  const cause = error instanceof BrowserRuntimeError && error.cause instanceof Error ? error.cause.message : "";
-  const message = error instanceof Error ? `${error.message} ${cause}` : "";
-  return /(?:intercepts pointer events|would receive the pointer event|another element would receive)/i.test(message);
+function pointerObstruction(error: ReturnType<typeof classifyBrowserActionError>): boolean {
+  return error.actionability === "POINTER_OBSTRUCTED" && error.clickPhase === "BEFORE_DISPATCH";
 }
 
 const nonSubmittingOptionTags = new Set([
@@ -1075,10 +1092,12 @@ export class BrowserTaskExecutor {
         visibleProgress.executed(visibleBefore, stateActionKey);
       } catch (error) {
         if (error instanceof BrowserRuntimeError && error.code === "RATE_LIMITED") throw error;
-        const obstruction = target !== undefined && pointerObstruction(error);
+        const obstruction = target !== undefined && !input.signal.aborted && input.session.isClosed?.() !== true
+          && pointerObstruction(classifyBrowserActionError(error));
+        const rejectionDetail = safeErrorDetail(error, 240);
         remember({ action: action.type, ...(target ? { targetLabel: safeText(target.label, 160), targetKind: target.kind } : {}),
-          ...("field" in action ? { field: action.field } : {}), outcome: "REJECTED", reason: safeErrorDetail(error, 240), urlChanged: false });
-        this.record({ source: input.source, stage: input.stage, event: "REJECTED", url: snapshot.url, detail: obstruction ? "ACTION_OBSTRUCTED" : safeErrorDetail(error) });
+          ...("field" in action ? { field: action.field } : {}), outcome: "REJECTED", reason: rejectionDetail, urlChanged: false });
+        this.record({ source: input.source, stage: input.stage, event: "REJECTED", url: snapshot.url, detail: rejectionDetail });
         if (obstruction && input.session.dismissTransientObstruction && !recoveredObstructions.has(target.stableKey)) {
           recoveredObstructions.add(target.stableKey);
           try {
@@ -1106,11 +1125,11 @@ export class BrowserTaskExecutor {
           if (action.type === "OPEN_LINK" || action.type === "CLICK" && !!target && this.guardedPublicQuerySubmit(input, target)) throw error;
           return { status: "NO_SAFE_ACTION", snapshot, controls: observation.controls };
         }
-        if (recordRejectedProposal(`${observationKey(snapshot, observation.controls)}|${action.type}|${target?.stableKey ?? "PAGE"}|${safeErrorDetail(error, 240)}`)) {
+        if (recordRejectedProposal(`${observationKey(snapshot, observation.controls)}|${action.type}|${target?.stableKey ?? "PAGE"}|${rejectionDetail}`)) {
           this.record({ source: input.source, stage: input.stage, event: "METHOD_INCOMPLETE", url: snapshot.url, detail: "NO_PROGRESS_REJECTED_ACTION" });
           return { status: "NO_SAFE_ACTION", snapshot, controls: observation.controls };
         }
-        progress = `The previous proposed action was rejected by the executor: ${safeErrorDetail(error, 240)}. Choose another observed safe target, or request human help.`;
+        progress = `The previous proposed action was rejected by the executor: ${rejectionDetail}. Choose another observed safe target, or request human help.`;
         continue;
       }
       lastRejectedProposal = undefined;
@@ -1795,15 +1814,18 @@ export class BrowserTaskExecutor {
       return value;
     } catch (error) {
       const navigation = label === "NAVIGATE" || label === "OPEN_LINK" || label === "SUBMIT_PUBLIC_QUERY";
-      const timedNavigation = navigation && error instanceof BrowserRuntimeError && error.code === "BROWSER_RUNTIME_FAILED"
-        && error.cause instanceof Error && error.cause.name === "TimeoutError";
+      const classification = classifyBrowserActionError(error);
+      const recoverableObstruction = (label === "SUBMIT_PUBLIC_QUERY" || label === "OPEN_LINK")
+        && pointerObstruction(classification) && this.session?.isClosed?.() !== true;
+      const timedNavigation = navigation && !recoverableObstruction && classification.timeout
+        && error instanceof BrowserRuntimeError && error.code === "BROWSER_RUNTIME_FAILED";
       const failure = input.signal.aborted
         ? new BrowserRuntimeError("BROWSER_ABORTED", "Browser operation was aborted", error)
         : this.observedRateLimit && this.sourceLease?.source === input.source
           ? new BrowserRuntimeError("RATE_LIMITED", `${input.source} public read returned HTTP 429`)
         : timedNavigation ? new BrowserRuntimeError("BROWSER_TIMEOUT", "Browser navigation exceeded its bounded navigation timeout", error) : error;
       this.recordLifecycleFailure(input.source, input.stage, "OPERATION_FAILED", failure, undefined, operationTiming(label, started));
-      const navigationFailure = navigation && failure instanceof BrowserRuntimeError
+      const navigationFailure = navigation && !recoverableObstruction && failure instanceof BrowserRuntimeError
         && (failure.code === "BROWSER_RUNTIME_FAILED" || failure.code === "BROWSER_TIMEOUT");
       if (this.session?.isClosed?.() === true || navigationFailure) {
         void this.close("RUNTIME_FAILURE").catch(() => undefined);
