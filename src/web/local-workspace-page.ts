@@ -125,8 +125,11 @@ body:has(#app:not([hidden])){padding-left:224px;transition:padding-left .2s ease
 #plans{display:flex!important;top:0;bottom:0;width:224px;padding:24px 16px;transition:transform .2s ease,visibility .2s ease}
 #backdrop{display:none!important}#menu{display:none}
 #workspace-composer{left:248px;transition:left .2s ease}
-body:has(#case-workspace:not([hidden])) main{padding-top:76px}
-#case-workspace{height:calc(100dvh - 116px)}
+body:has(#case-workspace:not([hidden])) main{max-width:none;margin:0;padding:76px 0 0}
+#case-workspace:not([hidden]){height:calc(100dvh - 76px);margin-inline:0;padding-inline:max(24px,calc((100% - 612px) / 2))}
+/* A classic scrollbar uses the right gutter without narrowing the content column. */
+#case-workspace > :where(.workspace-head,.workspace-conditions,section,details,#messages,#error){min-inline-size:612px}
+body:has(#case-workspace:not([hidden])) #error{max-width:660px;padding-inline:24px;margin-inline:auto}
 #home{min-height:calc(100dvh - 68px)}
 body.sidebar-collapsed:has(#app:not([hidden])){padding-left:0}
 body.sidebar-collapsed #plans{transform:translateX(-100%);visibility:hidden}

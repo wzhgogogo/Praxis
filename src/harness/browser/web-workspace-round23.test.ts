@@ -34,6 +34,41 @@ for(const width of [390,1440])test(`Round23 UI: R1 ${width} About placeholder fo
  });
 });
 
+test('Candidate cards name the center used to measure distance', {timeout:30_000}, async () => {
+  await projection(1440, async (page, view, _host, update) => {
+    const r = view.restaurant;
+    const candidate = r.candidates.find(item => item.restaurant.id === r.presentedCandidateIds![0])!;
+    assert.ok(r.intentDraft?.area);
+    r.intentDraft.area.query = 'in Ginza';
+    r.searchLocation = { label: ' Shibuya ', latitude: 35.658, longitude: 139.701, radiusMeters: 800, areaMatchBasis: 'NAMED_PLACE_RADIUS' };
+    candidate.distanceObservation = { meters: 197, centerBasis: 'NAMED_PLACE_RADIUS', source: 'GOOGLE_PLACES' };
+    const expectDistance = async (text: string) => {
+      await update();
+      const fact = page.locator('#key-facts').getByText(text, {exact:true});
+      await fact.waitFor({state:'visible'});
+    };
+    await expectDistance('197 m from Shibuya');
+    await shot(page, 'distance-from-shibuya');
+
+    candidate.distanceObservation.centerBasis = 'TASK_LOCATION_RADIUS';
+    await expectDistance('197 m from you');
+
+    delete r.searchLocation;
+    candidate.distanceObservation.centerBasis = 'EVALUATION_LOCATION_RADIUS';
+    r.intentDraft.area.query = '  Near   Shinjuku  ';
+    await expectDistance('197 m from Shinjuku');
+
+    r.intentDraft.area.query = ' nearby ';
+    await expectDistance('197 m away');
+
+    // Older view fixtures have distance meters without a basis.
+    assert.ok(Reflect.deleteProperty(candidate.distanceObservation, 'centerBasis'));
+    candidate.distanceObservation.meters = 205;
+    r.intentDraft.area.query = 'in Ginza';
+    await expectDistance('205 m away');
+  });
+});
+
 test('Round23 UI: R3 removed names use verified human links and omit generic reason lines',{timeout:30000},async()=>{
  await projection(1440,async(page,view,_host,update)=>{
   view.restaurant.revisionDiff={fromRevision:1,toRevision:2,removed:[{candidateId:'maps',outletName:'Maps outlet',reasonCode:'NO_LONGER_MATCHES',sourceUrl:'https://www.google.com/maps/place/fixture'},{candidateId:'plain',outletName:'Plain outlet',reasonCode:'NO_LONGER_MATCHES'},{candidateId:'budget',outletName:'Budget outlet',reasonCode:'OVER_BUDGET',sourceUrl:'https://merchant.example/budget'},{candidateId:'time',outletName:'Time outlet',reasonCode:'NEW_TIME_MISMATCH'}],added:[{candidateId:'new',outletName:'New outlet'}]};await update();await page.locator('#revision-changes summary').click();

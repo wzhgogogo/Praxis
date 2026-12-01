@@ -205,6 +205,42 @@ async function sameGrid(page: Page, selectors: string[]) {
   else withinPixel(edge.width, 612, 'desktop content grid');
   await noOverflow(page);
 }
+async function workspaceScroll(page: Page, sidebar: 'expanded' | 'collapsed') {
+  const viewport = page.viewportSize()!;
+  const desktop = viewport.width >= 960;
+  const workspace = page.locator('#case-workspace');
+  const box = await geometryBox(page, '#case-workspace');
+  const card = await geometryBox(page, '#candidate-card');
+  const gutter = desktop ? 24 : 20;
+  assert.ok(Math.abs(box.x + box.width - viewport.width) <= 1, `workspace right edge (${sidebar})`);
+  assert.ok(card.x - box.x >= gutter && box.x + box.width - card.x - card.width >= gutter, 'card shadow fits inside the scroll container');
+  withinPixel(box.y, desktop ? 76 : 86, 'workspace top');
+  withinPixel(box.y + box.height, viewport.height - (desktop ? 0 : 32), 'workspace bottom');
+  await sameGrid(page, ['#candidate-card', '#workspace-composer']);
+  await geometryCapture(page, viewport.width, `workspace-edge-${sidebar}`);
+
+  // A short desktop viewport makes this same result scroll in both sidebar states.
+  if (desktop) await page.setViewportSize({ ...viewport, height: 480 });
+  try {
+    const before = await workspace.evaluate(node => {
+      return { overflow: getComputedStyle(node).overflowY, range: node.scrollHeight - node.clientHeight, offset: node.scrollTop };
+    });
+    assert.equal(before.overflow, 'auto');
+    assert.ok(before.range > 0, 'the workspace itself must have room to scroll');
+    if (desktop) {
+      withinPixel(await workspace.evaluate(node => node.getBoundingClientRect().width - node.clientWidth), 15, 'classic scrollbar gutter');
+      await sameGrid(page, ['#candidate-card', '#workspace-composer']);
+    }
+    await page.mouse.move(card.x + card.width / 2, box.y + 120);
+    await page.mouse.wheel(0, 140);
+    await page.waitForFunction(offset => document.getElementById('case-workspace')!.scrollTop > offset, before.offset);
+    assert.equal(await page.evaluate(() => window.scrollY), 0);
+  } finally {
+    if (desktop) await page.setViewportSize(viewport);
+    await workspace.evaluate(node => { node.scrollTop = 0; });
+  }
+}
+
 async function centered(page: Page, first: string, second: string) {
   const a = await geometryBox(page, first), b = await geometryBox(page, second);withinPixel(a.y + a.height / 2, b.y + b.height / 2, first + '/' + second + ' center');
 }
@@ -363,7 +399,8 @@ async function geometrySides(page: Page, width: number, stage: 'home'|'details')
 }
 for (const width of [390, 960, 1440]) test(`Workspace geometry ${width}: shared grid, typography, pointer and keyboard invariants in every view`, { timeout: 60_000 }, async () => {
   const options: {multiSlot:boolean;questions:boolean;naturalRecommendation:boolean;outcome?:'empty'} = {multiSlot:true,questions:true,naturalRecommendation:true}, host = await startWorkspaceFixture(options);
-  const browser = await chromium.launch({headless:true}), context = await browser.newContext({viewport:{width,height:844},hasTouch:width===390,reducedMotion:'reduce'});
+  const browser = await chromium.launch({headless:true, ...(width === 1440 ? {ignoreDefaultArgs:['--hide-scrollbars']} : {})});
+  const context = await browser.newContext({viewport:{width,height:844},hasTouch:width===390,reducedMotion:'reduce'});
   await context.tracing.start({screenshots:true,snapshots:true,sources:false});const page = await context.newPage(), errors:string[]=[];let stage='login';page.setDefaultTimeout(10_000);page.on('pageerror',e=>errors.push(e.message));
   try {
     await page.clock.install({time:host.clock.now()});await page.goto(host.baseUrl);await page.locator('#login').waitFor();
@@ -380,8 +417,18 @@ for (const width of [390, 960, 1440]) test(`Workspace geometry ${width}: shared 
     await pointerControl(page,'#collapse-plans',width===390);await page.locator('#menu').focus();await page.keyboard.press('Space');assert.equal(await page.locator('#collapse-plans').evaluate(e=>e.matches(':focus-visible')),true,'keyboard opening keeps focus ring');
     if(width===390)await page.keyboard.press('Escape');else await pointerControl(page,'#collapse-plans',false);
     if(width>=960)await pointerControl(page,'#menu',false);await alignedBrand(page);await controlTypography(page);await geometryCapture(page,width,stage);await geometrySides(page,width,'home');
+    // Pin a non-overlay scrollbar regardless of the host OS scroll setting.
+    if (width === 1440) await page.addStyleTag({content:'#case-workspace::-webkit-scrollbar{width:15px}'});
     await page.locator('#message').fill(datedWorkspaceRequest('Dinner in ginza'));await page.locator('#send').click();await page.locator('#candidate-panel').waitFor();await page.waitForFunction(()=>document.getElementById('card-counter')?.textContent==='1 of 3');
     stage='candidates';await sameGrid(page,['.workspace-conditions','#candidate-panel','#candidate-card','#workspace-composer']);await centered(page,'#request-conditions>button','#saved');await centered(page,'#message','#send');
+    if (width === 1440) {
+      await workspaceScroll(page, 'expanded');
+      await pointerControl(page, '#collapse-plans', false);
+      await workspaceScroll(page, 'collapsed');
+      await pointerControl(page, '#menu', false);
+    } else if (width === 390) {
+      await workspaceScroll(page, 'collapsed');
+    }
     if(width===390)await pointerControl(page,'#menu',true);
     for(const row of await page.locator('.case-link span').all())withinPixel((await row.boundingBox())!.x,(await geometryBox(page,'#brand')).x,'sidebar plan');
     await centeredProfile(page);if(width===390)await pointerControl(page,'#collapse-plans',true);

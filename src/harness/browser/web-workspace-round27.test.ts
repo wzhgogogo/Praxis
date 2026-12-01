@@ -213,7 +213,7 @@ for (const width of [390, 1440]) test('Round29 alert '+width+': Stop clears a pr
    assert.deepEqual([layout.left,layout.right],[layout.messageLeft,layout.messageRight]);
    assert.equal(layout.gap,8);
    assert.deepEqual([layout.margin,layout.background,layout.padding,layout.radius,layout.color,layout.fontSize],
-    ['8px 0px 0px','rgb(245, 246, 249)','10px 14px','12px','rgb(95, 98, 117)','13px']);
+    ['8px 0px 0px','rgb(245, 246, 249)',width >= 960 ? '10px 24px' : '10px 14px','12px','rgb(95, 98, 117)','13px']);
    await error.scrollIntoViewIfNeeded();
    await capture(page,'round29-'+width+'-alert-layout');
    await error.evaluate(node=>{node.textContent='';(node as HTMLElement).hidden=true;});

@@ -133,3 +133,11 @@ worker 在截断诊断首行前按完整 Playwright Call log 分类。已派发�
 收到重定向终跳响应头后，Guard 持续等待该请求完成或失败。终跳在截止时仍挂起，先尝试取消请求并关闭隔离 context。Guard 在当前点击 RPC 内完成结算，worker 的原回复同步固定失败阶段。凭证被拒、取证超时或首跳被中止时，可在存活会话中正常结束点击。PILOT 每次提交至多写一次 `READ_FINISHED.props.browserOps.POST_CLICK_STAGE`，仅用固定标签与 `OTHER`，继续按原口径记录 `REJECTED`。
 
 线上 Cloudflare Browser Run 的具体卡点分布、耗时及结果交付待重新部署后实测。[离线验收](TEST-LOG.md#keenway-form-submit-deadline-20261201)
+
+<a id="keenway-workspace-scroll-distance-20261201"></a>
+
+## 2026-12-01 · 桌面工作区滚动与候选卡片距离
+
+基于 `a3a4c03064`，状态为 draft / not integrated。桌面有活动计划时，`#case-workspace` 从侧栏边缘铺到窗口右边缘，自身继续承载纵向滚动。内部 612px 内容列与固定输入区对齐，传统滚动条占用右侧留白时也保留列宽。首页和移动端沿用原布局。
+
+候选卡片按已有的距离证据基准显示 `m from you` 或 `m from <地点>`。地点优先使用已解析的中心标签，再使用去掉前缀的区域查询。没有明确锚点或旧视图缺少基准时继续显示 `m away`。本切片为前端展示修复。[本机验收](TEST-LOG.md#keenway-workspace-scroll-distance-20261201)
