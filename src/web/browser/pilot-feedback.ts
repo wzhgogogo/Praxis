@@ -1,13 +1,10 @@
 import { isPilot } from "./pilot-telemetry.js";
-import { $, report, state } from "./runtime.js";
-import { actions } from "./actions.js";
+import { $, state } from "./runtime.js";
 
 type SaveBooking = (caseId: string, departureId: string, answer: string, note?: string, closePrompt?: boolean) => Promise<boolean>;
 type BookingDraft = { departureId: string; answer: string; saving: Promise<boolean> };
-const sharedCases = new Set<string>();
 const bookingDrafts = new Map<string, BookingDraft>();
 let activeCase: string | undefined;
-let useful: { answer: boolean; saving: Promise<boolean> } | undefined;
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
@@ -15,27 +12,15 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
 
 export function renderPilotBookingFeedback(caseId: string | undefined) {
   if (!isPilot) return;
+  if (activeCase !== caseId) {
+    activeCase = caseId;
+    byId<HTMLInputElement>("pilot-booking-note").value = "";
+  }
   const draft = caseId ? bookingDrafts.get(caseId) : undefined;
   const prompting = caseId ? state.feedbackPrompts.get(caseId)?.departure.id : undefined;
   const editing = !!draft && draft.departureId === prompting;
   $("feedback").querySelector<HTMLElement>(".answers")!.hidden = editing;
   byId("pilot-booking-feedback").hidden = !editing;
-}
-
-export function renderPilotFeedback(caseId: string | undefined, showUseful: boolean) {
-  if (!isPilot) return;
-  if (activeCase !== caseId) {
-    activeCase = caseId;
-    useful = undefined;
-    byId<HTMLInputElement>("pilot-booking-note").value = "";
-    byId<HTMLInputElement>("pilot-usefulness-note").value = "";
-  }
-  renderPilotBookingFeedback(caseId);
-  const shared = !!caseId && sharedCases.has(caseId);
-  byId("pilot-usefulness").hidden = !showUseful;
-  byId("pilot-usefulness-options").hidden = shared || useful !== undefined;
-  byId("pilot-usefulness-form").hidden = shared || useful === undefined;
-  byId("pilot-usefulness-thanks").hidden = !shared;
 }
 
 export function stagePilotBookingFeedback(caseId: string, departureId: string, answer: string, save: SaveBooking): boolean {
@@ -58,37 +43,8 @@ export function stagePilotBookingFeedback(caseId: string, departureId: string, a
   return true;
 }
 
-async function saveUsefulness(caseId: string, useful: boolean, comment?: string): Promise<boolean> {
-  try {
-    await actions.api("/api/pilot-feedback",{method:"POST",keepalive:true,body:JSON.stringify({caseId,useful,comment})});
-    return true;
-  } catch (error) {
-    if (state.view?.case.caseId === caseId) report(error);
-    return false;
-  }
-}
-
 export function initializePilotFeedback(saveBooking: SaveBooking) {
   if (!isPilot) return;
-  for (const [id,value] of [["pilot-useful-yes",true],["pilot-useful-no",false]] as const) byId(id).onclick = () => {
-    const caseId = state.view?.case.caseId;
-    if (!caseId || useful) return;
-    useful = {answer:value,saving:saveUsefulness(caseId,value)};
-    renderPilotFeedback(caseId,true);
-    byId<HTMLInputElement>("pilot-usefulness-note").focus();
-  };
-  byId<HTMLFormElement>("pilot-usefulness-form").onsubmit = async event => {
-    event.preventDefault();
-    const caseId = state.view?.case.caseId;
-    const draft = useful;
-    if (!caseId || !draft) return;
-    const comment = byId<HTMLInputElement>("pilot-usefulness-note").value.trim();
-    const answerSaved = await draft.saving;
-    if ((!comment && answerSaved) || await saveUsefulness(caseId,draft.answer,comment || undefined)) {
-      sharedCases.add(caseId);
-      if (state.view?.case.caseId === caseId) renderPilotFeedback(caseId,true);
-    }
-  };
   byId<HTMLFormElement>("pilot-booking-feedback").onsubmit = async event => {
     event.preventDefault();
     const caseId = state.view?.case.caseId;

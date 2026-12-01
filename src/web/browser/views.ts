@@ -1,5 +1,5 @@
 import { pilotView } from "./pilot-telemetry.js";
-import { renderPilotFeedback } from "./pilot-feedback.js";
+import { renderPilotBookingFeedback } from "./pilot-feedback.js";
 import {citationFooter,renderCitations} from './citations.js';
 import {questionCitations,type SourceExcerpt} from './citation-groups.js';
 import type { Answer, Candidate, Condition, Evidence, IntentDraft, Offer, WorkspaceView } from './view-contracts.js';
@@ -333,9 +333,9 @@ export function render(){
   const waiting=state.asking||questionPending();
   $('send').setAttribute('aria-busy',String(Boolean(state.sending||waiting)));
   $('send').disabled=state.blocked||waiting||(asking&&!canAskCurrentPlace());
-  if(!has){renderCaseTitle('');pilotView("HOME");renderPilotFeedback(undefined,false);$('brand').classList.remove('working');show('progress',false);show('feedback',false);renderPhotos();syncComposerPlaceholder();return;}
+  if(!has){renderCaseTitle('');pilotView("HOME");renderPilotBookingFeedback(undefined);$('brand').classList.remove('working');show('progress',false);show('feedback',false);renderPhotos();syncComposerPlaceholder();return;}
   if(pending){
-   pilotView("READING");renderPilotFeedback(undefined,false);
+   pilotView("READING");renderPilotBookingFeedback(undefined);
    caseScroller.scrollTop=0;delete caseScroller.dataset.caseId;
    reconcileSlot();
    renderCaseTitle(pending.title,pending);
@@ -362,7 +362,7 @@ export function render(){
   renderReadState(!!end);
   const pilotCase = requireView().case;
   pilotView(mode!=="CANDIDATES" ? mode : end ? "END" : r.progress.active ? "READING" : !$("empty-state").hidden ? "EMPTY" : "CANDIDATES",pilotCase.caseId);
-  renderPilotFeedback(pilotCase.caseId,mode==="CANDIDATES" && !r.progress.active && pilotCase.phase==="PRESENT_RESULTS" && candidateIds.length>0);
+  renderPilotBookingFeedback(pilotCase.caseId);
   const busy=!!(pending||state.preview||state.sending||state.researching||state.blocked||r.progress.active||['UNDERSTANDING','SEARCHING'].includes(requireView().case.phase));
   const clarifying=!busy&&mode==='CANDIDATES'&&requireView().case.phase==='NEEDS_INPUT';
   const replies=clarifying?requireView().conversation.messages.filter(message=>message.role==='USER'):[];

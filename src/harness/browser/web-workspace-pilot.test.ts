@@ -14,7 +14,7 @@ for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
   test(`PILOT ${viewport.width}: protected login, sidebar account and centered empty message`, {timeout:35_000}, async () => {
     const token = "fixture-turnstile-response";
     const host = await startWorkspaceFixture({outcome:"empty",pilot:{
-      turnstile:{siteKey:"fixture-site-key",verify:async response => response === token},
+      turnstile:{siteKey:"fixture-site-key",verify:async response => response === token ? {ok:true} : {ok:false,reason:"REJECTED"}},
     }});
     const browser = await chromium.launch({headless:true,args:["--disable-background-networking"]});
     const mobile = viewport.width < 960;
@@ -217,18 +217,12 @@ test("PILOT workspace redirects on an initial 401, then an email session opens a
     assert.ok(Math.abs(workspaceVisuals.brandTop - loginInvariants.brandTop) <= 1);
     await page.locator("#message").fill(datedWorkspaceRequest("Find a sushi dinner for two in Tokyo"));
     await page.locator("#send").click();
-    await page.getByText("Was this helpful?").waitFor({state:"visible"});
-    await page.locator("#pilot-useful-yes").click();
-    await page.locator("#pilot-usefulness-note").fill("The source link was useful.");
-    await page.locator("#pilot-usefulness-save").click();
-    await page.getByText("Thank you for the feedback.").waitFor();
-    const useful = (await host.database.query<{case_id:string}>("SELECT case_id FROM pilot_usefulness_feedback")).rows[0]!;
+    await page.locator("#candidate-card").waitFor({state:"visible"});
+    assert.equal(await page.locator("#pilot-usefulness").count(),0);
+    assert.equal(await page.getByText("Was this helpful?",{exact:false}).count(),0);
+    const caseId = await page.locator(".case-link.active").getAttribute("data-case-id");
+    assert.ok(caseId);
     const post = (path:string,data:unknown) => page.request.post(path,{headers:{origin:host.baseUrl},data});
-    assert.equal((await post("/api/pilot-feedback",{caseId:useful.case_id,useful:false,comment:"The links were useful."})).status(),200);
-    assert.deepEqual((await host.database.query("SELECT useful FROM pilot_usefulness_feedback")).rows,[{useful:true}]);
-    assert.equal((await post("/api/pilot-feedback",{caseId:useful.case_id,useful:true})).status(),200);
-    assert.deepEqual((await host.database.query("SELECT useful,comment FROM pilot_usefulness_feedback")).rows,
-      [{useful:true,comment:"The links were useful."}]);
     await page.locator("#choose").click();
     const opening = page.waitForEvent("popup");
     await page.locator("#departure").click();
@@ -247,7 +241,7 @@ test("PILOT workspace redirects on an initial 401, then an email session opens a
     await bookingNote.fill("I did not finish checking out.");
     await page.getByRole("button",{name:"Save feedback"}).click();
     await page.locator("#feedback").waitFor({state:"hidden"});
-    const feedbackPath = "/api/cases/"+encodeURIComponent(useful.case_id)+"/booking-feedback";
+    const feedbackPath = "/api/cases/"+encodeURIComponent(caseId)+"/booking-feedback";
     assert.equal((await post(feedbackPath,{departureId:firstAnswer.id,answer:"YES",note:"I stopped before checkout."})).status(),200);
     assert.equal((await post(feedbackPath,{departureId:firstAnswer.id,answer:"NO"})).status(),200);
     assert.deepEqual((await host.database.query("SELECT answer,outcome_note FROM restaurant_booking_departures")).rows,
@@ -275,18 +269,18 @@ test("PILOT workspace redirects on an initial 401, then an email session opens a
           clientSessionId: string; events: {type: string; caseId?: string}[];
         };
         assert.equal(response.status(),200,`pilot-events rejected ${JSON.stringify(batch.events)}: ${response.status()}`);
-        if (batch.events.some(event=>event.type==="SSE_RECONNECTED" && event.caseId===useful.case_id)) {
+        if (batch.events.some(event=>event.type==="SSE_RECONNECTED" && event.caseId===caseId)) {
           clientSessionId = batch.clientSessionId;
         }
       }
       if (clientSessionId) {
         persistedReconnect = (await host.database.query(
           "SELECT 1 FROM pilot_analytics_events WHERE client_session_id=$1 AND case_id=$2 AND event_type='SSE_RECONNECTED'",
-          [clientSessionId,useful.case_id])).rows.length > 0;
+          [clientSessionId,caseId])).rows.length > 0;
       }
       if (!persistedReconnect) await wait(40);
     } while (!persistedReconnect && Date.now()<deadline);
-    assert.ok(persistedReconnect,`SSE_RECONNECTED was not stored for session ${clientSessionId} and case ${useful.case_id}`);
+    assert.ok(persistedReconnect,`SSE_RECONNECTED was not stored for session ${clientSessionId} and case ${caseId}`);
     const eventTypes = new Set((await host.database.query<{event_type:string}>(
       "SELECT DISTINCT event_type FROM pilot_analytics_events WHERE client_session_id=$1",[clientSessionId])).rows.map(row=>row.event_type));
     for (const type of ["SESSION_ENV","VIEW_ENTER","VIEW_LEAVE","UI_CLICK","SSE_RECONNECTED"]) {
@@ -310,7 +304,7 @@ test("PILOT workspace redirects on an initial 401, then an email session opens a
   }
 });
 
-test("PILOT home survives a plan-list failure and both feedback answers survive immediate reload", {timeout:45_000}, async () => {
+test("PILOT home survives a plan-list failure and booking feedback survives immediate reload", {timeout:45_000}, async () => {
   const host = await startWorkspaceFixture({pilot:true});
   const browser = await chromium.launch({headless:true,args:["--disable-background-networking"]});
   const context = await browser.newContext({baseURL:host.baseUrl,reducedMotion:"reduce"});
@@ -331,7 +325,8 @@ test("PILOT home survives a plan-list failure and both feedback answers survive 
     await page.getByRole("alert").filter({hasText:"Could not load plans."}).waitFor();
     await page.locator("#message").fill(datedWorkspaceRequest("Find a sushi dinner for two in Tokyo"));
     await page.locator("#send").click();
-    await page.getByText("Was this helpful?").waitFor();
+    await page.locator("#candidate-card").waitFor();
+    assert.equal(await page.locator("#pilot-usefulness").count(),0);
     const clickAndReload = async (button:Locator) => {
       const reload = page.waitForEvent("load");
       await button.evaluate(element=>{
@@ -350,9 +345,6 @@ test("PILOT home survives a plan-list failure and both feedback answers survive 
       } while (Date.now()<deadline);
       return rows;
     }
-    await clickAndReload(page.locator("#pilot-useful-no"));
-    assert.deepEqual(await feedbackAfterReload("SELECT useful,comment FROM pilot_usefulness_feedback"),
-      [{useful:false,comment:null}]);
     await page.locator("#choose").click();
     const opening = page.waitForEvent("popup");
     await page.locator("#departure").click();
@@ -371,7 +363,7 @@ test("PILOT home survives a plan-list failure and both feedback answers survive 
   }
 });
 
-test("PILOT telemetry upload failures leave search, About, and usefulness feedback usable", {timeout:45_000}, async () => {
+test("PILOT telemetry upload failures leave search and About usable", {timeout:45_000}, async () => {
   const host = await startWorkspaceFixture({pilot:true});
   const browser = await chromium.launch({headless:true,args:["--disable-background-networking"]});
   const context = await browser.newContext({baseURL:host.baseUrl,reducedMotion:"reduce"});
@@ -412,8 +404,9 @@ test("PILOT telemetry upload failures leave search, About, and usefulness feedba
     void firstFailure.catch(()=>{});
     await page.locator("#message").fill(datedWorkspaceRequest("Find a sushi dinner for two in Tokyo"));
     await page.locator("#send").click();
-    await page.getByText("Was this helpful?").waitFor();
     await page.locator("#candidate-panel").waitFor();
+    assert.equal(await page.locator("#pilot-usefulness").count(),0);
+    assert.equal(await page.getByText("Was this helpful?",{exact:false}).count(),0);
     assert.equal(await page.locator("#landing-atmosphere").getAttribute("data-mode"),"off");
     await page.clock.runFor(5_100);
     assert.equal(await (await firstFailure).finished(),null);
@@ -424,9 +417,6 @@ test("PILOT telemetry upload failures leave search, About, and usefulness feedba
     await page.locator("#details").waitFor();
     await page.locator("#details-back").click();
     await page.locator("#candidate-panel").waitFor();
-    await page.locator("#pilot-useful-yes").click();
-    await page.locator("#pilot-usefulness-save").click();
-    await page.getByText("Thank you for the feedback.").waitFor();
     const [failedRequest] = await Promise.all([
       page.waitForEvent("requestfailed",{predicate:isPilotEvents}),
       page.clock.runFor(5_100),
@@ -434,8 +424,8 @@ test("PILOT telemetry upload failures leave search, About, and usefulness feedba
     assert.equal(failedRequest.failure()?.errorText,"net::ERR_FAILED");
     assert.ok(uploadAttempts>=2);
     await assertWorkspaceUnaffected();
-    assert.deepEqual((await host.database.query("SELECT useful FROM pilot_usefulness_feedback")).rows,[{useful:true}]);
-    assert.equal(await page.getByText("Thank you for the feedback.").isVisible(),true);
+    await page.locator("#details-button").click();
+    await page.locator("#details").waitFor();
   } finally {
     await context.close();
     await browser.close();
@@ -506,7 +496,9 @@ test("PILOT mobile invite login retries a wrong code and retains the draft at th
 
     await page.locator("#message").fill(datedWorkspaceRequest("Find a sushi dinner for two in Tokyo"));
     await page.locator("#send").tap();
-    await page.getByText("Was this helpful?").waitFor();
+    await page.locator("#candidate-card").waitFor();
+    await page.locator("#progress").waitFor({state:"hidden"});
+    assert.equal(await page.locator("#pilot-usefulness").count(),0);
     await page.locator("#new-case").tap();
     await page.locator("#home").waitFor();
     const draft = datedWorkspaceRequest("Find a different dinner for two in Tokyo");

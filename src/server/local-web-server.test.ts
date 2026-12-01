@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { PilotAuthentication, hashPilotToken } from "../application/pilot-authentication.js";
 import { PilotReadQuota } from "../application/pilot-read-quota.js";
 import { PostgresPilotStore } from "../infrastructure/postgres/postgres-pilot-store.js";
+import { pilotObservability } from "./pilot-observability.js";
 import { googleVerifiedEmail, sendResendCode, verifyTurnstile } from "../infrastructure/auth/pilot-auth-transports.js";
 import {fixtureGetRuntime} from "../harness/fixtures/observed-get-session.js";
 import {scriptedBrowserObservation} from "../harness/fixtures/restaurant-observation-model.js";
@@ -120,6 +121,7 @@ interface StartServerOptions {
   readQuota?: PilotReadQuota;
   pilot?: { auth: PilotAuthentication; store: PostgresPilotStore; origin: string };
   turnstile?: LocalWebServerOptions["turnstile"];
+  log?: LocalWebServerOptions["log"];
   liveReadLimits?: Readonly<Record<string, number>>;
   semanticInterpreter?: RestaurantSemanticInterpreterPort;
   partySizeSupplementResolver?: RestaurantPartySizeSupplementResolverPort;
@@ -155,6 +157,7 @@ async function startServer(database: SqlDatabase, clock: FakeClock, options: Sta
     sessions,
     ...(options.pilot ? {pilotAuth:options.pilot.auth,pilotStore:options.pilot.store,publicOrigin:options.pilot.origin} : {}),
     ...(options.turnstile ? {turnstile:options.turnstile} : {}),
+    ...(options.log ? {log:options.log} : {}),
     ...(options.checkReady ? { checkReady: options.checkReady } : {}),
     ...(options.readAssembly ? {readAssembly:options.readAssembly} : {}),
     ...(options.bookingHandoffs ? {bookingHandoffs:options.bookingHandoffs} : {}),
@@ -2390,7 +2393,12 @@ test("3d Turnstile requires a complete key pair in production and permits an emp
     {siteKey:"site",secretKey:"secret"});
 });
 
-test("3d Turnstile guards email sends and quota while Google stays available", {timeout:20_000}, async () => {
+test("3d Turnstile guards email sends and quota while logging only fixed failure details", {timeout:20_000}, async t => {
+  const records: Array<Record<string, unknown>> = [];
+  t.mock.method(console, "log", (value: unknown) => {
+    if (typeof value !== "string") return;
+    try { records.push(JSON.parse(value) as Record<string, unknown>); } catch { /* Unrelated output. */ }
+  });
   await withDatabase(async ({database,clock}) => {
     const store = new PostgresPilotStore(database);
     const origin = "https://praxis.example.test";
@@ -2404,13 +2412,18 @@ test("3d Turnstile guards email sends and quota while Google stays available", {
     },()=>clock.now());
     const calls: Array<{url:string;method:string|undefined;redirect:RequestRedirect|undefined;body:URLSearchParams}> = [];
     let aborted = false;
-    const running = await startServer(database,clock,{pilot:{store,auth,origin},turnstile:{
+    const running = await startServer(database,clock,{pilot:{store,auth,origin},log:pilotObservability(undefined),turnstile:{
       siteKey:"turnstile-fixture-site",
       verify:(token,remoteIp) => verifyTurnstile({secretKey,hostname},token,remoteIp,async (url,init) => {
         const body = init?.body as URLSearchParams;
         calls.push({url:String(url),method:init?.method,redirect:init?.redirect,body});
         switch (body.get("response")) {
-          case "rejected": return Response.json({success:false,hostname});
+          case "rejected": return Response.json({success:false,hostname,"error-codes":[
+            "invalid-input-response", "upstream-person@example.test", "invalid-input-response",
+            "timeout-or-duplicate", "missing-input-secret", "invalid-input-secret", "missing-input-response",
+            "bad-request", "internal-error", "raw-upstream-token",
+          ]});
+          case "network-error": throw new Error("raw-upstream-network-error");
           case "wrong-host": return Response.json({success:true,hostname:"other.example.test"});
           case "no-host": return Response.json({success:true});
           case "bad-status": return Response.json({success:true,hostname},{status:503});
@@ -2454,13 +2467,33 @@ test("3d Turnstile guards email sends and quota while Google stays available", {
       const missing = await post(emailStart,new URLSearchParams({email}));
       assert.equal(missing.status,400);
       assert.match(await assertWidget(missing),/Complete the security check and try again\./);
+      const blank = await post(emailStart,{email,"cf-turnstile-response":"   "});
+      assert.equal(blank.status,400);
       assert.equal(calls.length,0);
-      for (const token of ["rejected","wrong-host","no-host","bad-status","timeout"]) {
+      for (const token of ["rejected","wrong-host","no-host","bad-status","timeout","network-error"]) {
         const denied = await post(emailStart,{email,"cf-turnstile-response":token});
         assert.equal(denied.status,400,token);
         assert.equal((await denied.json()).code,"TURNSTILE_FAILED");
       }
       assert.equal(aborted,true);
+      const failures = records.filter(row => row.event === "TURNSTILE_VERIFY_FAILED");
+      const envelope = { event: "TURNSTILE_VERIFY_FAILED", stage: "AUTH", code: "TURNSTILE_FAILED" };
+      assert.deepEqual(failures, [
+        {...envelope, reason: "MISSING_TOKEN"},
+        {...envelope, reason: "MISSING_TOKEN"},
+        {...envelope, reason: "REJECTED", errorCodes: ["invalid-input-response","unknown-error-code","timeout-or-duplicate",
+          "missing-input-secret","invalid-input-secret","missing-input-response","bad-request","internal-error"]},
+        {...envelope, reason: "HOSTNAME_MISMATCH"},
+        {...envelope, reason: "HOSTNAME_MISMATCH"},
+        {...envelope, reason: "HTTP_STATUS", status: 503},
+        {...envelope, reason: "TIMEOUT"},
+        {...envelope, reason: "NETWORK_ERROR"},
+      ]);
+      const logs = JSON.stringify(records);
+      for (const sensitive of [secretKey,email,hostname,"other.example.test","127.0.0.1","upstream-person@example.test",
+        "raw-upstream-token","raw-upstream-network-error","wrong-host","no-host","bad-status"]) {
+        assert.ok(!logs.includes(sensitive), "Turnstile logs must omit request and upstream values");
+      }
       assert.deepEqual(sent,[]);
       const emailQuota = () => database.query<{count:number}>("SELECT count FROM pilot_global_daily_limits WHERE scope='EMAIL_UTC'");
       assert.deepEqual((await emailQuota()).rows,[]);
@@ -2469,7 +2502,7 @@ test("3d Turnstile guards email sends and quota while Google stays available", {
       assert.equal(google.status,303);
       const googleUrl = new URL(google.headers.get("location")!);
       assert.equal(googleUrl.hostname,"accounts.google.com");
-      assert.equal(calls.length,5);
+      assert.equal(calls.length,6);
       const query = new URLSearchParams({state:googleUrl.searchParams.get("state")!,code:"fixture"});
       const login = await fetch(running.baseUrl+"/api/auth/google/callback?"+query,
         {redirect:"manual",headers:{cookie:cookieFrom(google)}});

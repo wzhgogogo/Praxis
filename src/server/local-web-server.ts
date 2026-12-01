@@ -8,7 +8,7 @@ import { PilotAuthentication } from "../application/pilot-authentication.js";
 import { PilotReadQuota } from "../application/pilot-read-quota.js";
 import { WorkspaceRequestError } from "../application/workspace-request-error.js";
 import { PostgresPilotStore, type SignupMode } from "../infrastructure/postgres/postgres-pilot-store.js";
-import { googleVerifiedEmail, sendResendCode, TURNSTILE_ORIGIN, verifyTurnstile } from "../infrastructure/auth/pilot-auth-transports.js";
+import { googleVerifiedEmail, sendResendCode, TURNSTILE_ORIGIN, verifyTurnstile, type TurnstileVerificationResult } from "../infrastructure/auth/pilot-auth-transports.js";
 import { pilotLoginPage, pilotPrivacyPage } from "./pilot-login-page.js";
 import { ATTRIBUTION_COOKIE, encodeFirstTouch, firstTouch, readFirstTouch } from "./pilot-attribution.js";
 import { parsePilotClientEvents } from "./pilot-client-events.js";
@@ -259,7 +259,7 @@ export interface LocalWebServerOptions {
   publicOrigin?: string;
   pilotAuth?: PilotAuthentication;
   pilotStore?: PostgresPilotStore;
-  turnstile?: { siteKey: string; verify: (token: string, remoteIp: string) => Promise<boolean> };
+  turnstile?: { siteKey: string; verify: (token: string, remoteIp: string) => Promise<TurnstileVerificationResult> };
   contactEmail?: string | undefined;
   trustCloudflareClientIp?: boolean;
   log?: ReturnType<typeof pilotObservability>;
@@ -397,12 +397,21 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
         await auth.limit("auth-ip",ip,25);
         if (method === "POST" && url.pathname === "/api/auth/email/start") {
           const body = await authBody(request);
-        if (options.turnstile) {
-          const token = body["cf-turnstile-response"];
-          if (typeof token !== "string" || !token.trim() || !await options.turnstile.verify(token,ip)) {
-            throw new WorkspaceRequestError(400,"TURNSTILE_FAILED","Complete the security check and try again.");
+          if (options.turnstile) {
+            const token = body["cf-turnstile-response"];
+            const verification: TurnstileVerificationResult | { ok: false; reason: "MISSING_TOKEN" } =
+              typeof token === "string" && token.trim()
+                ? await options.turnstile.verify(token, ip)
+                : { ok: false, reason: "MISSING_TOKEN" };
+            if (!verification.ok) {
+              options.log?.({
+                event: "TURNSTILE_VERIFY_FAILED", stage: "AUTH", code: "TURNSTILE_FAILED", reason: verification.reason,
+                ...("status" in verification && verification.status !== undefined ? { status: verification.status } : {}),
+                ...("errorCodes" in verification && verification.errorCodes?.length ? { errorCodes: verification.errorCodes } : {}),
+              });
+              throw new WorkspaceRequestError(400,"TURNSTILE_FAILED","Complete the security check and try again.");
+            }
           }
-        }
           const id = await auth.startEmail(requireString(body,"email"),optionalInvite(body));
           const headers = [sessionCookie(id,secureCookies,600,EMAIL_COOKIE)];
           if (isForm(request)) redirect(response,"/login?step=code",headers);

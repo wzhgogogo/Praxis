@@ -5,7 +5,7 @@ const views = ["HOME","CANDIDATES","DETAILS","SAVED","HANDOFF","READING","EMPTY"
 const actions = [
   "send","menu","new-case","case-link","stop","question-stop","next","previous","details-button","choose","departure",
   "direct-source","saved","bookmark","refresh","find-more","empty-more","empty-retry","use-location","cover-open",
-  "detail-photo-open","pilot-useful-yes","pilot-useful-no","pilot-usefulness-save","pilot-preference-save","pilot-booking-save","logout",
+  "detail-photo-open","pilot-preference-save","pilot-booking-save","logout",
 ];
 const boundedTime = (value: unknown): boolean => Number.isInteger(value) && Number(value) >= 0 && Number(value) <= 86_400_000;
 const allowed = (values: readonly string[]) => (value: unknown): boolean => typeof value === "string" && values.includes(value);

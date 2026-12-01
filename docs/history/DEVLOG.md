@@ -149,3 +149,9 @@ worker 在截断诊断首行前按完整 Playwright Call log 分类。已派发�
 基于 `cf9e7da35`，状态为 draft / not integrated。Guard 为当前文档注册私有隔离世界，在 Chromium 序列化表单时捕获原生 `formdata`；暂停后的 Gate 只等待绑定事件并精确校验请求字段。已观察且仍连接的同文档表单、受信输入审批、同源和完整多重集约束继续验证。同文档再观察保留输入记录，文档切换作废原凭证。只有未撤销的原生 submit 默认动作可为弹窗生成表单凭证，且只可消费一次。
 
 覆盖普通具名提交和录制 Tabelog DOM 上点击同步写入隐藏 `sw` 的脚本提交。线上 Cloudflare 结果交付和阶段分布待重新部署后实测。[本机验收](TEST-LOG.md#keenway-before-navigation-form-evidence-20261201)
+
+<a id="keenway-pilot-feedback-turnstile-20261201"></a>
+
+## 2026-12-01 · PILOT 结果页与 Turnstile 失败诊断
+
+状态为 draft / not integrated。结果页移除实用性提问及它的点击遥测。预订出发后的回访、侧栏隐私入口、已有反馈表和历史迁移保留。登录发码时，Turnstile 拒绝只输出固定失败原因、可选 HTTP 状态和最多八项去重后的公开协议错误码。缺失或空白 token 在本地拒绝，未知上游错误码统一归类。[本机验收](TEST-LOG.md#keenway-pilot-feedback-turnstile-20261201) · [Cloudflare Siteverify 错误码](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/#error-codes-reference)

@@ -36,21 +36,44 @@ export async function googleVerifiedEmail(options: GoogleOptions, code: string, 
   };
 }
 
+const turnstileErrorCodes = new Set([
+  "missing-input-secret", "invalid-input-secret", "missing-input-response", "invalid-input-response",
+  "bad-request", "timeout-or-duplicate", "internal-error",
+]);
+
+export type TurnstileVerificationResult = { ok: true } | {
+  ok: false;
+  reason: "HTTP_STATUS" | "TIMEOUT" | "NETWORK_ERROR" | "HOSTNAME_MISMATCH" | "REJECTED";
+  status?: number;
+  errorCodes?: string[];
+};
+
 export async function verifyTurnstile(options: { secretKey: string; hostname: string }, token: string, remoteIp: string,
-  transport = fetch): Promise<boolean> {
+  transport = fetch): Promise<TurnstileVerificationResult> {
+  const signal = AbortSignal.timeout(5_000);
   try {
-    const response = await transport(`${TURNSTILE_ORIGIN}/turnstile/v0/siteverify`, {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(5_000),
+    const response = await transport(TURNSTILE_ORIGIN + "/turnstile/v0/siteverify", {
+      method: "POST", redirect: "error", signal,
       body: new URLSearchParams({ secret: options.secretKey, response: token, remoteip: remoteIp }),
     });
     if (response.status !== 200) {
       void response.body?.cancel().catch(() => {});
-      return false;
+      return { ok: false, reason: "HTTP_STATUS", status: response.status };
     }
-    const result = await response.json() as { success?: unknown; hostname?: unknown } | null;
-    return result?.success === true && result.hostname === options.hostname;
-  } catch {
-    return false;
+    const result = await response.json() as { success?: unknown; hostname?: unknown; "error-codes"?: unknown } | null;
+    if (result?.success === true) {
+      return result.hostname === options.hostname ? { ok: true } : { ok: false, reason: "HOSTNAME_MISMATCH" };
+    }
+    const errorCodes = new Set<string>();
+    if (Array.isArray(result?.["error-codes"])) {
+      for (const code of result["error-codes"]) {
+        errorCodes.add(typeof code === "string" && turnstileErrorCodes.has(code) ? code : "unknown-error-code");
+        if (errorCodes.size === 8) break;
+      }
+    }
+    return { ok: false, reason: "REJECTED", ...(errorCodes.size ? { errorCodes: [...errorCodes] } : {}) };
+  } catch (error) {
+    return { ok: false, reason: signal.aborted || error instanceof Error && error.name === "TimeoutError" ? "TIMEOUT" : "NETWORK_ERROR" };
   }
 }
 

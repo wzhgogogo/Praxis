@@ -330,3 +330,22 @@ macOS arm64，Node `v24.4.1`。基线为 `fee0b15b1`，修复版用相同工作�
 之前的隔离 worker 诊断在 100、175、250ms 单程延迟下复现 12/12 次取证超时。当前定向隔离 CDP 回归 10/10，包含 175ms 单程延迟下的具名按钮与 Tabelog 点击写入 `sw` 两个正例，结果端每例收到一个请求，并产生有效 `formSubmission`。暂扣私有 binding 时，保持超时及目标零请求。
 
 `observed-get-form.test.ts` 4/4，两种传输均覆盖原生弹窗、一次性消费、两个程序化 FormData 伪造弹窗、同文档再次观察后仍拒绝未批准输入，及已捕获的 FormData 不能放行普通导航。独立 Guard 契约 73/73。以上为本机测试，线上 Cloudflare 效果待验证。
+
+<a id="keenway-pilot-feedback-turnstile-20261201"></a>
+
+## 2026-12-01 · PILOT 结果页、Turnstile 与整体验收
+
+Turnstile 定向 PGlite/HTTP 测试 2/2，实际结构化日志覆盖空白及缺失 token、域名不匹配、服务端拒绝、HTTP 503、超时和网络错误。夹具验证白名单与未知码折叠、去重和八项上限，日志无原 token、密钥、IP、邮件或上游域名。桌面 1440×900 与移动 390×844 的本机 Chromium 截图均复核，结果卡正常显示且无实用性提问或横向溢出。
+
+浏览器回归使用本机夹具。Turnstile 使用本机替代传输。线上 Cloudflare Browser Run 与真实 Siteverify 仍待重新部署后检验。
+
+PILOT 定向浏览器 6/6，保留登录、预订回访立即刷新、遥测两种失败下的搜索与 About、以及移动端配额的断言。对应等待点改为结果卡片，并验证退役模块不存在。
+
+| 命令 | 结果 | 退出码 |
+| --- | --- | ---: |
+| `npm run check:worktree` | 通过，`sparse: true` | 0 |
+| `npm run typecheck` | 通过 | 0 |
+| `npm run arch:check` | 通过，禁止依赖 0 | 0 |
+| `npm run build` | 通过 | 0 |
+| `npm test` | 2,035/2,035，零失败、跳过和取消 | 0 |
+| `npm run test:browser:fixture` | Chromium 638/638（G2 5/5，其余 633/633），G6 160/160，均零失败、跳过和取消 | 0 |

@@ -330,11 +330,4 @@ export const PILOT_WORKSPACE_PAGE = LOCAL_WORKSPACE_PAGE
 <button data-answer="NO">Not yet</button></div>
 <form id="pilot-booking-feedback" class="pilot-feedback" hidden>
 <label for="pilot-booking-note">Which place &amp; how did you book (or what got in the way)?</label>
-<input id="pilot-booking-note" maxlength="500" placeholder="Optional note"><button id="pilot-booking-save">Save feedback</button></form></section>`)
-  .replace('<section id="details" class="panel" hidden>', `
-<section id="pilot-usefulness" class="pilot-feedback" hidden>
-<div id="pilot-usefulness-options">Was this helpful? <button id="pilot-useful-yes">Yes</button><button id="pilot-useful-no">No</button></div>
-<form id="pilot-usefulness-form" hidden><label for="pilot-usefulness-note">Anything you’d like to add?</label>
-<input id="pilot-usefulness-note" maxlength="500" placeholder="Optional note"><button id="pilot-usefulness-save">Send feedback</button></form>
-<p id="pilot-usefulness-thanks" role="status" hidden>Thank you for the feedback.</p></section>
-<section id="details" class="panel" hidden>`);
+<input id="pilot-booking-note" maxlength="500" placeholder="Optional note"><button id="pilot-booking-save">Save feedback</button></form></section>`);
