@@ -1,9 +1,9 @@
 # ADR-0056 内测身份和读取配额
 
 - Status: Accepted for 3d and 3B by user direction
-- Document revision: 1.1
-- Last updated: 2026-11-26
-- Evidence status: draft / not integrated
+- Document revision: 1.2
+- Last updated: 2026-12-01
+- Evidence status: 已合入本地 `main`。线上 Google OAuth 与邮箱验证码 + Turnstile 已手工确认。独立容器内三次串行入口探针与规模化 Live Read-only 转入 Phase 3e。[收尾验收](../STATUS.md#验收证据)
 
 正式身份以邮箱证明为前提。规范化邮箱对应唯一 Workspace 用户，Google 同时绑定稳定 subject。Google 对当前邮箱具备权威性时可走 OAuth，其他邮箱用 Resend 验证。电子邮件验证码和登录会话保存验证摘要，OAuth 状态一次消费。身份和配额不授予餐厅侧写权限。
 

@@ -349,3 +349,20 @@ PILOT 定向浏览器 6/6，保留登录、预订回访立即刷新、遥测两�
 | `npm run build` | 通过 | 0 |
 | `npm test` | 2,035/2,035，零失败、跳过和取消 | 0 |
 | `npm run test:browser:fixture` | Chromium 638/638（G2 5/5，其余 633/633），G6 160/160，均零失败、跳过和取消 | 0 |
+
+<a id="phase-3d-closeout-20261201"></a>
+
+## 2026-12-01 · Phase 3d 收尾验收
+
+代码基线 `877f2f84e`。以下 Offline / Fixture / 录制回归门禁在合并本地 `main` 的 `cfbb8e55f659968694f295e8d959a0518727f501` 上运行，最终收尾提交记入实际结果。
+
+| 命令 | 结果 | 退出码 |
+| --- | --- | ---: |
+| `npm run check:worktree` | 通过，`sparse: true` | 0 |
+| `npm run typecheck` | 通过 | 0 |
+| `npm run arch:check` | 通过，禁止依赖 0 | 0 |
+| `npm run build` | 通过 | 0 |
+| `npm test` | 2,035/2,035，零失败、零跳过、零取消 | 0 |
+| `npm run test:browser:fixture` | Chromium 638/638（G2 5/5，其余 633/633），G6 160/160，均零失败、零跳过、零取消 | 0 |
+
+Live Cloud 部署采用用户于 2026-12-01 提供的手工实测证据。线上 Google OAuth、邮箱验证码 + Turnstile 及案例 `restaurant:4d496d8a3e2ec53577cb0d1b` 的搜索到卡片交付均通过。本次收尾未发起线上调用。独立容器内三次串行入口探针、规模化 Live Read-only 和 Controlled Live-write 各自待验。[线上结果与 Phase 3e 范围](../STATUS.md#live-cloud-部署与手工实测)

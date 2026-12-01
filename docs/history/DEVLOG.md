@@ -155,3 +155,11 @@ worker 在截断诊断首行前按完整 Playwright Call log 分类。已派发�
 ## 2026-12-01 · PILOT 结果页与 Turnstile 失败诊断
 
 状态为 draft / not integrated。结果页移除实用性提问及它的点击遥测。预订出发后的回访、侧栏隐私入口、已有反馈表和历史迁移保留。登录发码时，Turnstile 拒绝只输出固定失败原因、可选 HTTP 状态和最多八项去重后的公开协议错误码。缺失或空白 token 在本地拒绝，未知上游错误码统一归类。[本机验收](TEST-LOG.md#keenway-pilot-feedback-turnstile-20261201) · [Cloudflare Siteverify 错误码](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/#error-codes-reference)
+
+<a id="phase-3d-closeout-20261201"></a>
+
+## 2026-12-01 · Phase 3d 收尾
+
+代码基线 `877f2f84e`，合并本地 `main` 的提交为 `cfbb8e55f659968694f295e8d959a0518727f501`。保留评测语料目录、评测 README 和双方索引链接。Phase 3d 在本地 `main` 签收 Keenway 单协调容器部署、PILOT 认证、账号与平台配额、来源限流、远端 CDP 批处理及导航前原生表单取证。收尾提交只修改文档。
+
+用户线上手工走查已确认登录、只读搜索和卡片交付。独立容器入口探针、运行延迟、渐进首卡埋点、失败重试和规模化只读质量验证转入 Phase 3e。[当前状态](../STATUS.md) · [六项门禁](TEST-LOG.md#phase-3d-closeout-20261201)

@@ -1,9 +1,9 @@
 # 3d Cloudflare 部署与来源探针
 
-- Status: Draft
-- Document revision: 0.3
-- Last updated: 2026-11-30
-- Evidence status: draft / not integrated
+- Status: Accepted
+- Document revision: 0.4
+- Last updated: 2026-12-01
+- Evidence status: 已合入本地 `main`。线上只读搜索与卡片交付已手工确认。独立容器内三次串行入口探针与规模化 Live Read-only 转入 Phase 3e。[收尾验收](../STATUS.md#验收证据)
 - Related ADR: [ADR-0055](../decisions/0055-single-container-deployment.md)
 
 ## 部署入口

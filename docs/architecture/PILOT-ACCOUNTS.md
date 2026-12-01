@@ -1,9 +1,9 @@
 # 3d 内测账号、配额与数据运维
 
-- Status: Draft
-- Document revision: 0.5
-- Last updated: 2026-11-30
-- Evidence status: draft / not integrated
+- Status: Accepted
+- Document revision: 0.6
+- Last updated: 2026-12-01
+- Evidence status: 已合入本地 `main`。线上 Google OAuth 与邮箱验证码 + Turnstile 已手工确认。独立容器内三次串行入口探针与规模化 Live Read-only 转入 Phase 3e。[收尾验收](../STATUS.md#验收证据)
 - Related ADR: [ADR-0056](../decisions/0056-pilot-identity-and-read-quota.md)
 
 ## 部署和邀请

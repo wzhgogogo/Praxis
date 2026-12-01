@@ -1,8 +1,8 @@
 # Praxis Roadmap
 
 - Status: Accepted
-- Document revision: 4.1
-- Last updated: 2026-11-25
+- Document revision: 4.2
+- Last updated: 2026-12-01
 - Source of truth for: 产品纵向阶段、进入条件、范围和退出标准。
 - Related documents: [STATUS](STATUS.md) · [MVP PRD](product/MVP-PRD.md) · [ADR 索引](decisions/README.md) · [历史路线图](superseded/ROADMAP-BEFORE-REPOSITORY-REVIEW.md)
 
@@ -15,12 +15,9 @@
 | Phase 3a | 受审查的来源读取、网络边界、公开控件与页面观察。 |
 | Phase 3b | 同店身份、条件和空位证据的只读调查，来源交接与诊断验证。 |
 | Phase 3c | 响应式选店工作区、About 与相册、条件调整、来源问答和 B1 交接。 |
+| Phase 3d | Keenway 单协调容器部署、PILOT 认证与配额、来源限流及远端 CDP 只读链路。 |
 
 完成状态按各阶段已验证的范围签收。测试分母、人工走查与仍未验证的能力见 [STATUS](STATUS.md)。旧阶段的计划、取舍和验收背景见 [历史归档](superseded/README.md)。
-
-## Phase 3d · Auth、部署和限流
-
-下一步把现有工作区接到可部署、可控制的服务入口，核对认证、授权范围、用户隔离与来源限流。验证以部署路径和已批准的访问边界为准。
 
 ## Phase 3e · 运行与只读质量验证
 
