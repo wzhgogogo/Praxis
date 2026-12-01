@@ -26,7 +26,7 @@ const competitionResult:{startedAt?:number;finishedAt?:number;outcome?:string;er
 const listener=(value:unknown)=>{
  emit('FORM_EVIDENCE',value);
  const event=value as {stage?:string;phase?:string};
- if(competition==='SNAPSHOT'&&!competingSnapshot&&event.stage==='SUBMISSION_SNAPSHOT'&&event.phase==='START'){
+ if(competition==='SNAPSHOT'&&!competingSnapshot&&event.stage==='GUARD_EVIDENCE'&&event.phase==='START'){
   competitionResult.startedAt=performance.now();
   competingSnapshot=session!.snapshot().then(()=>{competitionResult.outcome='COMPLETED';},error=>{competitionResult.outcome='FAILED';competitionResult.error=safeRecord(error instanceof Error?{name:error.name,message:error.message,cause:error.cause instanceof Error?{name:error.cause.name,message:error.cause.message}:error.cause}:error);}).finally(()=>{competitionResult.finishedAt=performance.now();});
  }

@@ -1,8 +1,8 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {normalizedTextKey} from "../../core/text-key.js";
 import type {BrowserPageControl} from "./browser-runtime.js";
 import { channel } from "node:diagnostics_channel";
-import type { ElementHandle, JSHandle, Page } from "playwright-core";
+import type { CDPSession, ElementHandle, Page } from "playwright-core";
 
 import type { BrowserPublicInputSource } from "./browser-runtime.js";
 
@@ -38,16 +38,116 @@ export function assertPublicReadInput(value: string, source?: BrowserPublicInput
   }
 }
 
-/**
- * Native forms observed by the runtime, bound to their actual document and
- * element handles. No page/model assertion can register a form or input origin.
- * Website defaults are returned only to that same website. All values inserted
- * by this runtime must first pass assertPublicReadInput; unknown fills are
- * refused before the page receives them.
- */
+const bindingPrefix = "__keenwayFormEvidence_";
+const maxPendingFormRecords = 64;
+
+type Entry = [string, string];
+type RecordScope = { documentId: string; target: string; nativeSubmit: boolean };
+type FormRecord = RecordScope & (
+  | { admitted: true; formId: number; action: string; entries: Entry[]; inserted: Array<{ key: string; value: string; source: BrowserPublicInputSource }> }
+  | { admitted: false; actionOrigin: string; actionPathname: string }
+);
+type FormWorld = {
+  contextId: number;
+  documentId: string;
+  binding: string;
+  controller: string;
+  observed: boolean;
+  records: FormRecord[];
+  overflow: boolean;
+  changed: Set<() => void>;
+};
+
+/** Runs in a Chromium isolated world. Native events stay tied to the original DOM nodes. */
+function createFormEvidenceController(binding: string, documentId: string) {
+  const owner = document;
+  const publish = (globalThis as unknown as Record<string, (value: string) => void>)[binding]!;
+  const inputs: Array<{ node: HTMLInputElement | HTMLTextAreaElement; value: string; approved?: boolean }> = [];
+  const insertions: Array<{ node: Element; value: string; source: BrowserPublicInputSource }> = [];
+  let observedForms = new Map<HTMLFormElement, number>();
+  let submitter: HTMLInputElement | HTMLButtonElement | undefined;
+  let pendingSubmit: SubmitEvent | undefined;
+  const button = (node: EventTarget | null) =>
+    node instanceof HTMLInputElement || node instanceof HTMLButtonElement ? node : undefined;
+
+  window.addEventListener("input", event => {
+    const node = event.target;
+    if (event.isTrusted && (node instanceof HTMLTextAreaElement || node instanceof HTMLInputElement
+      && !["checkbox", "radio", "range", "button", "submit", "reset"].includes(node.type))) inputs.push({ node, value: node.value });
+  }, true);
+  window.addEventListener("click", event => {
+    if (!event.isTrusted) return;
+    submitter = button(event.target instanceof Element ? event.target.closest("button,input") : null);
+    // A previous click's programmatic serialization cannot be consumed under this one.
+    publish(JSON.stringify({ documentId, reset: true }));
+  }, true);
+  window.addEventListener("submit", event => {
+    if (!event.isTrusted || !(event.target instanceof HTMLFormElement)) return;
+    pendingSubmit = event;
+    setTimeout(() => { if (pendingSubmit === event) pendingSubmit = undefined; }, 0);
+  }, true);
+  window.addEventListener("formdata", event => {
+    const form = event.target;
+    if (!event.isTrusted || !(form instanceof HTMLFormElement)) return;
+    const pending = pendingSubmit;
+    const matchesPendingSubmit = pending !== undefined && pending.target === form && pending.isTrusted && pending.eventPhase === Event.NONE;
+    const nativeSubmit = matchesPendingSubmit && !pending.defaultPrevented;
+    if (matchesPendingSubmit) pendingSubmit = undefined;
+    const candidate = (matchesPendingSubmit ? button(pending.submitter) : undefined) ?? submitter;
+    const actual = candidate?.form === form ? candidate : undefined;
+    const method = actual?.hasAttribute("formmethod") ? actual.formMethod : Reflect.get(HTMLFormElement.prototype, "method", form) as string;
+    if (method.toLowerCase() !== "get") return;
+    const action = new URL(actual?.hasAttribute("formaction") ? actual.formAction : Reflect.get(HTMLFormElement.prototype, "action", form) as string);
+    const target = actual?.hasAttribute("formtarget") ? actual.formTarget : Reflect.get(HTMLFormElement.prototype, "target", form) as string;
+    const scope = { documentId, target, nativeSubmit };
+    const formId = observedForms.get(form);
+    if (document !== owner || formId === undefined || !form.isConnected || form.ownerDocument !== owner
+      || inputs.some(input => input.node.form === form && !input.approved)) {
+      publish(JSON.stringify({ ...scope, admitted: false, actionOrigin: action.origin, actionPathname: action.pathname }));
+      return;
+    }
+    const entries: Entry[] = [];
+    for (const [key, value] of event.formData) {
+      if (typeof value !== "string") {
+        publish(JSON.stringify({ ...scope, admitted: false, actionOrigin: action.origin, actionPathname: action.pathname }));
+        return;
+      }
+      entries.push([key, value]);
+    }
+    const inserted = insertions.flatMap(entry => {
+      const node = entry.node;
+      return (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) && node.isConnected
+        && node.form === form && node.value === entry.value ? [{ key: node.name, value: node.value, source: entry.source }] : [];
+    });
+    publish(JSON.stringify({ ...scope, admitted: true, formId, action: action.href, entries, inserted }));
+  }, false);
+
+  return {
+    observe() {
+      if (document !== owner) return false;
+      observedForms = new Map(Array.from(owner.forms, (form, id) => [form, id]));
+      submitter = undefined;
+      return true;
+    },
+    prepareClick(element: Element) { submitter = button(element); },
+    approve(element: Element, value: string, source: BrowserPublicInputSource) {
+      if (document !== owner || element.ownerDocument !== owner) throw new Error("Form input document changed");
+      const input = inputs.at(-1);
+      if (input?.node === element && input.value === value) input.approved = true;
+      insertions.push({ node: element, value, source });
+    },
+  };
+}
+
+function normalizedEntries(entries: Iterable<Entry>): string {
+  return JSON.stringify([...entries].map(([key, value]) => [key.replace(/\r?\n/g, "\r\n"), value.replace(/\r?\n/g, "\r\n")])
+    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
+}
+
+/** The observed form can only authorize what Chromium actually serialized for the same document. */
 export class PlaywrightObservedGetForms {
-  private readonly documents = new WeakMap<Page, { url: string; document: JSHandle<Document>; forms: ElementHandle<HTMLFormElement>[]; inputEvents: JSHandle<Array<{ node: HTMLInputElement | HTMLTextAreaElement; value: string; approved?: boolean }>> }>();
-  private readonly insertions = new WeakMap<Page, Array<{ element: ElementHandle; value: string; source: BrowserPublicInputSource }>>();
+  private readonly sessions = new WeakMap<Page, { session: CDPSession; frameId: string }>();
+  private readonly documents = new WeakMap<Page, FormWorld>();
   private readonly observedPageValues=new WeakMap<Page,{text:Set<string>;controls:Set<string>}>();
   private readonly insertedValueHashes=new WeakMap<Page,Set<string>>();
   private valueHash(value:string):string {return createHash("sha256").update(normalizedTextKey(value)).digest("hex");}
@@ -74,130 +174,171 @@ export class PlaywrightObservedGetForms {
     // is owned by this read, and is retired by beginReadScope, not by a route.
     return this.readInputs.get(page)??[];
   }
-  /** Pause query observation until the actual fill succeeds or fails. */
-  async fill(page:Page,element:ElementHandle,value:string,source:BrowserPublicInputSource,perform:()=>Promise<void>):Promise<void> {
-    assertPublicReadInput(value,source);
-    let release!:()=>void;const generation=this.readGenerations.get(page)??0;
-    const pending=new Promise<void>(resolve=>{release=resolve;});this.pendingInsertions.set(page,pending);
-    try { await perform(); await this.inserted(page,element,value,source,generation); }
-    finally { release();if(this.pendingInsertions.get(page)===pending)this.pendingInsertions.delete(page); }
+
+  attach(page: Page, session: CDPSession, frameId: string): void {
+    this.sessions.set(page, { session, frameId });
+    session.on("Runtime.bindingCalled", event => {
+      const world = this.documents.get(page);
+      if (!world?.observed || event.name !== world.binding || event.executionContextId !== world.contextId) return;
+      let record: FormRecord | { documentId: string; reset: true };
+      try { record = JSON.parse(event.payload) as typeof record; } catch { return; }
+      if (!record || record.documentId !== world.documentId) return;
+      if ("reset" in record) this.clearRecords(world);
+      else if (world.records.length < maxPendingFormRecords) world.records.push(record);
+      else world.overflow = true;
+      for (const wake of world.changed) wake();
+    });
   }
-  private readonly submitters = new WeakMap<Page, ElementHandle>();
+
+  documentChanged(page: Page): void {
+    this.clearObservedPageValues(page);
+    const world = this.documents.get(page);
+    if (!world) return;
+    this.documents.delete(page);
+    for (const wake of world.changed) wake();
+    // Context-scoped bindings cannot be called in future documents.
+    const session = this.sessions.get(page)?.session;
+    void session?.send("Runtime.removeBinding", { name: world.binding }).catch(() => {});
+  }
+
+  documentId(page: Page): string | undefined { return this.documents.get(page)?.documentId; }
+
+  private async createWorld(page: Page): Promise<FormWorld> {
+    const attached = this.sessions.get(page);
+    if (!attached) throw new Error("Form evidence requires the guarded Chromium page");
+    const { session, frameId } = attached;
+    const documentId = randomUUID();
+    const binding = bindingPrefix + documentId.replaceAll("-", "");
+    const { executionContextId: contextId } = await session.send("Page.createIsolatedWorld", { frameId, worldName: binding });
+    await session.send("Runtime.addBinding", { name: binding, executionContextId: contextId });
+    const installed = await session.send("Runtime.evaluate", {
+      contextId, expression: "(() => { const __name = value => value; return (" + createFormEvidenceController.toString()
+        + ")(" + JSON.stringify(binding) + "," + JSON.stringify(documentId) + "); })()",
+    });
+    if (!installed.result.objectId || installed.exceptionDetails) throw new Error("Could not install form evidence");
+    const world: FormWorld = { contextId, documentId, binding, controller: installed.result.objectId, observed: false, records: [], overflow: false, changed: new Set() };
+    this.documents.set(page, world);
+    return world;
+  }
 
   async observe(page: Page): Promise<void> {
-    const previous = this.documents.get(page);
-    // Keep every form-evidence handle in the document's main execution context.
-    // Resolve all handle ownership before any action so the later atomic read
-    // needs no additional cross-context element resolution.
-    const list = await page.evaluateHandle(() => [...document.forms]);
-    const forms = [...(await list.getProperties()).values()].flatMap(value => {
-      const element = value.asElement(); return element ? [element as ElementHandle<HTMLFormElement>] : [];
-    });
-    await list.dispose();
-    const sameDocument = previous && await previous.document.evaluate(node => node === document).catch(() => false);
-    const documentHandle = sameDocument ? previous.document : await page.evaluateHandle(() => document);
-    const inputEvents = sameDocument ? previous.inputEvents : await page.evaluateHandle(() => {
-      const events: Array<{ node: HTMLInputElement | HTMLTextAreaElement; value: string; approved?: boolean }> = [];
-      document.addEventListener("input", event => {
-        const node = event.target;
-        if (event.isTrusted && (node instanceof HTMLTextAreaElement || node instanceof HTMLInputElement
-          && !["checkbox", "radio", "range", "button", "submit", "reset"].includes(node.type))) events.push({ node, value: node.value });
-      }, true);
-      return events;
-    });
-    if (previous && previous.inputEvents !== inputEvents) {
-      await previous.inputEvents.dispose().catch(() => {});
-      await previous.document.dispose().catch(() => {});
-      await Promise.all((this.insertions.get(page) ?? []).map(entry => entry.element.dispose().catch(() => {})));
-      this.insertions.delete(page);
+    const world = this.documents.get(page) ?? await this.createWorld(page);
+    const observed = await this.call(page, world, "function(){return this.observe()}");
+    if (observed === false) {
+      this.documentChanged(page);
+      await this.observe(page);
+      return;
     }
-    this.documents.set(page, { url: page.url(), document: documentHandle, forms, inputEvents });
-    await Promise.all((previous?.forms ?? []).map(form => form.dispose().catch(() => {})));
+    this.clearRecords(world);
+    world.observed = true;
   }
 
-  async inserted(page: Page, element: ElementHandle, value: string, source: BrowserPublicInputSource,generation=this.readGenerations.get(page)??0): Promise<void> {
+  private async call(page: Page, world: FormWorld, functionDeclaration: string,
+    args: Array<{ objectId: string } | { value: string }> = []): Promise<unknown> {
+    const result = await this.sessions.get(page)!.session.send("Runtime.callFunctionOn", {
+      objectId: world.controller, functionDeclaration, arguments: args, returnByValue: true,
+    });
+    if (result.exceptionDetails || this.documents.get(page) !== world) throw new Error("Form evidence document is no longer active");
+    return result.result.value;
+  }
+
+  private async withNode(page: Page, world: FormWorld, element: ElementHandle,
+    use: (node: { objectId: string }) => Promise<unknown>): Promise<void> {
+    // Playwright runs its dispatcher in-process for launch and connectOverCDP.
+    // Ask the handle's owning CDP session for the native node identity, then
+    // resolve that same node in our isolated world. No page-visible marker.
+    type ChromiumHandle = { _objectId?: string; _context: { delegate: { _client: CDPSession } } };
+    const client = element as unknown as { _connection: { toImpl(value: ElementHandle): ChromiumHandle } };
+    const backend = client._connection.toImpl(element);
+    if (!backend._objectId) throw new Error("Could not identify the observed form control");
+    const { node } = await backend._context.delegate._client.send("DOM.describeNode", { objectId: backend._objectId });
+    const session = this.sessions.get(page)!.session;
+    const { object } = await session.send("DOM.resolveNode", { backendNodeId: node.backendNodeId, executionContextId: world.contextId });
+    if (!object.objectId) throw new Error("Could not bind the observed form control");
+    try { await use({ objectId: object.objectId }); }
+    finally { void session.send("Runtime.releaseObject", { objectId: object.objectId }).catch(() => {}); }
+  }
+
+  async fill(page: Page, element: ElementHandle, value: string, source: BrowserPublicInputSource, perform: () => Promise<void>): Promise<void> {
     assertPublicReadInput(value, source);
-    const observed = this.documents.get(page);
-    if (!observed || observed.url !== page.url()) throw new Error("Public read input document was not observed");
-    await observed.inputEvents.evaluate((events, input) => {
-      const event = events.at(-1);
-      if (event?.node === input.element && event.value === input.value) event.approved = true;
-    }, { element, value });
-    const hashes=this.insertedValueHashes.get(page)??new Set<string>();hashes.add(this.valueHash(value));this.insertedValueHashes.set(page,hashes);
-    if(generation===(this.readGenerations.get(page)??0))this.readInputs.set(page,[...this.readInputs.get(page)??[],value]);
-    const previous = this.insertions.get(page) ?? [];
-    // Keep the handle until the document changes; the registry's next
-    // observation disposes its own refs, so take an independent handle.
-    const retained = await page.evaluateHandle(node => node, element) as ElementHandle;
-    this.insertions.set(page, [...previous, { element: retained, value, source }]);
+    const world = this.documents.get(page);
+    if (!world?.observed) throw new Error("Public read input document was not observed");
+    const generation = this.readGenerations.get(page) ?? 0;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    this.pendingInsertions.set(page, pending);
+    try {
+      await this.withNode(page, world, element, async node => {
+        await perform();
+        await this.call(page, world, "function(node,value,source){return this.approve(node,value,source)}", [node, { value }, { value: source }]);
+      });
+      const hashes = this.insertedValueHashes.get(page) ?? new Set<string>();
+      hashes.add(this.valueHash(value));
+      this.insertedValueHashes.set(page, hashes);
+      if (generation === (this.readGenerations.get(page) ?? 0)) this.readInputs.set(page, [...this.readInputs.get(page) ?? [], value]);
+    } finally {
+      release();
+      if (this.pendingInsertions.get(page) === pending) this.pendingInsertions.delete(page);
+    }
   }
 
   async beforeClick(page: Page, element: ElementHandle): Promise<void> {
-    const retained = await page.evaluateHandle(node => node, element) as ElementHandle;
-    await this.submitters.get(page)?.dispose().catch(() => {});
-    this.submitters.set(page, retained);
+    const world = this.documents.get(page);
+    if (!world?.observed) return;
+    this.clearRecords(world);
+    await this.withNode(page, world, element, node => this.call(page, world, "function(node){return this.prepareClick(node)}", [node]));
   }
 
-  /** Chromium reports a new-window form navigation as windowOpen, without a
-   * frameRequestedNavigation reason. Inspect native form ownership/target;
-   * an unobserved or ambiguous matching form receives no permission. */
-  async popupSubmission(page: Page, requested: URL, windowName: string): Promise<{ evidence?: ObservedGetFormSubmission } | undefined> {
-    const formTarget = await page.evaluate(({ destination, windowName }) => {
-      const url = new URL(destination);
-      return [...document.forms].some(form => {
-        const active = document.activeElement;
-        const submitter = active instanceof HTMLButtonElement || active instanceof HTMLInputElement ? active : undefined;
-        const associated = submitter?.form === form ? submitter : undefined;
-        const action = new URL(associated?.hasAttribute("formaction") ? associated.formAction : form.action);
-        const target = associated?.hasAttribute("formtarget") ? associated.formTarget : form.target;
-        return action.origin === url.origin && action.pathname === url.pathname
-          && (target === "_blank" && !windowName || target === windowName && !["", "_self", "_top", "_parent"].includes(target));
-      });
-    }, { destination: requested.toString(), windowName }).catch(() => true);
-    if (!formTarget) return undefined;
-    const evidence = await this.submission(page, requested);
-    return evidence ? { evidence } : {};
+  private clearRecords(world: FormWorld): void {
+    world.records.length = 0;
+    world.overflow = false;
   }
 
-  async submission(page: Page, requested: URL): Promise<ObservedGetFormSubmission | undefined> {
-    const observed = this.documents.get(page);
-    if (!observed || page.url() !== observed.url || requested.origin !== new URL(observed.url).origin) return undefined;
-    // Read one atomic document snapshot. After Chromium schedules navigation,
-    // a second Runtime.callFunctionOn may wait for that paused navigation. Never
-    // require another browser evaluation to authorize the waiting request.
-    const snapshot = await traceFormEvidence("SUBMISSION_SNAPSHOT", () => observed.document.evaluate((current, input) => {
-      if (current !== document) return [];
-      return input.forms.flatMap(owner => {
-        if (!owner.isConnected || owner.ownerDocument !== document
-          || input.events.some(event => event.node.form === owner && !event.approved)) return [];
-        const actualButton = input.submitter instanceof HTMLButtonElement || input.submitter instanceof HTMLInputElement ? input.submitter : undefined;
-        const button = actualButton?.form === owner ? actualButton : undefined;
-        const method = button?.hasAttribute("formmethod") ? button.formMethod : owner.method;
-        const action = button?.hasAttribute("formaction") ? button.formAction : owner.action;
-        if (method.toLowerCase() !== "get") return [];
-        const entries = [...(button && button.type === "submit" ? new FormData(owner, button) : new FormData(owner)).entries()];
-        if (entries.some(([, value]) => typeof value !== "string")) return [];
-        const inserted = input.insertions.flatMap(entry => {
-          const node = entry.element;
-          return (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) && node.isConnected
-            && node.form === owner && node.value === entry.value ? [{ key: node.name, value: node.value, source: entry.source }] : [];
-        });
-        return [{ action, entries: entries as Array<[string, string]>, inserted }];
-      });
-    }, { forms: observed.forms, events: observed.inputEvents, submitter: this.submitters.get(page), insertions: this.insertions.get(page) ?? [] })).catch(() => []);
-    const matches: ObservedGetFormSubmission[] = [];
-    for (const facts of snapshot) {
-      const action = new URL(facts.action);
-      if (action.origin !== requested.origin || action.pathname !== requested.pathname || action.username || action.password) continue;
-      const normalize = (entries: Iterable<[string, string]>) => JSON.stringify([...entries].map(([key, value]) => [key.replace(/\r?\n/g, "\r\n"), value.replace(/\r?\n/g, "\r\n")]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
-      if (normalize(facts.entries) !== normalize(requested.searchParams.entries())) continue;
-      matches.push({ documentOrigin: requested.origin, actionOrigin: action.origin, actionPathname: action.pathname,
-        fields: facts.entries.map(([key, value]) => ({ key, valueSha256: createHash("sha256").update(value).digest("hex"),
-          source: facts.inserted.find(entry => entry.key === key && entry.value === value)?.source ?? "PAGE" })) });
-    }
-    // Two indistinguishable observed forms cannot establish which one submitted.
-    const receipt = matches.length === 1 ? matches[0] : undefined;
-    try { formEvidence.publish({ stage: "SUBMISSION_RECEIPT", receipt: receipt ?? null, monotonicMs: performance.now() }); } catch { /* Diagnostics are not admission authority. */ }
-    return receipt;
+  private recordsFor(world: FormWorld, requested: URL, targetMatches: (record: FormRecord) => boolean):
+    { evidence?: ObservedGetFormSubmission } | undefined {
+    if (world.overflow) return {};
+    const candidates = world.records.filter(record => {
+      if (!targetMatches(record)) return false;
+      if (!record.admitted) return record.actionOrigin === requested.origin && record.actionPathname === requested.pathname;
+      const action = new URL(record.action);
+      return action.origin === requested.origin && action.pathname === requested.pathname && !action.username && !action.password;
+    });
+    if (!candidates.length) return undefined;
+    world.records = world.records.filter(record => !candidates.includes(record));
+    const expected = normalizedEntries(requested.searchParams);
+    const matches = candidates.filter(record => record.admitted && normalizedEntries(record.entries) === expected);
+    const match = matches[0];
+    if (candidates.some(record => !record.admitted) || matches.length !== 1 || !match?.admitted) return {};
+    const evidence: ObservedGetFormSubmission = { documentOrigin: requested.origin, actionOrigin: requested.origin, actionPathname: requested.pathname,
+      fields: match.entries.map(([key, value]) => ({ key, valueSha256: createHash("sha256").update(value).digest("hex"),
+        source: match.inserted.find(entry => entry.key === key && entry.value === value)?.source ?? "PAGE" })) };
+    return { evidence };
+  }
+
+  popupSubmission(page: Page, documentId: string | undefined, requested: URL, windowName: string): { evidence?: ObservedGetFormSubmission } | undefined {
+    const world = this.documents.get(page);
+    if (!world?.observed || world.documentId !== documentId || new URL(page.url()).origin !== requested.origin) return undefined;
+    return this.recordsFor(world, requested, record => record.nativeSubmit
+      && (record.target === "_blank" && !windowName || record.target === windowName && !["", "_self", "_top", "_parent"].includes(windowName)));
+  }
+
+  async submission(page: Page, requested: URL, signal: AbortSignal): Promise<ObservedGetFormSubmission | undefined> {
+    const world = this.documents.get(page);
+    if (!world?.observed || new URL(page.url()).origin !== requested.origin) return undefined;
+    const result = await new Promise<{ evidence?: ObservedGetFormSubmission } | undefined>(resolve => {
+      const check = () => {
+        const result = this.recordsFor(world, requested, record => !record.nativeSubmit || ["", "_self", "_top", "_parent"].includes(record.target));
+        if (!result && !signal.aborted && this.documents.get(page) === world) return;
+        world.changed.delete(check);
+        signal.removeEventListener("abort", check);
+        resolve(signal.aborted || this.documents.get(page) !== world ? undefined : result);
+      };
+      world.changed.add(check);
+      signal.addEventListener("abort", check, { once: true });
+      check();
+    });
+    try { formEvidence.publish({ stage: "SUBMISSION_RECEIPT", receipt: result?.evidence ?? null, monotonicMs: performance.now() }); }
+    catch { /* Diagnostics are not admission authority. */ }
+    return result?.evidence;
   }
 }

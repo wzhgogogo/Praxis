@@ -5,6 +5,7 @@ import {auditNativeGetForm} from '../../eval/restaurant/agent-loop/diagnostic-ev
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { LocalPlaywrightChromium } from "../../infrastructure/browser/local-playwright-chromium.js";
 import { PlaywrightReadNetworkGuard } from "../../infrastructure/browser/playwright-read-network-guard.js";
@@ -83,11 +84,12 @@ for (const transport of ["NODE_FETCH", "BROWSER_GET_HEAD"] as const) {
       const guard = new PlaywrightReadNetworkGuard({ documentOrigins: [origin], genericPublicRead: true,
         staticResources: [], dynamicReads: [], prohibitedPaths: [{ hostname: "127.0.0.1", pathSegment: "forbidden" }] }, 5_000, undefined, transport);
       await guard.install(context);
-      for (const mode of ["UNKNOWN_INPUT", "UNKNOWN_TRANSFORM", "UNOBSERVED", "CROSS_ORIGIN", "POST", "FORBIDDEN", "NONFORM", "EXTRA_FIELD", "POPUP_UNKNOWN", "IFRAME_UNKNOWN"]) {
+      for (const mode of ["UNKNOWN_INPUT", "UNKNOWN_TRANSFORM", "UNKNOWN_REOBSERVED", "UNOBSERVED", "CROSS_ORIGIN", "POST", "FORBIDDEN", "NONFORM", "EXTRA_FIELD", "POPUP_UNKNOWN", "IFRAME_UNKNOWN", "POPUP_FORMDATA_ONLY", "POPUP_FORMDATA_CANCELLED", "NONFORM_AFTER_FORMDATA"]) {
         const page = await context.newPage(); await guard.preparePage(context, page);
         guard.prepareNavigation(origin + "/"); await page.goto(origin + "/");
         if (mode !== "UNOBSERVED") await guard.forms.observe(page);
-        if (mode === "UNKNOWN_INPUT" || mode === "UNKNOWN_TRANSFORM") await page.locator("input").fill("Customer Contact");
+        if (["UNKNOWN_INPUT", "UNKNOWN_TRANSFORM", "UNKNOWN_REOBSERVED"].includes(mode)) await page.locator("input").fill("Customer Contact");
+        if (mode === "UNKNOWN_REOBSERVED") await guard.forms.observe(page);
         if (mode === "UNKNOWN_TRANSFORM") await page.locator("input").evaluate(node => (node as HTMLInputElement).value = "Script replaced contact");
         if (mode === "POPUP_UNKNOWN" || mode === "IFRAME_UNKNOWN") {
           await page.locator("input").evaluate(node => (node as HTMLInputElement).name = "q");
@@ -100,23 +102,47 @@ for (const transport of ["NODE_FETCH", "BROWSER_GET_HEAD"] as const) {
         if (mode === "CROSS_ORIGIN") await page.locator("form").evaluate(form => (form as HTMLFormElement).action = "http://localhost:1/result");
         if (mode === "POST") await page.locator("form").evaluate(form => (form as HTMLFormElement).method = "post");
         if (mode === "FORBIDDEN") await page.locator("form").evaluate(form => (form as HTMLFormElement).action = "/forbidden");
+        if (mode === "POPUP_FORMDATA_ONLY" || mode === "POPUP_FORMDATA_CANCELLED") {
+          await page.evaluate(mode => {
+            const form = document.forms[0]!;
+            const button = form.querySelector("button")!;
+            form.target = "fixturePopup";
+            const handlers = { openFromPage(event: Event) {
+              const data = new FormData(form);
+              event.preventDefault();
+              const query = new URLSearchParams();
+              for (const [key, value] of data) if (typeof value === "string") query.append(key, value);
+              window.open(form.action + "?" + query.toString(), form.target);
+            } };
+            if (mode === "POPUP_FORMDATA_ONLY") button.addEventListener("click", handlers.openFromPage);
+            else window.addEventListener("submit", handlers.openFromPage);
+          }, mode);
+        }
+        if (mode === "NONFORM_AFTER_FORMDATA") await page.evaluate(() => { new FormData(document.forms[0]!); });
         const start = arrivals.length;
         const boundaryStart = guard.snapshotRequests().length;
-        const terminal = mode === "POPUP_UNKNOWN" || mode === "IFRAME_UNKNOWN" ? Promise.race([
+        const terminal = ["POPUP_UNKNOWN", "IFRAME_UNKNOWN", "POPUP_FORMDATA_ONLY", "POPUP_FORMDATA_CANCELLED"].includes(mode) ? Promise.race([
           context.waitForEvent("requestfailed", { predicate: request => new URL(request.url()).pathname === "/result", timeout: 3_000 }),
           context.waitForEvent("requestfinished", { predicate: request => new URL(request.url()).pathname === "/result", timeout: 3_000 }),
         ]) : undefined;
-        if (mode === "NONFORM" || mode === "EXTRA_FIELD") await page.goto(origin + `/result?name=Page+default${mode === "EXTRA_FIELD" ? "&extra=unknown" : ""}`, { timeout: 3_000 }).catch(() => {});
+        if (mode === "NONFORM" || mode === "EXTRA_FIELD" || mode === "NONFORM_AFTER_FORMDATA") await page.goto(origin + `/result?name=Page+default${mode === "EXTRA_FIELD" ? "&extra=unknown" : ""}`, { timeout: 3_000 }).catch(() => {});
         else await page.locator("button").click({ timeout: 3_000 }).catch(() => {});
         if (terminal) await terminal;
-        if (terminal) assert.ok(guard.snapshotRequests().slice(boundaryStart).some(row => row.outcome === "BLOCKED"
-          && row.pathname === "/result" && row.queryKeys.includes("q")), `${mode}: target must reach a blocked terminal, not just a local bootstrap`);
+        if (terminal) {
+          const blocked = () => guard.snapshotRequests().slice(boundaryStart).some(row => row.outcome === "BLOCKED"
+            && row.pathname === "/result" && row.queryKeys.includes(mode.startsWith("POPUP_FORMDATA") ? "name" : "q"));
+          // The first popup request can finish as a local bootstrap before the guarded loader is scheduled.
+          const deadline = performance.now() + 3_000;
+          while (!blocked() && performance.now() < deadline) await delay(20);
+          assert.ok(blocked(), `${mode}: target must reach a blocked terminal, not just a local bootstrap`);
+        }
         assert.deepEqual(arrivals.slice(start), [], `${mode}: unexpected source request`);
         await page.close();
       }
       const opener = await context.newPage(); await guard.preparePage(context, opener);
       guard.prepareNavigation(origin + "/"); await opener.goto(origin + "/");
       await guard.forms.observe(opener);
+      assert.equal(await opener.evaluate(() => Object.getOwnPropertyNames(window).some(name => name.startsWith("__keenwayFormEvidence_"))), false);
       await opener.locator("form").evaluate(form => (form as HTMLFormElement).target = "_blank");
       const opening = opener.waitForEvent("popup");
       await opener.locator("button").click();

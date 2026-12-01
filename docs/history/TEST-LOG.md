@@ -322,3 +322,11 @@ macOS arm64，Node `v24.4.1`。基线为 `fee0b15b1`，修复版用相同工作�
 | `npm run build` | 通过 | 0 |
 | `npm test` | 2,035/2,035，零失败、跳过和取消 | 0 |
 | `npm run test:browser:fixture` | Chromium 636/636（G2 5/5，其余 631/631），G6 160/160，均零失败、跳过和取消 | 0 |
+
+<a id="keenway-before-navigation-form-evidence-20261201"></a>
+
+## 2026-12-01 · 导航暂停前的表单凭证验证
+
+之前的隔离 worker 诊断在 100、175、250ms 单程延迟下复现 12/12 次取证超时。当前定向隔离 CDP 回归 10/10，包含 175ms 单程延迟下的具名按钮与 Tabelog 点击写入 `sw` 两个正例，结果端每例收到一个请求，并产生有效 `formSubmission`。暂扣私有 binding 时，保持超时及目标零请求。
+
+`observed-get-form.test.ts` 4/4，两种传输均覆盖原生弹窗、一次性消费、两个程序化 FormData 伪造弹窗、同文档再次观察后仍拒绝未批准输入，及已捕获的 FormData 不能放行普通导航。独立 Guard 契约 73/73。以上为本机测试，线上 Cloudflare 效果待验证。

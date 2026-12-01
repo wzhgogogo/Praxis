@@ -156,7 +156,8 @@ export class PlaywrightReadNetworkGuard {
   private queryMetadata(url:URL) {return {queryValues:this.queryObservations.get(url)??observeQueryValues(url,[])};}
 
   private readonly formAdmissions = new WeakMap<Page, Map<string, FormAdmission>>();
-  private readonly popupForms = new Map<string, Promise<{ evidence?: ObservedGetFormSubmission; chain: FormChain } | undefined>>();
+  private readonly popupForms = new Map<string, { chain: FormChain; documentId?: string; windowName: string;
+    click?: SubmitClick; match?: { evidence?: ObservedGetFormSubmission } }>();
   private readonly preparedPopups = new WeakSet<Page>();
   private readonly blockedPopupForms = new WeakMap<Page, string>();
   private readonly submitClicks = new WeakMap<Page, SubmitClick>();
@@ -235,24 +236,21 @@ export class PlaywrightReadNetworkGuard {
   }
 
   /** The evidence cap is independent of the timeout inherited by prepared documents. */
-  private async readFormEvidence<T>(chain: FormChain, read: () => Promise<T>, fallback: T): Promise<T> {
+  private async readFormEvidence<T>(chain: FormChain, read: (signal: AbortSignal) => Promise<T>, fallback: T): Promise<T> {
+    const waiter = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      return await Promise.race([read().catch(() => fallback), new Promise<T>(resolve => {
+      return await Promise.race([read(waiter.signal).catch(() => fallback), new Promise<T>(resolve => {
         timer = setTimeout(() => {
           this.settleForm(chain, { stage: "FORM_EVIDENCE_TIMEOUT" });
           resolve(fallback);
         }, Math.max(0, Math.min(this.defaultRequestTimeoutMs, chain.deadlineAt - Date.now())));
       })]);
-    } finally { clearTimeout(timer); }
+    } finally { clearTimeout(timer); waiter.abort(); }
   }
 
   private observedSubmission(page: Page, url: URL, chain: FormChain): Promise<ObservedGetFormSubmission | undefined> {
-    return this.readFormEvidence(chain, () => this.forms.submission(page, url), undefined);
-  }
-
-  private observedPopupSubmission(page: Page, url: URL, windowName: string, chain: FormChain): Promise<{ evidence?: ObservedGetFormSubmission } | undefined> {
-    return this.readFormEvidence(chain, () => this.forms.popupSubmission(page, url, windowName), {});
+    return this.readFormEvidence(chain, signal => this.forms.submission(page, url, signal), undefined);
   }
 
   private context?: BrowserContext;
@@ -427,23 +425,30 @@ export class PlaywrightReadNetworkGuard {
     if (page && this.preparedPopups.has(page)) return this.blockedPopupForms.get(page) !== requestKey(value);
     const pending = this.popupForms.get(requestKey(value));
     if (!pending) return true;
-    const opener = page ? await page.opener() : undefined;
-    if (page && !opener) return true;
-    const form = await pending;
-    if (form && page && opener !== form.chain.page) return true;
+    const { chain, documentId, windowName } = pending;
+    if (page && await page.opener() !== chain.page) return true;
+    const sameDocument = this.forms.documentId(chain.page) === documentId;
+    // Chromium emits the binding on the opener before it opens the target. A
+    // request without an exposed Page can only bootstrap locally. Check again
+    // when the child is available, without an evaluation or wait for links.
+    const match = sameDocument ? pending.match ?? this.forms.popupSubmission(chain.page, documentId, new URL(value), windowName) : pending.match ? {} : undefined;
+    if (match) {
+      pending.match = match;
+      this.attachFormToClick(chain, pending.click);
+    }
     if (page) {
       this.preparedPopups.add(page);
       this.popupForms.delete(requestKey(value));
     }
-    if (!form) return true; // Ordinary link/window navigation keeps its old policy.
-    if (!form.evidence) {
-      this.settleForm(form.chain, { stage: "FORM_EVIDENCE_BLOCKED" });
+    if (!match) return true; // Ordinary link/window navigation keeps its old policy.
+    if (!match.evidence) {
+      this.settleForm(chain, { stage: "FORM_EVIDENCE_BLOCKED" });
       if (page) this.blockedPopupForms.set(page, requestKey(value));
       return false;
     }
     if (page) {
       const receipts = this.formAdmissions.get(page) ?? new Map();
-      receipts.set(requestKey(value), { evidence: form.evidence, chain: form.chain });
+      receipts.set(requestKey(value), { evidence: match.evidence, chain });
       this.formAdmissions.set(page, receipts);
     }
     return true;
@@ -461,24 +466,23 @@ export class PlaywrightReadNetworkGuard {
     const session = await context.newCDPSession(page);
     await session.send("Page.enable");
     const rootFrameId = (await session.send("Page.getFrameTree")).frameTree.frame.id;
+    this.forms.attach(page, session, rootFrameId);
+    await session.send("Runtime.enable");
     const entry=!replay
       ?new PlaywrightEntryNavigation(page,session,()=>this.abortEntryTransports(page),(url,remaining)=>this.prepareNavigation(url,remaining),timeout=>{this.documentAttemptTimeouts.set(page,timeout);}):undefined;
     if(entry)this.entries.set(page,entry);
     session.on("Page.frameNavigated", event => {
       if (event.frame.id !== rootFrameId) return;
-      this.forms.clearObservedPageValues(page);
+      this.forms.documentChanged(page);
       const form = this.submitClicks.get(page)?.form;
       if (form?.stage === "ROUTE_FULFILL") form.stage = "COMMIT_WAIT";
     });
     session.on("Page.windowOpen", event => {
       const chain = this.formChain(page, false);
       const click = this.submitClicks.get(page);
-      this.popupForms.set(requestKey(event.url), this.observedPopupSubmission(page, new URL(event.url), event.windowName, chain)
-        .then(form => {
-          if (!form) return undefined; // No native form owns this popup.
-          this.attachFormToClick(chain, click);
-          return { ...form, chain };
-        }));
+      const documentId = this.forms.documentId(page);
+      this.popupForms.set(requestKey(event.url), { chain, windowName: event.windowName,
+        ...(documentId ? { documentId } : {}), ...(click ? { click } : {}) });
     });
     // Child targets (OOPIFs and dedicated workers) have their own CDP sessions.
     // Keep them paused until the same interception is installed. This private

@@ -52,6 +52,7 @@ async function launchFixtureChromium() {
 export async function loopbackCdp(
  pageHtml = '<title>Healthy CDP source</title><h1>Controlled read succeeded</h1>',
  handleRequest?: (request: IncomingMessage, response: ServerResponse) => boolean,
+ options: { oneWayDelayMs?: number } = {},
 ){
  // Each Browser Run connection owns the Chromium process affected by Browser.close.
  const browsers = new Set<Promise<Awaited<ReturnType<typeof launchFixtureChromium>>>>();
@@ -60,6 +61,7 @@ export async function loopbackCdp(
  const uncoverCommandId = 2_000_000_000;
  let uncoverId: string | undefined;
  let holdEvidence = false;
+ const deliver=(send:()=>void)=>{if(options.oneWayDelayMs)setTimeout(send,options.oneWayDelayMs).unref();else send();};
  const server=createServer((request,response)=>{
   if (handleRequest?.(request, response)) return;
   response.setHeader('content-type','text/html');
@@ -83,22 +85,22 @@ export async function loopbackCdp(
   const forward=(text:string)=>{
    const {method} = JSON.parse(text) as {method?: string};
    if (method) requestCounts.set(method, (requestCounts.get(method) ?? 0) + 1);
-   if(upstream.readyState===WebSocket.OPEN)upstream.send(text);else pending.push(text);
+   deliver(()=>{if(upstream.readyState===WebSocket.OPEN)upstream.send(text);else if(upstream.readyState===WebSocket.CONNECTING)pending.push(text);});
   };
-  const evidenceReplies = new Set<number>();
   const wire=new Wire(socket,text=>{const message=JSON.parse(text) as {id?:number;method?:string;sessionId?:string};
-   if (holdEvidence && message.id !== undefined && message.method === "Runtime.callFunctionOn" && text.includes("new FormData(") && text.includes("formmethod")) {
-    holdEvidence = false;
-    evidenceReplies.add(message.id);
-    events.push({connection,mode,event:"HELD_FORM_EVIDENCE"});
-   }
    if(message.method==='Page.navigate')navigated=true;const attachment=message.sessionId?attachments.get(message.sessionId):undefined;if(mode==='READ'&&navigated&&!faulted&&attachment&&message.method==='Runtime.callFunctionOn'){faulted=true;const sessionId=message.sessionId!,targetId=attachment.targetId,duplicate=attachment.text;events.push({connection,mode,event:'HELD_READ',sessionId,targetId});held=()=>{events.push({connection,mode,event:'DUPLICATE_DURING_READ',sessionId,targetId});wire.send(duplicate);forward(text);};waiting.resolve();return;}forward(text);});if(head.length)wire.feed(head);
   upstream.addEventListener('open',()=>{for(const text of pending.splice(0))upstream.send(text);});
   upstream.addEventListener('message',event=>{
    const text=String(event.data);
-   const message=JSON.parse(text) as {id?:number;method?:string;sessionId?:string;result?:{result?:{value?:unknown}};params?:{sessionId?:string;targetInfo?:{type?:string;targetId?:string};frame?:{parentId?:string;url?:string}}};
-   if (message.id === uncoverCommandId || message.id !== undefined && evidenceReplies.delete(message.id)) return;
-   wire.send(text);
+   const message=JSON.parse(text) as {id?:number;method?:string;sessionId?:string;result?:{result?:{value?:unknown}};params?:{sessionId?:string;name?:string;payload?:string;targetInfo?:{type?:string;targetId?:string};frame?:{parentId?:string;url?:string}}};
+   if (message.id === uncoverCommandId) return;
+   if (holdEvidence && message.method === "Runtime.bindingCalled" && message.params?.name?.startsWith("__keenwayFormEvidence_")
+     && JSON.parse(message.params.payload ?? "{}").admitted === true) {
+    holdEvidence = false;
+    events.push({connection,mode,event:"HELD_FORM_EVIDENCE"});
+    return;
+   }
+   deliver(()=>wire.send(text));
    const frame = message.params?.frame;
    if (message.method === "Page.frameNavigated" && !frame?.parentId && frame?.url?.endsWith("/terminal")) {
     events.push({connection,mode,event:"TERMINAL_COMMIT"});

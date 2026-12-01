@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {fork} from 'node:child_process';
@@ -426,6 +427,63 @@ for (const sample of submitDeadlineCases) {
       assert.deepEqual(browserOps.POST_CLICK_STAGE, sample.stage ? { [sample.stage]: 1 } : undefined);
     } finally {
       await executor.closeAll();
+      await session?.close();
+      await cdp.close();
+    }
+  });
+}
+
+for (const form of ["named submitter", "Tabelog click-time sw"] as const) {
+  test(`isolated CDP captures ${form} with 175 ms one-way latency`, { timeout: 65_000 }, async () => {
+    const document = form === "named submitter"
+      ? '<form method="get" action="/results"><input name="q" aria-label="Query"><button type="submit" name="search_type" value="restaurants">Search</button></form>'
+      : (await readFile(new URL("../fixtures/seed-readiness/search-entrance.html", import.meta.url), "utf8"))
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "").replace(/<link\b[^>]*>/gi, "")
+        .replace('action="https://tabelog.com/en/rstLst/"', 'action="/results"')
+        .replace("</body>", `<style>.js-keyword-suggest-input,.js-keyword-suggest-form-submit{position:fixed;top:10px;left:10px;z-index:999;width:180px;height:36px}
+          .js-keyword-suggest-form-submit{left:205px}</style><script>
+          const form=document.querySelector(".js-keyword-suggest-form");
+          form.querySelector("button.js-keyword-suggest-form-submit").onclick=()=>{
+            form.querySelector("[name=sw]").value=form.querySelector(".js-keyword-suggest-input").value;
+            form.submit();
+          };
+        </script></body>`);
+    const arrivals: URL[] = [];
+    const cdp = await loopbackCdp(document, (request, response) => {
+      const url = new URL(request.url!, "http://127.0.0.1");
+      response.setHeader("content-type", "text/html");
+      response.setHeader("content-security-policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'self'");
+      if (url.pathname === "/results") arrivals.push(url);
+      response.end(url.pathname === "/page" ? document : "<h1>Verified result</h1>");
+      return true;
+    }, { oneWayDelayMs: 175 });
+    const runtime = new CloudflareBrowserRun({ accountId: "fixture", apiToken: "fixture", cdpEndpoint: cdp.endpoint,
+      engineMode: "CHROMIUM_ONLY", connectTimeoutMs: 20_000 });
+    const origin = new URL(cdp.page).origin;
+    const signal = new AbortController().signal;
+    let session: Awaited<ReturnType<typeof runtime.openSession>> | undefined;
+    try {
+      session = await runtime.openSession({ signal, networkPolicy: { documentOrigins: [origin], startupDocuments: [cdp.page], staticResources: [], dynamicReads: [] } });
+      await session.prepareNavigation?.(cdp.page, { timeoutMs: 20_000 });
+      await session.navigate(cdp.page, { timeoutMs: 20_000 });
+      const controls = await session.observeControls!();
+      const native = form === "named submitter";
+      const query = native ? 'input[name=q]' : '.js-keyword-suggest-input';
+      await session.fill(query, "Shibuya", { inputSource: "AREA", timeoutMs: 12_000 });
+      const button = controls.find(item => item.kind === "BUTTON" && (native ? item.label === "Search"
+        : item.structure?.classes.includes("js-keyword-suggest-form-submit")));
+      assert.ok(button);
+      await session.click(button.id, { timeoutMs: 20_000 });
+      assert.equal(session.lastSubmitFailureStage?.(), undefined);
+      const result = await session.snapshot();
+      assert.match(result.text, /Verified result/);
+      assert.equal(arrivals.length, 1);
+      assert.equal(arrivals[0]!.searchParams.get(native ? "q" : "sw"), "Shibuya");
+      if (native) assert.equal(arrivals[0]!.searchParams.get("search_type"), "restaurants");
+      const receipt = result.networkRequests?.find(read => read.pathname === "/results" && read.formSubmission)?.formSubmission;
+      assert.ok(receipt);
+      assert.ok(receipt.fields.some(field => field.key === (native ? "search_type" : "sw")));
+    } finally {
       await session?.close();
       await cdp.close();
     }

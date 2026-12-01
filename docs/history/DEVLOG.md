@@ -141,3 +141,11 @@ worker 在截断诊断首行前按完整 Playwright Call log 分类。已派发�
 基于 `a3a4c03064`，状态为 draft / not integrated。桌面有活动计划时，`#case-workspace` 从侧栏边缘铺到窗口右边缘，自身继续承载纵向滚动。内部 612px 内容列与固定输入区对齐，传统滚动条占用右侧留白时也保留列宽。首页和移动端沿用原布局。
 
 候选卡片按已有的距离证据基准显示 `m from you` 或 `m from <地点>`。地点优先使用已解析的中心标签，再使用去掉前缀的区域查询。没有明确锚点或旧视图缺少基准时继续显示 `m away`。本切片为前端展示修复。[本机验收](TEST-LOG.md#keenway-workspace-scroll-distance-20261201)
+
+<a id="keenway-before-navigation-form-evidence-20261201"></a>
+
+## 2026-12-01 · 在导航暂停前采集原生表单凭证
+
+基于 `cf9e7da35`，状态为 draft / not integrated。Guard 为当前文档注册私有隔离世界，在 Chromium 序列化表单时捕获原生 `formdata`；暂停后的 Gate 只等待绑定事件并精确校验请求字段。已观察且仍连接的同文档表单、受信输入审批、同源和完整多重集约束继续验证。同文档再观察保留输入记录，文档切换作废原凭证。只有未撤销的原生 submit 默认动作可为弹窗生成表单凭证，且只可消费一次。
+
+覆盖普通具名提交和录制 Tabelog DOM 上点击同步写入隐藏 `sw` 的脚本提交。线上 Cloudflare 结果交付和阶段分布待重新部署后实测。[本机验收](TEST-LOG.md#keenway-before-navigation-form-evidence-20261201)
