@@ -40,3 +40,14 @@ test("transport uses the final actionability reason and never treats dispatched 
   assert.equal(browserTransportError(receipt).actionability, undefined);
   assert.equal(browserTransportError(receipt).clickPhase, "AFTER_DISPATCH");
 });
+
+test("transport only propagates a fixed submit stage through nested causes", () => {
+  const detail = browserTransportError({
+    submitStage: "https://private.example/?secret=fixture-projection",
+    cause: { name: "TimeoutError", submitStage: "REDIRECT_WAIT", clickPhase: "AFTER_DISPATCH" },
+  });
+  assert.equal(detail.submitStage, "REDIRECT_WAIT");
+  assert.equal(detail.clickPhase, "AFTER_DISPATCH");
+  assert.equal(detail.timeout, true);
+  assert.doesNotMatch(JSON.stringify(detail), /fixture-projection|private.example/);
+});

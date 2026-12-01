@@ -5,10 +5,12 @@ import {once} from 'node:events';
 import type {Worker} from 'node:worker_threads';
 import {loopbackCdp} from './fixtures/cdp-faults/loopback-cdp.js';
 import {CloudflareBrowserRun} from '../../infrastructure/browser/cloudflare-browser-run.js';
-import {BrowserRuntimeError, type BrowserTransportError} from '../../infrastructure/browser/browser-runtime-errors.js';
+import {BrowserRuntimeError, classifyBrowserActionError, type BrowserTransportError} from '../../infrastructure/browser/browser-runtime-errors.js';
 import {IsolatedCloudflareSession} from '../../infrastructure/browser/cloudflare-session-proxy.js';
 import {BrowserTaskExecutor, type BrowserExecutionDiagnostic} from '../../infrastructure/browser/browser-task-executor.js';
 import {setTimeout as delay} from 'node:timers/promises';
+import {PilotReadQuota} from '../../application/pilot-read-quota.js';
+import type {PilotProperties, PostgresPilotStore} from '../../infrastructure/postgres/postgres-pilot-store.js';
 type HostMessage={kind:string;url?:string;uncaughtListeners?:number;reports?:Array<{status:string;code?:string;engine?:string;title?:string;isRuntimeFailure?:boolean}>};
 async function service(cdp:Awaited<ReturnType<typeof loopbackCdp>>,auto=false){
  const built=process.env.KEENWAY_CDP_DIST==='1',file=new URL(built?'../../../dist/harness/fixtures/cdp-service-host.js':'../fixtures/cdp-service-host.ts',import.meta.url);let stderr='',reports:NonNullable<HostMessage['reports']>=[];
@@ -282,6 +284,146 @@ for (const mode of ["BLOCK_THEN_RECOVER", "DISPATCH_THEN_TIMEOUT"] as const) {
       assert.equal(submits.length, mode === "BLOCK_THEN_RECOVER" ? 2 : 1);
       assert.equal(dismisses.length, mode === "BLOCK_THEN_RECOVER" ? 1 : 0);
       assert.equal(cdp.events.filter(event => event.event === "CONNECTED").length, 1);
+    } finally {
+      await executor.closeAll();
+      await session?.close();
+      await cdp.close();
+    }
+  });
+}
+
+const submitDeadlineCases = [
+  { mode: "EVIDENCE_BLOCKED", stage: "FORM_EVIDENCE_BLOCKED", first: 0, next: 0, retire: false },
+  { mode: "EVIDENCE_TIMEOUT", stage: "FORM_EVIDENCE_TIMEOUT", first: 0, next: 0, retire: false },
+  { mode: "FIRST_HEADERS", stage: "ROUTE_FETCH_HEADERS", first: 1, next: 0, retire: false },
+  { mode: "REDIRECT_HEADERS", stage: "REDIRECT_WAIT", first: 1, next: 1, retire: true },
+  { mode: "REDIRECT_BODY", stage: "REDIRECT_WAIT", first: 1, next: 1, retire: true },
+  { mode: "REDIRECT_OK", stage: undefined, first: 1, next: 1, retire: false },
+] as const;
+
+for (const sample of submitDeadlineCases) {
+  test(`isolated CDP settles the guarded form inside the click RPC: ${sample.mode}`, { timeout: 25_000 }, async () => {
+    const formTimeout = 1_500, clickTimeout = 5_000;
+    assert.ok(clickTimeout > formTimeout);
+    const field = '<input type="hidden" name="area" value="Tokyo">';
+    // A cross-origin form cannot borrow the observed document's evidence.
+    const action = sample.mode === "EVIDENCE_BLOCKED"
+      ? `onsubmit="this.action = 'http://localhost:' + location.port + '/results'"` : "";
+    const arrivals: string[] = [];
+    const cdp = await loopbackCdp(`<!doctype html><title>Form deadline</title>
+      <form action="/results" method="get" ${action}>${field}<button type="submit">Find results</button></form>`,
+    (request, response) => {
+      const path = request.url?.split("?", 1)[0];
+      if (path !== "/results" && path !== "/terminal") return false;
+      arrivals.push(path);
+      if (sample.mode === "FIRST_HEADERS" || path === "/terminal" && sample.mode === "REDIRECT_HEADERS") return true;
+      if (path === "/results") {
+        response.writeHead(302, { location: "/terminal" });
+        response.end();
+      } else {
+        response.writeHead(200, { "content-type": "text/html" });
+        if (sample.mode === "REDIRECT_BODY") {
+          // Enough document bytes for Chromium to commit, then leave the body open.
+          response.write("<title>Result</title><h1>Partial result</h1>" + " ".repeat(4_096));
+        } else response.end("<title>Result</title><h1>Search completed</h1>");
+      }
+      return true;
+    });
+    const runtime = new CloudflareBrowserRun({ accountId: "fixture", apiToken: "fixture", engineMode: "CHROMIUM_ONLY", cdpEndpoint: cdp.endpoint });
+    type Finish = Parameters<PostgresPilotStore["finishRead"]>;
+    let recorded: PilotProperties | undefined;
+    const quota = new PilotReadQuota({
+      admitRead: async () => null,
+      async finishRead(...args: Finish) { recorded = (await args[6]?.())?.props; },
+      report() {},
+    } as unknown as PostgresPilotStore, () => new Date());
+    const signal = new AbortController().signal;
+    const origin = new URL(cdp.page).origin;
+    let session: Awaited<ReturnType<typeof runtime.openSession>> | undefined;
+    let decisions = 0;
+    let clickMs = 0, attemptedClicks = 0, returnedNormally = false;
+    const diagnostics: BrowserExecutionDiagnostic[] = [];
+    const executor = new BrowserTaskExecutor(runtime, {
+      maxAutomaticElapsedMs: 22_000, maxModelCallsPerCandidate: 4, maxModelCallsTotal: 4, maxOperationsPerCandidate: 32,
+      modelDecision: { async decide(value) {
+        if (++decisions > 1) return { type: "REQUEST_HUMAN_HELP", reason: "This fixture only submits once" };
+        const button = value.observation.targets.find(item => item.label === "Find results");
+        assert.ok(button && button.availableActions?.includes("CLICK"));
+        return { type: "CLICK", targetRef: button.ref, reason: "Read the observed result" };
+      } },
+      onDiagnostic(event) { diagnostics.push(event); quota.observeSource(event); },
+    });
+    try {
+      await quota.run("receiver-fixture", "case:receiver-fixture", sample.mode, "REFRESH", async () => {
+        session = await executor.acquire(signal, "CDP_FIXTURE", "DISCOVERY", {
+          documentOrigins: [origin], startupDocuments: [cdp.page], staticResources: [], dynamicReads: [],
+        });
+        assert.ok(session instanceof IsolatedCloudflareSession);
+        await session.prepareNavigation?.(cdp.page, { timeoutMs: formTimeout });
+        await session.navigate(cdp.page);
+        const click = session.click.bind(session);
+        session.click = async (id, options) => {
+          attemptedClicks++;
+          const start = performance.now();
+          try {
+            await click(id, { ...options, timeoutMs: clickTimeout });
+            returnedNormally = true;
+          } finally { clickMs = performance.now() - start; }
+        };
+        const reading = executor.runSkill({
+          taskId: "fixed-form-deadline", session, signal, source: "CDP_FIXTURE", stage: "DISCOVERY",
+          allowedOrigins: [origin], objective: "Read the observed GET result", goal: { outlet: { name: "Public fixture" }, hardCriteria: [] },
+          onBeforeClick() { if (sample.mode === "EVIDENCE_TIMEOUT") cdp.holdNextFormEvidence(); },
+          completion: page => ({ complete: page.text.includes("Search completed"), reason: "Wait for public results",
+            resultBusy: false, resultKey: page.url }),
+        });
+        if (sample.retire) {
+          await assert.rejects(reading, (error: unknown) => {
+            assert.ok(error instanceof BrowserRuntimeError);
+            assert.equal(error.code, "BROWSER_TIMEOUT");
+            const facts = classifyBrowserActionError(error);
+            assert.equal(facts.timeout, true);
+            assert.equal(facts.clickPhase, "AFTER_DISPATCH");
+            assert.equal(facts.submitStage, "REDIRECT_WAIT");
+            return true;
+          });
+          assert.equal(session.isClosed(), true, JSON.stringify({ clickMs, events: cdp.events, arrivals }));
+          const cleanupDeadline = performance.now() + 1_000;
+          while (!cdp.requestCounts.get("Target.disposeBrowserContext") && performance.now() < cleanupDeadline) await delay(20);
+          assert.ok(cdp.requestCounts.get("Target.disposeBrowserContext"), "Guard retirement must reach Chromium");
+        } else if (sample.mode === "REDIRECT_OK") {
+          const result = await reading;
+          assert.equal(result.status, "COMPLETED");
+          await delay(formTimeout + 100);
+          assert.match((await session.snapshot()).text, /Search completed/);
+          assert.equal(session.isClosed(), false);
+        } else {
+          try { await reading; }
+          catch (error) {
+            // Chromium can display its own error document after Guard aborts.
+            assert.ok(error instanceof BrowserRuntimeError && error.code === "UNEXPECTED_PAGE");
+          }
+          assert.equal(session.isClosed(), false);
+        }
+      });
+      assert.equal(attemptedClicks, 1);
+      assert.equal(returnedNormally, !sample.retire);
+      assert.equal(arrivals.filter(path => path === "/results").length, sample.first);
+      assert.equal(arrivals.filter(path => path === "/terminal").length, sample.next);
+      if (sample.mode === "EVIDENCE_TIMEOUT") assert.ok(cdp.events.some(event => event.event === "HELD_FORM_EVIDENCE"));
+      if (sample.mode === "REDIRECT_BODY") assert.ok(cdp.events.some(event => event.event === "TERMINAL_COMMIT"));
+      assert.ok(clickMs < clickTimeout - 1_000, JSON.stringify({ clickMs, mode: sample.mode }));
+      if (!["REDIRECT_OK", "EVIDENCE_BLOCKED"].includes(sample.mode)) assert.ok(clickMs >= formTimeout - 160, JSON.stringify({ clickMs, mode: sample.mode }));
+      const operations = diagnostics.filter(event => event.operationTiming?.name === "SUBMIT_PUBLIC_QUERY");
+      assert.equal(operations.length, 1);
+      assert.equal(operations[0]?.event, sample.retire ? "OPERATION_FAILED" : "OPERATION_FINISHED");
+      assert.equal(operations[0]?.submitStage, sample.stage);
+      assert.equal(diagnostics.filter(event => event.event === "REJECTED").length, sample.retire ? 1 : 0);
+      assert.equal(diagnostics.some(event => event.detail === "DISMISS_TRANSIENT_OBSTRUCTION"), false);
+      assert.equal(cdp.events.filter(event => event.event === "CONNECTED").length, 1);
+      const browserOps = recorded?.browserOps as { POST_CLICK_STAGE?: unknown } | undefined;
+      assert.ok(browserOps);
+      assert.deepEqual(browserOps.POST_CLICK_STAGE, sample.stage ? { [sample.stage]: 1 } : undefined);
     } finally {
       await executor.closeAll();
       await session?.close();

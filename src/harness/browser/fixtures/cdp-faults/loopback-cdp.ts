@@ -59,6 +59,7 @@ export async function loopbackCdp(
  const requestCounts = new Map<string, number>();
  const uncoverCommandId = 2_000_000_000;
  let uncoverId: string | undefined;
+ let holdEvidence = false;
  const server=createServer((request,response)=>{
   if (handleRequest?.(request, response)) return;
   response.setHeader('content-type','text/html');
@@ -84,13 +85,24 @@ export async function loopbackCdp(
    if (method) requestCounts.set(method, (requestCounts.get(method) ?? 0) + 1);
    if(upstream.readyState===WebSocket.OPEN)upstream.send(text);else pending.push(text);
   };
-  const wire=new Wire(socket,text=>{const message=JSON.parse(text) as {method?:string;sessionId?:string};if(message.method==='Page.navigate')navigated=true;const attachment=message.sessionId?attachments.get(message.sessionId):undefined;if(mode==='READ'&&navigated&&!faulted&&attachment&&message.method==='Runtime.callFunctionOn'){faulted=true;const sessionId=message.sessionId!,targetId=attachment.targetId,duplicate=attachment.text;events.push({connection,mode,event:'HELD_READ',sessionId,targetId});held=()=>{events.push({connection,mode,event:'DUPLICATE_DURING_READ',sessionId,targetId});wire.send(duplicate);forward(text);};waiting.resolve();return;}forward(text);});if(head.length)wire.feed(head);
+  const evidenceReplies = new Set<number>();
+  const wire=new Wire(socket,text=>{const message=JSON.parse(text) as {id?:number;method?:string;sessionId?:string};
+   if (holdEvidence && message.id !== undefined && message.method === "Runtime.callFunctionOn" && text.includes("new FormData(") && text.includes("formmethod")) {
+    holdEvidence = false;
+    evidenceReplies.add(message.id);
+    events.push({connection,mode,event:"HELD_FORM_EVIDENCE"});
+   }
+   if(message.method==='Page.navigate')navigated=true;const attachment=message.sessionId?attachments.get(message.sessionId):undefined;if(mode==='READ'&&navigated&&!faulted&&attachment&&message.method==='Runtime.callFunctionOn'){faulted=true;const sessionId=message.sessionId!,targetId=attachment.targetId,duplicate=attachment.text;events.push({connection,mode,event:'HELD_READ',sessionId,targetId});held=()=>{events.push({connection,mode,event:'DUPLICATE_DURING_READ',sessionId,targetId});wire.send(duplicate);forward(text);};waiting.resolve();return;}forward(text);});if(head.length)wire.feed(head);
   upstream.addEventListener('open',()=>{for(const text of pending.splice(0))upstream.send(text);});
   upstream.addEventListener('message',event=>{
    const text=String(event.data);
-   const message=JSON.parse(text) as {id?:number;method?:string;sessionId?:string;result?:{result?:{value?:unknown}};params?:{sessionId?:string;targetInfo?:{type?:string;targetId?:string}}};
-   if (message.id === uncoverCommandId) return;
+   const message=JSON.parse(text) as {id?:number;method?:string;sessionId?:string;result?:{result?:{value?:unknown}};params?:{sessionId?:string;targetInfo?:{type?:string;targetId?:string};frame?:{parentId?:string;url?:string}}};
+   if (message.id === uncoverCommandId || message.id !== undefined && evidenceReplies.delete(message.id)) return;
    wire.send(text);
+   const frame = message.params?.frame;
+   if (message.method === "Page.frameNavigated" && !frame?.parentId && frame?.url?.endsWith("/terminal")) {
+    events.push({connection,mode,event:"TERMINAL_COMMIT"});
+   }
    const value = message.result?.result?.value;
    // Let Playwright receive the actual failed hit test, then remove the
    // fixture layer before its own retry. No error or receipt is injected.
@@ -109,6 +121,7 @@ export async function loopbackCdp(
  });server.listen(0,'127.0.0.1');await once(server,'listening');const origin='http://127.0.0.1:'+(server.address() as import('node:net').AddressInfo).port;
  return {endpoint:origin.replace('http:','ws:')+'/devtools',page:origin+'/page',events,requestCounts,
   uncoverAfterHit(id:string){uncoverId=id;},
+  holdNextFormEvidence(){holdEvidence=true;},
   plan(...modes:Mode[]){queue.push(...modes);},waitForRead(){return Promise.race([waiting.promise,new Promise<never>((_,reject)=>{const timer=setTimeout(()=>reject(Error('No held CDP read')),10000);timer.unref();})]);},releaseRead(){held?.();held=undefined;waiting=latch();},async close(){
   held?.();
   for(const u of upstreams)u.close();

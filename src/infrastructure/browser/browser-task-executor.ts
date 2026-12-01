@@ -9,7 +9,7 @@ import {isBrowserReadPathProhibited} from "./browser-read-policy.js";
 import {normalizedTextKey} from "../../core/text-key.js";
 import { setTimeout as wait } from "node:timers/promises";
 import type { BrowserControlHint, BrowserPageControl, BrowserReadBoundary, BrowserReadNetworkPolicy, BrowserRuntime, BrowserSession, BrowserSnapshot } from "./browser-runtime.js";
-import { BrowserRuntimeError, classifyBrowserActionError, type BrowserActionabilityIssue, type BrowserDeadlineScope, type BrowserRuntimeFailureCode } from "./browser-runtime-errors.js";
+import { BrowserRuntimeError, classifyBrowserActionError, type BrowserActionabilityIssue, type BrowserDeadlineScope, type BrowserRuntimeFailureCode, type BrowserSubmitStage } from "./browser-runtime-errors.js";
 import {
   type BrowserReadAction,
   type BrowserReadActionDecisionPort,
@@ -61,6 +61,7 @@ export interface BrowserExecutionDiagnostic {
   detail?: string;
   /** Monotonic duration of a matched start and terminal event, with a code-owned label. */
   operationTiming?: BrowserOperationTiming;
+  submitStage?: BrowserSubmitStage;
   /** Failure evidence from the installed source Guard, not matching/availability evidence. */
   networkFailures?: import("./browser-runtime.js").BrowserReadNetworkObservation[];
   /** Wall time of this bounded readiness wait; not cumulative executor time. */
@@ -1802,15 +1803,18 @@ export class BrowserTaskExecutor {
     this.ensureLifecycle(input.source, input.stage);
     this.operationCount += 1;
     const started = performance.now();
+    const submitSession = label === "SUBMIT_PUBLIC_QUERY" ? this.session : undefined;
+    let attempted = false;
     this.record({ source: input.source, stage: input.stage, event: "OPERATION_STARTED", detail: label });
     try {
       this.checkSourceRateLimit(input.source);
       // Classify a worker failure while the source lease still identifies its 429.
-      const value = await this.bounded(input, label, operation, false);
+      const value = await this.bounded(input, label, () => { attempted = true; return operation(); }, false);
       this.checkSourceRateLimit(input.source);
       this.assertActive(input.signal);
+      const submitStage = submitSession?.lastSubmitFailureStage?.();
       this.record({ source: input.source, stage: input.stage, event: "OPERATION_FINISHED", detail: label,
-        operationTiming: operationTiming(label, started) });
+        operationTiming: operationTiming(label, started), ...(submitStage ? { submitStage } : {}) });
       return value;
     } catch (error) {
       const navigation = label === "NAVIGATE" || label === "OPEN_LINK" || label === "SUBMIT_PUBLIC_QUERY";
@@ -1824,7 +1828,9 @@ export class BrowserTaskExecutor {
         : this.observedRateLimit && this.sourceLease?.source === input.source
           ? new BrowserRuntimeError("RATE_LIMITED", `${input.source} public read returned HTTP 429`)
         : timedNavigation ? new BrowserRuntimeError("BROWSER_TIMEOUT", "Browser navigation exceeded its bounded navigation timeout", error) : error;
-      this.recordLifecycleFailure(input.source, input.stage, "OPERATION_FAILED", failure, undefined, operationTiming(label, started));
+      const submitStage = label === "SUBMIT_PUBLIC_QUERY"
+        ? classification.submitStage ?? (attempted ? submitSession?.lastSubmitFailureStage?.() : undefined) : undefined;
+      this.recordLifecycleFailure(input.source, input.stage, "OPERATION_FAILED", failure, undefined, operationTiming(label, started), submitStage);
       const navigationFailure = navigation && !recoverableObstruction && failure instanceof BrowserRuntimeError
         && (failure.code === "BROWSER_RUNTIME_FAILED" || failure.code === "BROWSER_TIMEOUT");
       if (this.session?.isClosed?.() === true || navigationFailure) {
@@ -2000,6 +2006,7 @@ export class BrowserTaskExecutor {
     error: unknown,
     fallback?: BrowserExecutionReason,
     timing?: BrowserOperationTiming,
+    submitStage?: BrowserSubmitStage,
   ): void {
     const runtime = error instanceof BrowserRuntimeError ? error : undefined;
     this.record({
@@ -2008,6 +2015,7 @@ export class BrowserTaskExecutor {
       event,
       detail: safeErrorDetail(error),
       ...(timing ? { operationTiming: timing } : {}),
+      ...(submitStage ? { submitStage } : {}),
       ...(runtime?.networkFailures?.length ? { networkFailures: runtime.networkFailures } : {}),
       lifecycle: {
         outcome: runtime?.code === "BROWSER_ABORTED" ? "ABANDONED" : "FAILED",

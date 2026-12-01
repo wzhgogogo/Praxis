@@ -123,3 +123,13 @@ Tabelog 在解析公开选中状态时，只为原生查询控件或正向选中
 worker 在截断诊断首行前按完整 Playwright Call log 分类。已派发标记优先，派发前采用最后一个控件原因。本地和远程点击同时监听当前页面主文档导航，已观测导航后只走派发后失败路径。存活会话仅在明确的派发前指针遮挡时做一次局部恢复并重新观察。派发后或阶段不明的导航超时按 `BROWSER_TIMEOUT` 退役会话。远程点击在激活控件前登记原生 GET 表单的具名提交按钮，同一 Guard 继续验证请求字段。模型历史和 Pilot 拒绝统计使用固定诊断标签。
 
 20 秒公开查询导航上限和现有 Guard 的读权限不变。线上节省的耗时、拒绝分类分布和会话复用效果待重新部署后实测。[离线验收](TEST-LOG.md#keenway-remote-public-query-click-20261201)
+
+<a id="keenway-form-submit-deadline-20261201"></a>
+
+## 2026-12-01 · 公开 GET 表单提交截止与阶段计数
+
+基于 `433cdb0330`，状态为 draft / not integrated。公开 GET 表单在主框架发出导航事件时确定一次截止时间，最多 10 秒。凭证读取受 Guard 初始默认值和本次剩余预算约束，默认最多 5 秒。首跳与后续重定向共用该截止时间。当前准备文档及其子资源继续沿用既有请求超时，点击总上限保持 20 秒。
+
+收到重定向终跳响应头后，Guard 持续等待该请求完成或失败。终跳在截止时仍挂起，先尝试取消请求并关闭隔离 context。Guard 在当前点击 RPC 内完成结算，worker 的原回复同步固定失败阶段。凭证被拒、取证超时或首跳被中止时，可在存活会话中正常结束点击。PILOT 每次提交至多写一次 `READ_FINISHED.props.browserOps.POST_CLICK_STAGE`，仅用固定标签与 `OTHER`，继续按原口径记录 `REJECTED`。
+
+线上 Cloudflare Browser Run 的具体卡点分布、耗时及结果交付待重新部署后实测。[离线验收](TEST-LOG.md#keenway-form-submit-deadline-20261201)

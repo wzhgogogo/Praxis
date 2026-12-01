@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { ModelInvocationRecord } from "../core/model/contracts.js";
+import { isBrowserSubmitStage } from "../infrastructure/browser/browser-runtime-errors.js";
 import type { BrowserExecutionDiagnostic, BrowserTimedOperation } from "../infrastructure/browser/browser-task-executor.js";
 import type { BrowserRuntime, BrowserSession } from "../infrastructure/browser/browser-runtime.js";
 import type { PostgresPilotStore, ReadDenial, ReadStage, PilotProperties } from "../infrastructure/postgres/postgres-pilot-store.js";
@@ -20,6 +21,7 @@ type DurationStats = { count: number; totalMs: number; maxMs: number };
 type BrowserOps = Partial<Record<BrowserTimedOperation, DurationStats & { failed: number }>> & {
   ASYNC_WAIT?: DurationStats & { unsettled: number };
   REJECTED?: Record<string, number>;
+  POST_CLICK_STAGE?: Record<string, number>;
   METHOD_INCOMPLETE?: Record<string, number>;
   POST_ACTION_VERIFIED?: Record<string, number>;
 };
@@ -223,6 +225,12 @@ function observeBrowserOps(ops: BrowserOps, event: BrowserExecutionDiagnostic): 
     const stats = ops[timing.name] ??= { count: 0, totalMs: 0, maxMs: 0, failed: 0 };
     addDuration(stats, timing.durationMs);
     if (event.event === "OPERATION_FAILED" || event.event === "SESSION_OPEN_FAILED") stats.failed++;
+    if (timing.name === "SUBMIT_PUBLIC_QUERY" && event.submitStage !== undefined
+      && (event.event === "OPERATION_FINISHED" || event.event === "OPERATION_FAILED")) {
+      const label = isBrowserSubmitStage(event.submitStage) ? event.submitStage : "OTHER";
+      const counts = ops.POST_CLICK_STAGE ??= {};
+      counts[label] = (counts[label] ?? 0) + 1;
+    }
   } else if (event.event === "ASYNC_WAIT") {
     const ms = event.waitMs;
     if (ms === undefined || !Number.isFinite(ms) || ms < 0) return;

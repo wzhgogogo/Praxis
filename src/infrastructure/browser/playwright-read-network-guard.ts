@@ -4,7 +4,7 @@ import {PlaywrightEntryNavigation} from "./playwright-entry-navigation.js";
 import {createHash} from "node:crypto";
 import {normalizedTextKey} from "../../core/text-key.js";
 import {observeQueryValues,type BrowserQueryValueObservation} from "./browser-query-values.js";
-import { browserTransportError, type BrowserTransportError } from "./browser-runtime-errors.js";
+import { BrowserRuntimeError, browserTransportError, type BrowserSubmitStage, type BrowserTransportError } from "./browser-runtime-errors.js";
 import {isBrowserReadPathProhibited} from "./browser-read-policy.js";
 import { traceFormEvidence, PlaywrightObservedGetForms, type ObservedGetFormSubmission } from "./playwright-observed-get-forms.js";
 import type { BrowserContext, CDPSession, Page, Request, Route } from "playwright-core";
@@ -13,6 +13,32 @@ import type { BrowserReadBoundary, BrowserDynamicReadReceipt, BrowserReadTranspo
 
 type NetworkDiagnosticCode = "BLOCKED_ENDPOINT" | "BLOCKED_FIELDS" | "BLOCKED_METHOD" | "BLOCKED_REDIRECT" | "READ_REQUEST_FAILED" | "READ_TIMEOUT" | "RESOURCE_POLICY_BLOCKED";
 type NetworkDiagnostic = { code: NetworkDiagnosticCode; origin: string; pathname: string; method: string; resourceType: string; queryKeys: string[]; error?: BrowserTransportError };
+
+type SubmitOutcome = { stage?: BrowserSubmitStage; retired?: boolean };
+type FormChain = {
+  page: Page;
+  startedAt: number;
+  budgetMs: number;
+  deadlineAt: number;
+  clickId?: number;
+  stage: BrowserSubmitStage;
+  settlement: Promise<SubmitOutcome>;
+  resolve: (outcome: SubmitOutcome) => void;
+  outcome?: SubmitOutcome;
+  expireRedirect?: () => void;
+};
+type FormLoad = { chain: FormChain; terminal: boolean };
+type FormAdmission = { evidence: ObservedGetFormSubmission; chain: FormChain; load?: FormLoad };
+type RedirectChain = { hops: number; started: number; form?: FormChain };
+type SubmitClick = { id: number; active: boolean; form?: FormChain };
+
+function submitTimeout(stage: BrowserSubmitStage): BrowserRuntimeError {
+  const detail: BrowserTransportError = {
+    name: "TimeoutError", message: "The guarded form document did not settle in time",
+    timeout: true, clickPhase: "AFTER_DISPATCH", submitStage: stage,
+  };
+  return new BrowserRuntimeError("BROWSER_TIMEOUT", "Guarded form navigation timed out", detail);
+}
 
 function requestKey(value: string): string {
   const url = new URL(value);
@@ -129,24 +155,106 @@ export class PlaywrightReadNetworkGuard {
   }
   private queryMetadata(url:URL) {return {queryValues:this.queryObservations.get(url)??observeQueryValues(url,[])};}
 
-  private readonly formAdmissions = new WeakMap<Page, Map<string, { evidence: ObservedGetFormSubmission; startedAt: number }>>();
-  private readonly popupForms = new Map<string, Promise<{ evidence?: ObservedGetFormSubmission; startedAt: number; opener: Page } | undefined>>();
+  private readonly formAdmissions = new WeakMap<Page, Map<string, FormAdmission>>();
+  private readonly popupForms = new Map<string, Promise<{ evidence?: ObservedGetFormSubmission; chain: FormChain } | undefined>>();
   private readonly preparedPopups = new WeakSet<Page>();
   private readonly blockedPopupForms = new WeakMap<Page, string>();
-  private async observedSubmission(page: Page, url: URL): Promise<ObservedGetFormSubmission | undefined> {
+  private readonly submitClicks = new WeakMap<Page, SubmitClick>();
+  private nextSubmitClick = 0;
+  private closingForDocumentTimeout = false;
+
+  beginClickSubmitObservation(page: Page): number {
+    const id = ++this.nextSubmitClick;
+    this.submitClicks.set(page, { id, active: true });
+    return id;
+  }
+
+  endClickSubmitObservation(page: Page, clickId: number): void {
+    const click = this.submitClicks.get(page);
+    if (click?.id === clickId) click.active = false;
+  }
+
+  lastSubmitFailureStage(page: Page): BrowserSubmitStage | undefined {
+    return this.submitClicks.get(page)?.form?.outcome?.stage;
+  }
+
+  lastSubmitStage(page: Page, clickId: number): BrowserSubmitStage | undefined {
+    const click = this.submitClicks.get(page);
+    if (click?.id !== clickId) return undefined;
+    return click.form?.outcome?.stage ?? click.form?.stage ?? "PRE_FORM_EVENT";
+  }
+
+  submitContextRetired(): boolean { return this.closingForDocumentTimeout; }
+
+  clickSubmitTimeoutError(page: Page, clickId: number): BrowserRuntimeError | undefined {
+    const click = this.submitClicks.get(page);
+    return click?.id === clickId && click.form?.outcome?.retired ? submitTimeout("REDIRECT_WAIT") : undefined;
+  }
+
+  async awaitClickSubmitSettlement(page: Page, clickId: number, remainingMs: number): Promise<void> {
+    const click = this.submitClicks.get(page);
+    const chain = click?.id === clickId ? click.form : undefined;
+    if (chain?.clickId !== clickId) return;
+    const formRemainingMs = chain.deadlineAt - Date.now();
+    const formExpiresFirst = formRemainingMs <= remainingMs;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      return await Promise.race([this.forms.submission(page, url).catch(() => undefined),
-        new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), this.requestTimeoutMs); })]);
-    } finally { if (timer) clearTimeout(timer); }
+      const outcome = chain.outcome ?? await Promise.race([chain.settlement, new Promise<undefined>(resolve => {
+        timer = setTimeout(() => resolve(undefined), Math.max(0, Math.min(remainingMs, formRemainingMs)));
+      })]);
+      if (!outcome) {
+        if (formExpiresFirst) chain.expireRedirect?.();
+        this.settleForm(chain, { stage: chain.stage });
+        throw submitTimeout(chain.outcome?.stage ?? chain.stage);
+      }
+      if (outcome.retired) throw submitTimeout("REDIRECT_WAIT");
+    } finally { clearTimeout(timer); }
   }
-  private async observedPopupSubmission(page: Page, url: URL, windowName: string): Promise<{ evidence?: ObservedGetFormSubmission } | undefined> {
+
+  private formChain(page: Page, attachClick: boolean): FormChain {
+    const startedAt = Date.now();
+    const budgetMs = Math.min(10_000, this.requestTimeoutMs);
+    let resolve!: FormChain["resolve"];
+    const settlement = new Promise<SubmitOutcome>(done => { resolve = done; });
+    const chain: FormChain = { page, startedAt, budgetMs, deadlineAt: startedAt + budgetMs, stage: "FORM_EVIDENCE_WAIT", settlement, resolve };
+    if (attachClick) this.attachFormToClick(chain, this.submitClicks.get(page));
+    return chain;
+  }
+
+  private attachFormToClick(chain: FormChain, click: SubmitClick | undefined): void {
+    if (!click?.active || click.form || this.submitClicks.get(chain.page) !== click) return;
+    chain.clickId = click.id;
+    click.form = chain;
+  }
+
+  private settleForm(chain: FormChain | undefined, outcome: SubmitOutcome = {}): void {
+    if (!chain || chain.outcome) return;
+    chain.outcome = outcome;
+    delete chain.expireRedirect;
+    chain.resolve(outcome);
+  }
+
+  /** The evidence cap is independent of the timeout inherited by prepared documents. */
+  private async readFormEvidence<T>(chain: FormChain, read: () => Promise<T>, fallback: T): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      return await Promise.race([this.forms.popupSubmission(page, url, windowName).catch(() => ({})),
-        new Promise<{}>(resolve => { timer = setTimeout(() => resolve({}), this.requestTimeoutMs); })]);
-    } finally { if (timer) clearTimeout(timer); }
+      return await Promise.race([read().catch(() => fallback), new Promise<T>(resolve => {
+        timer = setTimeout(() => {
+          this.settleForm(chain, { stage: "FORM_EVIDENCE_TIMEOUT" });
+          resolve(fallback);
+        }, Math.max(0, Math.min(this.defaultRequestTimeoutMs, chain.deadlineAt - Date.now())));
+      })]);
+    } finally { clearTimeout(timer); }
   }
+
+  private observedSubmission(page: Page, url: URL, chain: FormChain): Promise<ObservedGetFormSubmission | undefined> {
+    return this.readFormEvidence(chain, () => this.forms.submission(page, url), undefined);
+  }
+
+  private observedPopupSubmission(page: Page, url: URL, windowName: string, chain: FormChain): Promise<{ evidence?: ObservedGetFormSubmission } | undefined> {
+    return this.readFormEvidence(chain, () => this.forms.popupSubmission(page, url, windowName), {});
+  }
+
   private context?: BrowserContext;
   private readonly nativeRequests = new WeakSet<Request>();
   private readonly nativeTimers = new WeakMap<Request, ReturnType<typeof setTimeout>>();
@@ -214,11 +322,22 @@ export class PlaywrightReadNetworkGuard {
   private requestTimeoutMs: number;
   private readonly redirectSessions = new WeakMap<Page, Promise<void>>();
   private readonly redirectReady = new WeakSet<Page>();
-  private readonly expectedRedirectTargets = new Map<string, { hops: number; started: number }>();
+  private readonly expectedRedirectTargets = new Map<string, RedirectChain>();
+  private readonly expectedFormRedirectTargets = new WeakMap<Page, Map<string, RedirectChain>>();
+
+  private expectRedirect(key: string, chain: RedirectChain, formPage?: Page): void {
+    if (!chain.form || !formPage) {
+      this.expectedRedirectTargets.set(key, chain);
+      return;
+    }
+    const targets = this.expectedFormRedirectTargets.get(formPage) ?? new Map<string, RedirectChain>();
+    targets.set(key, chain);
+    this.expectedFormRedirectTargets.set(formPage, targets);
+  }
   private readonly popupBootstraps = new Set<string>();
   private readonly redirectTimers = new Set<ReturnType<typeof setTimeout>>();
 
-  constructor(private readonly policy: BrowserReadNetworkPolicy, requestTimeoutMs = 5_000, private readonly recordResponse?: (response: { url: string; method: string; resourceType: string; status: number; contentType: string; body: Uint8Array; redirectLocation?: string }) => Promise<void> | void, private readonly admittedGetTransport: BrowserReadTransportProfile = "NODE_FETCH", private readonly onResponseHeaders?: Parameters<import("./browser-runtime.js").BrowserRuntime["openSession"]>[0]["onResponseHeaders"]) { this.requestTimeoutMs = requestTimeoutMs; }
+  constructor(private readonly policy: BrowserReadNetworkPolicy, private readonly defaultRequestTimeoutMs = 5_000, private readonly recordResponse?: (response: { url: string; method: string; resourceType: string; status: number; contentType: string; body: Uint8Array; redirectLocation?: string }) => Promise<void> | void, private readonly admittedGetTransport: BrowserReadTransportProfile = "NODE_FETCH", private readonly onResponseHeaders?: Parameters<import("./browser-runtime.js").BrowserRuntime["openSession"]>[0]["onResponseHeaders"]) { this.requestTimeoutMs = defaultRequestTimeoutMs; }
 
   async install(context: BrowserContext, options: { replay?: boolean } = {}): Promise<void> {
     this.context = context;
@@ -311,16 +430,20 @@ export class PlaywrightReadNetworkGuard {
     const opener = page ? await page.opener() : undefined;
     if (page && !opener) return true;
     const form = await pending;
-    if (form && page && opener !== form.opener) return true;
+    if (form && page && opener !== form.chain.page) return true;
     if (page) {
       this.preparedPopups.add(page);
       this.popupForms.delete(requestKey(value));
     }
     if (!form) return true; // Ordinary link/window navigation keeps its old policy.
-    if (!form.evidence) { if (page) this.blockedPopupForms.set(page, requestKey(value)); return false; }
+    if (!form.evidence) {
+      this.settleForm(form.chain, { stage: "FORM_EVIDENCE_BLOCKED" });
+      if (page) this.blockedPopupForms.set(page, requestKey(value));
+      return false;
+    }
     if (page) {
       const receipts = this.formAdmissions.get(page) ?? new Map();
-      receipts.set(requestKey(value), { evidence: form.evidence, startedAt: form.startedAt });
+      receipts.set(requestKey(value), { evidence: form.evidence, chain: form.chain });
       this.formAdmissions.set(page, receipts);
     }
     return true;
@@ -341,11 +464,21 @@ export class PlaywrightReadNetworkGuard {
     const entry=!replay
       ?new PlaywrightEntryNavigation(page,session,()=>this.abortEntryTransports(page),(url,remaining)=>this.prepareNavigation(url,remaining),timeout=>{this.documentAttemptTimeouts.set(page,timeout);}):undefined;
     if(entry)this.entries.set(page,entry);
-    session.on("Page.frameNavigated",event=>{if(event.frame.id===rootFrameId)this.forms.clearObservedPageValues(page);});
+    session.on("Page.frameNavigated", event => {
+      if (event.frame.id !== rootFrameId) return;
+      this.forms.clearObservedPageValues(page);
+      const form = this.submitClicks.get(page)?.form;
+      if (form?.stage === "ROUTE_FULFILL") form.stage = "COMMIT_WAIT";
+    });
     session.on("Page.windowOpen", event => {
-      const startedAt = Date.now();
-      this.popupForms.set(requestKey(event.url), this.observedPopupSubmission(page, new URL(event.url), event.windowName)
-        .then(form => form ? { ...form, startedAt, opener: page } : undefined).catch(() => ({ startedAt, opener: page })));
+      const chain = this.formChain(page, false);
+      const click = this.submitClicks.get(page);
+      this.popupForms.set(requestKey(event.url), this.observedPopupSubmission(page, new URL(event.url), event.windowName, chain)
+        .then(form => {
+          if (!form) return undefined; // No native form owns this popup.
+          this.attachFormToClick(chain, click);
+          return { ...form, chain };
+        }));
     });
     // Child targets (OOPIFs and dedicated workers) have their own CDP sessions.
     // Keep them paused until the same interception is installed. This private
@@ -354,23 +487,38 @@ export class PlaywrightReadNetworkGuard {
     type On = (method: string, handler: (params: any) => void) => void;
     let sequence = 0;
     const configure = async (send: Send, on: On, root = false): Promise<void> => {
-      const formNavigations = new Map<string, { evidence: Promise<ObservedGetFormSubmission | undefined>; startedAt: number }>();
+      const formNavigations = new Map<string, { evidence: Promise<ObservedGetFormSubmission | undefined>; chain?: FormChain }>();
+      const formLoads = new Map<string, FormLoad>();
       on("Page.frameRequestedNavigation", event => {
         if (event.reason !== "formSubmissionGet" && event.reason !== "formSubmissionPost") return;
         const key = `${event.frameId}|${requestKey(event.url)}`;
         // Only the observed active document can own a form receipt. An iframe,
         // popup or unobserved native form cannot borrow a top-page observation.
-        formNavigations.set(key, { startedAt: Date.now(), evidence: event.reason === "formSubmissionGet" && event.frameId === rootFrameId
-          ? this.observedSubmission(page, new URL(event.url)) : Promise.resolve(undefined) });
+        const chain = root && event.reason === "formSubmissionGet" && event.frameId === rootFrameId ? this.formChain(page, true) : undefined;
+        formNavigations.set(key, chain
+          ? { chain, evidence: this.observedSubmission(page, new URL(event.url), chain) }
+          : { evidence: Promise.resolve(undefined) });
       });
       // Fetch can label a worker script "Other". Use the same Network type
       // that Playwright's ordinary request boundary uses, keyed by networkId.
       const networkTypes = new Map<string, string>();
       const nativeNetworkTimers = new Map<string, ReturnType<typeof setTimeout>>();
-      const finishNative = (id: string) => { const timer = nativeNetworkTimers.get(id); if (timer) { clearTimeout(timer); this.redirectTimers.delete(timer); nativeNetworkTimers.delete(id); } };
+      const finishNative = (id: string) => {
+        const timer = nativeNetworkTimers.get(id);
+        if (timer) { clearTimeout(timer); this.redirectTimers.delete(timer); nativeNetworkTimers.delete(id); }
+      };
+      const finishLoad = (id: string, failed: boolean) => {
+        networkTypes.delete(id);
+        finishNative(id);
+        const load = formLoads.get(id);
+        if (!load) return;
+        formLoads.delete(id);
+        if (failed) this.settleForm(load.chain, { stage: load.chain.stage });
+        else if (load.terminal) this.settleForm(load.chain);
+      };
       on("Network.requestWillBeSent", event => { if (event.type) networkTypes.set(event.requestId, event.type); });
-      on("Network.loadingFinished", event => { networkTypes.delete(event.requestId); finishNative(event.requestId); });
-      on("Network.loadingFailed", event => { networkTypes.delete(event.requestId); finishNative(event.requestId); });
+      on("Network.loadingFinished", event => finishLoad(event.requestId, false));
+      on("Network.loadingFailed", event => finishLoad(event.requestId, true));
       const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
       const childEvents = new Map<string, Map<string, (params: any) => void>>();
       on("Target.receivedMessageFromTarget", event => {
@@ -397,7 +545,7 @@ export class PlaywrightReadNetworkGuard {
           .then(() => childSend("Runtime.runIfWaitingForDebugger"))
           .catch(() => context.close().catch(() => {}));
       });
-      const chains = new Map<string, { hops: number; started: number }>();
+      const chains = new Map<string, RedirectChain>();
       const redirected = new Map<string, { url: URL; method: string; type: string; timer: ReturnType<typeof setTimeout> }>();
       on("Fetch.requestPaused", event => {
         const process = async () => {
@@ -413,10 +561,14 @@ export class PlaywrightReadNetworkGuard {
           if (event.responseStatusCode !== undefined) {
             const entry = redirected.get(event.requestId);
             if (!entry) { await send("Fetch.continueResponse", { requestId: event.requestId }); return; }
+            const chain = chains.get(event.requestId)!;
+            const headers: Record<string, string> = Object.fromEntries((event.responseHeaders ?? []).map((h: { name: string; value: string }) => [h.name.toLowerCase(), h.value]));
+            const status = event.responseStatusCode as number;
+            const location = headers.location ? new URL(headers.location, url) : undefined;
+            const intermediate = Boolean(location && [301, 302, 303, 307, 308].includes(status));
+            const load = formLoads.get(event.networkId);
+            if (load) load.terminal = !intermediate;
             try {
-              const headers: Record<string, string> = Object.fromEntries((event.responseHeaders ?? []).map((h: { name: string; value: string }) => [h.name.toLowerCase(), h.value]));
-              const status = event.responseStatusCode as number;
-              const location = headers.location ? new URL(headers.location, url) : undefined;
               const nextMethod = status === 303 && method !== "HEAD" || [301, 302].includes(status) && method === "POST" ? "GET" : method;
               const targetAdmitted = method !== "OPTIONS" && location && await this.admitsRedirectRequest(location, request, nextMethod, type);
               const body = this.admittedGetTransport === "BROWSER_GET_HEAD" && ["GET", "HEAD"].includes(method) || !this.recordResponse || status >= 300 && status < 400 || method === "HEAD" || status === 204
@@ -426,17 +578,32 @@ export class PlaywrightReadNetworkGuard {
               if (location && [301, 302, 303, 307, 308].includes(status)) {
                 if (!targetAdmitted) {
                   this.blocked("BLOCKED_REDIRECT", location, nextMethod, type);
+                  this.settleForm(chain.form, { stage: "REDIRECT_WAIT" });
                   await send("Fetch.failRequest", { requestId: event.requestId, errorReason: "BlockedByClient" }); return;
                 }
-                const chain = chains.get(event.requestId)!;
-                this.expectedRedirectTargets.set(requestKey(location.toString()), { hops: chain.hops + 1, started: chain.started });
+                this.expectRedirect(requestKey(location.toString()), { ...chain, hops: chain.hops + 1 }, page);
+              }
+              if (intermediate) {
+                // Stop this hop before releasing the next one, which may
+                // have the same Chromium network id.
+                clearTimeout(entry.timer);
+                this.redirectTimers.delete(entry.timer);
+                if (nativeNetworkTimers.get(event.networkId) === entry.timer) nativeNetworkTimers.delete(event.networkId);
+                if (formLoads.get(event.networkId) === load) formLoads.delete(event.networkId);
               }
               await send("Fetch.continueResponse", { requestId: event.requestId });
-            } finally { if (!(this.admittedGetTransport === "BROWSER_GET_HEAD" && ["GET", "HEAD"].includes(method))) { clearTimeout(entry.timer); this.redirectTimers.delete(entry.timer); } redirected.delete(event.requestId); }
+            } finally { redirected.delete(event.requestId); }
             return;
           }
-          const expected = this.expectedRedirectTargets.get(requestKey(url.toString()));
-          this.expectedRedirectTargets.delete(requestKey(url.toString()));
+          const key = requestKey(url.toString());
+          const rootDocument = root && type === "document" && event.frameId === rootFrameId;
+          const formTargets = rootDocument ? this.expectedFormRedirectTargets.get(page) : undefined;
+          const expectedForm = formTargets?.get(key);
+          if (expectedForm) formTargets?.delete(key);
+          const expected = expectedForm ?? this.expectedRedirectTargets.get(key);
+          if (expected && !expectedForm) this.expectedRedirectTargets.delete(key);
+          const previous = event.redirectedRequestId ? chains.get(event.redirectedRequestId) : undefined;
+          const redirectForm = expectedForm?.form ?? (rootDocument ? previous?.form : undefined);
           const isRedirect = Boolean(event.redirectedRequestId) || Boolean(expected);
           // Redirect metadata is only for chain accounting, never authority.
           // Chromium-native redirects may bypass Playwright's ordinary route;
@@ -454,7 +621,8 @@ export class PlaywrightReadNetworkGuard {
           formNavigations.delete(formKey);
           const inherited = !isRedirect && event.frameId === rootFrameId ? this.formAdmissions.get(page)?.get(requestKey(url.toString())) : undefined;
           const formSubmission = formNavigation ? await traceFormEvidence("GUARD_EVIDENCE", () => formNavigation.evidence) : inherited?.evidence;
-          const formAdmitted = Boolean(formSubmission && method === "GET" && type === "document"
+          const initialForm = formNavigation?.chain ?? inherited?.chain;
+          const formAdmitted = Boolean(formSubmission && !initialForm?.outcome && method === "GET" && type === "document"
             && !this.prohibitedRead(url) && !this.sensitiveWorkflow(url) && !url.username && !url.password
             && (this.policy.documentOrigins.includes(url.origin) || this.policy.genericPublicRead && this.genericOrigins.has(url.origin)));
           const admitted = formNavigation || inherited ? formAdmitted : method === "OPTIONS"
@@ -462,19 +630,24 @@ export class PlaywrightReadNetworkGuard {
             : await this.admitsRedirectRequest(url, request, method, type);
           if (!admitted) {
             this.blocked(isRedirect ? "BLOCKED_REDIRECT" : ["GET", "HEAD"].includes(method) ? "BLOCKED_ENDPOINT" : "BLOCKED_METHOD", url, method, type);
+            this.settleForm(initialForm ?? redirectForm, { stage: isRedirect ? "REDIRECT_WAIT" : "FORM_EVIDENCE_BLOCKED" });
             await send("Fetch.failRequest", { requestId: event.requestId, errorReason: "BlockedByClient" }); return;
           }
           if (this.suppressResource(url, method, type)) {
             this.resourcePolicyBlocked(url, method, type, "FETCH");
+            this.settleForm(initialForm ?? redirectForm, { stage: isRedirect ? "REDIRECT_WAIT" : "FORM_EVIDENCE_BLOCKED" });
             await send("Fetch.failRequest", { requestId: event.requestId, errorReason: "BlockedByClient" }); return;
           }
-          if (formAdmitted && formSubmission) {
-            const receipts = this.formAdmissions.get(page) ?? new Map<string, { evidence: ObservedGetFormSubmission; startedAt: number }>();
-            receipts.set(requestKey(url.toString()), { evidence: formSubmission, startedAt: formNavigation?.startedAt ?? inherited!.startedAt });
+          const form = initialForm ?? redirectForm;
+          const load = form && event.networkId ? { chain: form, terminal: false } : undefined;
+          if (load) formLoads.set(event.networkId, load);
+          if (formAdmitted && formSubmission && initialForm) {
+            const receipts = this.formAdmissions.get(page) ?? new Map<string, FormAdmission>();
+            receipts.set(key, { evidence: formSubmission, chain: initialForm, ...(load ? { load } : {}) });
             this.formAdmissions.set(page, receipts);
           }
-          const previous = event.redirectedRequestId ? chains.get(event.redirectedRequestId) : undefined;
-          chains.set(event.requestId, expected ?? { hops: previous ? previous.hops + 1 : isRedirect ? 1 : 0, started: previous?.started ?? Date.now() });
+          chains.set(event.requestId, expected ?? { hops: previous ? previous.hops + 1 : isRedirect ? 1 : 0,
+            started: form?.startedAt ?? previous?.started ?? Date.now(), ...(form ? { form } : {}) });
           // An admitted unrecognized/initial request also traverses the normal route.
           if (!isRedirect && method !== "OPTIONS") {
             if(root&&entry&&event.networkId&&method==='GET'&&['script','stylesheet','font','image'].includes(type)
@@ -486,22 +659,39 @@ export class PlaywrightReadNetworkGuard {
           const chain = chains.get(event.requestId)!;
           // HAR never gets a live-network fallback for a redirect it did not
           // fulfill itself. Every request that reaches this branch is native.
-          if (replay || chain.hops >= 10 || Date.now() - chain.started >= this.requestTimeoutMs) {
+          const remaining = chain.form ? chain.form.deadlineAt - Date.now() : this.requestTimeoutMs - (Date.now() - chain.started);
+          if (replay || chain.hops >= 10 || remaining <= 0 || chain.form?.outcome) {
             this.blocked("BLOCKED_REDIRECT", url, method, type);
+            this.settleForm(chain.form, { stage: "REDIRECT_WAIT" });
             await send("Fetch.failRequest", { requestId: event.requestId, errorReason: "BlockedByClient" }); return;
           }
           this.requests.push({ outcome: "ADMITTED", origin: url.origin, pathname: url.pathname, method, resourceType: type, queryKeys: [...new Set(url.searchParams.keys())].sort(), ...this.queryMetadata(url), ...(corsPreflight ? { corsPreflight } : {}) });
-          const timer = setTimeout(() => {
-            this.redirectTimers.delete(timer);
+          const expire = () => {
+            if (!this.redirectTimers.delete(timer)) return;
+            clearTimeout(timer);
+            finishNative(event.networkId);
             this.blocked("READ_TIMEOUT", url, method, type, Object.assign(new Error("Guard redirect read timed out"), { name: "TimeoutError" }));
-            if (this.admittedGetTransport === "BROWSER_GET_HEAD" && ["GET", "HEAD"].includes(method)) void context.close().catch(() => {});
-            else void send("Fetch.failRequest", { requestId: event.requestId, errorReason: "TimedOut" }).catch(() => {});
-          }, Math.max(1, this.requestTimeoutMs - (Date.now() - chain.started)));
+            void send("Fetch.failRequest", { requestId: event.requestId, errorReason: "TimedOut" }).catch(() => {});
+            // Chromium can refuse cancellation after continueRequest. Retire
+            // the isolated context only while its main document is still live.
+            if (rootDocument) {
+              this.closingForDocumentTimeout = true;
+              this.settleForm(chain.form, { stage: "REDIRECT_WAIT", retired: true });
+              void context.close().catch(() => {});
+            }
+          };
+          const timer = setTimeout(expire, Math.max(1, remaining));
           timer.unref(); this.redirectTimers.add(timer); redirected.set(event.requestId, { url, method, type, timer });
-          if (this.admittedGetTransport === "BROWSER_GET_HEAD" && ["GET", "HEAD"].includes(method) && event.networkId) nativeNetworkTimers.set(event.networkId, timer);
+          if (event.networkId) nativeNetworkTimers.set(event.networkId, timer);
+          if (chain.form) chain.form.expireRedirect = expire;
           await send("Fetch.continueRequest", { requestId: event.requestId, interceptResponse: true });
         };
-        void process().catch(async error => { this.blocked("READ_REQUEST_FAILED", new URL(event.request.url), event.request.method, String(event.resourceType).toLowerCase(), error); await send("Fetch.failRequest", { requestId: event.requestId, errorReason: "Failed" }).catch(() => {}); });
+        void process().catch(async error => {
+          const form = formLoads.get(event.networkId)?.chain ?? chains.get(event.requestId)?.form;
+          this.settleForm(form, { stage: form?.stage ?? "REDIRECT_WAIT" });
+          this.blocked("READ_REQUEST_FAILED", new URL(event.request.url), event.request.method, String(event.resourceType).toLowerCase(), error);
+          await send("Fetch.failRequest", { requestId: event.requestId, errorReason: "Failed" }).catch(() => {});
+        });
       });
       await send("Network.enable");
       await send("Page.enable").catch(() => {});
@@ -616,24 +806,29 @@ export class PlaywrightReadNetworkGuard {
       return;
     }
     const key = requestKey(url.toString());
-    let formSubmission: ObservedGetFormSubmission | undefined;
-    let formStartedAt: number | undefined;
+    let formAdmission: FormAdmission | undefined;
     if (type === "document" && method === "GET") {
       try {
         if (!request.isNavigationRequest()) throw new Error("Not a navigation");
         const page = request.frame().page();
         if (request.frame() === page.mainFrame()) {
-          const receipt = this.formAdmissions.get(page)?.get(key);
-          formSubmission = receipt?.evidence; formStartedAt = receipt?.startedAt;
+          formAdmission = this.formAdmissions.get(page)?.get(key);
           this.formAdmissions.get(page)?.delete(key);
         }
       } catch { /* Unobserved frames do not receive form permission. */ }
     }
+    const formSubmission = formAdmission?.evidence;
+    const form = formAdmission?.chain;
+    if (form?.outcome) {
+      await route.abort("blockedbyclient");
+      return;
+    }
     const observedForm = Boolean(formSubmission && !this.sensitiveWorkflow(url));
     const documentAttemptMs=type==='document'&&method==='GET'&&requestPage?this.documentAttemptTimeouts.get(requestPage):undefined;
     const requestTimeoutMs=this.requestTimeoutMs;
-    const remainingRequestMs = formStartedAt === undefined ? requestTimeoutMs : requestTimeoutMs - (Date.now() - formStartedAt);
-    if (remainingRequestMs <= 0) {
+    const remainingRequestMs = () => form ? form.deadlineAt - Date.now() : requestTimeoutMs;
+    if (remainingRequestMs() <= 0) {
+      this.settleForm(form, { stage: form?.stage ?? "ROUTE_FETCH_HEADERS" });
       this.blocked("READ_TIMEOUT", url, method, type);
       await route.abort("timedout"); return;
     }
@@ -654,11 +849,13 @@ export class PlaywrightReadNetworkGuard {
       this.blocked(endpointKnown
         ? ((method !== "GET" && method !== "HEAD" && !rules.some(rule => matchesEndpoint(rule, url, type) && (rule.methods ?? ["GET", "HEAD"]).includes(method as "GET" | "HEAD" | "POST"))) ? "BLOCKED_METHOD" : "BLOCKED_FIELDS")
         : "BLOCKED_ENDPOINT", url, method, type);
+      this.settleForm(form, { stage: "FORM_EVIDENCE_BLOCKED" });
       await route.abort("blockedbyclient");
       return;
     }
     if (this.suppressResource(url, method, type)) {
       this.resourcePolicyBlocked(url, method, type, "PLAYWRIGHT");
+      this.settleForm(form, { stage: "FORM_EVIDENCE_BLOCKED" });
       await route.abort("blockedbyclient");
       return;
     }
@@ -669,6 +866,8 @@ export class PlaywrightReadNetworkGuard {
       this.requests.push({ outcome: "ADMITTED", origin: url.origin, pathname: url.pathname, method, resourceType: type, resourceTypeDetails: { selectedFrom: "PLAYWRIGHT", playwright: type }, queryKeys: [...new Set(url.searchParams.keys())].sort(), ...this.queryMetadata(url), ...(formSubmission ? { formSubmission } : {}) });
       const ruleIndex=ruleMatches.slice(this.policy.staticResources.length).findIndex(Boolean);
       if(boundary&&ruleIndex>=0&&method==="GET"&&["fetch","xhr"].includes(type))this.dynamicReads.set(request,{observation:this.requests[this.requests.length-1]!,receipt:{...boundary,requestSequence,startedAt,ruleIndex,fields:[...url.searchParams].map(([key,value])=>({key,normalizedValueSha256:createHash("sha256").update(normalizedTextKey(value)).digest("hex")}))}});
+      if (formAdmission?.load) formAdmission.load.terminal = true;
+      if (form) form.stage = "COMMIT_WAIT";
       await route.fallback();
       return;
     }
@@ -683,11 +882,13 @@ export class PlaywrightReadNetworkGuard {
         this.nativeRequests.add(request);
         // A native request has no Route.abort capability after continue(). Keep
         // the same transport deadline and fail closed by retiring this context.
+        if (formAdmission?.load) formAdmission.load.terminal = true;
+        if (form) form.stage = "COMMIT_WAIT";
         const timer = setTimeout(() => {
           this.redirectTimers.delete(timer);
           this.blocked("READ_TIMEOUT", url, method, type, Object.assign(new Error("Native browser read timed out"), { name: "TimeoutError" }));
           void this.context?.close().catch(() => {});
-        }, remainingRequestMs);
+        }, Math.max(1, remainingRequestMs()));
         timer.unref(); this.nativeTimers.set(request, timer); this.redirectTimers.add(timer);
         await route.continue();
         return;
@@ -695,16 +896,20 @@ export class PlaywrightReadNetworkGuard {
       const controller=new AbortController();this.nodeTransports.set(request,controller);
       let response: Awaited<ReturnType<Route["fetch"]>>;
       try{
+        const fetchBudget = remainingRequestMs();
+        if (form) form.stage = "ROUTE_FETCH_HEADERS";
+        if (fetchBudget <= 0) throw Object.assign(new Error("Guarded form request timed out"), { name: "TimeoutError" });
         let mainDocument=false;try{mainDocument=type==="document"&&method==="GET"&&requestPage!==undefined&&request.frame()===requestPage.mainFrame();}catch{/* Detached/unowned frames cannot supply document progress. */}
         if(mainDocument)response=await observeNodeRead(url,controller.signal,progress=>{
+          if (form && progress.status !== undefined) form.stage = "ROUTE_FETCH_BODY";
           const {retryAfter, ...documentProgress} = progress;
           this.entries.get(requestPage!)?.documentProgress(url.toString(),documentProgress);
           if (progress.status !== undefined && progress.receivedBodyBytes === 0 && !progress.finished) {
             this.onResponseHeaders?.({url:url.toString(),resourceType:type,status:progress.status,mainDocument:true,
               ...(progress.status === 429 ? {method,retryAfter} : {})});
           }
-        },()=>route.fetch({maxRedirects:0,timeout:remainingRequestMs,signal:controller.signal}),documentAttemptMs);
-        else response=await route.fetch({maxRedirects:0,timeout:remainingRequestMs,signal:controller.signal});
+        },()=>route.fetch({maxRedirects:0,timeout:fetchBudget,signal:controller.signal}),documentAttemptMs);
+        else response=await route.fetch({maxRedirects:0,timeout:fetchBudget,signal:controller.signal});
       }catch(error){if(type==="document"&&requestPage)await this.entries.get(requestPage)?.documentFailure(url.toString(),error);throw error;}
       finally{this.nodeTransports.delete(request);}
       try{this.entries.get(request.frame().page())?.responseStatus(response.status());}catch{/* detached frame */}
@@ -712,7 +917,11 @@ export class PlaywrightReadNetworkGuard {
         let target: URL | undefined;
         try { if (response.headers()["location"]) target = new URL(response.headers()["location"]!, url); } catch { /* rejected below */ }
         const nextMethod = response.status() === 303 && method !== "HEAD" || [301, 302].includes(response.status()) && method === "POST" ? "GET" : method;
-        if (!target || !await this.admitsRedirectRequest(target, request, nextMethod, type)) { this.blocked("BLOCKED_REDIRECT", target ?? url, nextMethod, type); await route.abort("blockedbyclient"); return; }
+        if (!target || !await this.admitsRedirectRequest(target, request, nextMethod, type)) {
+          this.blocked("BLOCKED_REDIRECT", target ?? url, nextMethod, type);
+          this.settleForm(form, { stage: "REDIRECT_WAIT" });
+          await route.abort("blockedbyclient"); return;
+        }
         // Persist only the already-admitted, credential-free redirect target.
         // Replay then begins at the original prepared document instead of
         // silently replacing it with the final canonical page.
@@ -721,22 +930,42 @@ export class PlaywrightReadNetworkGuard {
           await this.recordResponse({ url: url.toString(), method, resourceType: type, status: response.status(), contentType, body: await response.body(), redirectLocation: target.toString() });
         }
         if (type === "document") this.documents.add(requestKey(target.toString()));
-        this.expectedRedirectTargets.set(requestKey(target.toString()), { hops: 1, started: Date.now() });
+        this.expectRedirect(requestKey(target.toString()), {
+          hops: 1, started: form?.startedAt ?? Date.now(), ...(form ? { form } : {}),
+        }, requestPage);
         if (type === "document" && this.policy.genericPublicRead) this.genericOrigins.add(target.origin);
-        await route.fulfill({ response });
+        await this.fulfillFormRoute(route, response, form, "REDIRECT_WAIT");
         return;
       }
       if (this.recordResponse) {
         const contentType = response.headers()["content-type"] ?? "";
         await this.recordResponse({ url: url.toString(), method, resourceType: type, status: response.status(), contentType, body: await response.body() });
       }
-      await route.fulfill({ response });
+      if (formAdmission?.load) formAdmission.load.terminal = true;
+      await this.fulfillFormRoute(route, response, form, "COMMIT_WAIT");
     } catch (error) {
+      this.settleForm(form, { stage: form?.stage ?? "ROUTE_FETCH_HEADERS" });
       const code = error instanceof Error && error.name === "TimeoutError" ? "READ_TIMEOUT" : "READ_REQUEST_FAILED";
       this.blocked(code, url, method, type, error);
       this.requests[this.requests.length - 1] = { outcome: code === "READ_TIMEOUT" ? "TIMED_OUT" : "FAILED", error: browserTransportError(error), origin: url.origin, pathname: url.pathname, method, resourceType: type, transport:native?"BROWSER_GET_HEAD":"NODE_FETCH",...staticAdmission,resourceTypeDetails: { selectedFrom: "PLAYWRIGHT", playwright: type }, queryKeys: [...new Set(url.searchParams.keys())].sort(), ...this.queryMetadata(url) };
       try{await route.abort("failed");}catch(abortError){if(!this.abortedForEntry.has(request))throw abortError;}
     }
+  }
+
+  private async fulfillFormRoute(route: Route, response: Awaited<ReturnType<Route["fetch"]>>, chain: FormChain | undefined,
+    nextStage: "COMMIT_WAIT" | "REDIRECT_WAIT"): Promise<void> {
+    if (!chain) { await route.fulfill({ response }); return; }
+    chain.stage = "ROUTE_FULFILL";
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const remaining = chain.deadlineAt - Date.now();
+      const timeout = () => Object.assign(new Error("Guarded form response delivery timed out"), { name: "TimeoutError" });
+      if (remaining <= 0) throw timeout();
+      await Promise.race([route.fulfill({ response }), new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(timeout()), remaining);
+      })]);
+      chain.stage = nextStage;
+    } finally { clearTimeout(timer); }
   }
 
   /** An explicit source revocation cannot be reopened by a reviewed read rule. */

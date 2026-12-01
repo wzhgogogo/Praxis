@@ -277,3 +277,29 @@ macOS arm64，Node `v24.4.1`。基线为 `fee0b15b1`，修复版用相同工作�
 | `npm run test:browser:fixture` | Chromium 629/629（G2 5/5，其余 624/624），G6 160/160 | 0 |
 
 全部门禁零失败、零跳过、零取消。覆盖为 Offline、PGlite 和本机 Chromium 回环 CDP。线上环境的耗时节省及超时分布待部署后实测。
+
+<a id="keenway-form-submit-deadline-20261201"></a>
+
+## 2026-12-01 · 公开 GET 表单提交截止验收
+
+基线 `433cdb0330`。Offline 假时钟验证 `prepareNavigation(..., 20_000)` 后表单预算仍上限 10 秒，首跳消耗 4 秒后余下 6 秒。原 8 秒子资源契约继续覆盖。真实隔离 worker 连接本机回环 Chromium，表单预算 1.5 秒、点击上限 5 秒。
+
+| 夹具 | 验证结果 |
+| --- | --- |
+| 凭证不匹配或取证回包挂起 | 源站结果地址收到 0 个请求，点击正常返回，会话仍可用。分别计一次 `FORM_EVIDENCE_BLOCKED` 和 `FORM_EVIDENCE_TIMEOUT` |
+| 首跳挂在响应头之前 | 源站收到 1 个请求，Guard 先于点击上限中止。点击正常返回，会话仍可用，计一次 `ROUTE_FETCH_HEADERS` |
+| 302 终跳挂在响应头之前 | 首跳和终跳各收到 1 个请求。Guard 在当前点击 RPC 内关闭隔离 context，计一次 `REDIRECT_WAIT` |
+| 302 终跳返回响应头及部分正文 | Chromium 已触发主框架 commit，正文持续挂起。首跳和终跳各收到 1 个请求，Guard 仍关闭隔离 context，计一次 `REDIRECT_WAIT` |
+| 正常 302 | 首跳和终跳各收到 1 个请求，完成导航。等待超过原截止时间后仍可读，会话未迟到关闭，阶段失败计数为空 |
+| PILOT 埋点 | PGlite 验证 `POST_CLICK_STAGE` 聚合固定标签和 `OTHER`，未知明细未落库。Guard 正常返回的失败阶段未生成 `REJECTED` |
+
+所有主动终止场景各只有一次点击，零重试、零恢复。隔离 context 关闭在本机 CDP 消息中核对。验收仅使用 Offline、PGlite 和本机 Chromium 夹具。线上卡点分布、耗时和实际结果交付待重新部署后实测。
+
+| 命令 | 结果 | 退出码 |
+| --- | --- | ---: |
+| `npm run check:worktree` | 通过，`sparse: true` | 0 |
+| `npm run typecheck` | 通过 | 0 |
+| `npm run arch:check` | 通过，禁止依赖 0 | 0 |
+| `npm run build` | 通过 | 0 |
+| `npm test` | 2,035/2,035，零失败、跳过和取消 | 0 |
+| `npm run test:browser:fixture` | Chromium 635/635（G2 5/5，其余 630/630），G6 160/160，均零失败、跳过和取消 | 0 |

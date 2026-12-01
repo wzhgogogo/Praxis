@@ -5,10 +5,21 @@ export type BrowserActionabilityIssue =
 
 export type BrowserClickPhase = "BEFORE_DISPATCH" | "AFTER_DISPATCH" | "UNKNOWN";
 
+const browserSubmitStages = [
+  "PRE_FORM_EVENT", "FORM_EVIDENCE_WAIT", "FORM_EVIDENCE_TIMEOUT", "FORM_EVIDENCE_BLOCKED",
+  "ROUTE_FETCH_HEADERS", "ROUTE_FETCH_BODY", "ROUTE_FULFILL", "REDIRECT_WAIT", "COMMIT_WAIT",
+] as const;
+export type BrowserSubmitStage = typeof browserSubmitStages[number];
+
+export function isBrowserSubmitStage(value: unknown): value is BrowserSubmitStage {
+  return typeof value === "string" && browserSubmitStages.some(stage => stage === value);
+}
+
 interface BrowserActionFailure {
   timeout: boolean;
   actionability?: BrowserActionabilityIssue;
   clickPhase: BrowserClickPhase;
+  submitStage?: BrowserSubmitStage;
 }
 
 /** Bounded diagnostic projection: no stack, headers, body, or request query values. */
@@ -20,6 +31,7 @@ export interface BrowserTransportError {
   timeout?: boolean;
   actionability?: BrowserActionabilityIssue;
   clickPhase?: BrowserClickPhase;
+  submitStage?: BrowserSubmitStage;
 }
 
 const actionabilityPattern = /(?<obstructed>intercepts pointer events|would receive the pointer event|another element would receive)|(?<visible>not visible)|(?<enabled>not enabled)|(?<stable>not stable)|(?<detached>not attached)|(?<viewport>outside of the viewport)/gi;
@@ -34,7 +46,7 @@ const actionabilityReasons: Record<string, BrowserActionabilityIssue> = {
 const dispatchPattern = /performing click action|click action done|waiting for scheduled navigations/i;
 
 type ErrorFields = { name?: unknown; message?: unknown; code?: unknown; cause?: unknown;
-  timeout?: unknown; actionability?: unknown; clickPhase?: unknown };
+  timeout?: unknown; actionability?: unknown; clickPhase?: unknown; submitStage?: unknown };
 
 function errorFields(value: unknown): ErrorFields {
   return value && typeof value === "object" ? value as ErrorFields : {};
@@ -45,12 +57,14 @@ function errorFields(value: unknown): ErrorFields {
 export function classifyBrowserActionError(value: unknown): BrowserActionFailure {
   let timeout = false;
   let afterDispatch = false;
+  let submitStage: BrowserSubmitStage | undefined;
   let actionability: BrowserActionabilityIssue | undefined;
   const seen = new Set<unknown>();
   for (let current = value; current && typeof current === "object" && !seen.has(current);) {
     seen.add(current);
     const item = errorFields(current);
     current = item.cause;
+    if (submitStage === undefined && isBrowserSubmitStage(item.submitStage)) submitStage = item.submitStage;
     timeout ||= item.timeout === true || item.name === "TimeoutError";
     afterDispatch ||= item.clickPhase === "AFTER_DISPATCH" || typeof item.message === "string" && dispatchPattern.test(item.message);
     if (afterDispatch) continue;
@@ -64,8 +78,9 @@ export function classifyBrowserActionError(value: unknown): BrowserActionFailure
       }
     }
   }
-  if (afterDispatch) return { timeout, clickPhase: "AFTER_DISPATCH" };
-  return actionability ? { timeout, actionability, clickPhase: "BEFORE_DISPATCH" } : { timeout, clickPhase: "UNKNOWN" };
+  const stage = submitStage === undefined ? {} : { submitStage };
+  if (afterDispatch) return { timeout, clickPhase: "AFTER_DISPATCH", ...stage };
+  return actionability ? { timeout, actionability, clickPhase: "BEFORE_DISPATCH", ...stage } : { timeout, clickPhase: "UNKNOWN", ...stage };
 }
 
 export function browserTransportError(value: unknown, depth = 0, seen = new Set<unknown>()): BrowserTransportError {

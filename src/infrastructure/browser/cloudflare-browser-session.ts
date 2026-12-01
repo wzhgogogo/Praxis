@@ -151,16 +151,20 @@ export class CloudflareBrowserSession implements BrowserSession {
   async click(target: string, options: BrowserActionOptions = {}): Promise<void> {
     this.networkGuard?.entryInteraction(this.page);
     await this.run(async () => {
-      const timeout = actionTimeout(options);
-      const locator = await this.controls.target(target);
-      if (locator) await this.networkGuard?.forms.beforeClick(this.page, locator);
-      // Only BrowserTaskExecutor passes opaque `dom:` references. Existing deterministic
-      // adapter code keeps its explicit, code-owned locator capability.
       const page = this.page;
-      await watchClickNavigation(page, () => locator
-        ? activateObservedControl(locator, timeout) : page.locator(target).click({ timeout }));
+      await watchClickNavigation(page, actionTimeout(options), this.networkGuard, async remaining => {
+        const locator = await this.controls.target(target);
+        if (locator) await this.networkGuard?.forms.beforeClick(page, locator);
+        // The Executor passes observed refs; deterministic callers can still
+        // use their code-owned selectors.
+        if (locator) await activateObservedControl(locator, remaining());
+        else await page.locator(target).click({ timeout: remaining() });
+      });
     });
   }
+
+  lastSubmitFailureStage() { return this.networkGuard?.lastSubmitFailureStage(this.page); }
+
   async openLink(target: string, observedHref?: string, options: BrowserActionOptions = {}): Promise<void> {
     this.networkGuard?.entryInteraction(this.page);
     await this.run(async () => {
@@ -241,7 +245,7 @@ export class CloudflareBrowserSession implements BrowserSession {
     });
   }
 
-  isClosed(): boolean { return this.closed || this.page.isClosed() || !this.browser.isConnected(); }
+  isClosed(): boolean { return this.closed || this.networkGuard?.submitContextRetired() === true || this.page.isClosed() || !this.browser.isConnected(); }
 
   async flushRecordedResponses():Promise<void>{await this.networkGuard?.flushRecordedResponses();}
 

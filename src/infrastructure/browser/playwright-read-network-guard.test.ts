@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 const createHashForTest=(value:string)=>createHash("sha256").update(value.toLowerCase()).digest("hex");
 import { test } from "node:test";
+import { EventEmitter } from "node:events";
 
-import type { BrowserContext } from "playwright-core";
+import type { BrowserContext, Page } from "playwright-core";
 
 import type { BrowserReadNetworkPolicy } from "./browser-runtime.js";
 import { PlaywrightReadNetworkGuard } from "./playwright-read-network-guard.js";
@@ -590,3 +591,84 @@ test('TableCheck text search uses four exact query shapes and current authoritat
   assert.equal(request.calls.includes('fulfill'),c.admitted,c.name);assert.equal(request.calls.includes('abort'),!c.admitted,c.name);
  });
 });
+
+for (const mode of ["HEADERS", "BODY", "FINISHED"] as const) {
+  test(`form deadline reaches across a 302 without renewing its budget: ${mode}`, async t => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+    const guard = new PlaywrightReadNetworkGuard(policy, 5_000, undefined, "REVIEWED_STATIC_BROWSER");
+    const cdp = new EventEmitter();
+    let closes = 0;
+    let frame: { page(): Page };
+    const page = { mainFrame: () => frame } as unknown as Page;
+    frame = { page: () => page };
+    let routeHandler: (route: unknown) => Promise<void> = async () => assert.fail("Guard not installed");
+    const commands: Array<[string, string | undefined]> = [];
+    const context = fakeContext({
+      pages: () => [page],
+      on() {},
+      newCDPSession: async () => ({
+        on: cdp.on.bind(cdp),
+        async send(name: string, params?: { requestId?: string }) {
+          commands.push([name, params?.requestId]);
+          if (name === "Page.getFrameTree") return { frameTree: { frame: { id: "top" } } };
+          return {};
+        },
+      }),
+      route: async (_: unknown, handler: typeof routeHandler) => { routeHandler = handler; },
+      routeWebSocket: async () => {},
+      async close() { closes++; },
+    });
+    await guard.install(context);
+    const start = "https://public.example/guide";
+    const initial = "https://public.example/query?q=sample";
+    const final = "https://public.example/final";
+    guard.prepareNavigation(start, 20_000);
+    t.mock.method(guard.forms, "submission", async () => ({
+      documentOrigin: "https://public.example", actionOrigin: "https://public.example", actionPathname: "/query", fields: [],
+    }));
+    const drain = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+    const pause = (id: string, url: string, more: Record<string, unknown> = {}) =>
+      cdp.emit("Fetch.requestPaused", { requestId: id, frameId: "top", networkId: "loader", resourceType: "Document",
+        request: { url, method: "GET", headers: {} }, ...more });
+    const clickId = guard.beginClickSubmitObservation(page);
+    cdp.emit("Page.frameRequestedNavigation", { frameId: "top", reason: "formSubmissionGet", url: initial });
+    pause("original", initial);
+    await drain();
+    const first = fakeRoute({ url: initial, status: 302, responseHeaders: { location: final }, fetchDelayMs: 4_000 });
+    const route = { ...first.route, request: () => ({ ...first.route.request(), frame: () => frame, isNavigationRequest: () => true }) };
+    const routing = routeHandler(route);
+    await drain();
+    assert.deepEqual(first.calls, ["fetch:0:10000"]);
+    t.mock.timers.tick(4_000);
+    await routing;
+    assert.deepEqual(first.calls, ["fetch:0:10000", "fulfill"]);
+    pause("redirected", final, { redirectedRequestId: "original" });
+    await drain();
+    assert.equal(commands.filter(([name, id]) => name === "Fetch.continueRequest" && id === "redirected").length, 1);
+    if (mode !== "HEADERS") {
+      pause("redirected", final, { responseStatusCode: 200, responseHeaders: [] });
+      await drain();
+      cdp.emit("Page.frameNavigated", { frame: { id: "top", url: final } });
+    }
+    const waiting = guard.awaitClickSubmitSettlement(page, clickId, 20_000);
+    if (mode === "FINISHED") {
+      cdp.emit("Network.loadingFinished", { requestId: "loader" });
+      await waiting;
+      t.mock.timers.tick(11_000);
+      assert.equal(closes, 0);
+      assert.equal(guard.lastSubmitFailureStage(page), undefined);
+    } else {
+      const rejected = assert.rejects(waiting, { code: "BROWSER_TIMEOUT" });
+      t.mock.timers.tick(5_999);
+      await drain();
+      assert.equal(closes, 0);
+      t.mock.timers.tick(1);
+      await rejected;
+      assert.equal(closes, 1);
+      assert.equal(guard.lastSubmitFailureStage(page), "REDIRECT_WAIT");
+      assert.deepEqual(guard.snapshotDiagnostics().map(row => row.code), ["READ_TIMEOUT"]);
+      assert.equal(commands.filter(([name, id]) => name === "Fetch.failRequest" && id === "redirected").length, 1);
+    }
+    guard.endClickSubmitObservation(page, clickId);
+  });
+}

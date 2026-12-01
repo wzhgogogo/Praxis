@@ -2831,6 +2831,10 @@ test("READ_FINISHED stores browser attempt durations and bounded detail counts f
           const diagnostic = events[0]!;
           quota.observeSource({...diagnostic,event:"REJECTED",detail:`MODEL_WIRE_REJECTED:${sensitive}`,url:sensitive});
           for (const label of actionLabels) quota.observeSource({...diagnostic,event:"REJECTED",detail:`${label}:${sensitive}`});
+          const submitTiming={name:"SUBMIT_PUBLIC_QUERY" as const,durationMs:5};
+          quota.observeSource({...diagnostic,event:"OPERATION_FINISHED",operationTiming:submitTiming,submitStage:"FORM_EVIDENCE_BLOCKED"});
+          quota.observeSource({...diagnostic,event:"OPERATION_FAILED",operationTiming:submitTiming,submitStage:"REDIRECT_WAIT"});
+          quota.observeSource({...diagnostic,event:"OPERATION_FAILED",operationTiming:submitTiming,submitStage:sensitive as "REDIRECT_WAIT"});
           for (let i=0;i<24;i++) quota.observeSource({...diagnostic,event:"REJECTED",detail:`${sensitive} ${i}`});
           quota.observeSource({...diagnostic,event:"METHOD_INCOMPLETE",detail:"ADVANCE_NO_PROGRESS"});
           quota.observeSource({...diagnostic,event:"POST_ACTION_VERIFIED",detail:"BOUND_RESULT_STABLE"});
@@ -2850,6 +2854,8 @@ test("READ_FINISHED stores browser attempt durations and bounded detail counts f
         OBSERVE_CONTROLS:{count:2,totalMs:38,maxMs:27,failed:1},
         WAIT_FOR_SETTLED:{count:1,totalMs:6,maxMs:6,failed:0},
         ASYNC_WAIT:{count:2,totalMs:12,maxMs:6,unsettled:1},
+        SUBMIT_PUBLIC_QUERY:{count:3,totalMs:15,maxMs:5,failed:2},
+        POST_CLICK_STAGE:{FORM_EVIDENCE_BLOCKED:1,REDIRECT_WAIT:1,OTHER:1},
         REJECTED:{MODEL_WIRE_REJECTED:1,OTHER:24,...Object.fromEntries(actionLabels.map(label => [label, 1]))},
         METHOD_INCOMPLETE:{ADVANCE_NO_PROGRESS:1},
         POST_ACTION_VERIFIED:{BOUND_RESULT_STABLE:1},

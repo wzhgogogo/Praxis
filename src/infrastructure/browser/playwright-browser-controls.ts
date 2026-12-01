@@ -2,6 +2,7 @@ import type { ElementHandle, JSHandle, Page, Request } from "playwright-core";
 
 import type { BrowserControlHint, BrowserPageControl, BrowserSnapshot } from "./browser-runtime.js";
 import { BrowserRuntimeError, classifyBrowserActionError, type BrowserTransportError } from "./browser-runtime-errors.js";
+import type { PlaywrightReadNetworkGuard } from "./playwright-read-network-guard.js";
 import { hasSelectedControlState } from "./control-selected-state.js";
 
 const CONTROL_GROUPS: Array<{ selector: string; kind: BrowserPageControl["kind"]; defaultRole: string }> = [
@@ -812,7 +813,13 @@ export async function interactiveState(page: Page): Promise<string> {
 
 /** A main-frame document request is independent evidence that an action may
  * already have navigated. Ordinary resource and subframe requests do not count. */
-export async function watchClickNavigation(page: Page, click: () => Promise<void>): Promise<void> {
+export async function watchClickNavigation(
+  page: Page, timeoutMs: number, guard: PlaywrightReadNetworkGuard | undefined,
+  click: (remainingMs: () => number) => Promise<void>,
+): Promise<void> {
+  const deadline = performance.now() + timeoutMs;
+  const remainingMs = () => Math.max(0, Math.floor(deadline - performance.now()));
+  const clickId = guard?.beginClickSubmitObservation(page);
   const mainFrame = page.mainFrame();
   let requested = false;
   const observeRequest = (request: Request) => {
@@ -824,16 +831,29 @@ export async function watchClickNavigation(page: Page, click: () => Promise<void
   page.on("request", observeRequest);
   page.on("framenavigated", observeNavigation);
   try {
-    await click();
+    await click(() => {
+      const remaining = remainingMs();
+      if (!remaining) throw new BrowserRuntimeError("BROWSER_TIMEOUT", "Browser click budget expired");
+      return remaining;
+    });
+    if (clickId !== undefined) await guard?.awaitClickSubmitSettlement(page, clickId, remainingMs());
   } catch (error) {
-    if (!requested) throw error;
+    const retired = clickId === undefined ? undefined : guard?.clickSubmitTimeoutError(page, clickId);
+    if (retired) throw retired;
+    const classified = classifyBrowserActionError(error);
+    const submitStage = classified.submitStage ?? (clickId === undefined ? undefined : guard?.lastSubmitStage(page, clickId));
+    if (!requested && submitStage === undefined) throw error;
+    const knownForm = submitStage !== undefined && submitStage !== "PRE_FORM_EVENT";
     const detail: BrowserTransportError = {
-      name: "Error", message: "The browser observed a main-frame navigation during the click",
-      timeout: classifyBrowserActionError(error).timeout, clickPhase: "AFTER_DISPATCH",
+      name: "Error",
+      message: requested ? "The browser observed a main-frame navigation during the click" : "The browser click did not complete",
+      ...(requested || knownForm ? { timeout: classified.timeout, clickPhase: "AFTER_DISPATCH" } : classified),
+      ...(submitStage === undefined ? {} : { submitStage }),
     };
     throw new BrowserRuntimeError(error instanceof BrowserRuntimeError ? error.code : "BROWSER_RUNTIME_FAILED",
-      "Browser click failed after a navigation request", detail);
+      requested ? "Browser click failed after a navigation request" : "Browser click failed", detail);
   } finally {
+    if (clickId !== undefined) guard?.endClickSubmitObservation(page, clickId);
     page.off("request", observeRequest);
     page.off("framenavigated", observeNavigation);
   }

@@ -1,6 +1,6 @@
 export type BrowserReadTransportProfile = "NODE_FETCH" | "BROWSER_GET_HEAD" | "REVIEWED_STATIC_BROWSER";
 
-import type { BrowserTransportError } from "./browser-runtime-errors.js";
+import type { BrowserSubmitStage, BrowserTransportError } from "./browser-runtime-errors.js";
 export type BrowserRuntimeProvider = "CLOUDFLARE_BROWSER_RUN" | "LOCAL_PLAYWRIGHT_CHROMIUM";
 export type BrowserEngine = "KITESURF" | "CHROMIUM";
 export type BrowserEngineMode = "AUTO" | "KITESURF_ONLY" | "CHROMIUM_ONLY";
@@ -297,6 +297,7 @@ export interface BrowserSession {
   /** Wait for network completion, quiet DOM or stable visible state, and no visible busy indicators; false on timeout. */
   waitForSettled?(previous: Pick<BrowserSnapshot, "url" | "title" | "text" | "interactiveState">, timeoutMs?: number): Promise<boolean>;
   settlementDiagnostics?(): BrowserSettlementDiagnostics | undefined;
+  lastSubmitFailureStage?(): BrowserSubmitStage | undefined;
   screenshot(): Promise<Uint8Array>;
   /** Code-owned privacy-safe layout capture: masks content without changing control state. */
   screenshotLayoutOnly?(): Promise<Uint8Array>;
