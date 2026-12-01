@@ -63,25 +63,72 @@ function queryElements(html: string): QueryElement[] {
   return result;
 }
 
-function publicLabel(element: QueryElement, elements: QueryElement[]): string {
-  const own = attribute(element.tag, "aria-label"); if (own) return plain(own);
-  const labelledBy = (attribute(element.tag, "aria-labelledby") ?? "").split(/\s+/u).filter(Boolean);
-  const labels = elements.filter(row => !row.hidden && labelledBy.includes(attribute(row.tag, "id") ?? ""));
-  if (labels.length) return labels.map(row => plain(row.content)).join(" ");
-  const id = attribute(element.tag, "id");
-  const explicit = id && elements.find(row => !row.hidden && row.name === "label" && attribute(row.tag, "for") === id);
-  if (explicit) return plain(explicit.content);
-  for (let owner = element.parent; owner; owner = owner.parent) {
-    if (owner.name === "label") {
-      const text = plain(owner.content.replace(/<select\b[^>]*>[\s\S]*?<\/select>|<input\b[^>]*>/giu, ""));
-      if (text) return text;
+function addToIndex<Key, Value>(index: Map<Key, Value[]>, key: Key, value: Value): void {
+  const entries = index.get(key);
+  if (entries) entries.push(value);
+  else index.set(key, [value]);
+}
+
+function indexQueryElements(elements: readonly QueryElement[]) {
+  const byId = new Map<string, Array<{ order: number; element: QueryElement }>>();
+  const explicitLabels = new Map<string, QueryElement>();
+  const childLabels = new Map<QueryElement, QueryElement[]>();
+  const childOptions = new Map<QueryElement, QueryElement[]>();
+
+  for (const [order, element] of elements.entries()) {
+    const id = attribute(element.tag, "id");
+    if (id) addToIndex(byId, id, { order, element });
+    if (element.name === "label") {
+      const target = attribute(element.tag, "for");
+      if (target && !explicitLabels.has(target)) explicitLabels.set(target, element);
     }
-    const label = attribute(owner.tag, "aria-label"); if (label) return plain(label);
-    const direct = elements.filter(row => row.parent === owner && !row.hidden && /^(?:legend|label|h[1-6]|p|span)$/u.test(row.name));
-    const field = direct.map(row => plain(row.content)).filter(text => /^(?:guests?|people|party size|members?|人数|date|日付)$/iu.test(text));
-    if (field.length === 1) return field[0]!;
+    if (!element.parent) continue;
+    if (/^(?:legend|label|h[1-6]|p|span)$/u.test(element.name)) addToIndex(childLabels, element.parent, element);
+    if (element.name === "option" && element.parent.name === "select") addToIndex(childOptions, element.parent, element);
   }
-  return "";
+
+  const labelText = new Map<QueryElement, string>();
+  const ownerLabels = new Map<QueryElement, string | undefined>();
+  const text = (element: QueryElement): string => {
+    let value = labelText.get(element);
+    if (value === undefined) {
+      value = plain(element.content);
+      labelText.set(element, value);
+    }
+    return value;
+  };
+
+  function labelFromOwner(owner: QueryElement): string | undefined {
+    if (owner.name === "label") {
+      const wrapped = plain(owner.content.replace(/<select\b[^>]*>[\s\S]*?<\/select>|<input\b[^>]*>/giu, ""));
+      if (wrapped) return wrapped;
+    }
+    const aria = attribute(owner.tag, "aria-label");
+    if (aria) return plain(aria);
+    const fields = (childLabels.get(owner) ?? []).map(text)
+      .filter(label => /^(?:guests?|people|party size|members?|人数|date|日付)$/iu.test(label));
+    return fields.length === 1 ? fields[0] : undefined;
+  }
+
+  function publicLabel(element: QueryElement): string {
+    const own = attribute(element.tag, "aria-label");
+    if (own) return plain(own);
+    const ids = new Set((attribute(element.tag, "aria-labelledby") ?? "").split(/\s+/u).filter(Boolean));
+    const labels = [...ids].flatMap(id => byId.get(id) ?? []);
+    // The full-document scan included duplicate DOM IDs in document order.
+    if (labels.length) return labels.sort((a, b) => a.order - b.order).map(row => text(row.element)).join(" ");
+    const id = attribute(element.tag, "id");
+    const explicit = id && explicitLabels.get(id);
+    if (explicit) return text(explicit);
+    for (let owner = element.parent; owner; owner = owner.parent) {
+      if (!ownerLabels.has(owner)) ownerLabels.set(owner, labelFromOwner(owner));
+      const label = ownerLabels.get(owner);
+      if (label !== undefined) return label;
+    }
+    return "";
+  }
+
+  return { publicLabel, childOptions, text };
 }
 function publicDate(element: QueryElement): string | undefined {
   const text = plain(attribute(element.tag, "aria-label") ?? element.content);
@@ -102,31 +149,47 @@ function publicDate(element: QueryElement): string | undefined {
 
 /** Confirmation may come from visible public state or the latest exactly bound source response. */
 export function hasTabelogSelectedQuery(snapshot: BrowserSnapshot, date: string, partySize: number): boolean {
+  return hasTabelogSelectedQueryWithSelections(snapshot, date, partySize, undefined);
+}
+
+export function hasTabelogSelectedQueryWithSelections(
+  snapshot: BrowserSnapshot, date: string, partySize: number, selections: TabelogQuerySelections | undefined,
+): boolean {
   if (!/^https:\/\/tabelog\.com\/(?:en\/)?[^/?]+\/A\d+\/A\d+\/\d+\/(?:[?#]|$)/u.test(snapshot.url) || snapshot.settlement === "PENDING") return false;
-  const {dates,people} = observedTabelogQuerySelections(snapshot);
+  const { dates, people } = selections ?? observedTabelogQuerySelections(snapshot);
   if (dates.some(value => value !== date) || people.some(value => value !== partySize)) return false;
   return dates.length > 0 && people.length > 0 || inspectTabelogVacancyResponse(snapshot,date,partySize).status === "OBSERVED";
 }
 
+export interface TabelogQuerySelections {
+  dates: Array<string | undefined>;
+  people: Array<number | undefined>;
+}
+
 /** Existing visible/native/ARIA selections, without interpreting missing state. */
-export function observedTabelogQuerySelections(snapshot: BrowserSnapshot) {
+export function observedTabelogQuerySelections(snapshot: BrowserSnapshot): TabelogQuerySelections {
   const elements = queryElements(snapshot.visibleHtml ?? snapshot.html).filter(row => !row.hidden);
-  const dates: Array<string | undefined> = [], people: Array<number | undefined> = [];
+  const { publicLabel, childOptions, text } = indexQueryElements(elements);
+  const dates: TabelogQuerySelections["dates"] = [], people: TabelogQuerySelections["people"] = [];
   for (const element of elements) {
-    const native = element.name === "input" && /^(?:date|number|radio|checkbox)$/iu.test(attribute(element.tag, "type") ?? "");
-    const selected = hasSelectedControlState(attributes(element.tag)) || element.name === "input" && /^(?:radio|checkbox)$/iu.test(attribute(element.tag, "type") ?? "") && present(element.tag,"checked");
-    const label = publicLabel(element, elements);
-    if (element.name === "select" || native && /^(?:date|number)$/iu.test(attribute(element.tag,"type") ?? "")) {
-      const options = elements.filter(row => row.name === "option" && row.parent === element);
-      const option = options.find(row => present(row.tag,"selected")) ?? options[0];
-      const value = element.name === "select" ? option && (attribute(option.tag,"value") ?? plain(option.content)) : attribute(element.tag,"value");
+    const inputType = element.name === "input" ? attribute(element.tag, "type") : undefined;
+    const native = element.name === "select" || /^(?:date|number)$/iu.test(inputType ?? "");
+    const selected = !native && (hasSelectedControlState(attributes(element.tag))
+      || /^(?:radio|checkbox)$/iu.test(inputType ?? "") && present(element.tag, "checked"));
+    if (!native && !selected) continue;
+
+    const label = publicLabel(element);
+    if (native) {
+      const options = childOptions.get(element) ?? [];
+      const option = options.find(row => present(row.tag, "selected")) ?? options[0];
+      const value = element.name === "select" ? option && (attribute(option.tag,"value") ?? text(option)) : attribute(element.tag,"value");
       if (attribute(element.tag,"type") === "date" || /^(?:date|日付)$/iu.test(label)) dates.push(value);
       else if (/^(?:guests?|people|party size|members?|人数)$/iu.test(label)) {
         const number = value?.match(/^\d+(?:\s*(?:guests?|people|persons?|名|人))?$/iu)?.[0];
-        const textNumber = option && plain(option.content).match(/^(\d+)(?:\s*(?:guests?|people|persons?|名|人))?$/iu)?.[1];
+        const textNumber = option && text(option).match(/^(\d+)(?:\s*(?:guests?|people|persons?|名|人))?$/iu)?.[1];
         people.push(number && (!textNumber || Number(textNumber) === Number.parseInt(number,10)) ? Number.parseInt(number,10) : undefined);
       }
-    } else if (selected) {
+    } else {
       const day = publicDate(element); if (day) dates.push(day);
       if (/^(?:guests?|people|party size|members?|人数)$/iu.test(label)) {
         const text = plain(element.content) || attribute(element.tag,"value") || "";
@@ -141,7 +204,13 @@ export function observedTabelogQuerySelections(snapshot: BrowserSnapshot) {
 
 /** Latest source response still owns all inventory; selected controls alone never establish stock. */
 export function tabelogCapturedSlots(snapshot: BrowserSnapshot, date: string, partySize: number): { availableSlots: string[]; hasExplicitSlotUi: boolean } | undefined {
-  if (!hasTabelogSelectedQuery(snapshot,date,partySize)) return undefined;
+  return tabelogCapturedSlotsWithSelections(snapshot, date, partySize, undefined);
+}
+
+export function tabelogCapturedSlotsWithSelections(
+  snapshot: BrowserSnapshot, date: string, partySize: number, selections: TabelogQuerySelections | undefined,
+): ReturnType<typeof tabelogCapturedSlots> {
+  if (!hasTabelogSelectedQueryWithSelections(snapshot, date, partySize, selections)) return undefined;
   const response = inspectTabelogVacancyResponse(snapshot,date,partySize);
   return response.status === "OBSERVED" ? { availableSlots: response.availableSlots, hasExplicitSlotUi: true } : undefined;
 }

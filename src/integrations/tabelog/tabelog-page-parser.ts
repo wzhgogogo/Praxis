@@ -1,6 +1,6 @@
 import { publicPriceText, sourcePriceElements } from "../restaurant-availability/source-price-facts.js";
 import { decodeHTML } from "entities";
-import { tabelogCapturedSlots } from "./tabelog-query-controls.js";
+import { tabelogCapturedSlotsWithSelections, type TabelogQuerySelections } from "./tabelog-query-controls.js";
 
 export function tabelogSearchResultBusy(snapshot: BrowserSnapshot): boolean {
   return publicResultBusy(snapshot, /^(?:search results|restaurant results|restaurants|検索結果|レストラン一覧)$/iu);
@@ -241,8 +241,15 @@ function stripTags(value: string): string {
 
 /** Exact captured source data is required in either language; prose/classes are not inventory. */
 export function parseTabelogAvailabilitySlots(snapshot: BrowserSnapshot, request?: { date: string; partySize: number }): TabelogSlotParse {
+  return parseTabelogAvailabilitySlotsWithSelections(snapshot, request, undefined);
+}
+
+export function parseTabelogAvailabilitySlotsWithSelections(
+  snapshot: BrowserSnapshot, request: { date: string; partySize: number } | undefined, selections: TabelogQuerySelections | undefined,
+): TabelogSlotParse {
   // An unscoped page observation has no authority to claim inventory.
-  return (request && tabelogCapturedSlots(snapshot, request.date, request.partySize)) ?? { availableSlots: [], hasExplicitSlotUi: false };
+  return (request && tabelogCapturedSlotsWithSelections(snapshot, request.date, request.partySize, selections))
+    ?? { availableSlots: [], hasExplicitSlotUi: false };
 }
 
 export function pageExcerpt(snapshot: BrowserSnapshot): string { return excerpt(snapshot.text); }

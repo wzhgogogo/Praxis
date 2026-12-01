@@ -103,3 +103,13 @@ Visual Direction 0.19 和 Test Skill 1.12 记录认证页面的视觉不变量�
 基于 `562b6a3ec`，交付状态为 draft / not integrated。执行器在同一次会话建立或操作的起止点使用单调时钟计时，结束事件携带固定操作名和毫秒数。PILOT 将当前读取的次数、总耗时、最长耗时、失败和等待后仍在加载的次数写入 `READ_FINISHED.props.browserOps`。细分事件使用固定标签，其他明细并入 `OTHER`。`WAIT_FOR_SETTLED` 与 `ASYNC_WAIT` 都可能统计同一次等待，读取总耗时使用外层 `duration_ms`。
 
 来源探针按打开会话、准备与执行导航、快照、控件观察四步报告耗时。每次读取只观察一次控件，输出数量和固定失败码。控制扫描失败保留该步耗时，整次样本计为失败。JSON 使用既有属性列，继续沿用原读取期限与 Guard。[离线验收](TEST-LOG.md#keenway-browser-operation-timing-20261130)。
+
+<a id="keenway-tabelog-query-selection-performance-20261201"></a>
+
+## 2026-12-01 · Tabelog 查询选中状态解析
+
+基于 `fee0b15b1`，状态为 draft / not integrated。旧临时工作树缺少 `.git`，Git 预检仅发现这条失效登记。清理登记后，以仓库入口在 `/Users/wangzhour/.codex/worktrees/praxis-3d-release` 创建持久稀疏工作树，重新挂接原分支并执行 `npm ci`。旧目录残余文件保留。
+
+Tabelog 在解析公开选中状态时，只为原生查询控件或正向选中的元素计算标签。按文档顺序索引可见 ID，按首条可见匹配索引 `label for`，按父节点索引直接子标签与选项。祖先标签判定与文本解码在本次解析内复用。同次完成判定只读取一次页面选中状态，每次接收新快照仍重新判断。公开导出签名、冲突拒绝、最新回包绑定和共享执行器的两次 `assess()` 保持原样。
+
+本机固定 HTML 对比中，1×/2×/3× 的完成判定均提速，输出哈希一致。线上 Cloudflare Browser Run 的整轮延迟与结果交付仍待验证。[离线验收与基准](TEST-LOG.md#keenway-tabelog-query-selection-performance-20261201)

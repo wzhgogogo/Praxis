@@ -23,6 +23,7 @@ import {
   tabelogSearchResultBusy,
   tabelogAvailabilityResultBusy,
   parseTabelogAvailabilitySlots,
+  parseTabelogAvailabilitySlotsWithSelections,
   parseTabelogOutletIdentityWithEvidence,
 } from "./tabelog-page-parser.js";
 import type {
@@ -33,8 +34,11 @@ import type {
   TabelogUserInterventionHandler,
 } from "./tabelog-contracts.js";
 
-import { hasTabelogSelectedQuery, tabelogRequestedDateState, tabelogQueryControlHints, tabelogQueryControlsRestricted, TABELOG_VACANCY_RESPONSES } from "./tabelog-query-controls.js";
-import { inspectTabelogVacancyResponse, observedTabelogResponsePartySize } from "./tabelog-vacancy-response.js";
+import {
+  hasTabelogSelectedQuery, hasTabelogSelectedQueryWithSelections, observedTabelogQuerySelections,
+  tabelogRequestedDateState, tabelogQueryControlHints, tabelogQueryControlsRestricted, TABELOG_VACANCY_RESPONSES,
+} from "./tabelog-query-controls.js";
+import { inspectTabelogVacancyResponse, observedTabelogResponsePartySizeWithSelections } from "./tabelog-vacancy-response.js";
 
 export function tabelogNameSearchCompletion(page: BrowserSnapshot): BrowserCompletionAssessment {
   const outlets = parseTabelogSearchOutlets(page);
@@ -46,11 +50,12 @@ export function tabelogNameSearchCompletion(page: BrowserSnapshot): BrowserCompl
 }
 
 export function tabelogAvailabilityCompletion(page: BrowserSnapshot, request: Pick<RestaurantAvailabilityRequest, "date" | "partySize" | "timeWindow">): BrowserCompletionAssessment {
-  const slots = parseTabelogAvailabilitySlots(page, request);
-  const selected=hasTabelogSelectedQuery(page,request.date,request.partySize);
+  const selections = page.settlement === "PENDING" ? undefined : observedTabelogQuerySelections(page);
+  const slots = parseTabelogAvailabilitySlotsWithSelections(page, request, selections);
+  const selected = hasTabelogSelectedQueryWithSelections(page, request.date, request.partySize, selections);
   const confirmedFields:Array<"DATE"|"PARTY_SIZE">=[];
   if(tabelogRequestedDateState(page,request.date)==="SELECTABLE")confirmedFields.push("DATE");
-  if(observedTabelogResponsePartySize(page,request.partySize)==="SELECTABLE")confirmedFields.push("PARTY_SIZE");
+  if(observedTabelogResponsePartySizeWithSelections(page,request.partySize,selections)==="SELECTABLE")confirmedFields.push("PARTY_SIZE");
   return { complete: selected && slots.hasExplicitSlotUi,confirmedFields,
     resultBusy: tabelogAvailabilityResultBusy(page),
     resultKey: JSON.stringify([page.url, request.date, request.partySize, request.timeWindow, slots]),

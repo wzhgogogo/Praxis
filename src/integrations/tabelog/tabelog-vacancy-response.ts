@@ -1,5 +1,5 @@
 import type { BrowserSnapshot } from "../../infrastructure/browser/browser-runtime.js";
-import { observedTabelogQuerySelections } from "./tabelog-query-controls.js";
+import { observedTabelogQuerySelections, type TabelogQuerySelections } from "./tabelog-query-controls.js";
 
 export const TABELOG_VACANCY_RESPONSES = [
   { origin: "https://tabelog.com", pathname: "/en/booking/calendar/find_vacancy/" },
@@ -106,6 +106,12 @@ export function observedTabelogResponseDate(snapshot: BrowserSnapshot, date: str
 
 /** Query-setting progress only, never stock or confirmation of another field. */
 export function observedTabelogResponsePartySize(snapshot: BrowserSnapshot, partySize: number): "SELECTABLE" | "UNOBSERVED" {
+  return observedTabelogResponsePartySizeWithSelections(snapshot, partySize, undefined);
+}
+
+export function observedTabelogResponsePartySizeWithSelections(
+  snapshot: BrowserSnapshot, partySize: number, selections: TabelogQuerySelections | undefined,
+): ReturnType<typeof observedTabelogResponsePartySize> {
   const body = object(latestVacancyResponse(snapshot)?.body), day = object(body?.base_date);
   if (!Number.isSafeInteger(partySize) || partySize <= 0 || body?.members !== partySize
     || !day || ![day.year,day.month,day.day].every(Number.isSafeInteger) || Number(day.year) <= 0) return "UNOBSERVED";
@@ -115,6 +121,6 @@ export function observedTabelogResponsePartySize(snapshot: BrowserSnapshot, part
   const date = `${day.year}-${String(day.month).padStart(2,"0")}-${String(day.day).padStart(2,"0")}`;
   const query = inspectBoundVacancyQuery(snapshot,date,partySize);
   if (query.status !== "BOUND_QUERY") return "UNOBSERVED";
-  const conflict = observedTabelogQuerySelections(snapshot).people.some(value => value !== partySize);
+  const conflict = (selections ?? observedTabelogQuerySelections(snapshot)).people.some(value => value !== partySize);
   return conflict ? "UNOBSERVED" : "SELECTABLE";
 }

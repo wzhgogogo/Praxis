@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BrowserSnapshot } from "../../infrastructure/browser/browser-runtime.js";
-import { hasTabelogSelectedQuery, tabelogCapturedSlots } from "./tabelog-query-controls.js";
+import { hasTabelogSelectedQuery, observedTabelogQuerySelections, tabelogCapturedSlots } from "./tabelog-query-controls.js";
+import { tabelogAvailabilityCompletion } from "./tabelog-browser-availability.js";
 import { inspectTabelogVacancyResponse } from "./tabelog-vacancy-response.js";
 const url = "https://tabelog.com/en/tokyo/A1301/A130101/123/";
 const date = "2026-11-03";
@@ -48,4 +49,61 @@ test("recorded 07 date response remains confirmed while the guest carousel is st
   const groups=recorded.controls.map((row:{detail:{controls:Array<{label:string;value:string}>}})=>row.detail.controls.filter(c=>c.label.startsWith('Guests ')).map(c=>c.value));
   assert.deepEqual(groups[0],['1','2','3','4','5','6']);assert.deepEqual(groups[1],['2','3','4','5','6','7']);
   assert.ok(groups.every((g:string[])=>!g.includes('10')),'recording never reached or selected ten');
+});
+
+test("Tabelog aria-labelledby preserves DOM order and duplicate ID matches", () => {
+  const observed = (labels: string, references: string) => observedTabelogQuerySelections(snapshot(
+    labels + '<button aria-labelledby="' + references + '" aria-pressed="true">2</button>',
+  )).people;
+  assert.deepEqual(observed('<span id="first">Party</span><span id="last">size</span>', "last first"), [2]);
+  assert.deepEqual(observed('<span id="last">size</span><span id="first">Party</span>', "first last"), []);
+  assert.deepEqual(observed(
+    '<span id="same" hidden>Wrong</span><span id="same">Party</span><span id="same">size</span>',
+    "same same",
+  ), [2]);
+  assert.deepEqual(observed('<span id="same">size</span><span id="same">Party</span>', "same"), []);
+});
+
+test("Tabelog keeps public label precedence and selects only visible direct options", () => {
+  const samples = [
+    '<label hidden for="n">Date</label><label for="n">Party&nbsp;size</label><label for="n">Date</label>'
+      + '<select id="n"><option value="3">3</option><option value="2" selected>2&nbsp;guests</option></select>',
+    '<label>People<select><option value="3" selected hidden>3</option><option>2 guests</option></select></label>',
+    '<section aria-label="Guests"><h2>Date</h2><input type="number" value="2"></section>',
+    '<section><h2>Party&#32;size</h2><div><button aria-pressed="true">2</button></div></section>',
+    '<fieldset><legend>Members</legend><label aria-label="Date">Guests<input type="number" value="2"></label></fieldset>',
+    '<section><span aria-hidden="true">Date</span><p>人数</p><button aria-selected="true">2名</button></section>',
+    '<label>Guests<select><optgroup label="Nested"><option selected value="3">3</option></optgroup><option value="2">2</option></select></label>',
+  ];
+  for (const html of samples) {
+    assert.deepEqual(observedTabelogQuerySelections(snapshot(html)), { dates: [], people: [2] }, html);
+  }
+  const ambiguous = '<section><h2>Guests</h2><span>People</span><button aria-pressed="true">2</button></section>';
+  assert.deepEqual(observedTabelogQuerySelections(snapshot(ambiguous)), { dates: [], people: [] });
+});
+
+test("Tabelog completion rereads mutated snapshots and binds inventory to the newest response", () => {
+  const request = { date, partySize: 2, timeWindow: { earliest: "19:00", latest: "19:00" } };
+  const page = snapshot(native, [response]);
+  assert.equal(tabelogAvailabilityCompletion(page, request).complete, true);
+
+  Object.assign(page, { html: native.replace('value="2" selected>2', 'value="3" selected>3') });
+  assert.deepEqual(tabelogAvailabilityCompletion(page, request).confirmedFields, ["DATE"]);
+  assert.equal(tabelogAvailabilityCompletion(page, request).complete, false);
+  assert.equal(tabelogCapturedSlots(page, date, 2), undefined);
+
+  Object.assign(page, { html: native.replace('value="2026-11-03"', 'value="2026-11-04"') });
+  assert.deepEqual(tabelogAvailabilityCompletion(page, request).confirmedFields, ["DATE", "PARTY_SIZE"]);
+  assert.equal(tabelogAvailabilityCompletion(page, request).complete, false);
+  assert.equal(tabelogCapturedSlots(page, date, 2), undefined);
+
+  const newer = { ...response, sequence: 2, status: 500 };
+  Object.assign(page, { html: native, responses: [newer, response] });
+  assert.equal(hasTabelogSelectedQuery(page, date, 2), true, "visible selection is still confirmed");
+  assert.deepEqual(tabelogAvailabilityCompletion(page, request).confirmedFields, []);
+  assert.equal(tabelogAvailabilityCompletion(page, request).complete, false);
+  assert.equal(tabelogCapturedSlots(page, date, 2), undefined);
+  Object.assign(page, { responses: [newer, { ...response, sequence: 3 }] });
+  assert.deepEqual(tabelogCapturedSlots(page, date, 2), { availableSlots: ["19:00"], hasExplicitSlotUi: true });
+  assert.equal(tabelogAvailabilityCompletion(page, request).complete, true);
 });
