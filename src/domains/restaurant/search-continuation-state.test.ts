@@ -32,7 +32,7 @@ test('a mixed second search batch admits the new candidate once and preserves th
   sourceProvider:'TABELOG',requestFingerprint,
  };
  const state: RestaurantTaskState = {schemaVersion:'25',phase:'SEARCHING',intent:fixtureIntent,candidates:[known],
-  availability:{[knownId]:[]},availabilityChecks:{[knownId]:check},readEvidence:[evidence],searchRevision:2};
+  availability:{[knownId]:[]},availabilityChecks:{[knownId]:structuredClone(check)},readEvidence:[structuredClone(evidence)],searchRevision:2};
  const next = restaurantBookingTaskDefinition.transition(state,{
   type:'SEARCH_COMPLETED',request:{intent:fixtureIntent},candidates:[known,fresh],evidence:[],
   metadata:{provider:'TABELOG',route:'GENERIC_BROWSER',latencyMs:0},

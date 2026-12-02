@@ -418,3 +418,7 @@ Slice 1 代码与完整门禁验收从净树 `6184d1dfe` 量基线后实施。�
 - 改前 → 改后墙钟为 Web 147.613s → 163.799s，来源 322.088s → 325.915s，完整 fixture 456.924s → 491.216s，默认离线 102.665s → 103.906s。
 - `check:worktree`、`typecheck`、`arch:check`、`build`、`test:worktree`、`npm test`、三个 Chromium 入口及提交范围 `git diff --check` 均退出 0。工作树合同 2 项，默认离线 2034 项，Web 234 项，来源 331 项，完整 565 Chromium ＋ 160 G6。各入口 0 失败、0 跳过、0 取消。
 - 来源分类直接可见、跨标签开页两种时序与 Back 恢复、第二批搜索保留已有查位记录及证据均有定向通过证据。实际文件生命周期确认 Web 与来源无交集，并集等于完整 Chromium，G2 三文件独占。 [对比与逐文件数据](../reviews/NON-EVAL-TEST-AUDIT-20261202.md) · [开发](DEVLOG.md#non-eval-test-trim-slice2-20261202)
+
+本轮收口修正。输入用 `structuredClone` 分别复制查位记录和证据，原对象作为独立预期。仅在测试中临时把输入旧证据的 `sourceUrl` 改为 `about:blank`，`next.readEvidence` 的内容断言按预期失败（退出 1）。撤销注入后同一用例 1/1 通过（退出 0）。
+
+`bc5d5ab48` 是九项 npm 门禁的实测提交，`b4b813eb2` 此后仅更新四份文档。此轮只改一个默认单测与文档，沿用 `bc5d5ab48` 的三套 Chromium 入口与 G6 结果。本轮依次运行 `check:worktree`、`typecheck`、`arch:check`、`build`、`test:worktree`、`npm test`，均退出 0。工作树合同 2 项，默认离线 2,034 项，均为 0 失败、0 跳过、0 取消。

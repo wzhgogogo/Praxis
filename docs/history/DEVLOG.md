@@ -208,4 +208,4 @@ Slice 1 代码切片少跑 82 条浏览器旅程。Web 开发门禁墙钟下降 
 
 从本地 `703a00483` 净树采集基线，在 `codex/chore-non-eval-test-trim` 上重放到 `764de6173`。Round 10 补上来源分类直接可见性，完整保留跨标签先开／后开两种时序及 Back 恢复。两种时序共用一套服务，各自使用新的 BrowserContext 和 Case，并从两个标签核对零 departure POST。等价 Web 前置、Round 25 两个键盘高度和等值 Save 继续复用。Tabelog 共享夹具构造并保留两个独立反例。
 
-默认单测唯一改动是 `search-continuation-state.test.ts` 核对混合第二批搜索保留已查的 `UNAVAILABLE` 及对应同店证据。每次 Web 运行少启动 7 个 PGlite 和 7 个本机 HTTP 服务。改动测试与共享 helper 物理行数为 Web 5,152 → 5,248，来源 58 → 59，默认单测 33 → 43。审计基线为 197 个非 Eval 文件、37,989 行。候选删减待审，功能分支待合入复核。 [审计及逐文件覆盖](../reviews/NON-EVAL-TEST-AUDIT-20261202.md) · [门禁记录](TEST-LOG.md#non-eval-test-trim-slice2-20261202)
+默认单测唯一改动是 `search-continuation-state.test.ts` 核对混合第二批搜索保留已查的 `UNAVAILABLE` 及对应同店证据。每次 Web 运行少启动 7 个 PGlite 和 7 个本机 HTTP 服务。改动测试与共享 helper 物理行数为 Web 5,152 → 5,248，来源 58 → 59，默认单测 33 → 43。审计基线为 197 个非 Eval 文件、37,989 行。输入查位记录及证据的副本与独立预期分离，Slice 2 离线验收完成，删减候选待审。 [审计及逐文件覆盖](../reviews/NON-EVAL-TEST-AUDIT-20261202.md) · [门禁记录](TEST-LOG.md#non-eval-test-trim-slice2-20261202)
