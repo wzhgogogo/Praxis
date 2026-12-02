@@ -209,3 +209,9 @@ Slice 1 代码切片少跑 82 条浏览器旅程。Web 开发门禁墙钟下降 
 从本地 `703a00483` 净树采集基线，在 `codex/chore-non-eval-test-trim` 上重放到 `764de6173`。Round 10 补上来源分类直接可见性，完整保留跨标签先开／后开两种时序及 Back 恢复。两种时序共用一套服务，各自使用新的 BrowserContext 和 Case，并从两个标签核对零 departure POST。等价 Web 前置、Round 25 两个键盘高度和等值 Save 继续复用。Tabelog 共享夹具构造并保留两个独立反例。
 
 默认单测唯一改动是 `search-continuation-state.test.ts` 核对混合第二批搜索保留已查的 `UNAVAILABLE` 及对应同店证据。每次 Web 运行少启动 7 个 PGlite 和 7 个本机 HTTP 服务。改动测试与共享 helper 物理行数为 Web 5,152 → 5,248，来源 58 → 59，默认单测 33 → 43。审计基线为 197 个非 Eval 文件、37,989 行。输入查位记录及证据的副本与独立预期分离，Slice 2 离线验收完成，删减候选待审。 [审计及逐文件覆盖](../reviews/NON-EVAL-TEST-AUDIT-20261202.md) · [门禁记录](TEST-LOG.md#non-eval-test-trim-slice2-20261202)
+
+<a id="eval-track-c2a-20261202"></a>
+
+## 2026-12-02 · Eval Track C-2a 第一刀
+
+基于 `60782a981` 退役 29 个 Eval 或一次性诊断 TypeScript 文件、12 条组件 allowlist、三个 npm CLI 及一个测试 glob。单来源分阶段探针、旧单步决策回放器和旧暴露集跨 Prompt 纵向比较退出当前入口。保留冻结证据、生产源码、G2/G6 和现役语义与录制。非文档净减 6,296 行，含测试 1,070 行。旧 Eval Skill 和 Browser Read Diagnostics 逐字节封存，现役规范对齐 Phase 3c/3d/3e。 [审计与实删清单](../reviews/EVAL-AUDIT-20261202.md) · [验收](TEST-LOG.md#eval-track-c2a-20261202)

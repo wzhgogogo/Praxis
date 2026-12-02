@@ -27,10 +27,10 @@
 
 | 集合 | 状态 | 覆盖内容与入口 | 运行命令 |
 | --- | --- | --- | --- |
-| 默认单测与集成 | `current executable` | 核心状态机、Domain 资格与授权、语义编译器、Workspace API/SSE 等（1,995 项） | `npm test` |
-| 浏览器 Fixture + G2 + G6 | `current executable` | G2 5 项 + Chromium 609 项交互与录制回放 + G6 159 项（含录制 D1/D3/D4/D6/D8/D01/D02 断言） | `npm run test:browser:fixture` |
+| 默认单测与集成 | `current executable` | 核心状态机、Domain 资格与授权、语义编译器、Workspace API/SSE、Eval 契约等（Track C-2a 验收 1,995 项） | `npm test` |
+| 浏览器 Fixture + G2 + G6 | `current executable` | Chromium 565 项（G2 独占 5 项，其余 560 项），随后 G6 160 项 | `npm run test:browser:fixture` |
 | G2 网站改版变异 | `current executable` | 12 个真实保存页面及其 DOM 变异规则，防止改版后伪造成功 | `npm run test:dom-change` |
-| 语义结构与边界回归 | `current executable` | 10 个多轮语义会话 [gold5](../../src/eval/restaurant/semantic/cases/restaurant-semantic-regression.gold5.json) + 15 轮目标边界标注 [goal-boundary-annotations.v2.json](../../src/eval/restaurant/semantic/cases/goal-boundary-annotations.v2.json) | `npm run eval:restaurant:semantic:fixture` |
+| 语义结构与边界回归 | `current executable` | 10 个多轮语义会话 [gold5](../../src/eval/restaurant/semantic/cases/restaurant-semantic-regression.gold5.json) + 15 轮目标边界标注 [现役标注 @3](../../src/eval/restaurant/semantic/cases/goal-boundary-annotations.json) | `npm run eval:restaurant:semantic:fixture` |
 | G1 单店问答证据集 | `frozen regression` | 8 个真实保存页 / 34 题英文问答与敏感类别规则（含 Q28/Q30，位于 `.eval-artifacts/phase3b/g1-qa/questions.json`） | `fact-qa-runner.test.ts`（已包含在 `test:browser:fixture`） |
 | G4 具名店身份基准 | `frozen regression` | 37 家真实东京餐厅与 4 家日文名定向核对录制品（位于 `.eval-artifacts/phase3b/g4-e2e/`） | 对应 G4 回放脚本 |
 | Round 28 DeepSeek 日期 10 句回包 | `frozen regression` | 真实 DeepSeek `v4-flash` 十句原回包（含 D04「下周五」错配与修复后 10/10 离线回放，位于 `.eval-artifacts/3c-unified-20261117/round-28-deepseek-date-spotcheck/` 与 `round-28-qualified-weekday/`） | Round 28 日期回放检查（建议 3e 并入默认 `npm test`） |
@@ -60,7 +60,7 @@
 | --- | --- | --- |
 | Tabelog 开放查位主路径 | `3b-D01`（高田马场西班牙菜 2 人 + `"Let's book the first one."`，`.eval-artifacts/phase3b/d01-d02-development-20261109/D01-pack.json`）或 3c 走查的「涩谷居酒屋 4 人 19:00」 | Google + Tabelog 列表/日历抓取、正常空位、B1 `Let's book` → `Continue` 入口可用性 |
 | TableCheck 具名直达主路径 | `3b-D8`（银座中俣 2 人 20:30，`.eval-artifacts/phase3b/d8-direct-outlet-live-20261109/D8-pack.json`）或同等营业稳定的 TableCheck 门店 | TableCheck 搜索与店页控件、API 响应形态、429/网络连通性 |
-| 周级耗时基线（可选） | `p2-H001`（涩谷 Omakase 2 人 19:00，[e2e-cases.gold7.yaml](../../src/eval/restaurant/agent-loop/cases/e2e-cases.gold7.yaml)）+ 离线配对 `PRAXIS_G2_REQUIRE_PASS=1 npm run test:dom-change` | 端到端时延漂移与 DOM 结构突变回归 |
+| 周级耗时基线（可选） | `p2-H001`（涩谷 Omakase 2 人 19:00，[e2e-cases.gold7.yaml](../../src/eval/restaurant/agent-loop/cases/e2e-cases.gold7.yaml)）+ 离线配对 `KEENWAY_G2_REQUIRE_PASS=1 npm run test:dom-change` | 端到端时延漂移与 DOM 结构突变回归 |
 
 ## Phase 2–3c 已暴露历史样本总表
 

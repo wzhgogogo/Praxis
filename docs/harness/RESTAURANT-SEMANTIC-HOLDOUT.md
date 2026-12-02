@@ -9,7 +9,7 @@
 
 ## 当前状态
 
-`restaurant-semantic-holdout@2`已在`restaurant-semantic-prompt@4`与strict Preflight的15 session / 25 turn / 0 issue后按冻结配置运行一次；其Git忽略artifact现为`EXPOSED / RESULT_EXPOSED`，不得再次作为Clean Holdout运行。当前Prompt标识为`restaurant-semantic-prompt@8`，任何后续Baseline必须使用另一份Git忽略的未见Dataset和新的冻结运行清单。实际文件不得提交、复制进Prompt、Regression、聊天诊断或开发日志。
+`restaurant-semantic-holdout@2`已在`restaurant-semantic-prompt@4`与strict Preflight的15 session / 25 turn / 0 issue后按冻结配置运行一次；其Git忽略artifact现为`EXPOSED / RESULT_EXPOSED`，不得再次作为Clean Holdout运行。当前 Prompt 标识为 `v29`，任何后续Baseline必须使用另一份Git忽略的未见Dataset和新的冻结运行清单。实际文件不得提交、复制进Prompt、Regression、聊天诊断或开发日志。
 
 本数据只评估已冻结的语义职责链：
 
@@ -77,8 +77,8 @@ User message → Semantic Interpreter → Proposal Contract → Restaurant Compi
 - 标注时运行`npm run eval:restaurant:semantic:holdout:preflight`；完成后运行`npm run eval:restaurant:semantic:holdout:preflight:complete`。只有`READY_FOR_BASELINE`允许下一步。
 - 任何Prompt、Proposal Schema、Gateway strict transport或Provider配置改动后，首次Clean Baseline前必须先运行已暴露`restaurant-semantic-regression@3`的真实DeepSeek Smoke。它不读取Holdout、不能替代Baseline，并仍需要显式付费网络授权。
 - 第一次真实Baseline开始前，runner以独占方式写入Git忽略artifact的`datasetStatus: EXPOSED`与`exposedAt`；其中包含Dataset SHA、git commit SHA、scorer版本和prompt/schema hash。无论成功或中断，该Dataset都不得再次作为Clean Holdout使用。
-- 已暴露数据上的Prompt诊断必须使用`eval:restaurant:semantic:holdout:exposed-regression`，并显式设定`KEENWAY_CONFIRM_EXPOSED_HOLDOUT_REGRESSION=1`。该入口只写新的Git忽略JSON记录，逐turn保存Gold、实际结果和field-level诊断；私有Dataset SHA与原Baseline相同时，与Prompt `@4`实际可达的同一turn集合比较。原Baseline artifact不可修改，输出固定为`baselineEligible:false`。
-- 如当前私有Dataset SHA与原Baseline artifact不同，须先明确接纳当前已暴露Gold为canonical，并设`KEENWAY_CONFIRM_CURRENT_EXPOSED_GOLD_VERSION=1`；还须用`KEENWAY_PREVIOUS_EXPOSED_REGRESSION_ARTIFACT`指定同一Gold SHA、已完成且属于当前Prompt前一版本的exposed-regression artifact。Runner仅在`COMMON_UNCHANGED_TURNS`范围比较，不跨Gold cohort推断改进；这些条件只适用于SHA变化的已暴露回归，不恢复Clean资格。
+- 旧暴露集跨 Prompt 纵向比较 CLI 已退役。其输入 SHA、冻结结果、共同未变 turn 的比较定义与执行入口按 Git `60782a981` 追溯。历史首次 Baseline 与已暴露结果保持原文件及原口径。
+- 已暴露数据继续标明 `baselineEligible: false`。后续如需比较，先批准并冻结新口径，分开同一 Gold、变更 Gold、共同未变及上游阻断的 turn。改变 Gold 无法恢复 Clean 资格，也不能据此跨 cohort 推断改进。原 Baseline artifact 不可修改。
 
 ## 评分边界
 

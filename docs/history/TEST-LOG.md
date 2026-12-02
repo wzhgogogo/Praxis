@@ -422,3 +422,13 @@ Slice 1 代码与完整门禁验收从净树 `6184d1dfe` 量基线后实施。�
 本轮收口修正。输入用 `structuredClone` 分别复制查位记录和证据，原对象作为独立预期。仅在测试中临时把输入旧证据的 `sourceUrl` 改为 `about:blank`，`next.readEvidence` 的内容断言按预期失败（退出 1）。撤销注入后同一用例 1/1 通过（退出 0）。
 
 `bc5d5ab48` 是九项 npm 门禁的实测提交，`b4b813eb2` 此后仅更新四份文档。此轮只改一个默认单测与文档，沿用 `bc5d5ab48` 的三套 Chromium 入口与 G6 结果。本轮依次运行 `check:worktree`、`typecheck`、`arch:check`、`build`、`test:worktree`、`npm test`，均退出 0。工作树合同 2 项，默认离线 2,034 项，均为 0 失败、0 跳过、0 取消。
+
+<a id="eval-track-c2a-20261202"></a>
+
+## 2026-12-02 · Eval Track C-2a 离线验收
+
+基于净提交 `b16a6b3bc` 顺序离线复验。`check:worktree`、`typecheck`、`arch:check`、`build`、`test:worktree`、`npm test`、语义 fixture、公开空模板预检、G2 定向、完整浏览器及 `git diff --check` 均退出 0，失败、跳过、取消均为 0。
+
+- 工作树合同 2/2。默认离线 1,995/1,995，104.118s；历史 `bc5d5ab48` 103.906s / 2,034 项、`60782a981` 120.871s / 2,034 项分别保留，单次差值不能单独归因。同 SHA 首轮仅原有 Tabelog document 429 冷却用例失败（open 3，预期 2），未修改断言，保留输出后原样复跑。架构守卫 0 违规、0 陈旧条目。
+- 语义 fixture 15/15 turn；仅用仓库内公开空模板 preflight，为 `READY_FOR_ANNOTATION`，0 sessions、0 turns、0 issues。G2 定向 5/5。
+- 完整浏览器 459.984s，Chromium 565/565（含 G2 5），G6 160/160、40.154s。 [审计](../reviews/EVAL-AUDIT-20261202.md) · [开发](DEVLOG.md#eval-track-c2a-20261202)

@@ -58,81 +58,11 @@
       "cannotSignOff": "不能签收 Google 地点取得、生产检索执行或组装配置一致性。"
     },
     {
-      "file": "src/eval/restaurant/agent-loop/runners/run-browser-case-slice.ts",
-      "core": "src/integrations/tabelog/tabelog-browser-availability.ts",
-      "category": "组件评测",
-      "proves": "预给候选与请求的 Tabelog 浏览器和 Adapter 执行切片。",
-      "cannotSignOff": "不能签收候选发现、生产共享预算组装或完整 Agent 调查交付。"
-    },
-    {
-      "file": "src/eval/restaurant/agent-loop/runners/run-browser-case-slice.ts",
-      "core": "src/integrations/tablecheck/tablecheck-browser-availability.ts",
-      "category": "组件评测",
-      "proves": "预给候选与请求的 TableCheck 浏览器和 Adapter 执行切片。",
-      "cannotSignOff": "不能签收候选发现、生产共享预算组装或完整 Agent 调查交付。"
-    },
-    {
-      "file": "src/eval/restaurant/agent-loop/runners/run-d1-fact-judgment-controls.ts",
-      "core": "src/integrations/restaurant-facts/model-fact-judgment.ts",
-      "category": "组件评测",
-      "proves": "固定已有 evidence 的六个 HARD 判断与局部接纳控制。",
-      "cannotSignOff": "不能签收实际来源读取、身份/引用生产或来源到交付的完整组装。"
-    },
-    {
       "file": "src/eval/restaurant/agent-loop/runners/run-locality-fact-judgment-matrix.ts",
       "core": "src/integrations/restaurant-facts/model-fact-judgment.ts",
       "category": "组件评测",
       "proves": "固定 locality/category-negative 资料矩阵的判断质量。",
       "cannotSignOff": "不能签收资料取得、当前性、跨来源身份或完整生产调查。"
-    },
-    {
-      "file": "src/eval/restaurant/agent-loop/runners/run-source-stage-probe.ts",
-      "core": "src/integrations/restaurant-search/discovery-retrieval-planner.ts",
-      "category": "组件评测",
-      "proves": "冻结 source-stage 的检索提议与单来源发现切片。",
-      "cannotSignOff": "不能签收生产 factory 的来源调度、共享配置或完整发现到交付。"
-    },
-    {
-      "file": "src/eval/restaurant/agent-loop/runners/run-source-stage-probe.ts",
-      "core": "src/integrations/google/google-places-restaurant-search.ts",
-      "category": "组件评测",
-      "proves": "冻结 source-stage 的命名地点与 Google 发现阶段观察。",
-      "cannotSignOff": "不能签收生产检索选路、来源协作和完整 Agent 调查交付。"
-    },
-    {
-      "file": "src/eval/restaurant/agent-loop/runners/run-source-stage-probe.ts",
-      "core": "src/integrations/restaurant-availability/live-browser-availability.ts",
-      "category": "组件评测",
-      "proves": "冻结候选与请求的单来源身份/查位阶段及原始回放。",
-      "cannotSignOff": "不能签收生产 factory 的来源组合、来源发现或整单预算/状态/展示链。"
-    },
-    {
-      "file": "src/eval/restaurant/agent-loop/runners/run-source-stage-probe.ts",
-      "core": "src/integrations/restaurant-facts/google-listed-website-facts.ts",
-      "category": "组件评测",
-      "proves": "有意跳过 Google-first 短路的官网资料读取阶段。",
-      "cannotSignOff": "不能签收 Google→官网组合、capturePagesOnly、G1 生产取页或完整事实调查。"
-    },
-    {
-      "file": "src/eval/restaurant/agent-loop/runners/run-source-stage-probe.ts",
-      "core": "src/integrations/restaurant-facts/model-fact-judgment.ts",
-      "category": "组件评测",
-      "proves": "source-stage 官网读取中的资料判断子链。",
-      "cannotSignOff": "不能签收完整事实来源选路、状态接纳或用户交付。"
-    },
-    {
-      "file": "src/eval/restaurant/agent-loop/source-stage-probe.test.ts",
-      "core": "src/integrations/google/google-places-restaurant-search.ts",
-      "category": "组件评测",
-      "proves": "固定来源下 source-stage native/Google 局部请求与预算契约。",
-      "cannotSignOff": "不能签收 factory 的完整选路、真实 Google 行为或最终交付。"
-    },
-    {
-      "file": "src/eval/restaurant/agent-loop/source-stage-probe.ts",
-      "core": "src/integrations/restaurant-search/native-restaurant-search.ts",
-      "category": "组件评测",
-      "proves": "冻结单来源的 Native 发现阶段和保留详情 chunk 控制。",
-      "cannotSignOff": "不能签收生产 factory 的多来源组装、完整 Agent/Runtime 或事实查位交付。"
     },
     {
       "file": "src/eval/restaurant/dom-change/run.ts",
@@ -154,20 +84,6 @@
       "category": "组件评测",
       "proves": "G1 已绑定保存页面、合成身份/run/时间上下文的问答与引用质量。",
       "cannotSignOff": "不能签收生产页面取得、GoogleThenWebsite/capturePagesOnly、真实身份绑定、缓存刷新或完整 Web 追问。"
-    },
-    {
-      "file": "src/eval/restaurant/search-fixture/named-retrieval-simulation.ts",
-      "core": "src/integrations/restaurant-search/named-source-query.ts",
-      "category": "组件评测",
-      "proves": "保存资料上的 4+1 检索模拟及 named-retrieval-simulation.test.ts 的片段控制。",
-      "cannotSignOff": "不能签收生产检索调度、Google 日文名接线、共享预算或 G4 整组装。"
-    },
-    {
-      "file": "src/eval/restaurant/search-fixture/named-retrieval-simulation.ts",
-      "core": "src/integrations/tabelog/tabelog-entity-resolver.ts",
-      "category": "组件评测",
-      "proves": "保存资料上的排序/同店判断模拟及 named-retrieval-simulation.test.ts 的正常和冲突对照。",
-      "cannotSignOff": "不能签收生产搜索/详情取得、Google 日文名接线或 G4 整组装。"
     },
     {
       "file": "src/eval/restaurant/agent-loop/heldout-read-reliability.test.ts",

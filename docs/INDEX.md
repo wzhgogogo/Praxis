@@ -72,6 +72,7 @@ Accepted ADR
 - [Phase 3d 后 Slice 1 Web 测试审计](reviews/WEB-TEST-HARDENING-20261201.md) 保留 14 个文件的覆盖迁移、耗时热点及 7 笔上云修复的本地覆盖核查。
 - [Slice 2 待审退役与归并决策表](reviews/SLICE-2-RETIREMENT-REVIEW-20261201.md) 记录消费者、覆盖迁移与收益估算，供后续退役复核。
 - [非 Eval 测试删减审计（2026-12-02）](reviews/NON-EVAL-TEST-AUDIT-20261202.md) 记录全仓分母、耗时热点、可执行候选及 Slice 2 浏览器覆盖对照。
+- [Eval 专项盘点与第一刀验收](reviews/EVAL-AUDIT-20261202.md) 记录依赖闭包、退役决策、实际删减与门禁证据。
 
 - [已合入阶段的 Web 复核原文](history/README.md#web-阶段复核)保留当时的复核口径。
 

@@ -50,3 +50,12 @@ Golden Scenarios 标题前的五段错位跑测记录原已存在于[能力矩�
 - [Clean Semantic Holdout Baseline Plan](harness/RESTAURANT-SEMANTIC-CLEAN-HOLDOUT-BASELINE-PLAN.md)：已完成的旧Clean Holdout执行计划；仅保留其决策与审计背景，当前协议以[Restaurant Semantic Holdout](../harness/RESTAURANT-SEMANTIC-HOLDOUT.md)为准。
 
 旧可执行代码、Runner、兼容路径或重复测试不复制进本目录；需要查看或恢复时使用对应Git历史。
+
+## 2026-12-02 Eval 规范快照
+
+以下原文为 `superseded retrospective`，来源 `60782a9819f7254f8e86ebfd6f6625f099e4f9d0`。快照内的相对链接按该提交的原路径解释。
+
+| 原路径 | 逐字节快照 | SHA-256 | 现役接班入口 |
+| --- | --- | --- | --- |
+| `docs/skills/eval/SKILL.md` | [封存原文](skills/EVAL-SKILL-ARCHIVE-20261202.md) | `bdd04c1c62c76744207b16454c7ba4f6e95891d42389fcf34abd6c46762d6974` | [现役 SKILL.md](../skills/eval/SKILL.md) |
+| `docs/harness/BROWSER-READ-DIAGNOSTICS.md` | [封存原文](harness/BROWSER-READ-DIAGNOSTICS-ARCHIVE-20261202.md) | `c760f7b98f8905b13abb2c067ba5b75582f4050922e44f27e4a925e0ef04be39` | [现役 BROWSER-READ-DIAGNOSTICS.md](../harness/BROWSER-READ-DIAGNOSTICS.md) |
