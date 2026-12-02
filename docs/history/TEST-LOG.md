@@ -434,3 +434,60 @@ Slice 1 代码与完整门禁验收从净树 `6184d1dfe` 量基线后实施。�
 - 完整浏览器 459.984s，Chromium 565/565（含 G2 5），G6 160/160、40.154s。 [审计](../reviews/EVAL-AUDIT-20261202.md) · [开发](DEVLOG.md#eval-track-c2a-20261202)
 
 已校准网络审计的四类判定、录制与 Replay 的两层状态及 Holdout 的 Gold5 引用，相对实测提交 `b16a6b3bc` 仅改文档，复用全部离线与浏览器门禁。
+
+
+<a id="pglite-test-speedup-track-b-20261202"></a>
+
+## 2026-12-02 · Track B PGlite 快照离线试点与门禁
+
+基线净树 `d2b9eb73c`、推广后的实测净提交 `607b70560b69e0555e8c2b5b6e64a31bbc7a19bf`。同一机器按入口顺序运行，Node v24.4.1，默认套件沿用 Node 的默认并发以及相同的逐文件计时器，Chromium 普通阶段并发 4、G2 独占并发 1。未加载 `.env`，仅用内存 PGlite 和本机离线夹具。原始日志及计时明细位于 `/private/tmp/praxis-pglite-track-b-20261202.cwOiC4` 的 `baseline/`、`pilot/` 和 `final/`。
+
+日期试点 25.604s → 9.414s (-63.2%)，两轮均 45/45，业务诊断记录逐条一致。下表单位 ms，依次列累计 / 中位 / 最大 / 首例。业务等待包含读取结算，试点建库总耗时包含子阶段，表内子项勿重复相加。每例的业务时钟和独立断言保留。
+
+| 阶段 | 基线 | 试点 |
+| --- | ---: | ---: |
+| 新建 PGlite / 模板 | 19746.72 / 430.42 / 701.23 / 701.23（n=45） | 709.38 / 709.38 / 709.38 / 709.38（n=1） |
+| 真实迁移 | 1694.95 / 37.33 / 46.78 / 46.78（n=45） | 46.81 / 46.81 / 46.81 / 46.81（n=1） |
+| 模板快照导出 | — | 18.95 / 18.95 / 18.95 / 18.95（n=1） |
+| 模板关闭 | — | 1.12 / 1.12 / 1.12 / 1.12（n=1） |
+| 从快照加载实例 | — | 4632.86 / 99.60 / 150.84 / 105.17（n=45） |
+| 建库总耗时（含首例模板） | — | 5409.51 / 99.60 / 881.51 / 881.51（n=45） |
+| HTTP 启动 | 27.98 / 0.56 / 2.23 / 2.23（n=45） | 8.76 / 0.11 / 2.40 / 2.40（n=45） |
+| 业务等待与断言 | 3247.19 / 79.73 / 114.67 / 114.67（n=45） | 3259.83 / 67.88 / 118.25 / 118.25（n=45） |
+| 其中，读取结算等待 | 2319.79 / 54.76 / 76.70 / 76.70（n=45） | 2403.99 / 48.98 / 92.14 / 78.97（n=45） |
+| 停止活跃读 | 0.41 / 0.01 / 0.02 / 0.02（n=45） | 0.30 / 0.01 / 0.02 / 0.02（n=45） |
+| HTTP 关闭 | 6.76 / 0.15 / 0.18 / 0.15（n=45） | 2.55 / 0.05 / 0.15 / 0.15（n=45） |
+| 独立实例关闭 | 33.36 / 0.74 / 0.96 / 0.96（n=45） | 25.43 / 0.54 / 0.95 / 0.59（n=45） |
+| 每例 fixture 与业务合计 | 24814.12 / 545.70 / 869.19 / 869.19（n=45） | 8730.76 / 177.80 / 1006.67 / 1006.67（n=45） |
+
+| 入口 | 同机单次墙钟 | 通过项 |
+| --- | --- | --- |
+| `npm test` | 111.817s → 66.688s（-40.4%） | 1,995 → 1,996（新增快照隔离专项） |
+| `test:probes` | 4.464s → 1.890s（-57.7%） | 8 → 8 |
+| `test:browser:web` | 154.478s → 105.887s（-31.5%） | 234 → 234 |
+| `test:browser:fixture` | 462.901s → 419.392s（-9.4%） | 565 Chromium ＋ 160 G6，两轮相同 |
+
+G6 子入口墙钟 40.444s → 39.874s。完整浏览器包含 G2。网页定向和完整浏览器各使用运行器的最终汇总计数。四项墙钟为顺序采集的单次样本。默认入口和浏览器入口各按自身墙钟衡量，逐文件耗时并发重叠。默认入口共采集基线 169 个、推广后 170 个真实入口文件，排除调度自测产生的临时子测试。
+
+`check:worktree`（稀疏树）、`typecheck`、`arch:check`、`build`、`test:worktree`（2/2）、`npm test`、`test:probes`、`test:browser:web`、`test:browser:fixture`、`git diff --check d2b9eb73c HEAD` 退出码均为 0。测试门禁均为 0 失败、0 跳过、0 取消。快照隔离专项核对迁移账本、25 张表启用 RLS、24 张业务表为空、首次并发实例可各自写同 ID、写入不渗入后续克隆、关闭 A 后 A 查询失败且 B 仍可读，测试进程自然退出。两条 0006 历史升级路径继续由原始未迁移实例验证。正式基线采集前的两次测量加载器启动错误保留在原始日志目录，未计入基线。Eval Skill 单句改为“请求体观察完整”。
+
+基线最慢的 12 个默认测试文件，逐项配对。
+
+| 文件 | 基线秒 | 改后秒 | 改后名次 |
+| --- | ---: | ---: | ---: |
+| `src/application/persistent-read-preparation.test.ts` | 81.140 | 32.772 | 1 |
+| `src/application/restaurant-relative-date.test.ts` | 73.302 | 30.868 | 2 |
+| `src/application/restaurant-booking-terms-composition.test.ts` | 52.119 | 28.429 | 3 |
+| `src/application/restaurant-pending-edit.test.ts` | 47.483 | 17.353 | 6 |
+| `src/server/local-web-server.test.ts` | 42.054 | 15.440 | 8 |
+| `src/application/restaurant-named-outlet-source-names.test.ts` | 31.961 | 19.710 | 5 |
+| `src/application/restaurant-user-booking-selection.test.ts` | 29.612 | 11.804 | 12 |
+| `src/integrations/restaurant-search/location-suggestion-discovery.test.ts` | 25.382 | 24.457 | 4 |
+| `src/application/restaurant-booking-terms-reserve.test.ts` | 25.141 | 14.159 | 10 |
+| `src/application/restaurant-named-outlet-continuity.test.ts` | 23.753 | 14.232 | 9 |
+| `src/application/restaurant-named-outlet-without-area.test.ts` | 22.740 | 12.145 | 11 |
+| `src/eval/restaurant/agent-loop/diagnostic-evaluator.test.ts` | 22.329 | 17.003 | 7 |
+
+改后没有新进入 Top 12 的文件。
+
+验收完成，待合入复核。 [开发记录](DEVLOG.md#pglite-test-speedup-track-b-20261202)

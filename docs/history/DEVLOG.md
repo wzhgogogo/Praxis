@@ -215,3 +215,12 @@ Slice 1 代码切片少跑 82 条浏览器旅程。Web 开发门禁墙钟下降 
 ## 2026-12-02 · Eval Track C-2a 第一刀
 
 基于 `60782a981` 退役 29 个 Eval 或一次性诊断 TypeScript 文件、12 条组件 allowlist、三个 npm CLI 及一个测试 glob。单来源分阶段探针、旧单步决策回放器和旧暴露集跨 Prompt 纵向比较退出当前入口。保留冻结证据、生产源码、G2/G6 和现役语义与录制。非文档净减 6,296 行，含测试 1,070 行。旧 Eval Skill 和 Browser Read Diagnostics 逐字节封存，现役规范对齐 Phase 3c/3d/3e。 [审计与实删清单](../reviews/EVAL-AUDIT-20261202.md) · [验收](TEST-LOG.md#eval-track-c2a-20261202)
+
+
+<a id="pglite-test-speedup-track-b-20261202"></a>
+
+## 2026-12-02 · Track B PGlite 预迁移快照
+
+基线 `d2b9eb73c`，实测提交 `607b70560b69e0555e8c2b5b6e64a31bbc7a19bf`。每个测试进程应用真实迁移一次，从空业务库导出不可变 Blob 后关闭模板。每次创建独立内存实例并由调用方关闭，普通入口覆盖 Workspace fixture、Booking Terms fixture、Web Server 测试和 Postgres Runtime 测试。Migration 0006 的两条历史升级用例和迁移失败测试沿用原有入口。Eval Skill 将请求体判定前提校准为“请求体观察完整”。
+
+45 个日期场景的定向试点为 25.604s → 9.414s (-63.2%)，两轮全部通过且业务诊断逐条一致。默认离线套件 111.817s → 66.688s（-40.4%）。验收完成，待合入复核。 [阶段拆分、完整门禁与 Top 12](TEST-LOG.md#pglite-test-speedup-track-b-20261202)
