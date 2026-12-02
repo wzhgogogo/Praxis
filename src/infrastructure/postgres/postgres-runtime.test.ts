@@ -37,6 +37,7 @@ import {
 import { restaurantBookingTaskDefinition } from "../../domains/restaurant/task-definition.js";
 import { restaurantSearchIntentFingerprint, type RestaurantIntentPatch, type RestaurantReadEvidence, type RestaurantSearchContinuation } from "../../domains/restaurant/contracts.js";
 import { restaurantRecoveryEventFactory } from "../../domains/restaurant/recovery.js";
+import { createMigratedTestDatabase } from "../../harness/pglite-test-database.js";
 import { applyPostgresMigrations, POSTGRES_MIGRATIONS } from "./migrations.js";
 import { PostgresCommandOutbox } from "./postgres-command-outbox.js";
 import { PostgresGoalGraph } from "./postgres-goal-graph.js";
@@ -164,11 +165,10 @@ class PGliteSqlDatabase extends PGliteSqlExecutor implements SqlDatabase {
 async function withDatabase(
   callback: (input: { database: SqlDatabase; clock: FakeClock }) => Promise<void>,
 ): Promise<void> {
-  const pglite = await PGlite.create();
+  const pglite = await createMigratedTestDatabase();
   const database = new PGliteSqlDatabase(pglite);
   const clock = new FakeClock("2026-08-07T09:00:00.000Z");
   try {
-    await applyPostgresMigrations(database);
     await callback({ database, clock });
   } finally {
     await pglite.close();

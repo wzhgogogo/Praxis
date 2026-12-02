@@ -6,7 +6,7 @@ import type { GooglePhotoTransport } from "../integrations/restaurant-photos/goo
 import { createLiveReadAssembly } from "../integrations/restaurant-search/live-read-assembly.js";
 import { GooglePlacesClient } from "../integrations/google/google-places-client.js";
 import { photoOutlets } from "./restaurant-photo-fixtures.js";
-import { PGlite, type Transaction } from "@electric-sql/pglite";
+import type { PGlite, Transaction } from "@electric-sql/pglite";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
@@ -14,7 +14,7 @@ import { pathToFileURL } from "node:url";
 import { PersistentRestaurantAgentApplication, PilotSessionService } from "../application/persistent-restaurant-agent.js";
 import { LIVE_READ_DEBUG_INVESTIGATION_BUDGET as readLimits } from "../application/live-read-investigation-budget.js";
 import type { SqlDatabase, SqlExecutor, SqlQueryResult } from "../infrastructure/postgres/sql-database.js";
-import { applyPostgresMigrations } from "../infrastructure/postgres/migrations.js";
+import { createMigratedTestDatabase } from "./pglite-test-database.js";
 import { FixtureRestaurantSearch } from "../infrastructure/fixture/fixture-restaurant-search.js";
 import { RestaurantSemanticInterpreter } from "../domains/restaurant/semantic-interpreter.js";
 import { RestaurantAgentDecision } from "../domains/restaurant/agent-decision.js";
@@ -57,8 +57,7 @@ type PilotFixtureOptions = {
 /** Uses the existing B1 source fixture and restaurant fixture candidates. No external transport exists. */
 export async function startWorkspaceFixture(options:{pilot?:boolean | PilotFixtureOptions;semanticProposal?:(message:string)=>RestaurantSemanticProposal|undefined;photoHttp?:PhotoHttpPort;photoGoogle?:GooglePhotoTransport;photoLongAddress?:boolean;revisionCuisine?:boolean;questionCitations?:boolean;naturalRecommendation?:boolean;matchReasons?:string[];staged?:boolean;multiSlot?:boolean|string[];offerRevision?:string;cuisineDisagreement?:boolean|string;provider?:"TABELOG"|"TABLECHECK";cancellationConflict?:boolean;questions?:boolean|{beforeAnswer:(input:RestaurantPageQuestionRequest,signal:AbortSignal)=>Promise<void>;answer?:(input:RestaurantPageQuestionRequest)=>Promise<RestaurantPageAnswer>};inferredParty?:boolean;extraCandidates?:boolean;checkWholePool?:boolean;laterBatchFirstOnRevision?:boolean;cachedCrossSourceDuplicate?:boolean|{newCandidates:number;beforeDecision?:()=>Promise<void>};sourceValidityMs?:number;revisionScenario?:"structured"|"missing";outcome?:"empty"|"all-sources-failed"|"partial";continuation?:"pool"|"search";beerDiscoveryQuery?:string;discoveryCriterion?:string;beforeSemantic?:(message:string)=>Promise<void>;beforeSearch?:(signal:AbortSignal)=>Promise<void>;semanticFailureMessage?:string}={}) {
   const raw=JSON.parse(await readFile(new URL("../domains/restaurant/fixtures/booking-handoff/source.json",import.meta.url),"utf8")) as {context:BookingHandoffContext;source:BookingHandoffSource};
-  const pglite=await PGlite.create(),database=new Database(pglite),clock=new FakeClock(raw.context.now);
-  await applyPostgresMigrations(database);
+  const pglite=await createMigratedTestDatabase(),database=new Database(pglite),clock=new FakeClock(raw.context.now);
   let held=options.staged??false,release:()=>void=()=>{},gate=Promise.resolve(),checkStarted:()=>void=()=>{};
   let checking=new Promise<void>(resolve=>{checkStarted=resolve});
   const requests:ModelRequest[]=[], providerCalls:Array<{candidateId:string;date:string;timeWindow:RestaurantAvailabilityRequest["timeWindow"];partySize:number;aborted:boolean;completed:boolean}>=[];

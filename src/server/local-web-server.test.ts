@@ -33,7 +33,7 @@ import { gunzipSync } from "node:zlib";
 import { archivePilotTrajectories } from "./pilot-trajectory-archive.js";
 import { sampleSourceConnectivity } from "./source-connectivity-probe.js";
 
-import { PGlite, type Results, type Transaction } from "@electric-sql/pglite";
+import type { PGlite, Results, Transaction } from "@electric-sql/pglite";
 
 import type { RestaurantCaseView } from "../application/agent-workspace.js";
 import { LIVE_READ_DEBUG_INVESTIGATION_BUDGET as readLimits } from "../application/live-read-investigation-budget.js";
@@ -60,7 +60,7 @@ import { createLiveReadAssembly } from "../integrations/restaurant-search/live-r
 import { googlePlacesDiscoveryPack } from "../integrations/restaurant-search/source-packs.js";
 import { GooglePlacesClient } from "../integrations/google/google-places-client.js";
 import type { RestaurantAvailabilityRequest, RestaurantCandidate, RestaurantCandidateFactRequest, RestaurantReadEvidence, RestaurantSearchRequest, RestaurantTaskState } from "../domains/restaurant/contracts.js";
-import { applyPostgresMigrations } from "../infrastructure/postgres/migrations.js";
+import { createMigratedTestDatabase } from "../harness/pglite-test-database.js";
 import type {
   SqlDatabase,
   SqlExecutor,
@@ -270,11 +270,10 @@ class SearchThenBlockRestaurantSearch extends FixtureRestaurantSearch {
 async function withDatabase(
   run: (input: { database: SqlDatabase; clock: FakeClock }) => Promise<void>,
 ): Promise<void> {
-  const pglite = await PGlite.create();
+  const pglite = await createMigratedTestDatabase();
   const database = new PGliteSqlDatabase(pglite);
   const clock = new FakeClock("2026-08-08T09:00:00.000Z");
   try {
-    await applyPostgresMigrations(database);
     await run({ database, clock });
   } finally {
     await pglite.close();
