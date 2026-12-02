@@ -2,12 +2,23 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
-import { type Locator, type Request, type Response } from "playwright-core";
+import { type Locator, type Page, type Request, type Response } from "playwright-core";
 import { hashPilotToken } from "../../application/pilot-authentication.js";
 import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixture-server.js";
-import { createFixtureBrowser } from "./workspace-browser-fixture.js";
+import { createFixtureBrowser, collectWorkspacePageErrors, routeWorkspaceOrigin } from "./workspace-browser-fixture.js";
 
 const isolatedNetworkBrowser = createFixtureBrowser({headless:true,args:["--disable-background-networking"]});
+
+async function leaveAndReturnFromFixtureBooking(page: Page) {
+  await page.locator("#choose").click();
+  const opening = page.waitForEvent("popup");
+  await page.locator("#departure").click();
+  const destination = await opening;
+  await destination.getByRole("heading",{name:"Offline source destination"}).waitFor();
+  await destination.close();
+  await page.bringToFront();
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+}
 
 function isPilotEvents(request: Request) {
   return request.method()==="POST" && new URL(request.url()).pathname==="/api/pilot-events";
@@ -22,7 +33,7 @@ for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
     const browser = await isolatedNetworkBrowser();
     const mobile = viewport.width < 960;
     const context = await browser.newContext({baseURL:host.baseUrl,viewport,hasTouch:mobile,isMobile:mobile,reducedMotion:"reduce"});
-    await context.route("**/*",route => new URL(route.request().url()).origin === host.baseUrl ? route.continue() : route.abort());
+    await routeWorkspaceOrigin(context, host.baseUrl);
     await context.route("https://accounts.google.com/**",route => route.fulfill({contentType:"text/plain",body:"Offline Google redirect"}));
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
@@ -133,7 +144,7 @@ test("PILOT workspace redirects on an initial 401, then an email session opens a
   const browser = await isolatedNetworkBrowser();
   const context = await browser.newContext({baseURL:host.baseUrl,reducedMotion:"reduce"});
   const page = await context.newPage();
-  await context.route("**/*",route=>new URL(route.request().url()).origin===host.baseUrl ? route.continue() : route.abort());
+  await routeWorkspaceOrigin(context, host.baseUrl);
   await context.route("https://www.tablecheck.com/**",route=>route.fulfill({
     contentType:"text/html",body:"<h1>Offline source destination</h1>",
   }));
@@ -223,15 +234,7 @@ test("PILOT workspace redirects on an initial 401, then an email session opens a
     const caseId = await page.locator(".case-link.active").getAttribute("data-case-id");
     assert.ok(caseId);
     const post = (path:string,data:unknown) => page.request.post(path,{headers:{origin:host.baseUrl},data});
-    await page.locator("#choose").click();
-    const opening = page.waitForEvent("popup");
-    await page.locator("#departure").click();
-    const destination = await opening;
-    await destination.getByRole("heading",{name:"Offline source destination"}).waitFor();
-    await destination.close();
-    await page.bringToFront();
-    await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
-    const savedAnswer = page.waitForResponse(response=>response.url().endsWith("/booking-feedback") && response.ok());
+    await leaveAndReturnFromFixtureBooking(page);    const savedAnswer = page.waitForResponse(response=>response.url().endsWith("/booking-feedback") && response.ok());
     void savedAnswer.catch(()=>{});
     await page.getByRole("button",{name:"Not yet",exact:true}).click();
     await savedAnswer;
@@ -308,7 +311,7 @@ test("PILOT home survives a plan-list failure and booking feedback survives imme
   const browser = await isolatedNetworkBrowser();
   const context = await browser.newContext({baseURL:host.baseUrl,reducedMotion:"reduce"});
   const page = await context.newPage();
-  await context.route("**/*",route=>new URL(route.request().url()).origin===host.baseUrl ? route.continue() : route.abort());
+  await routeWorkspaceOrigin(context, host.baseUrl);
   await context.route("https://www.tablecheck.com/**",route=>route.fulfill({
     contentType:"text/html",body:"<h1>Offline source destination</h1>",
   }));
@@ -343,15 +346,7 @@ test("PILOT home survives a plan-list failure and booking feedback survives imme
       } while (Date.now()<deadline);
       return rows;
     }
-    await page.locator("#choose").click();
-    const opening = page.waitForEvent("popup");
-    await page.locator("#departure").click();
-    const destination = await opening;
-    await destination.getByRole("heading",{name:"Offline source destination"}).waitFor();
-    await destination.close();
-    await page.bringToFront();
-    await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
-    await clickAndReload(page.getByRole("button",{name:"Not yet",exact:true}));
+    await leaveAndReturnFromFixtureBooking(page);    await clickAndReload(page.getByRole("button",{name:"Not yet",exact:true}));
     assert.deepEqual(await feedbackAfterReload("SELECT answer,outcome_note FROM restaurant_booking_departures WHERE answer IS NOT NULL"),
       [{answer:"NO",outcome_note:null}]);
   } finally {
@@ -364,12 +359,12 @@ test("PILOT telemetry upload failures leave search and About usable", {timeout:4
   const host = await startWorkspaceFixture({pilot:true});
   const browser = await isolatedNetworkBrowser();
   const context = await browser.newContext({baseURL:host.baseUrl,reducedMotion:"reduce"});
-  await context.route("**/*",route=>new URL(route.request().url()).origin===host.baseUrl ? route.continue() : route.abort());
+  await routeWorkspaceOrigin(context, host.baseUrl);
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
   const pageErrors: string[] = [];
   const workspaceNavigations: string[] = [];
-  page.on("pageerror",error=>pageErrors.push(error.message));
+  collectWorkspacePageErrors(page, pageErrors);
   let uploadAttempts = 0;
   await page.route("**/api/pilot-events",route=>{
     if (!isPilotEvents(route.request())) return route.continue();
@@ -431,7 +426,7 @@ test("PILOT mobile invite login retries a wrong code and retains the draft at th
   const host = await startWorkspaceFixture({pilot:{signupMode:"INVITE_ONLY",dailyReadLimit:1}});
   const browser = await isolatedNetworkBrowser();
   const context = await browser.newContext({baseURL:host.baseUrl,viewport:{width:390,height:844},hasTouch:true,reducedMotion:"reduce"});
-  await context.route("**/*",route=>new URL(route.request().url()).origin===host.baseUrl ? route.continue() : route.abort());
+  await routeWorkspaceOrigin(context, host.baseUrl);
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
   const email = "invite-pilot@example.test";

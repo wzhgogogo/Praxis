@@ -5,33 +5,33 @@ import type {ModelGateway} from '../../core/model/contracts.js';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { test } from 'node:test';
-import { mkdir,readFile,writeFile } from 'node:fs/promises';
+import { readFile,writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type Page } from 'playwright-core';
 import type { RestaurantCaseView } from '../../application/agent-workspace.js';
 import { datedWorkspaceRequest, startWorkspaceFixture } from '../workspace-fixture-server.js';
-import { createFixtureBrowser, signInWorkspaceFixture, waitForWorkspaceCards } from "./workspace-browser-fixture.js";
+import { createFixtureBrowser, signInWorkspaceFixture, waitForWorkspaceCards, captureWorkspaceScreenshot, collectWorkspacePageErrors, postWorkspaceCase, routeWorkspaceOrigin, citationFooterGeometry, createOriginWorkspaceContext } from "./workspace-browser-fixture.js";
 const width = 390;
 
 const fixtureBrowser = createFixtureBrowser();
 const isolatedNetworkBrowser = createFixtureBrowser({headless:true,args:["--disable-background-networking"]});
 
 type Host=Awaited<ReturnType<typeof startWorkspaceFixture>>;
-async function shot(page:Page,name:string){const root=(name.startsWith('round29-')?process.env.KEENWAY_ROUND29_VISUAL_OUTPUT:undefined)??process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT;if(!root)return;await mkdir(root,{recursive:true});await page.evaluate(()=>document.fonts.ready.then(()=>undefined));await page.screenshot({path:join(root,name+'.png'),animations:'disabled'});}
-async function create(page:Page,message='Dinner in Tokyo'){await page.locator('#message').fill(datedWorkspaceRequest(message));const response=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/cases');await page.locator('#send').click();await response;await waitForWorkspaceCards(page);const id=await page.locator('.case-link.active').getAttribute('data-case-id');assert.ok(id);return id;}
+const shot = (page:Page,name:string) =>
+  captureWorkspaceScreenshot(page, (name.startsWith('round29-')?process.env.KEENWAY_ROUND29_VISUAL_OUTPUT:undefined)??process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT, name);
+async function create(page:Page,message='Dinner in Tokyo'){await postWorkspaceCase(page, message);await waitForWorkspaceCards(page);const id=await page.locator('.case-link.active').getAttribute('data-case-id');assert.ok(id);return id;}
 async function emit(page:Page,view:RestaurantCaseView){await page.evaluate(view=>{for(const stream of (window as unknown as {r23Streams:EventTarget[]}).r23Streams)stream.dispatchEvent(new MessageEvent('case',{data:JSON.stringify(view)}));},view);}
 // UI projection fixture: real login, initial read, HTTP and Chromium; only the subsequent
 // public view/SSE boundary is controlled. This does not claim a backend/answer-quality fix.
 async function projection(width:number,run:(page:Page,view:RestaurantCaseView,host:Host,update:()=>Promise<void>)=>Promise<void>){
- const host=await startWorkspaceFixture({multiSlot:true,questions:true}),browser=await isolatedNetworkBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:{width,height:width<960?844:900},hasTouch:width<960,reducedMotion:'reduce',serviceWorkers:'block'});
- await context.route('**/*',r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());const page=await context.newPage(),errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(10000);
+ const host=await startWorkspaceFixture({multiSlot:true,questions:true}),browser=await isolatedNetworkBrowser(),context=await createOriginWorkspaceContext(browser, host.baseUrl, {viewport:{width,height:width<960?844:900},hasTouch:width<960,reducedMotion:'reduce',serviceWorkers:'block'});
+ const page=await context.newPage(),errors:string[]=[];collectWorkspacePageErrors(page, errors);page.setDefaultTimeout(10000);
  try{await signInWorkspaceFixture(page,host);const id=await create(page);const view=(await(await page.request.get('/api/cases/'+encodeURIComponent(id))).json()).view as RestaurantCaseView;host.disconnectStreams();
   await page.addInitScript({content:`window.r23Streams=[];window.EventSource=class extends EventTarget{static CONNECTING=0;static OPEN=1;static CLOSED=2;readyState=1;constructor(){super();window.r23Streams.push(this);queueMicrotask(()=>this.dispatchEvent(new Event('open')));}close(){this.readyState=2;}};`});
   await page.route('**/api/cases/*',r=>r.request().method()==='GET'&&new URL(r.request().url()).pathname==='/api/cases/'+encodeURIComponent(id)?r.fulfill({json:{view}}):r.continue());await page.reload();await page.locator('#candidate-panel').waitFor();
   await run(page,view,host,async()=>{view.case.taskVersion++;await emit(page,view);});assert.deepEqual(errors,[]);
  }finally{await context.close();await host.close();}
 }
-async function footerGeometry(page:Page,selector:string){await page.evaluate(()=>document.fonts.ready.then(()=>undefined));return page.locator(selector+' .citation-footer').evaluateAll(nodes=>nodes.map(node=>{const box=node.closest('#answer-sheet')??node.closest('#details')!;const bounds=box.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(node);const rects=[...range.getClientRects()].filter(r=>r.width>0),lines:number[]=[];for(const rect of rects)if(!lines.some(y=>Math.abs(y-rect.top)<2))lines.push(rect.top);return{text:node.textContent,lines:lines.length,inBounds:rects.every(r=>r.left>=bounds.left&&r.right<=bounds.right),noOverflow:box.scrollWidth<=box.clientWidth&&node.scrollWidth<=node.clientWidth};}));}
 
 test(`Round23 UI: R1 ${width} About placeholder follows outlet and preserves Adjust focus`,{timeout:35000},async()=>{
  await projection(width,async(page,view,_host,update)=>{
@@ -211,9 +211,9 @@ for(const width of [390,1440])test(`Round23 UI: R5 ${width} Q&A-only smoking hea
   for(const variant of ['smoking','payment','different-time'] as const){texts=variant==='payment'?['Visa/Mastercard','Visa']:['Non-smoking/smoking','Non smoking'];different=variant==='different-time';await page.locator('#message').fill('Question '+variant);await page.locator('#send').click();await page.locator('#answer-sheet').waitFor();assert.equal(await page.locator('#message').getAttribute('placeholder'),'Ask about '+await page.locator('#details-name').innerText());
    assert.equal(await page.locator('#question-result > p').first().textContent(),smokingAnswer,'answer prose is byte-for-byte unchanged; only blockquotes are filtered');
    const expected=variant==='smoking'?['Non smoking']:texts;assert.deepEqual(await page.locator('#question-result blockquote').allTextContents(),expected);assert.deepEqual(await page.locator('#asked-result blockquote').allTextContents(),expected);await page.locator('#question-result summary').click();
-   if(width===390)for(const row of await footerGeometry(page,'#question-result')){assert.equal(row.lines,1);assert.ok(row.inBounds&&row.noOverflow);assert.match(row.text!,/Checked Nov 21$/);}
+   if(width===390)for(const row of await citationFooterGeometry(page,'#question-result')){assert.equal(row.lines,1);assert.ok(row.inBounds&&row.noOverflow);assert.match(row.text!,/Checked Nov 21$/);}
    await shot(page,`round23-r5-${width}-${variant}-sheet`);await page.locator('#answer-close').click();await page.locator('#asked-result summary').click();
-   if(width===390)for(const row of await footerGeometry(page,'#asked-result')){assert.equal(row.lines,1);assert.ok(row.inBounds&&row.noOverflow);assert.match(row.text!,/Checked Nov 21$/);}
+   if(width===390)for(const row of await citationFooterGeometry(page,'#asked-result')){assert.equal(row.lines,1);assert.ok(row.inBounds&&row.noOverflow);assert.match(row.text!,/Checked Nov 21$/);}
    await shot(page,`round23-r5-${width}-${variant}-history`);
   }
   assert.equal(await page.locator('#details-content blockquote').count(),0,'short condition quotations use a compact footer');assert.equal(await page.locator('#asked-earlier blockquote').filter({hasText:'Non-smoking/smoking'}).count(),0,'earlier Q&A smoking group remains filtered');
@@ -273,7 +273,7 @@ test('Round23 UI: R9 progress distinguishes undefined zero positive and preview 
 });
 
 test('Round23 UI: R2 native SSE debounce, replacement ownership and CLOSED sidebar sync',{timeout:45000},async()=>{
- const host=await startWorkspaceFixture(),browser=await fixtureBrowser(),context=await browser.newContext({viewport:{width:390,height:844},baseURL:host.baseUrl,reducedMotion:'reduce'});await context.route('**/*',r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());const page=await context.newPage();page.setDefaultTimeout(10000);
+ const host=await startWorkspaceFixture(),browser=await fixtureBrowser(),context=await browser.newContext({viewport:{width:390,height:844},baseURL:host.baseUrl,reducedMotion:'reduce'});await routeWorkspaceOrigin(context, host.baseUrl);const page=await context.newPage();page.setDefaultTimeout(10000);
  type Tracked=EventSource&{errors:number};
  try{
   await page.addInitScript(()=>{const all:EventSource[]=[];(window as unknown as {r23Native:EventSource[]}).r23Native=all;const Native=window.EventSource;window.EventSource=class extends Native{errors=0;constructor(url:string|URL,options?:EventSourceInit){super(url,options);all.push(this);this.addEventListener('error',()=>{this.errors++;});}};});
@@ -318,7 +318,7 @@ for (const recovery of ['foreground', 'foreground during POST', 'CLOSED during s
     const browser = await isolatedNetworkBrowser();
     const context = await browser.newContext({ baseURL: host.baseUrl, viewport: { width: 390, height: 844 },
       hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
-    await context.route('**/*', route => new URL(route.request().url()).origin === host.baseUrl ? route.continue() : route.abort());
+    await routeWorkspaceOrigin(context, host.baseUrl);
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
     try {
@@ -412,11 +412,13 @@ for (const recovery of ['foreground', 'foreground during POST', 'CLOSED during s
 }
 
 // Reload and source attribution through persisted Case snapshots.
-async function capture(page:Page,name:string){const root=(name.startsWith('round29-')?process.env.KEENWAY_ROUND29_VISUAL_OUTPUT:undefined)??process.env.KEENWAY_ROUND24_VISUAL_OUTPUT??process.env.KEENWAY_ROUND8_VISUAL_OUTPUT??process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT;if(!root)return;await mkdir(root,{recursive:true});await page.evaluate(()=>document.fonts.ready.then(()=>undefined));await page.screenshot({path:join(root,name+'.png'),animations:'disabled'});}
+const capture = (page:Page,name:string) =>
+  captureWorkspaceScreenshot(page, (name.startsWith('round29-')?process.env.KEENWAY_ROUND29_VISUAL_OUTPUT:undefined)??process.env.KEENWAY_ROUND24_VISUAL_OUTPUT??process.env.KEENWAY_ROUND8_VISUAL_OUTPUT??process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT, name);
 // Controlled persisted-view fixture: the live local HTTP server and PGlite remain real.
 // Only the historical snapshot is seeded; this does not claim semantic or source-fetch quality.
 async function projected(width:number,run:(page:Page,host:Host,id:string,state:RestaurantTaskState,persist:()=>Promise<void>)=>Promise<void>){
- const host=await startWorkspaceFixture({multiSlot:true,questions:true}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:{width,height:width===390?844:900},hasTouch:width===390,reducedMotion:'reduce'}),page=await context.newPage();await context.route('**/*',r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());page.setDefaultTimeout(10000);
+ const host=await startWorkspaceFixture({multiSlot:true,questions:true}),browser=await fixtureBrowser(),context=await createOriginWorkspaceContext(browser, host.baseUrl, {viewport:{width,height:width===390?844:900},hasTouch:width===390,reducedMotion:'reduce'}),page=await context.newPage();
+ page.setDefaultTimeout(10000);
  try{await signInWorkspaceFixture(page,host);await page.locator('#message').fill(datedWorkspaceRequest('Dinner in Tokyo'));await page.locator('#send').click();await waitForWorkspaceCards(page);const id=(await page.locator('.case-link.active').getAttribute('data-case-id'))!;
   type Runtime=Host['application']['runtime'];const runtime=(host.application as unknown as {runtime:Runtime}).runtime,state=structuredClone((await runtime.snapshot(id)).domainState);
   await run(page,host,id,state,async()=>{host.disconnectStreams();await host.database.query('UPDATE tasks SET domain_state = $1 WHERE id = $2',[JSON.stringify(state),id]);await page.reload();await page.locator('#candidate-panel').waitFor();await page.locator('#details-button').click();await page.locator('#details').waitFor();});
@@ -503,7 +505,7 @@ test(`Round24 UI: U5 ${width} recorded designated-smoking qualifier stays intact
   const candidateId=state.presentedResults!.candidateIds[0]!,base=state.readEvidence.find(e=>e.candidateId===candidateId)!;state.readEvidence.push({...base,evidenceId:'smoking-source',sourceUrl:input.url,observedAt:times[0]!});state.presentedResults!.conditionStates[candidateId]=[{criterionRef:'smoking',text:'Smoking policy',polarity:'POSITIVE',strength:'HARD',status:'MET',explanation:'Recorded field projection',evidenceIds:['smoking-source'],sources:input.pair.map(quote=>({field:'SOURCE_TEXT',quote,sourceUrl:input.url,evidenceId:'smoking-source'}))}];await persist();
   const view=(await(await page.request.get('/api/cases/'+id)).json()).view as import('../../application/agent-workspace.js').RestaurantCaseView;const answer='The page\'s "Non-smoking/smoking" field says: '+input.pair[1];
   await page.route('**/api/cases/*/questions',async route=>{const body=route.request().postDataJSON() as {question:string;requestId:string};const q={requestId:body.requestId,question:body.question,candidateId,readRunId:view.restaurant.sourceReadContext!.runId,readStartedAt:times[0]!,deadlineAt:'2027-01-01T00:00:00Z',requestedAt:times[0]!,result:{status:'ANSWERED' as const,candidateId,answer,sensitiveCategory:'NONE' as const,confirmationRequired:false,citations:input.pair.map(text=>({text,url:input.url,readAt:times[0]!,identityEvidenceId:'smoking-source'})),checkedPages:[]}};view.restaurant.pageQuestion=q;view.restaurant.questionHistory.unshift(q);view.case.taskVersion++;await route.fulfill({json:{view}});});
-  await page.locator('#message').fill('What is the smoking policy?');await page.locator('#send').click();await page.locator('#answer-sheet').waitFor();await page.locator('#question-result summary').click();assert.equal(await page.locator('#question-result > p').first().textContent(),answer);assert.deepEqual(await page.locator('#question-result blockquote').allTextContents(),[input.pair[1]]);if(width===390)for(const row of await footerGeometry(page,'#question-result')){assert.equal(row.lines,1);assert.ok(row.inBounds&&row.noOverflow);assert.match(row.text!,/Checked Nov 21$/);}await capture(page,`round24-u5-${width}-designated-smoking-sheet`);
-  await page.locator('#answer-close').click();await page.locator('#asked-result summary').click();assert.equal(await page.locator('#asked-result > p').first().textContent(),answer);assert.deepEqual(await page.locator('#asked-result blockquote').allTextContents(),[input.pair[1]]);await page.locator('#details-content summary').click();assert.deepEqual(await page.locator('#details-content blockquote').allTextContents(),[input.pair[1]],'About expands only the materially longer qualifier');if(width===390)for(const row of await footerGeometry(page,'#asked-result')){assert.equal(row.lines,1);assert.ok(row.inBounds&&row.noOverflow);assert.match(row.text!,/Checked Nov 21$/);}await capture(page,`round24-u5-${width}-designated-smoking-history`);
+  await page.locator('#message').fill('What is the smoking policy?');await page.locator('#send').click();await page.locator('#answer-sheet').waitFor();await page.locator('#question-result summary').click();assert.equal(await page.locator('#question-result > p').first().textContent(),answer);assert.deepEqual(await page.locator('#question-result blockquote').allTextContents(),[input.pair[1]]);if(width===390)for(const row of await citationFooterGeometry(page,'#question-result')){assert.equal(row.lines,1);assert.ok(row.inBounds&&row.noOverflow);assert.match(row.text!,/Checked Nov 21$/);}await capture(page,`round24-u5-${width}-designated-smoking-sheet`);
+  await page.locator('#answer-close').click();await page.locator('#asked-result summary').click();assert.equal(await page.locator('#asked-result > p').first().textContent(),answer);assert.deepEqual(await page.locator('#asked-result blockquote').allTextContents(),[input.pair[1]]);await page.locator('#details-content summary').click();assert.deepEqual(await page.locator('#details-content blockquote').allTextContents(),[input.pair[1]],'About expands only the materially longer qualifier');if(width===390)for(const row of await citationFooterGeometry(page,'#asked-result')){assert.equal(row.lines,1);assert.ok(row.inBounds&&row.noOverflow);assert.match(row.text!,/Checked Nov 21$/);}await capture(page,`round24-u5-${width}-designated-smoking-history`);
  });
 });

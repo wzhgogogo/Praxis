@@ -201,3 +201,11 @@ Slice 1 代码切片少跑 82 条浏览器旅程。Web 开发门禁墙钟下降 
 后续与 Slice 2 并行分支合流时，逐项并列保留双方在 INDEX、DEVLOG、TEST-LOG 和 2026-12 月索引的新记录。当前切片为待复核的纯文档分支。[归档登记](../superseded/README.md#2026-12-02-规范快照) · [验收记录](TEST-LOG.md#docs-archive-and-consolidate-20261202)。
 
 同日复核四项现役表述。区分 B1 候选投射与明确选店才触发的同渠道条款读取，明确仅最新一次 departure 的回访资格，补齐照片按需、官网图预热及单次请求上限，对齐回访迁移、备注隐私边界与 Gateway。纯文档复验通过。
+
+<a id="non-eval-test-trim-slice2-20261202"></a>
+
+## 2026-12-02 · Slice 2 非 Eval 测试瘦身与审计
+
+从本地 `703a00483` 净树采集基线，在 `codex/chore-non-eval-test-trim` 上重放到 `764de6173`。Round 10 补上来源分类直接可见性，完整保留跨标签先开／后开两种时序及 Back 恢复。两种时序共用一套服务，各自使用新的 BrowserContext 和 Case，并从两个标签核对零 departure POST。等价 Web 前置、Round 25 两个键盘高度和等值 Save 继续复用。Tabelog 共享夹具构造并保留两个独立反例。
+
+默认单测唯一改动是 `search-continuation-state.test.ts` 核对混合第二批搜索保留已查的 `UNAVAILABLE` 及对应同店证据。每次 Web 运行少启动 7 个 PGlite 和 7 个本机 HTTP 服务。改动测试与共享 helper 物理行数为 Web 5,152 → 5,248，来源 58 → 59，默认单测 33 → 43。审计基线为 197 个非 Eval 文件、37,989 行。候选删减待审，功能分支待合入复核。 [审计及逐文件覆盖](../reviews/NON-EVAL-TEST-AUDIT-20261202.md) · [门禁记录](TEST-LOG.md#non-eval-test-trim-slice2-20261202)

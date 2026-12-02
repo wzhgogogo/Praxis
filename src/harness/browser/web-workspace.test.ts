@@ -5,8 +5,8 @@ import { test } from "node:test";
 import { type Page } from "playwright-core";
 import type { RestaurantCaseView } from "../../application/agent-workspace.js";
 import type { RestaurantTaskState } from "../../domains/restaurant/contracts.js";
-import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixture-server.js";
-import { createFixtureBrowser, signInWorkspaceFixture } from "./workspace-browser-fixture.js";
+import { startWorkspaceFixture } from "../workspace-fixture-server.js";
+import { createFixtureBrowser, signInWorkspaceFixture, collectWorkspacePageErrors, postWorkspaceCase } from "./workspace-browser-fixture.js";
 
 const fixtureBrowser = createFixtureBrowser();
 
@@ -23,9 +23,8 @@ async function capture(page:Page,name:string,scrollTarget?:string){
   await page.screenshot({path:join(folder,name+".png"),fullPage:false,animations:"disabled"});
 }
 async function createPlan(page:Page,message:string){
-  await page.locator("#message").fill(datedWorkspaceRequest(message));
-  const reply=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/cases"&&r.request().method()==="POST");
-  await page.locator("#send").click();const response=await reply;assert.equal(response.status(),201);
+  const response = await postWorkspaceCase(page, message);
+  assert.equal(response.status(),201);
   return (await response.json()).view as RestaurantCaseView;
 }
 async function current(page:Page,id:string):Promise<RestaurantCaseView>{
@@ -56,7 +55,7 @@ for(const size of sizes){
     const context=await browser.newContext({baseURL:host.baseUrl,viewport:{width:size.width,height:size.height}});
     const page=await context.newPage(),errors:string[]=[],writes:Array<{path:string;body:Record<string,unknown>}>=[];
     let destinationRequests=0;
-    page.on("pageerror",e=>errors.push(e.message));
+    collectWorkspacePageErrors(page, errors);
     page.on("request",r=>{if(r.method()==="POST")writes.push({path:new URL(r.url()).pathname,body:r.postDataJSON()});});
     // A departure is observed in a local receiver; no browser request reaches a real source.
     await context.route("https://www.tablecheck.com/**",route=>{destinationRequests++;return route.fulfill({contentType:"text/html",body:"<h1>Fixture destination</h1>"});});

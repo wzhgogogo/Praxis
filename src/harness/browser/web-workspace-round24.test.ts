@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFile,mkdir} from 'node:fs/promises';
-import {join} from 'node:path';
 import {once} from 'node:events';
 import { type Page} from 'playwright-core';
 import type {ModelGateway,ModelResponse} from '../../core/model/contracts.js';
@@ -9,15 +8,16 @@ import {bookingTermsComposition} from '../../application/fixtures/booking-terms-
 import {PilotSessionService} from '../../application/persistent-restaurant-agent.js';
 import {createLocalWebServer} from '../../server/local-web-server.js';
 import {datedWorkspaceRequest, startWorkspaceFixture} from '../workspace-fixture-server.js';
-import { createFixtureBrowser, waitForWorkspaceCards } from "./workspace-browser-fixture.js";
+import { createFixtureBrowser, waitForWorkspaceCards, captureWorkspaceScreenshot, routeWorkspaceOrigin, submitWorkspaceAccessToken } from "./workspace-browser-fixture.js";
 const width = 390;
 
 const fixtureBrowser = createFixtureBrowser();
 
 const latch=()=>{let release!:()=>void;const promise=new Promise<void>(r=>{release=r;});return{release,promise};};
 async function until(read:()=>Promise<boolean>|boolean){const deadline=Date.now()+12000;while(!await read()){if(Date.now()>deadline)throw Error('Round24 Fixture boundary timeout');await new Promise(r=>setTimeout(r,15));}}
-async function capture(page:Page,name:string){const root=process.env.KEENWAY_ROUND24_VISUAL_OUTPUT??process.env.KEENWAY_ROUND8_VISUAL_OUTPUT??process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT;if(!root)return;await mkdir(root,{recursive:true});await page.evaluate(()=>document.fonts.ready.then(()=>undefined));await page.screenshot({path:join(root,name+'.png'),animations:'disabled'});}
-async function login(page:Page,baseUrl:string,clock:{now():Date}){await page.clock.install({time:clock.now()});await page.goto(baseUrl);await page.getByLabel('Access token',{exact:true}).fill('workspace-fixture');await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.locator('#app').waitFor();}
+const capture = (page:Page,name:string) =>
+  captureWorkspaceScreenshot(page, process.env.KEENWAY_ROUND24_VISUAL_OUTPUT??process.env.KEENWAY_ROUND8_VISUAL_OUTPUT??process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT, name);
+async function login(page:Page,baseUrl:string,clock:{now():Date}){await page.clock.install({time:clock.now()});await page.goto(baseUrl);await submitWorkspaceAccessToken(page);await page.locator('#app').waitFor();}
 async function select(page:Page,id:string,width:number){if(width<960&&!(await page.locator('#plans').getAttribute('class')??'').split(/\s+/).includes('open'))await page.locator('#menu').click();await page.locator('.case-link[data-case-id="'+id+'"]').click();await page.waitForFunction(id=>document.querySelector('.case-link.active')?.getAttribute('data-case-id')===id,id);}
 async function termsHost(){
  const {response}=JSON.parse(await readFile(new URL('../../application/fixtures/user-booking-selection/P1-0-8.json',import.meta.url),'utf8')) as {response:ModelResponse};
@@ -32,7 +32,7 @@ async function termsHost(){
 
 for(const pending of [false,true])test(`Round24 UI: B1 ${width} pending=${pending} condition edit retains selected outlet and two handoff terms`,{timeout:45000},async()=>{
  const host=await termsHost(),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:{width,height:width===390?844:900},hasTouch:width===390,reducedMotion:'reduce'}),a=await context.newPage(),b=await context.newPage(),release=latch();
- await context.route('**/*',r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());const append=host.f.app.store.appendMessage.bind(host.f.app.store);let question:Promise<import('playwright-core').Response>|undefined,parked=false;
+ await routeWorkspaceOrigin(context, host.baseUrl);const append=host.f.app.store.appendMessage.bind(host.f.app.store);let question:Promise<import('playwright-core').Response>|undefined,parked=false;
  try{a.setDefaultTimeout(10000);b.setDefaultTimeout(10000);await login(a,host.baseUrl,host.clock);await select(a,host.id,width);await b.clock.install({time:host.clock.now()});await b.goto(host.baseUrl);await b.locator('#app').waitFor();await select(b,host.id,width);
   if(pending){host.f.app.store.appendMessage=async input=>{if(input.content==='Does this restaurant require a credit card?'){parked=true;await release.promise;}return append(input);};await a.locator('#details-button').click();question=a.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/questions'));await a.locator('#message').fill('Does this restaurant require a credit card?');await a.locator('#send').click();await until(()=>parked);}
   await b.locator('#request-conditions').getByRole('button',{name:'19:00',exact:true}).click();await b.locator('#request-conditions input[type=time]').nth(1).fill('19:30');const edit=b.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/messages'));await b.getByRole('button',{name:'Save',exact:true}).click();assert.equal((await edit).status(),200);release.release();if(question)assert.equal((await question).status(),200);
@@ -43,7 +43,7 @@ for(const pending of [false,true])test(`Round24 UI: B1 ${width} pending=${pendin
 
 for(const changes of [1,2])test(`Round24 UI: B3 ${width} answer survives ${changes} concurrent shortlist changes after reload`,{timeout:45000},async()=>{
  const host=await startWorkspaceFixture({questions:true}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:{width,height:width===390?844:900},hasTouch:width===390,reducedMotion:'reduce'}),a=await context.newPage(),b=await context.newPage(),release=latch();
- await context.route('**/*',r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());type Runtime=typeof host.application['runtime'];const runtime=(host.application as unknown as {runtime:Runtime}).runtime,dispatch=runtime.dispatch.bind(runtime);let requestId='',question:Promise<import('playwright-core').Response>|undefined;
+ await routeWorkspaceOrigin(context, host.baseUrl);type Runtime=typeof host.application['runtime'];const runtime=(host.application as unknown as {runtime:Runtime}).runtime,dispatch=runtime.dispatch.bind(runtime);let requestId='',question:Promise<import('playwright-core').Response>|undefined;
  try{a.setDefaultTimeout(10000);b.setDefaultTimeout(10000);await login(a,host.baseUrl,host.clock);await a.locator('#message').fill(datedWorkspaceRequest('Dinner in Tokyo'));await a.locator('#send').click();await waitForWorkspaceCards(a);const id=(await a.locator('.case-link.active').getAttribute('data-case-id'))!;
   await b.clock.install({time:host.clock.now()});await b.goto(host.baseUrl);await b.locator('#app').waitFor();await select(b,id,width);
   runtime.dispatch=async(envelope,version)=>{if(!requestId&&envelope.event.type==='PAGE_QUESTION_COMPLETED'&&envelope.event.result.status==='ANSWERED'){requestId=envelope.event.requestId;await release.promise;}return dispatch(envelope,version);};await a.locator('#details-button').click();question=a.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/questions'));await a.locator('#message').fill('Does this place require a card?');await a.locator('#send').click();await until(()=>!!requestId);

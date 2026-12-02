@@ -4,7 +4,7 @@ import { type Page } from 'playwright-core';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { datedWorkspaceRequest, startWorkspaceFixture } from '../workspace-fixture-server.js';
-import { createFixtureBrowser, signInWorkspaceFixture, waitForWorkspaceCards } from "./workspace-browser-fixture.js";
+import { createFixtureBrowser, signInWorkspaceFixture, waitForWorkspaceCards, routeWorkspaceLoopback } from "./workspace-browser-fixture.js";
 
 const fixtureBrowser = createFixtureBrowser();
 const sizes=[{width:390,height:844},{width:1280,height:900}];
@@ -18,7 +18,7 @@ async function view(page:Page){const id=await page.locator('.case-link.active').
 async function shot(page:Page,name:string){if(!process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT)return;await mkdir(process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT,{recursive:true});await page.screenshot({path:join(process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT,name+'.png')});}
 test('Round5 '+mobileViewport.width+': failed existing-Case submit restores card controls, current clarification and an emptied draft',{timeout:30_000},async()=>{
  const host=await startWorkspaceFixture({multiSlot:true}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:mobileViewport});
- await context.route('**/*',r=>new URL(r.request().url()).hostname==='127.0.0.1'?r.continue():r.abort());const page=await context.newPage();let release=()=>{};
+ await routeWorkspaceLoopback(context);const page=await context.newPage();let release=()=>{};
  try{await open(page,host);const projected=await view(page);host.disconnectStreams();
   // A retained qualified card beside a current clarification, using only the read-projection boundary.
   projected.case.phase='NEEDS_INPUT';projected.restaurant.clarificationQuestion='Which area should I use for this change?';
@@ -39,7 +39,7 @@ test('Round5 '+mobileViewport.width+': failed existing-Case submit restores card
 for(const size of sizes){
  if(size.width===390)test('Round4 '+size.width+': expired Saved opens the exact presented card and refreshes before booking',{timeout:45_000},async()=>{
   const host=await startWorkspaceFixture({sourceValidityMs:60_000}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:size});
-  await context.route('**/*',r=>new URL(r.request().url()).hostname==='127.0.0.1'?r.continue():r.abort());const page=await context.newPage();let refreshes=0;
+  await routeWorkspaceLoopback(context);const page=await context.newPage();let refreshes=0;
   page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/refresh'))refreshes++;});
   try{await open(page,host);await page.locator('#next').click();const name=await page.locator('#restaurant-name').innerText();await page.locator('#bookmark').click();await page.waitForFunction(()=>document.getElementById('bookmark')?.getAttribute('aria-pressed')==='true');
    const before=await view(page),id=before.restaurant.presentedCandidateIds[1];const ttl=Math.max(...Object.values(before.restaurant.availabilityChecks).map((c:any)=>Date.parse(c.displayExpiresAt)))-host.clock.now().valueOf()+100;
@@ -51,7 +51,7 @@ for(const size of sizes){
  });
  test('Round4 '+size.width+': interrupted revision hides old answers, syncs title and never infers Saved removal',{timeout:45_000},async()=>{
   const host=await startWorkspaceFixture({questions:true,revisionCuisine:true}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:size});
-  await context.route('**/*',r=>new URL(r.request().url()).hostname==='127.0.0.1'?r.continue():r.abort());const page=await context.newPage();let release=()=>{};
+  await routeWorkspaceLoopback(context);const page=await context.newPage();let release=()=>{};
   try{await open(page,host);await page.locator('#bookmark').click();await page.waitForFunction(()=>document.getElementById('bookmark')?.getAttribute('aria-pressed')==='true');await page.locator('#details-button').click();await page.locator('#message').fill('Does this place require a card?');await page.locator('#send').click();await page.locator('#answer-sheet').waitFor({state:'visible'});await page.locator('#answer-dismiss').click();await page.locator('#details-back').click();
    host.hold();const gate=new Promise<void>(r=>{release=r;});await page.route('**/api/conversations/*/messages',async r=>{await gate;await r.continue();});
    await page.locator('#message').fill('Make it three guests and tempura');const sent=page.waitForRequest(r=>new URL(r.url()).pathname.endsWith('/messages'));await page.locator('#send').click();await sent;
@@ -65,7 +65,7 @@ for(const size of sizes){
  });
  if(size.width===390)test('Round4 '+size.width+': About keeps timed condition evidence and one Source for all answer citations',{timeout:30_000},async()=>{
   const host=await startWorkspaceFixture({questions:true,questionCitations:true,revisionScenario:'structured'}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:size});
-  await context.route('**/*',r=>new URL(r.request().url()).hostname==='127.0.0.1'?r.continue():r.abort());const page=await context.newPage();
+  await routeWorkspaceLoopback(context);const page=await context.newPage();
   try{await open(page,host);assert.equal(await page.locator('#delivery-conditions a').count(),0);assert.doesNotMatch(await page.locator('#delivery-conditions').textContent()||'',/Checked/);await page.locator('#details-button').click();
    await page.locator('#message').fill('Does this place require a card?');await page.locator('#send').click();await page.locator('#answer-sheet').waitFor({state:'visible'});
    for(const selector of ['#question-result','#asked-result']){assert.equal(await page.locator(selector+' details').count(),1);assert.equal(await page.locator(selector+' blockquote').count(),3);assert.equal(await page.locator(selector+' a').count(),3);assert.equal(await page.locator(selector+' .citation-group').count(),3);assert.equal((await page.locator(selector).textContent()||'').match(/Checked/g)?.length,3);}
@@ -75,7 +75,7 @@ for(const size of sizes){
  });
  test('Round4 '+size.width+': exhausted empty state has a full-width Adjust with transient focus guidance',{timeout:25_000},async()=>{
   const host=await startWorkspaceFixture({outcome:'empty'}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await context.newPage();
-  await context.route('**/*',r=>new URL(r.request().url()).hostname==='127.0.0.1'?r.continue():r.abort());
+  await routeWorkspaceLoopback(context);
   try{await open(page,host,true);assert.equal(await page.locator('#empty-message').innerText(),"Couldn't confirm a matching place this time. Try adjusting the area, time, or party size.");const button=await page.locator('#empty-adjust').boundingBox(),actions=await page.locator('.empty-actions').boundingBox();assert.ok(button&&actions&&Math.abs(button.width-actions.width)<1);
    await page.locator('#empty-adjust').click();assert.match((await page.locator('#message').getAttribute('placeholder'))!,/Try another area/);assert.equal(await page.locator('#message').evaluate(n=>n===document.activeElement),true);await page.locator('#case-title').click();assert.equal(await page.locator('#message').getAttribute('placeholder'),null);await shot(page,'round4-'+size.width+'-empty-adjust');
   }finally{await context.close();await host.close();}
@@ -84,7 +84,7 @@ for(const size of sizes){
 
 test('Round4 '+mobileViewport.width+': current state alone selects clarification/retry messages and suppresses historical answers',{timeout:30_000},async()=>{
  const host=await startWorkspaceFixture({questions:true}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:mobileViewport}),page=await context.newPage();
- await context.route('**/*',r=>new URL(r.request().url()).hostname==='127.0.0.1'?r.continue():r.abort());
+ await routeWorkspaceLoopback(context);
  try{await open(page,host);const original=await view(page);host.disconnectStreams();let projected=structuredClone(original);
   // Controlled read-projection fixtures over the real local HTTP session; no state or database is changed.
   projected.restaurant.candidates=[];projected.restaurant.readyCandidateIds=[];projected.restaurant.presentedCandidateIds=[];projected.restaurant.availability={};projected.restaurant.progress={active:true,stopped:false};projected.case.phase='SEARCHING';

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Page } from "playwright-core";
 import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixture-server.js";
-import { createFixtureBrowser } from "./workspace-browser-fixture.js";
+import { createFixtureBrowser, collectWorkspacePageErrors, submitWorkspaceAccessToken } from "./workspace-browser-fixture.js";
 
 const fixtureBrowser = createFixtureBrowser();
 const classicScrollbarBrowser = createFixtureBrowser({headless:true,ignoreDefaultArgs:["--hide-scrollbars"]});
@@ -74,14 +74,13 @@ for (const width of [390, 960, 1440]) test(`Workspace navigation ${width}: respo
   const browser = await fixtureBrowser();
   const context = await browser.newContext({ viewport: { width, height: 844 }, reducedMotion: 'reduce', hasTouch: width < 960 });
   const page = await context.newPage(), errors: string[] = [];
-  page.setDefaultTimeout(10_000);page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(10_000);collectWorkspacePageErrors(page, errors);
   try {
     await page.clock.install({ time: host.clock.now() });await page.goto(host.baseUrl);await page.locator('#login').waitFor();
     // Login is centered in the full viewport, without the hidden app's sidebar offset.
     const login = await page.locator('#login').boundingBox();assert.ok(login);
     assert.ok(Math.abs(login.x + login.width / 2 - width / 2) < 1);
-    await page.getByLabel('Access token', { exact: true }).fill('workspace-fixture');
-    await page.getByRole('button', { name: 'Sign in', exact: true }).click();await page.locator('#home').waitFor();
+    await submitWorkspaceAccessToken(page);await page.locator('#home').waitFor();
     assert.equal(await page.locator('#brand').count(), 1);assert.equal(await page.locator('#new-case').count(), 1);
     await alignedBrand(page);await noOverflow(page);
     if (width >= 960) {
@@ -345,8 +344,7 @@ test('Workspace plan title wraps naturally and expands only when clipped', {time
   try {
     await page.clock.install({time:host.clock.now()});
     await page.goto(host.baseUrl);
-    await page.getByLabel('Access token',{exact:true}).fill('workspace-fixture');
-    await page.getByRole('button',{name:'Sign in',exact:true}).click();
+    await submitWorkspaceAccessToken(page);
     await page.locator('#home').waitFor();
     await page.evaluate(() => document.fonts.ready);
     const long = datedWorkspaceRequest('Sushi WWWWWW WWWWWW WWWWWW WWWWWW WWWWWW WWWWWW');
@@ -406,12 +404,12 @@ for (const width of [390, 960, 1440]) test(`Workspace geometry ${width}: shared 
   const options: {multiSlot:boolean;questions:boolean;naturalRecommendation:boolean;outcome?:'empty'} = {multiSlot:true,questions:true,naturalRecommendation:true}, host = await startWorkspaceFixture(options);
   const browser = await (width === 1440 ? classicScrollbarBrowser() : fixtureBrowser());
   const context = await browser.newContext({viewport:{width,height:844},hasTouch:width===390,reducedMotion:'reduce'});
-  await context.tracing.start({screenshots:true,snapshots:true,sources:false});const page = await context.newPage(), errors:string[]=[];let stage='login';page.setDefaultTimeout(10_000);page.on('pageerror',e=>errors.push(e.message));
+  await context.tracing.start({screenshots:true,snapshots:true,sources:false});const page = await context.newPage(), errors:string[]=[];let stage='login';page.setDefaultTimeout(10_000);collectWorkspacePageErrors(page, errors);
   try {
     await page.clock.install({time:host.clock.now()});await page.goto(host.baseUrl);await page.locator('#login').waitFor();
     const login = await geometryBox(page, '#login');await proseTypography(page);if(width===390){assert.ok(login.x>=20);assert.ok(width-login.x-login.width>=20);}
     await geometryCapture(page,width,stage);
-    await page.getByLabel('Access token',{exact:true}).fill('workspace-fixture');await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.locator('#home').waitFor();await page.evaluate(()=>document.fonts.ready);
+    await submitWorkspaceAccessToken(page);await page.locator('#home').waitFor();await page.evaluate(()=>document.fonts.ready);
     stage='home';await centered(page,'#message','#send');
     if(width===390){const menu=await geometryBox(page,'#menu'),create=await geometryBox(page,'#new-case');withinPixel(menu.x,20,'mobile menu');withinPixel(create.x+create.width,370,'mobile new plan');}
     assert.equal(await page.locator('#menu .drawer-icon').count(),0);assert.equal(await page.locator('body').evaluate(e=>getComputedStyle(e).lineHeight),'22.5px');

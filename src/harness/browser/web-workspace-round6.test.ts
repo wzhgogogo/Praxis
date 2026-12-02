@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { type Page } from "playwright-core";
 import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixture-server.js";
 import { createPhotoSourceFixture } from "../restaurant-photo-fixtures.js";
-import { createFixtureBrowser, signInWorkspaceFixture } from "./workspace-browser-fixture.js";
+import { createFixtureBrowser, signInWorkspaceFixture, captureWorkspaceScreenshot, collectWorkspacePageErrors, routeWorkspaceLoopback, routeWorkspaceOrigin, submitWorkspaceAccessToken, citationFooterGeometry } from "./workspace-browser-fixture.js";
 
 const fixtureBrowser = createFixtureBrowser();
 
@@ -34,7 +34,7 @@ async function loaded(page:Page,id:string){await page.waitForFunction(id=>{const
 
 for(const size of [{width:390,height:844}])test(`Round6 ${size.width}: Details and Handoff retain active reads, then leave failed or removed results`,{timeout:40_000},async()=>{
   const source=await createPhotoSourceFixture(),host=await startWorkspaceFixture({photoHttp:source.http,multiSlot:true}),browser=await fixtureBrowser(),context=await browser.newContext({viewport:size,baseURL:host.baseUrl});
-  await context.route("**/*",r=>new URL(r.request().url()).hostname==="127.0.0.1"?r.continue():r.abort());const page=await context.newPage();
+  await routeWorkspaceLoopback(context);const page=await context.newPage();
   try{
     const original=await open(page,host);host.disconnectStreams();let projected=structuredClone(original);
     await projectionStream(page);await page.route("**/api/cases/*",r=>r.request().method()==="GET"&&!r.request().url().endsWith("/events")?r.fulfill({json:{view:projected}}):r.continue());
@@ -56,7 +56,7 @@ for(const size of [{width:390,height:844}])test(`Round6 ${size.width}: Details a
 
 test("Round6: refresh labels use the whole presented batch, retry and goal rather than only the current outlet",{timeout:30_000},async()=>{
   const host=await startWorkspaceFixture({multiSlot:true}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl}),page=await context.newPage();
-  await context.route("**/*",r=>new URL(r.request().url()).hostname==="127.0.0.1"?r.continue():r.abort());
+  await routeWorkspaceLoopback(context);
   try{
     const original=await open(page,host);host.disconnectStreams();let projected=structuredClone(original);await projectionStream(page);await page.route("**/api/cases/*",r=>r.request().method()==="GET"&&!r.request().url().endsWith("/events")?r.fulfill({json:{view:projected}}):r.continue());await page.reload();await page.locator("#details-button").click();
     const [current,other]=projected.restaurant.presentedCandidateIds;projected.restaurant.intentDraft.target.goal="RECOMMENDATION";delete projected.restaurant.intentDraft.target.goalBasis;
@@ -72,9 +72,9 @@ test("Round6: refresh labels use the whole presented batch, retry and goal rathe
 
 for(const size of [{width:390,height:844},{width:768,height:1024},{width:1440,height:900}])for(const available of [true,false])test(`Round6 Style1 ${size.width}x${size.height} ${available?"available":"not-checked"}: aligned condition rows and clean availability`,{timeout:30_000},async()=>{
   const host=await startWorkspaceFixture({multiSlot:true}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await context.newPage();
-  const errors:string[]=[];page.on("pageerror",e=>errors.push(e.message));page.on("console",m=>{if(m.type()==="error"&&!m.text().includes("401 (Unauthorized)"))errors.push(m.text());});page.on("response",r=>{if(r.status()>=400&&!(r.status()===401&&new URL(r.url()).pathname==="/api/session"))errors.push(r.status()+" "+new URL(r.url()).pathname);});
+  const errors:string[]=[];collectWorkspacePageErrors(page, errors);page.on("console",m=>{if(m.type()==="error"&&!m.text().includes("401 (Unauthorized)"))errors.push(m.text());});page.on("response",r=>{if(r.status()>=400&&!(r.status()===401&&new URL(r.url()).pathname==="/api/session"))errors.push(r.status()+" "+new URL(r.url()).pathname);});
   page.on("requestfailed",r=>{const reason=r.failure()?.errorText;if(reason&&reason!=="net::ERR_ABORTED")errors.push(reason+" "+new URL(r.url()).pathname);});
-  await context.route("**/*",r=>new URL(r.request().url()).hostname==="127.0.0.1"?r.continue():r.abort());
+  await routeWorkspaceLoopback(context);
   try{
     const projected=await open(page,host),id=projected.restaurant.presentedCandidateIds[0];host.disconnectStreams();await projectionStream(page);
     projected.restaurant.conditionStates={[id]:[{text:"serves beer",status:"MET",strength:"HARD",polarity:"POSITIVE",evidenceIds:["fixture-menu"],sources:[{field:"SOURCE_TEXT",quote:"We serve beer with our meals.",sourceUrl:"https://venue.example/menu"}]},{text:"quiet seating",status:"NOT_CHECKED",strength:"SOFT",polarity:"POSITIVE",evidenceIds:[],sources:[]},{text:"outdoor seats",status:"NOT_MET",strength:"SOFT",polarity:"POSITIVE",evidenceIds:[],sources:[]}]};
@@ -114,20 +114,15 @@ for(const size of [{width:390,height:844},{width:768,height:1024},{width:1440,he
   }finally{await context.close();await host.close();}
 });
 
-async function captureRound8(page:Page,name:string){
-  const output=process.env.KEENWAY_ROUND8_VISUAL_OUTPUT;
-  if(!output)return;
-  await mkdir(output,{recursive:true});
-  await page.evaluate(()=>document.fonts.ready.then(()=>undefined));
-  await page.screenshot({path:join(output,name+".png"),animations:"disabled"});
-}
+const captureRound8 = (page:Page,name:string) =>
+  captureWorkspaceScreenshot(page, process.env.KEENWAY_ROUND8_VISUAL_OUTPUT, name);
 
 test("Round8 UI: real Stop retains About and never offers an unavailable refresh", {timeout:30_000}, async()=>{
   const sourceValidityMs=5*60_000;
   const host=await startWorkspaceFixture({staged:true,sourceValidityMs});
   const browser=await fixtureBrowser();
   const context=await browser.newContext({baseURL:host.baseUrl,viewport:{width:390,height:844}});
-  await context.route("**/*",r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());
+  await routeWorkspaceOrigin(context, host.baseUrl);
   const page=await context.newPage();
   let shortlistPosts=0,refreshPosts=0;
   page.on("request",r=>{
@@ -138,8 +133,7 @@ test("Round8 UI: real Stop retains About and never offers an unavailable refresh
   try{
     await page.clock.install({time:host.clock.now()});
     await page.goto(host.baseUrl);
-    await page.getByLabel("Access token",{exact:true}).fill("workspace-fixture");
-    await page.getByRole("button",{name:"Sign in",exact:true}).click();
+    await submitWorkspaceAccessToken(page);
     await page.locator("#message").fill(datedWorkspaceRequest("Dinner in Tokyo"));
     await page.locator("#send").click();
     await host.waitForCheck();
@@ -195,7 +189,7 @@ test("Round8 UI: SSE switches the idle card to the eligible outlet and removes s
   const host=await startWorkspaceFixture({multiSlot:true});
   const browser=await fixtureBrowser();
   const context=await browser.newContext({baseURL:host.baseUrl,viewport:{width:390,height:844}});
-  await context.route("**/*",r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());
+  await routeWorkspaceOrigin(context, host.baseUrl);
   const page=await context.newPage();
   try{
     const view=await open(page,host);host.disconnectStreams();
@@ -231,7 +225,7 @@ test("Round8 UI: the original request and later reply appear beside the current 
   const host=await startWorkspaceFixture();
   const browser=await fixtureBrowser();
   const context=await browser.newContext({baseURL:host.baseUrl,viewport:{width:390,height:844}});
-  await context.route("**/*",r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());
+  await routeWorkspaceOrigin(context, host.baseUrl);
   const page=await context.newPage();
   try{
     const initial=await open(page,host);host.disconnectStreams();
@@ -281,7 +275,7 @@ test("Round8 UI: case list orders initial, new, and SSE-updated cases without re
   const host=await startWorkspaceFixture();
   const browser=await fixtureBrowser();
   const context=await browser.newContext({baseURL:host.baseUrl,viewport:{width:1440,height:900}});
-  await context.route("**/*",r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());
+  await routeWorkspaceOrigin(context, host.baseUrl);
   const page=await context.newPage();
   try{
     const first=await open(page,host);
@@ -342,7 +336,7 @@ test("Round8 UI: a blocked booking popup cannot persist a departure or mark a re
   const host=await startWorkspaceFixture({multiSlot:true});
   const browser=await fixtureBrowser();
   const context=await browser.newContext({baseURL:host.baseUrl,viewport:{width:390,height:844}});
-  await context.route("**/*",r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());
+  await routeWorkspaceOrigin(context, host.baseUrl);
   const page=await context.newPage();
   let departurePosts=0;
   page.on("request",r=>{if(r.method()==="POST"&&r.url().endsWith("/booking-departures"))departurePosts++;});
@@ -368,7 +362,7 @@ async function round20Projection(page:Page,host:Host,view:import('../../applicat
 }
 for(const size of [{width:390,height:844},{width:1440,height:900}])test(`Round20 UI: ${size.width} design rows, source equivalence, batch actions and revision summaries`,{timeout:35_000},async()=>{
  const host=await startWorkspaceFixture({multiSlot:true}),browser=await fixtureBrowser(),context=await browser.newContext({viewport:size,baseURL:host.baseUrl});
- await context.route('**/*',r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());const page=await context.newPage();
+ await routeWorkspaceOrigin(context, host.baseUrl);const page=await context.newPage();
  try{
   const original=await open(page,host) as import('../../application/agent-workspace.js').RestaurantCaseView,projected=structuredClone(original),id=projected.restaurant.presentedCandidateIds![0]!,c=projected.restaurant.candidates.find(c=>c.restaurant.id===id)!;
   await round20Projection(page,host,projected);
@@ -405,14 +399,14 @@ for(const size of [{width:390,height:844},{width:1440,height:900}])test(`Round20
 });
 for(const size of [{width:390,height:844},{width:1440,height:900}])test(`Round20 UI: ${size.width} citation reading groups, About provenance and bilingual Handoff`,{timeout:35_000},async()=>{
  const host=await startWorkspaceFixture({questions:true,provider:"TABELOG",cancellationConflict:true}),browser=await fixtureBrowser(),context=await browser.newContext({viewport:size,baseURL:host.baseUrl});
- await context.route('**/*',r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());const page=await context.newPage();
+ await routeWorkspaceOrigin(context, host.baseUrl);const page=await context.newPage();
  try{
   const original=await open(page,host) as import('../../application/agent-workspace.js').RestaurantCaseView,projected=structuredClone(original),id=projected.restaurant.presentedCandidateIds![0]!,time='2026-11-21T08:04:00Z',later='2026-11-21T08:05:00Z',url='https://www.k-daia.com/terms';
   await round20Projection(page,host,projected);
   const base=original.restaurant.readEvidence[0]!;projected.restaurant.conditionStates={[id]:[]};
   projected.restaurant.currentFactEvidence=[0,1].map(i=>({...base,evidenceId:'reading-'+i,candidateId:id,kind:'RESTAURANT_FACT',provider:'RESTAURANT_WEBSITE',sourceUrl:url,observedAt:time,claims:{cancellationTerms:'Original terms '+i}}));
   projected.case.taskVersion++;await emit(page,projected);await page.locator('#details-button').click();assert.equal(await page.locator('#details-content .citation-footer').count(),1);
-  projected.restaurant.currentFactEvidence[1]!.observedAt=later;projected.case.taskVersion++;await emit(page,projected);assert.equal(await page.locator('#details-content .citation-footer').count(),2);assert.deepEqual(await page.locator('#details-content > section[data-source-id]').evaluateAll(nodes=>nodes.map(n=>JSON.parse(n.getAttribute('data-source-id')!)[1])),[time,later]);assert.match(await page.locator('#details-content').innerText(),/Checked Nov 21/);assert.match(await page.locator('#details-content').innerText(),/Checked Nov 21/);
+  projected.restaurant.currentFactEvidence[1]!.observedAt=later;projected.case.taskVersion++;await emit(page,projected);assert.equal(await page.locator('#details-content .citation-footer').count(),2);assert.deepEqual(await page.locator('#details-content > section[data-source-id]').evaluateAll(nodes=>nodes.map(n=>JSON.parse(n.getAttribute('data-source-id')!)[1])),[time,later]);assert.match(await page.locator('#details-content').innerText(),/Checked Nov 21/);
   let split=false;
   await page.route('**/api/cases/*/questions',async route=>{
    const input=route.request().postDataJSON() as {requestId:string;question:string};
@@ -422,25 +416,9 @@ for(const size of [{width:390,height:844},{width:1440,height:900}])test(`Round20
   for(const different of [false,true]){
    split=different;const question=different?'Compare the two reading times?':'What was read in this page visit?';await page.locator('#message').fill(question);await page.locator('#send').click();await page.locator('#answer-sheet').waitFor();assert.equal(await page.locator('#answer-question').innerText(),question);assert.equal(await page.locator('#answer-close').innerText(),'×');
    for(const selector of ['#question-result','#asked-result']){assert.equal(await page.locator(selector+' .citation-group').count(),different?2:1);assert.equal(await page.locator(selector+' blockquote').count(),3);assert.equal(await page.locator(selector+' .citation-footer').count(),different?2:1);assert.equal((await page.locator(selector).textContent()??'').match(/Checked/g)?.length,different?2:1);}
-   await page.locator('#question-result summary').click();assert.equal(await page.locator('#answer-sheet').evaluate(n=>getComputedStyle(n).paddingBottom),'28px');assert.match(await page.locator('#question-result').innerText(),/k-daia\.com ↗ · Checked Nov 21/);if(different)assert.match(await page.locator('#question-result').innerText(),/Checked Nov 21/);
+   await page.locator('#question-result summary').click();assert.equal(await page.locator('#answer-sheet').evaluate(n=>getComputedStyle(n).paddingBottom),'28px');assert.match(await page.locator('#question-result').innerText(),/k-daia\.com ↗ · Checked Nov 21/);
    if (size.width === 390) {
-    await page.evaluate(() => document.fonts.ready.then(() => undefined));
-    const footers = await page.locator('#question-result .citation-footer').evaluateAll(nodes => {
-      const sheet = document.querySelector<HTMLElement>('#answer-sheet')!;
-      const bounds = sheet.getBoundingClientRect();
-      return nodes.map(node => {
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        const rects = [...range.getClientRects()].filter(rect => rect.width > 0);
-        const lines: number[] = [];
-        for (const rect of rects) if (!lines.some(top => Math.abs(top - rect.top) < 2)) lines.push(rect.top);
-        return {
-          text: node.textContent, lines: lines.length,
-          inBounds: rects.every(rect => rect.left >= bounds.left && rect.right <= bounds.right),
-          noOverflow: sheet.scrollWidth <= sheet.clientWidth && node.scrollWidth <= node.clientWidth,
-        };
-      });
-    });
+    const footers = await citationFooterGeometry(page, '#question-result');
     assert.deepEqual(footers, (different ? ['04','05'] : ['04']).map(minute => ({
       text: 'k-daia.com ↗ · Checked Nov 21',
       lines: 1, inBounds: true, noOverflow: true,

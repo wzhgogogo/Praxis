@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { type Page, type BrowserContext } from "playwright-core";
 import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixture-server.js";
-import { createFixtureBrowser, signInWorkspaceFixture, waitForWorkspaceCards as ready } from "./workspace-browser-fixture.js";
+import { createFixtureBrowser, signInWorkspaceFixture, waitForWorkspaceCards as ready, captureWorkspaceScreenshot } from "./workspace-browser-fixture.js";
 
 const fixtureBrowser = createFixtureBrowser();
 
@@ -30,11 +30,8 @@ async function start(page:Page,host:Awaited<ReturnType<typeof startWorkspaceFixt
   await page.locator("#message").fill(datedWorkspaceRequest(message));await page.getByRole("button",{name:"Send",exact:true}).click();
   if(count>0)await ready(page,count);else await page.locator("#empty-state").waitFor({state:"visible"});
 }
-async function capture(page:Page,name:string){
-  const folder=process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT;if(!folder)return;
-  await mkdir(folder,{recursive:true});await page.evaluate(()=>document.fonts.ready.then(()=>undefined));
-  await page.screenshot({path:join(folder,name+".png"),fullPage:false,animations:"disabled"});
-}
+const capture = (page:Page,name:string) =>
+  captureWorkspaceScreenshot(page, process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT, name);
 
 for(const size of sizes){
   test("Workspace slice2 "+size.name+": one composer routes by view, keeps answers isolated, edits marked conditions and reaches another batch",{timeout:45_000},async()=>{
@@ -502,19 +499,26 @@ const unchangedEdits=[
  {kind:'time',label:'19:00–19:30',changed:'20:00',restored:'19:00'},
  {kind:'guests',label:'2 guests',changed:'3',restored:'2.0'},
 ];
-for(const item of unchangedEdits)test('Workspace unchanged Save '+desktopViewport.name+' '+item.kind+': equivalent native value cancels without a message',{timeout:25_000},async()=>{
+test('Workspace unchanged Save on desktop submits no message for equivalent values',{timeout:100_000},async t=>{
  const host=await startWorkspaceFixture(),browser=await fixtureBrowser(),context=await browser.newContext({viewport:desktopViewport}),page=await tracedPage(context);
  const messages:string[]=[];page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/messages'))messages.push(r.postDataJSON().message);});
  try{
-  await start(page,host,'Dinner with friends');const before=await activeView(page),reads=host.providerCalls.length;
-  await page.locator('#message').fill('Keep my unsent draft');await page.getByRole('button',{name:item.label,exact:true}).click();
-  const field=page.getByLabel('Edit '+item.label,{exact:true});await field.fill(item.changed);await field.fill(item.restored);
-  if(item.kind==='time'){await page.getByLabel('End time',{exact:true}).fill('20:30');await page.getByLabel('End time',{exact:true}).fill('19:30');}
-  await page.getByRole('button',{name:'Save',exact:true}).click();await page.locator('.condition-editor').waitFor({state:'detached'});
-  assert.deepEqual(messages,[],'unchanged Save must not submit even for native controls');
-  const after=await activeView(page);assert.equal(after.case.taskVersion,before.case.taskVersion);assert.equal(after.restaurant.requirementRevision,before.restaurant.requirementRevision);
-  assert.equal(host.providerCalls.length,reads);assert.equal(await page.locator('#message').inputValue(),'Keep my unsent draft');
- }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await host.close();}
+  await start(page,host,'Dinner with friends');
+  const before=await activeView(page),reads=host.providerCalls.length;
+  for(const [index,item] of unchangedEdits.entries()) await t.test(item.kind,{timeout:25_000},async()=>{
+   // These editors send nothing. Reload the original Case to reset editor, focus, draft and scroll.
+   if(index>0){await page.reload();await ready(page);}
+   try{
+    await page.locator('#message').fill('Keep my unsent draft');await page.getByRole('button',{name:item.label,exact:true}).click();
+    const field=page.getByLabel('Edit '+item.label,{exact:true});await field.fill(item.changed);await field.fill(item.restored);
+    if(item.kind==='time'){await page.getByLabel('End time',{exact:true}).fill('20:30');await page.getByLabel('End time',{exact:true}).fill('19:30');}
+    await page.getByRole('button',{name:'Save',exact:true}).click();await page.locator('.condition-editor').waitFor({state:'detached'});
+    assert.deepEqual(messages,[],'unchanged Save must not submit even for native controls');
+    const after=await activeView(page);assert.equal(after.case.taskVersion,before.case.taskVersion);assert.equal(after.restaurant.requirementRevision,before.restaurant.requirementRevision);
+    assert.equal(host.providerCalls.length,reads);assert.equal(await page.locator('#message').inputValue(),'Keep my unsent draft');
+   }catch(error){await failureDiagnostic(page,host);throw error;}
+  });
+ }finally{await context.close();await host.close();}
 });
 
 for(const size of sizes)test('Workspace inline Save end to end '+size.name+': area date time and guests reach the reducer, fresh sources and chips',{timeout:60_000},async()=>{

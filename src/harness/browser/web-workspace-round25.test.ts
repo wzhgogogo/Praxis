@@ -10,7 +10,7 @@ import {datedWorkspaceRequest, startWorkspaceFixture} from '../workspace-fixture
 import {googlePhotoRecoveryFixture} from '../google-photo-recovery-fixture.js';
 import {createPhotoSourceFixture} from '../restaurant-photo-fixtures.js';
 import {questionRowFixture} from '../question-row-fixture.js';
-import { createFixtureBrowser } from "./workspace-browser-fixture.js";
+import { createFixtureBrowser, collectWorkspacePageErrors, routeWorkspaceOrigin, signInWorkspaceFixture, waitForWorkspaceCards } from "./workspace-browser-fixture.js";
 
 const fixtureBrowser = createFixtureBrowser();
 let journeySequence=0;
@@ -19,9 +19,9 @@ async function capture(page:Page,name:string){const root=process.env.KEENWAY_ROU
 async function loaded(page:Page,id:string){await page.waitForFunction(id=>{const img=document.querySelector<HTMLImageElement>(id);return img?.complete&&img.naturalWidth>0;},id);}
 async function journey(width:number,options:Parameters<typeof startWorkspaceFixture>[0],run:(page:Page,host:Host,view:RestaurantCaseView)=>Promise<void>){
  let signedIn=false;const ordinal=++journeySequence,host=await startWorkspaceFixture(options),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:{width,height:width===390?844:900},hasTouch:width===390,reducedMotion:'reduce'}),page=await context.newPage(),errors:string[]=[],consoleErrors:string[]=[],httpErrors:Array<{url:string;status:number;expectedStartup?:boolean}>=[];
- await context.route('**/*',r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')consoleErrors.push(m.text());});page.on('response',r=>{if(r.status()>=400)httpErrors.push({url:r.url(),status:r.status(),...(!signedIn&&r.status()===401&&r.request().method()==='GET'&&new URL(r.url()).pathname==='/api/session'?{expectedStartup:true}:{})});});page.setDefaultTimeout(10000);
+ await routeWorkspaceOrigin(context, host.baseUrl);collectWorkspacePageErrors(page, errors);page.on('console',m=>{if(m.type()==='error')consoleErrors.push(m.text());});page.on('response',r=>{if(r.status()>=400)httpErrors.push({url:r.url(),status:r.status(),...(!signedIn&&r.status()===401&&r.request().method()==='GET'&&new URL(r.url()).pathname==='/api/session'?{expectedStartup:true}:{})});});page.setDefaultTimeout(10000);
  await page.addInitScript(()=>{const Native=window.EventSource;Object.assign(window,{r25Streams:[]});window.EventSource=class extends Native{constructor(url:string|URL,init?:EventSourceInit){super(url,init);(window as unknown as {r25Streams:EventSource[]}).r25Streams.push(this);}};});
- try{await page.clock.install({time:host.clock.now()});await page.goto(host.baseUrl);await page.getByLabel('Access token',{exact:true}).fill('workspace-fixture');await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.locator('#home').waitFor();signedIn=true;await page.locator('#message').fill(datedWorkspaceRequest('Dinner in Tokyo'));await page.locator('#send').click();await page.waitForFunction(()=>document.getElementById('card-counter')?.textContent==='1 of 3'&&document.getElementById('progress')?.hidden);
+ try{await signInWorkspaceFixture(page, host);signedIn=true;await page.locator('#message').fill(datedWorkspaceRequest('Dinner in Tokyo'));await page.locator('#send').click();await waitForWorkspaceCards(page);
   const id=(await page.locator('.case-link.active').getAttribute('data-case-id'))!,view=(await(await page.request.get('/api/cases/'+encodeURIComponent(id))).json()).view as RestaurantCaseView;
   await run(page,host,view);assert.deepEqual(errors,[]);assert.ok(consoleErrors.every(message=>message.startsWith('Failed to load resource:')),JSON.stringify(consoleErrors));assert.deepEqual(httpErrors.filter(row=>!row.expectedStartup&&(row.status!==503||!row.url.includes('/photos/'))),[]);const root=process.env.KEENWAY_ROUND25_VISUAL_OUTPUT;if(root)await writeFile(join(root,`round25-browser-${ordinal}-${width}.json`),JSON.stringify({appErrors:errors,consoleErrors,httpErrors,expectedTransportFailures:consoleErrors.length>0||httpErrors.length>0,nonLocalRequests:'context aborted'},null,2)+'\n');
  }finally{await context.close();await host.close();}
@@ -58,15 +58,36 @@ for(const width of [390,1440])test(`Round25 UI: R5 V1 V2 V4 ${width} precise wea
   await page.locator('#details-back').click();view.restaurant.shortlistCandidateIds=[id];await accept(page,view);assert.equal(await page.locator('#bookmark svg').evaluate(n=>getComputedStyle(n).fill),'rgb(61, 90, 254)');assert.equal(await page.locator('#bookmark svg').evaluate(n=>getComputedStyle(n).stroke),'rgb(61, 90, 254)');assert.equal(await page.locator('#details-button').evaluate(n=>getComputedStyle(n).color),'rgb(21, 23, 43)');await capture(page,`round25-v4-${width}-card-blue`);
  });
 });
-for(const height of [500,360])test(`Round25 UI: M1 M3 390 Chinese clarification keyboard height ${height}`,{timeout:35000},async()=>{
- await journey(390,{},async(page,_host,view)=>{
-  view.case.title='在东京安排安静且适合聊天的团队聚餐，需要方便抵达并进一步确认日期、人数和饮食条件';view.case.phase='NEEDS_INPUT';view.restaurant.readyCandidateIds=[];delete view.restaurant.presentedCandidateIds;view.restaurant.candidates=[];view.restaurant.progress.active=false;view.restaurant.readStatus.kind='PENDING';view.restaurant.clarificationQuestion='请告诉我您希望在哪个区域用餐？\n也可以提供附近的车站或地址。\n我们会根据您的条件继续查找合适的餐厅。';if(view.restaurant.intentDraft)view.restaurant.intentDraft.criteria=Array.from({length:10},(_,i)=>({text:'需要安静且方便交谈的环境 '+i,strength:'SOFT',polarity:'POSITIVE'}));await accept(page,view);assert.ok(await page.locator('#request-conditions button').count()>=10);assert.equal(await page.locator('#request-conditions').evaluate(n=>n.scrollWidth>n.clientWidth),true);
-  await page.locator('#message').fill('保留这段尚未发送的中文草稿。\n希望大家都可以方便抵达。\n还需要适合聊天的座位。');await page.locator('#message').focus();
-  await page.evaluate(height=>{Object.defineProperty(window.visualViewport!,'height',{configurable:true,value:height});window.visualViewport!.dispatchEvent(new Event('resize'));},height);await page.clock.runFor(80);
-  const metrics=await page.locator('#messages').evaluate(n=>({bottom:n.getBoundingClientRect().bottom,composer:document.getElementById('workspace-composer')!.getBoundingClientRect().top,font:getComputedStyle(document.getElementById('message')!).fontSize,overflow:document.documentElement.scrollWidth>innerWidth}));assert.ok(parseFloat(metrics.font)>=16);assert.ok(!metrics.overflow);assert.ok(metrics.bottom<metrics.composer,JSON.stringify(metrics));
-  await capture(page,`round25-m1-390-keyboard-${height}`);const scroll=await page.locator('#case-workspace').evaluate(n=>n.scrollTop);if(height===360)assert.ok(scroll>0);await page.mouse.move(150,170);await page.mouse.wheel(0,-160);if(scroll>0)await page.waitForFunction(y=>document.getElementById('case-workspace')!.scrollTop<y,scroll);const userScroll=await page.locator('#case-workspace').evaluate(n=>n.scrollTop);assert.ok(userScroll<=scroll);await page.evaluate(()=>window.visualViewport!.dispatchEvent(new Event('scroll')));await page.clock.runFor(200);assert.equal(await page.locator('#case-workspace').evaluate(n=>n.scrollTop),userScroll);await capture(page,`round25-m1-390-review-scroll-${height}`);
-  await page.locator('#message').evaluate(n=>n.blur());await page.evaluate(()=>{delete (window.visualViewport as unknown as Record<string,unknown>).height;window.visualViewport!.dispatchEvent(new Event('resize'));document.getElementById('reconnecting')!.hidden=false;});
-  await page.locator('#case-workspace').evaluate(n=>n.scrollTop=0);const gap=await page.locator('#reconnecting').evaluate(n=>({top:n.getBoundingClientRect().top-document.getElementById('topbar')!.getBoundingClientRect().bottom,bottom:document.querySelector('.workspace-head')!.getBoundingClientRect().top-n.getBoundingClientRect().bottom}));assert.ok(Math.abs(gap.top-gap.bottom)<3,JSON.stringify(gap));await capture(page,`round25-m3-390-reconnecting-${height}`);
+test("Round25 UI: M1 M3 Chinese clarification keyboard geometry and scroll", {timeout:70_000}, async t => {
+ await journey(390, {}, async (page, _host, initialView) => {
+  const viewport = page.viewportSize()!;
+  for (const height of [500, 360]) await t.test(`390px viewport, ${height}px keyboard height`, {timeout:35_000}, async () => {
+   // The same Case is only read after creation. Reload to clear client-only projection,
+   // draft, clock callbacks and scroll bookkeeping before applying the other height.
+   await page.setViewportSize(viewport);
+   if (height !== 500) {
+    await page.reload();
+    await waitForWorkspaceCards(page);
+   }
+   await page.mouse.move(1, 1);
+   await page.locator("#message").fill("");
+   await page.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    const viewport = window.visualViewport!;
+    Reflect.deleteProperty(viewport, "height");
+    document.getElementById("reconnecting")!.hidden = true;
+    for (const id of ["case-workspace", "request-conditions"]) document.getElementById(id)!.scrollTo(0, 0);
+    window.scrollTo(0, 0);
+   });
+   const view = structuredClone(initialView);
+   view.case.title='在东京安排安静且适合聊天的团队聚餐，需要方便抵达并进一步确认日期、人数和饮食条件';view.case.phase='NEEDS_INPUT';view.restaurant.readyCandidateIds=[];delete view.restaurant.presentedCandidateIds;view.restaurant.candidates=[];view.restaurant.progress.active=false;view.restaurant.readStatus.kind='PENDING';view.restaurant.clarificationQuestion='请告诉我您希望在哪个区域用餐？\n也可以提供附近的车站或地址。\n我们会根据您的条件继续查找合适的餐厅。';if(view.restaurant.intentDraft)view.restaurant.intentDraft.criteria=Array.from({length:10},(_,i)=>({text:'需要安静且方便交谈的环境 '+i,strength:'SOFT',polarity:'POSITIVE'}));await accept(page,view);assert.ok(await page.locator('#request-conditions button').count()>=10);assert.equal(await page.locator('#request-conditions').evaluate(n=>n.scrollWidth>n.clientWidth),true);
+   await page.locator('#message').fill('保留这段尚未发送的中文草稿。\n希望大家都可以方便抵达。\n还需要适合聊天的座位。');await page.locator('#message').focus();
+   await page.evaluate(height=>{Object.defineProperty(window.visualViewport!,'height',{configurable:true,value:height});window.visualViewport!.dispatchEvent(new Event('resize'));},height);await page.clock.runFor(80);
+   const metrics=await page.locator('#messages').evaluate(n=>({bottom:n.getBoundingClientRect().bottom,composer:document.getElementById('workspace-composer')!.getBoundingClientRect().top,font:getComputedStyle(document.getElementById('message')!).fontSize,overflow:document.documentElement.scrollWidth>innerWidth}));assert.ok(parseFloat(metrics.font)>=16);assert.ok(!metrics.overflow);assert.ok(metrics.bottom<metrics.composer,JSON.stringify({height,...metrics}));
+   await capture(page,`round25-m1-390-keyboard-${height}`);const scroll=await page.locator('#case-workspace').evaluate(n=>n.scrollTop);if(height===360)assert.ok(scroll>0);await page.mouse.move(150,170);await page.mouse.wheel(0,-160);if(scroll>0)await page.waitForFunction(y=>document.getElementById('case-workspace')!.scrollTop<y,scroll);const userScroll=await page.locator('#case-workspace').evaluate(n=>n.scrollTop);assert.ok(userScroll<=scroll);await page.evaluate(()=>window.visualViewport!.dispatchEvent(new Event('scroll')));await page.clock.runFor(200);assert.equal(await page.locator('#case-workspace').evaluate(n=>n.scrollTop),userScroll);await capture(page,`round25-m1-390-review-scroll-${height}`);
+   await page.locator('#message').evaluate(n=>n.blur());await page.evaluate(()=>{delete (window.visualViewport as unknown as Record<string,unknown>).height;window.visualViewport!.dispatchEvent(new Event('resize'));document.getElementById('reconnecting')!.hidden=false;});
+   await page.locator('#case-workspace').evaluate(n=>n.scrollTop=0);const gap=await page.locator('#reconnecting').evaluate(n=>({top:n.getBoundingClientRect().top-document.getElementById('topbar')!.getBoundingClientRect().bottom,bottom:document.querySelector('.workspace-head')!.getBoundingClientRect().top-n.getBoundingClientRect().bottom}));assert.ok(Math.abs(gap.top-gap.bottom)<3,JSON.stringify({height,...gap}));await capture(page,`round25-m3-390-reconnecting-${height}`);
+  });
  });
 });
 for(const mode of ['list','transient','persistent','local-interruption','partial-body','corrupt-body'] as const)test(`Round25 UI: M2 390 current album recovers through real proxy ${mode}`,{timeout:45000},async()=>{

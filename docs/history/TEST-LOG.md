@@ -408,3 +408,13 @@ Slice 1 代码与完整门禁验收从净树 `6184d1dfe` 量基线后实施。�
 经迁移源码核对，25 张已建表与 0013 的 RLS 应用范围完全一致，服务端归属核验单列。此次核验仅适用于文档与架构守卫。后续合流保留 Slice 2 在 INDEX 和三份现役账本的各自新增条目。[开发记录](DEVLOG.md#docs-archive-and-consolidate-20261202) · [快照与 SHA-256](../superseded/README.md#2026-12-02-规范快照)。
 
 精度修正纯文档复验通过。按源码与 ADR-0054 核对四项边界，复查新增相对链接，六份封存原件与基线逐字节一致。 `check:worktree`、`arch:check` 与 `git diff --check` 均退出 0。
+
+<a id="non-eval-test-trim-slice2-20261202"></a>
+
+## 2026-12-02 · Slice 2 非 Eval 测试验收
+
+在基于 `764de6173` 的净提交 `bc5d5ab48` 顺序复验。改前数据来自干净 `703a00483`。默认 Node 并发 9，普通 Chromium 并发 4，G2 与 G6 各自串行。
+
+- 改前 → 改后墙钟为 Web 147.613s → 163.799s，来源 322.088s → 325.915s，完整 fixture 456.924s → 491.216s，默认离线 102.665s → 103.906s。
+- `check:worktree`、`typecheck`、`arch:check`、`build`、`test:worktree`、`npm test`、三个 Chromium 入口及提交范围 `git diff --check` 均退出 0。工作树合同 2 项，默认离线 2034 项，Web 234 项，来源 331 项，完整 565 Chromium ＋ 160 G6。各入口 0 失败、0 跳过、0 取消。
+- 来源分类直接可见、跨标签开页两种时序与 Back 恢复、第二批搜索保留已有查位记录及证据均有定向通过证据。实际文件生命周期确认 Web 与来源无交集，并集等于完整 Chromium，G2 三文件独占。 [对比与逐文件数据](../reviews/NON-EVAL-TEST-AUDIT-20261202.md) · [开发](DEVLOG.md#non-eval-test-trim-slice2-20261202)

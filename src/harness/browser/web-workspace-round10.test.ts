@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
 import test from "node:test";
 import { type Page, type Route } from "playwright-core";
 import type { RestaurantCaseView } from "../../application/agent-workspace.js";
 import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixture-server.js";
-import { createFixtureBrowser } from "./workspace-browser-fixture.js";
+import { createFixtureBrowser, captureWorkspaceScreenshot, collectWorkspacePageErrors, postWorkspaceCase, submitWorkspaceAccessToken, createOriginWorkspaceContext } from "./workspace-browser-fixture.js";
 
 const isolatedNetworkBrowser = createFixtureBrowser({headless:true,args:["--disable-background-networking"]});
 
@@ -15,14 +13,16 @@ const userId = "workspace-user";
 // The browser client owns this state. Locate and close the actual stream after it buffers an event.
 declare const state: { stream: EventSource; deferredView?: { view: RestaurantCaseView } };
 
-async function fixture(options: Options, run: (page: Page, host: Host) => Promise<void>, mobile = false) {
-  const host = await startWorkspaceFixture(options);
-  const browser = await isolatedNetworkBrowser();
-  const context = await browser.newContext({
-    baseURL: host.baseUrl, viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+async function fixtureContext(host: Host, mobile = false) {
+  return createOriginWorkspaceContext(await isolatedNetworkBrowser(), host.baseUrl, {
+    viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
     serviceWorkers: "block",
   });
-  await context.route("**/*", route => new URL(route.request().url()).origin === host.baseUrl ? route.continue() : route.abort());
+}
+
+async function fixture(options: Options, run: (page: Page, host: Host) => Promise<void>, mobile = false) {
+  const host = await startWorkspaceFixture(options);
+  const context = await fixtureContext(host, mobile);
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   try {
@@ -37,8 +37,7 @@ async function fixture(options: Options, run: (page: Page, host: Host) => Promis
 
 async function signin(page: Page) {
   await page.goto("/");
-  await page.getByLabel("Access token", { exact: true }).fill("workspace-fixture");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await submitWorkspaceAccessToken(page);
 }
 
 function byCase(page: Page, caseId: string) {
@@ -55,15 +54,17 @@ async function ready(page: Page) {
 }
 
 async function createPlan(page: Page, text: string, settled = true) {
-  await page.locator("#message").fill(datedWorkspaceRequest(text));
-  const creating = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/cases");
-  await page.locator("#send").click();
-  const response = await creating;
+  const response = await postWorkspaceCase(page, text);
   assert.equal(response.status(), 201);
   const body: { view: RestaurantCaseView } = await response.json();
   await page.waitForFunction(id => document.querySelector<HTMLElement>(".case-link.active")?.dataset.caseId === id, body.view.case.caseId);
   if (settled) await ready(page);
   return { view: body.view, requestId: response.request().postDataJSON().requestId };
+}
+
+async function createSecondPlan(page: Page) {
+  await page.locator("#new-case").click();
+  return (await createPlan(page, "Second dinner")).view;
 }
 
 async function updateRequirement(page: Page, text: string) {
@@ -94,13 +95,8 @@ async function alertAboveComposer(page: Page) {
   });
 }
 
-async function screenshot(page: Page, name: string) {
-  const output = process.env.KEENWAY_ROUND8_VISUAL_OUTPUT;
-  if (!output) return;
-  await mkdir(output, { recursive: true });
-  await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  await page.screenshot({ path: join(output, name + ".png"), animations: "disabled" });
-}
+const screenshot = (page: Page, name: string) =>
+  captureWorkspaceScreenshot(page, process.env.KEENWAY_ROUND8_VISUAL_OUTPUT, name);
 
 async function expire(page: Page, host: Host, view: RestaurantCaseView, candidateId: string) {
   const expiresAt = view.restaurant.availabilityChecks[candidateId]?.displayExpiresAt;
@@ -244,20 +240,6 @@ for (const action of ["shortlist", "questions"] as const) {
   });
 }
 
-test("Round10 UI: plan creation uses an RFC 4122 request ID without crypto.randomUUID", { timeout: 25_000 }, async () => {
-  await fixture({}, async page => {
-    const errors: string[] = [];
-    page.on("pageerror", error => errors.push(error.message));
-    await page.addInitScript(() => Object.defineProperty(Crypto.prototype, "randomUUID", { configurable: true, value: undefined }));
-    await signin(page);
-    assert.equal(await page.evaluate(() => typeof crypto.randomUUID), "undefined");
-    assert.equal(await page.evaluate(() => typeof crypto.getRandomValues), "function");
-    const { requestId } = await createPlan(page, "Dinner from an ordinary browser context");
-    assert.match(requestId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    assert.deepEqual(errors, []);
-  });
-});
-
 for (const permitted of [true, false]) {
   test(`Round10 UI: nearby ${permitted ? "accepts device coordinates" : "recovers from denied location with a typed area"}`, { timeout: 30_000 }, async () => {
     await fixture({}, async (page, host) => {
@@ -308,12 +290,24 @@ for (const permitted of [true, false]) {
   });
 }
 
-test("Round10 UI: unsent drafts stay with their plans and a sent draft clears only its own field", { timeout: 30_000 }, async () => {
+test("Round10 UI: plan creation has a UUID fallback, and drafts stay with their plans", { timeout: 30_000 }, async () => {
   await fixture({}, async page => {
+    const errors = collectWorkspacePageErrors(page);
+    await page.addInitScript(() => {
+      const descriptor = Object.getOwnPropertyDescriptor(Crypto.prototype, "randomUUID");
+      Object.defineProperty(Crypto.prototype, "randomUUID", { configurable: true, value: undefined });
+      if (descriptor) window.addEventListener("restore-native-uuid", () => {
+        Object.defineProperty(Crypto.prototype, "randomUUID", descriptor);
+      }, { once: true });
+    });
     await signin(page);
-    const { view: a } = await createPlan(page, "First dinner");
-    await page.locator("#new-case").click();
-    const { view: b } = await createPlan(page, "Second dinner");
+    assert.equal(await page.evaluate(() => typeof crypto.randomUUID), "undefined");
+    assert.equal(await page.evaluate(() => typeof crypto.getRandomValues), "function");
+    const { view: a, requestId } = await createPlan(page, "First dinner");
+    assert.match(requestId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    assert.deepEqual(errors, []);
+    await page.evaluate(() => window.dispatchEvent(new Event("restore-native-uuid")));
+    const b = await createSecondPlan(page);
     const switchTo = async (view: RestaurantCaseView) => {
       await byCase(page, view.case.caseId).click();
       await page.waitForFunction(id => document.querySelector<HTMLElement>(".case-link.active")?.dataset.caseId === id, view.case.caseId);
@@ -337,11 +331,15 @@ test("Round10 UI: unsent drafts stay with their plans and a sent draft clears on
   });
 });
 
-async function nextBatch(page: Page) {
+async function requestNextBatch(page: Page) {
   for (let i = 0; i < 3; i++) await page.locator("#next").click();
   const response = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/another-batch"));
   await page.locator("#find-more").click();
   assert.equal((await response).status(), 200);
+}
+
+async function nextBatch(page: Page) {
+  await requestNextBatch(page);
   await ready(page);
 }
 
@@ -482,7 +480,7 @@ for (const bufferSse of [true, false]) {
   });
 }
 
-test("Round11 UI: prior-batch outlets still qualified for three guests appear in Find more without a removal label", { timeout: 30_000 }, async () => {
+test("Round11/14 UI: qualified prior outlets return in Find more, then exhaustion hides archived additions", { timeout: 30_000 }, async () => {
   await fixture({ extraCandidates: true, checkWholePool: true, laterBatchFirstOnRevision: true }, async (page, host) => {
     await signin(page);
     const { view } = await createPlan(page, "Dinner in Tokyo");
@@ -492,6 +490,7 @@ test("Round11 UI: prior-batch outlets still qualified for three guests appear in
     await updateRequirement(page, "Make it three people");
     await page.getByRole("button", { name: "3 guests", exact: true }).waitFor();
     await ready(page);
+    await page.getByText("3 new places", { exact: true }).waitFor();
     const revised = await host.application.getCase(userId, view.case.caseId);
     assert.ok(prior.every(id => revised.restaurant.readyCandidateIds.includes(id)));
     assert.ok(prior.every(id => !revised.restaurant.presentedCandidateIds?.includes(id)));
@@ -502,6 +501,16 @@ test("Round11 UI: prior-batch outlets still qualified for three guests appear in
     await nextBatch(page);
     const next = await host.application.getCase(userId, view.case.caseId);
     assert.deepEqual(next.restaurant.presentedCandidateIds, prior);
+    await requestNextBatch(page);
+    await page.locator("#empty-state").waitFor();
+    const exhausted = await host.application.getCase(userId, view.case.caseId);
+    assert.equal(exhausted.restaurant.readStatus.kind, "NO_QUALIFIED_RESULTS");
+    assert.equal(exhausted.restaurant.revisionDiff?.added.length, 3, "the archived revision difference remains authoritative");
+    assert.equal(await page.locator("#added-count").isVisible(), false);
+    await page.reload();
+    await page.locator("#empty-state").waitFor();
+    assert.equal(await page.locator("#revision-changes").isVisible(), false);
+    await screenshot(page, "round14-exhausted-revision");
   });
 });
 
@@ -555,8 +564,7 @@ test("Round11 UI: a persisted departure opens its own source tab after the main 
   await fixture({ multiSlot: true }, async (page, host) => {
     await signin(page);
     const { view: a } = await createPlan(page, "First dinner");
-    await page.locator("#new-case").click();
-    const { view: b } = await createPlan(page, "Second dinner");
+    const b = await createSecondPlan(page);
     await byCase(page, a.case.caseId).click();
     await ready(page);
     await page.getByRole("button", { name: "Time 19:30 on Mon, Nov 2", exact: true }).click();
@@ -634,10 +642,7 @@ test("Round12 UI: an exhausted next batch stays empty after reload and keeps the
     await nextBatch(page);
     const second = await read();
     assert.deepEqual(second.restaurant.presentedCandidateIds, ["fixture-cache-0", "fixture-cache-1", "fixture-cache-2"]);
-    for (let i = 0; i < 3; i++) await page.locator("#next").click();
-    const requested = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/another-batch"));
-    await page.locator("#find-more").click();
-    assert.equal((await requested).status(), 200);
+    await requestNextBatch(page);
     await page.waitForFunction(() => document.querySelector(".case-link.active small")?.textContent === "No verified results");
     const assertEmpty = async () => {
       const latest = await read();
@@ -715,6 +720,7 @@ test("Round13 UI: the card keeps short source labels while About omits category 
     assert.deepEqual(persisted.restaurant.candidates.find(c => c.restaurant.id === id)?.matchReasons, matchReasons);
     assert.equal(await page.locator("#recommendation").innerText(), matchReasons[2]);
     assert.equal(persisted.case.phase, "PRESENT_RESULTS");
+    assert.equal(await page.locator("#source-categories").isVisible(), true);
     assert.equal(await page.locator("#source-categories a").count(), 2);
     const labels = page.locator("#source-categories p");
     assert.deepEqual(await labels.allTextContents(), [
@@ -972,8 +978,7 @@ for (const replacement of ["", "A different unsent question"]) {
     await fixture({ questions: true }, async page => {
       await signin(page);
       const { view: a } = await createPlan(page, "First dinner");
-      await page.locator("#new-case").click();
-      const { view: b } = await createPlan(page, "Second dinner");
+      const b = await createSecondPlan(page);
       await byCase(page, a.case.caseId).click();
       await byCase(page, a.case.caseId).and(page.locator(".active")).waitFor();await ready(page);
       await page.locator("#details-button").click();
@@ -1003,36 +1008,11 @@ for (const replacement of ["", "A different unsent question"]) {
   });
 }
 
-test("Round14 UI: an exhausted revised batch hides stale additions after reload", { timeout: 30_000 }, async () => {
-  await fixture({ extraCandidates: true, checkWholePool: true, laterBatchFirstOnRevision: true }, async (page, host) => {
-    await signin(page);
-    const { view } = await createPlan(page, "Dinner in Tokyo");
-    await updateRequirement(page, "Make it three people");
-    await ready(page);
-    await page.getByText("3 new places", { exact: true }).waitFor();
-    await nextBatch(page);
-    for (let i = 0; i < 3; i++) await page.locator("#next").click();
-    const requested = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/another-batch"));
-    await page.locator("#find-more").click();
-    assert.equal((await requested).status(), 200);
-    await page.locator("#empty-state").waitFor();
-    const exhausted = await host.application.getCase(userId, view.case.caseId);
-    assert.equal(exhausted.restaurant.readStatus.kind, "NO_QUALIFIED_RESULTS");
-    assert.equal(exhausted.restaurant.revisionDiff?.added.length, 3, "the archived revision difference remains authoritative");
-    assert.equal(await page.locator("#added-count").isVisible(), false);
-    await page.reload();
-    await page.locator("#empty-state").waitFor();
-    assert.equal(await page.locator("#revision-changes").isVisible(), false);
-    await screenshot(page, "round14-exhausted-revision");
-  });
-});
-
 test("Round14 UI: a claimed return prompt survives switching plans and is answered once", { timeout: 30_000 }, async () => {
   await fixture({}, async (page, host) => {
     await signin(page);
     const { view: a } = await createPlan(page, "First dinner");
-    await page.locator("#new-case").click();
-    const { view: b } = await createPlan(page, "Second dinner");
+    const b = await createSecondPlan(page);
     await byCase(page, a.case.caseId).click();
     await byCase(page, a.case.caseId).and(page.locator(".active")).waitFor();await ready(page);
     await page.locator("#choose").click();
@@ -1079,46 +1059,116 @@ test("Round14 UI: a claimed return prompt survives switching plans and is answer
   });
 });
 
-for(const scenario of ["failed refresh","other tab Back"] as const)test("Round15 UI: explicit 19:30 survives "+scenario,{timeout:30000},async()=>{
- const options:Options={multiSlot:true,sourceValidityMs:60000};
- await fixture(options,async(page,host)=>{
-  await signin(page);const {view}=await createPlan(page,"Dinner in Tokyo");
-  await page.getByRole("button",{name:"Time 19:30 on Mon, Nov 2",exact:true}).click();
-  if(scenario==="other tab Back"){
-   const other=await page.context().newPage();await other.clock.install({time:host.clock.now()});await other.goto("/");await ready(other);
-   await other.locator("#choose").click();await other.locator("#handoff-back").click();await other.close();
-  }else{
-   options.outcome="all-sources-failed";
-   const current=await host.application.getCase(userId,view.case.caseId);
-   await expire(page, host, current, current.restaurant.presentedCandidateIds![0]!);
-   await page.locator("#details-button").click();await page.locator("#refresh").click();await page.locator("#empty-state").waitFor();
-   host.recoverSources();options.multiSlot=false;
-   await page.locator("#empty-retry").click();
-   await page.waitForFunction(()=>document.querySelector("#card-counter")?.textContent==="1 of 3");
-  }
-  await page.reload();await page.locator("#candidate-panel").waitFor();
-  if(scenario==="other tab Back"){
-   assert.equal(await page.getByRole("button",{name:"Time 19:30 on Mon, Nov 2",exact:true}).getAttribute("aria-pressed"),"true");
-   const other=await page.context().newPage();await other.clock.install({time:host.clock.now()});await other.goto("/");await ready(other);
-   await page.locator("#choose").click();
-   await other.getByRole("button",{name:"Time 19:00 on Mon, Nov 2",exact:true}).click();
-   await frames(page);
-   assert.equal(await page.locator("#handoff").isVisible(),true,"other tab's explicit choice is isolated");
-   assert.match(await page.locator("#departure").getAttribute("href")??"",/start_time=19%3A30/);
-   await other.close();
-  }else{
-   assert.equal(await page.locator('.slot-time[aria-pressed="true"]').count(),0);
-   assert.equal(await page.locator("#choose").isDisabled(),true);
-  }
-  assert.equal((await host.application.getCase(userId,view.case.caseId)).case.phase,"PRESENT_RESULTS");
- });
+test("Round15 UI: explicit 19:30 does not revive an expired slot after a failed refresh", { timeout: 30_000 }, async () => {
+  const options: Options = { multiSlot: true, sourceValidityMs: 60_000 };
+  await fixture(options, async (page, host) => {
+    await signin(page);
+    const { view } = await createPlan(page, "Dinner in Tokyo");
+    await page.getByRole("button", { name: "Time 19:30 on Mon, Nov 2", exact: true }).click();
+    options.outcome = "all-sources-failed";
+    const current = await host.application.getCase(userId, view.case.caseId);
+    await expire(page, host, current, current.restaurant.presentedCandidateIds![0]!);
+    await page.locator("#details-button").click();
+    await page.locator("#refresh").click();
+    await page.locator("#empty-state").waitFor();
+    host.recoverSources();
+    options.multiSlot = false;
+    await page.locator("#empty-retry").click();
+    await page.waitForFunction(() => document.querySelector("#card-counter")?.textContent === "1 of 3");
+    await page.reload();
+    await page.locator("#candidate-panel").waitFor();
+    assert.equal(await page.locator('.slot-time[aria-pressed="true"]').count(), 0);
+    assert.equal(await page.locator("#choose").isDisabled(), true);
+    assert.equal((await host.application.getCase(userId, view.case.caseId)).case.phase, "PRESENT_RESULTS");
+  });
 });
 
+test("Round15/17 UI: explicit 19:30 survives both other-tab opening orders", { timeout: 60_000 }, async () => {
+  const host = await startWorkspaceFixture({ multiSlot: true, sourceValidityMs: 60_000 });
+  const caseIds = new Set<string>();
+  try {
+    for (const order of ["before Handoff", "after Handoff"] as const) {
+      const context = await fixtureContext(host);
+      context.setDefaultTimeout(8_000);
+      try {
+        const page = await context.newPage();
+        await page.clock.install({ time: host.clock.now() });
+        await signin(page);
+        const { view } = await createPlan(page, "Dinner in Tokyo");
+        const caseId = view.case.caseId;
+        assert.ok(!caseIds.has(caseId), "each opening order uses a separate Case");
+        caseIds.add(caseId);
+        const current = await host.application.getCase(userId, caseId);
+        const candidateId = current.restaurant.presentedCandidateIds![0]!;
+        const chosen = current.restaurant.availability[candidateId]!.find(offer => offer.dateTime.includes("19:30"))!;
+        const departurePath = pathFor(current) + "/booking-departures";
+        const departures: string[] = [];
+        context.on("request", request => {
+          const path = new URL(request.url()).pathname;
+          if (request.method() === "POST" && path === departurePath) departures.push(path);
+        });
+
+        const activeCase = (tab: Page) => byCase(tab, caseId).and(tab.locator(".active"));
+        const openOther = async () => {
+          const other = await context.newPage();
+          await other.clock.install({ time: host.clock.now() });
+          await other.goto("/");
+          await activeCase(other).waitFor();
+          await ready(other);
+          return other;
+        };
+        const primarySlot = page.getByRole("button", { name: "Time 19:30 on Mon, Nov 2", exact: true });
+        await primarySlot.click();
+        if (order === "before Handoff") {
+          const backTab = await openOther();
+          await backTab.locator("#choose").click();
+          await backTab.locator("#handoff-back").click();
+          await backTab.close();
+          await page.reload();
+          await activeCase(page).waitFor();
+          await page.locator("#candidate-panel").waitFor();
+          assert.equal(await primarySlot.getAttribute("aria-pressed"), "true", "the other tab's Back preserves 19:30");
+        }
+
+        let other: Page;
+        if (order === "before Handoff") {
+          other = await openOther();
+          await page.locator("#choose").click();
+          await page.locator("#handoff").waitFor();
+        } else {
+          await page.locator("#choose").click();
+          await page.locator("#handoff").waitFor();
+          other = await openOther();
+        }
+        assert.equal(await activeCase(page).count(), 1, order);
+        assert.equal(await activeCase(other).count(), 1, order);
+        assert.match(await page.locator("#departure").getAttribute("href") ?? "", /start_time=19%3A30/, order);
+        const secondarySlot = other.getByRole("button", { name: "Time 19:00 on Mon, Nov 2", exact: true });
+        await secondarySlot.click();
+        assert.equal(await secondarySlot.getAttribute("aria-pressed"), "true", order);
+        await frames(page);
+        assert.equal(await page.locator("#handoff").isVisible(), true, order);
+        assert.equal(await page.locator("#handoff-slot").inputValue(), chosen.id, order);
+        assert.match(await page.locator("#departure").getAttribute("href") ?? "", /start_time=19%3A30/, order);
+        await page.reload();
+        await activeCase(page).waitFor();
+        await page.locator("#handoff").waitFor();
+        assert.equal(await page.locator("#handoff-slot").inputValue(), chosen.id, order);
+        assert.deepEqual(departures, [], order);
+        assert.equal((await host.application.getCase(userId, caseId)).case.phase, "PRESENT_RESULTS");
+      } finally {
+        await context.close();
+      }
+    }
+  } finally {
+    await host.close();
+  }
+});
 
 for(const action of ["next","Back","Saved","Find more"] as const)test("Round16 UI: other tab "+action+" preserves this tab's missing 19:30 choice",{timeout:30_000},async()=>{
  const options:Options={multiSlot:true,sourceValidityMs:60000};
  await fixture(options,async(page,host)=>{
-  const errors:string[]=[];page.on("pageerror",error=>errors.push(error.message));
+  const errors:string[]=[];collectWorkspacePageErrors(page, errors);
   await signin(page);const {view}=await createPlan(page,"Dinner in Tokyo");
   const current=await host.application.getCase(userId,view.case.caseId);
   const id=current.restaurant.presentedCandidateIds![0]!;
@@ -1151,24 +1201,15 @@ for(const action of ["next","Back","Saved","Find more"] as const)test("Round16 U
 });
 
 
-for(const [boundary,mobile] of [["SSE",false],["reload",true],["same-revision choice",false]] as const)test(`Round17 UI: ${mobile?"mobile":"desktop"} Handoff ${boundary} distinguishes changed conditions from another tab's slot`,{timeout:30_000},async()=>{
+for(const [boundary,mobile] of [["SSE",false],["reload",true]] as const)test(`Round17 UI: ${mobile?"mobile":"desktop"} Handoff ${boundary} distinguishes changed conditions from another tab's slot`,{timeout:30_000},async()=>{
  await fixture({multiSlot:true,sourceValidityMs:60_000},async(page,host)=>{
   await signin(page);const {view}=await createPlan(page,"Dinner in Tokyo");
   const initial=await host.application.getCase(userId,view.case.caseId),candidateId=initial.restaurant.presentedCandidateIds![0]!;
-  const chosen=initial.restaurant.availability[candidateId]!.find(o=>o.dateTime.includes("19:30"))!;
   await page.getByRole("button",{name:"Time 19:30 on Mon, Nov 2",exact:true}).click();await page.locator("#choose").click();
   await page.locator("#handoff").waitFor();assert.match(await page.locator("#departure").getAttribute("href")??"",/start_time=19%3A30/);
   const departures=trackRequests(page,"POST",pathFor(initial)+"/booking-departures");
   const other=await page.context().newPage();await other.clock.install({time:host.clock.now()});await other.goto("/");await ready(other);
   try{
-   if(boundary==="same-revision choice"){
-    await other.getByRole("button",{name:"Time 19:00 on Mon, Nov 2",exact:true}).click();await frames(page);
-    assert.equal(await page.locator("#handoff").isVisible(),true);
-    assert.equal(await page.locator("#handoff-slot").inputValue(),chosen.id);
-    assert.match(await page.locator("#departure").getAttribute("href")??"",/start_time=19%3A30/);
-    await page.reload();await page.locator("#handoff").waitFor();assert.equal(await page.locator("#handoff-slot").inputValue(),chosen.id);
-    assert.equal(departures.length,0);return;
-   }
    if(boundary==="reload")await page.evaluate(async()=>{const {state}=await import(String("/assets/workspace/runtime.js"));state.stream?.close();});
    host.hold();
    await other.getByRole("button",{name:"2 guests",exact:true}).click();
