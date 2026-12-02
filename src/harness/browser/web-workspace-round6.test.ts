@@ -2,14 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdir,writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { chromium,type Page } from "playwright-core";
+import { type Page } from "playwright-core";
 import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixture-server.js";
 import { createPhotoSourceFixture } from "../restaurant-photo-fixtures.js";
+import { createFixtureBrowser, signInWorkspaceFixture } from "./workspace-browser-fixture.js";
+
+const fixtureBrowser = createFixtureBrowser();
 
 type Host=Awaited<ReturnType<typeof startWorkspaceFixture>>;
 async function open(page:Page,host:Host){
-  page.setDefaultTimeout(10_000);await page.clock.install({time:host.clock.now()});await page.goto(host.baseUrl);
-  await page.getByLabel("Access token",{exact:true}).fill("workspace-fixture");await page.getByRole("button",{name:"Sign in",exact:true}).click();
+  page.setDefaultTimeout(10_000);await signInWorkspaceFixture(page,host);
   await page.locator("#message").fill(datedWorkspaceRequest("Dinner in Tokyo"));await page.locator("#send").click();
   await page.waitForFunction(()=>document.getElementById("card-counter")?.textContent==="1 of 3");
   const id=await page.locator(".case-link.active").getAttribute("data-case-id");return(await(await page.request.get("/api/cases/"+id)).json()).view;
@@ -30,8 +32,8 @@ async function projectionStream(page:Page){
 async function emit(page:Page,view:unknown){await page.evaluate(view=>{for(const stream of (window as any).__projectionStreams??[])if(stream.readyState===1)stream.dispatchEvent(new MessageEvent("case",{data:JSON.stringify(view)}));},view);}
 async function loaded(page:Page,id:string){await page.waitForFunction(id=>{const img=document.getElementById(id) as HTMLImageElement|null;return !!img?.complete&&img.naturalWidth>0;},id);}
 
-for(const size of [{width:390,height:844},{width:1440,height:900}])test(`Round6 ${size.width}: Details and Handoff retain active reads, then leave failed or removed results`,{timeout:40_000},async()=>{
-  const source=await createPhotoSourceFixture(),host=await startWorkspaceFixture({photoHttp:source.http,multiSlot:true}),browser=await chromium.launch({headless:true}),context=await browser.newContext({viewport:size,baseURL:host.baseUrl});
+for(const size of [{width:390,height:844}])test(`Round6 ${size.width}: Details and Handoff retain active reads, then leave failed or removed results`,{timeout:40_000},async()=>{
+  const source=await createPhotoSourceFixture(),host=await startWorkspaceFixture({photoHttp:source.http,multiSlot:true}),browser=await fixtureBrowser(),context=await browser.newContext({viewport:size,baseURL:host.baseUrl});
   await context.route("**/*",r=>new URL(r.request().url()).hostname==="127.0.0.1"?r.continue():r.abort());const page=await context.newPage();
   try{
     const original=await open(page,host);host.disconnectStreams();let projected=structuredClone(original);
@@ -49,11 +51,11 @@ for(const size of [{width:390,height:844},{width:1440,height:900}])test(`Round6 
     projected.case.phase="PRESENT_RESULTS";projected.restaurant.progress.active=false;projected.restaurant.presentedCandidateIds=projected.restaurant.presentedCandidateIds.slice(1);await emit(page,projected);
     await page.locator("#handoff").waitFor({state:"hidden"});await page.locator("#candidate-panel").waitFor({state:"visible"});assert.equal(await page.locator("#restaurant-name").innerText(),projected.restaurant.candidates.find((c:any)=>c.restaurant.id===projected.restaurant.presentedCandidateIds[0]).restaurant.outletName);
     await page.locator("#details-button").click();projected.restaurant.presentedCandidateIds=[];projected.case.phase="NO_VERIFIED_RESULT";projected.restaurant.readStatus.kind="NO_QUALIFIED_RESULTS";await emit(page,projected);await page.locator("#details").waitFor({state:"hidden"});await page.locator("#empty-state").waitFor({state:"visible"});
-  }finally{await context.close();await browser.close();await host.close();}
+  }finally{await context.close();await host.close();}
 });
 
 test("Round6: refresh labels use the whole presented batch, retry and goal rather than only the current outlet",{timeout:30_000},async()=>{
-  const host=await startWorkspaceFixture({multiSlot:true}),browser=await chromium.launch({headless:true}),context=await browser.newContext({baseURL:host.baseUrl}),page=await context.newPage();
+  const host=await startWorkspaceFixture({multiSlot:true}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl}),page=await context.newPage();
   await context.route("**/*",r=>new URL(r.request().url()).hostname==="127.0.0.1"?r.continue():r.abort());
   try{
     const original=await open(page,host);host.disconnectStreams();let projected=structuredClone(original);await projectionStream(page);await page.route("**/api/cases/*",r=>r.request().method()==="GET"&&!r.request().url().endsWith("/events")?r.fulfill({json:{view:projected}}):r.continue());await page.reload();await page.locator("#details-button").click();
@@ -65,11 +67,11 @@ test("Round6: refresh labels use the whole presented batch, retry and goal rathe
     projected.restaurant.availability[current]=original.restaurant.availability[current];await emit(page,projected);assert.equal(await page.locator("#refresh").isVisible(),false,"fresh availability for current outlet hides refresh");
     projected.restaurant.intentDraft.target.goal="RECOMMENDATION";projected.restaurant.readStatus.canRetry=true;await emit(page,projected);assert.equal(await page.locator("#refresh").innerText(),"Refresh availability");
     projected.restaurant.progress.active=true;await emit(page,projected);assert.equal(await page.locator("#refresh").innerText(),"Refreshing…");assert.equal(await page.locator("#refresh").isDisabled(),true);
-  }finally{await context.close();await browser.close();await host.close();}
+  }finally{await context.close();await host.close();}
 });
 
 for(const size of [{width:390,height:844},{width:768,height:1024},{width:1440,height:900}])for(const available of [true,false])test(`Round6 Style1 ${size.width}x${size.height} ${available?"available":"not-checked"}: aligned condition rows and clean availability`,{timeout:30_000},async()=>{
-  const host=await startWorkspaceFixture({multiSlot:true}),browser=await chromium.launch({headless:true}),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await context.newPage();
+  const host=await startWorkspaceFixture({multiSlot:true}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await context.newPage();
   const errors:string[]=[];page.on("pageerror",e=>errors.push(e.message));page.on("console",m=>{if(m.type()==="error"&&!m.text().includes("401 (Unauthorized)"))errors.push(m.text());});page.on("response",r=>{if(r.status()>=400&&!(r.status()===401&&new URL(r.url()).pathname==="/api/session"))errors.push(r.status()+" "+new URL(r.url()).pathname);});
   page.on("requestfailed",r=>{const reason=r.failure()?.errorText;if(reason&&reason!=="net::ERR_ABORTED")errors.push(reason+" "+new URL(r.url()).pathname);});
   await context.route("**/*",r=>new URL(r.request().url()).hostname==="127.0.0.1"?r.continue():r.abort());
@@ -109,7 +111,7 @@ for(const size of [{width:390,height:844},{width:768,height:1024},{width:1440,he
       viewport:size,kind:available?"available":"not-checked",source:"controlled public projection after actual local HTTP Fixture read",
       metrics,availability,cardConditions,detailConditions,hardUnverifiedVisible:true,errors,
     },null,2)+"\n");
-  }finally{await context.close();await browser.close();await host.close();}
+  }finally{await context.close();await host.close();}
 });
 
 async function captureRound8(page:Page,name:string){
@@ -123,7 +125,7 @@ async function captureRound8(page:Page,name:string){
 test("Round8 UI: real Stop retains About and never offers an unavailable refresh", {timeout:30_000}, async()=>{
   const sourceValidityMs=5*60_000;
   const host=await startWorkspaceFixture({staged:true,sourceValidityMs});
-  const browser=await chromium.launch({headless:true});
+  const browser=await fixtureBrowser();
   const context=await browser.newContext({baseURL:host.baseUrl,viewport:{width:390,height:844}});
   await context.route("**/*",r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());
   const page=await context.newPage();
@@ -186,12 +188,12 @@ test("Round8 UI: real Stop retains About and never offers an unavailable refresh
     await page.locator("#choose").evaluate(node=>node.dispatchEvent(new MouseEvent("click",{bubbles:true})));
     assert.equal(await page.locator("#handoff").isVisible(),false);
     assert.equal(refreshPosts,0);
-  }finally{host.release();await context.close();await browser.close();await host.close();}
+  }finally{host.release();await context.close();await host.close();}
 });
 
 test("Round8 UI: SSE switches the idle card to the eligible outlet and removes stale cards on empty results", {timeout:30_000}, async()=>{
   const host=await startWorkspaceFixture({multiSlot:true});
-  const browser=await chromium.launch({headless:true});
+  const browser=await fixtureBrowser();
   const context=await browser.newContext({baseURL:host.baseUrl,viewport:{width:390,height:844}});
   await context.route("**/*",r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());
   const page=await context.newPage();
@@ -222,12 +224,12 @@ test("Round8 UI: SSE switches the idle card to the eligible outlet and removes s
       assert.equal(await page.locator("#empty-state").isVisible(),true);
       assert.equal(await page.locator("#messages").isVisible(),false);
     }
-  }finally{await context.close();await browser.close();await host.close();}
+  }finally{await context.close();await host.close();}
 });
 
 test("Round8 UI: the original request and later reply appear beside the current clarification and hide in other states", {timeout:30_000}, async()=>{
   const host=await startWorkspaceFixture();
-  const browser=await chromium.launch({headless:true});
+  const browser=await fixtureBrowser();
   const context=await browser.newContext({baseURL:host.baseUrl,viewport:{width:390,height:844}});
   await context.route("**/*",r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());
   const page=await context.newPage();
@@ -272,12 +274,12 @@ test("Round8 UI: the original request and later reply appear beside the current 
     await emit(page,{...initial,case:{...initial.case,taskVersion:view.case.taskVersion+2},conversation:view.conversation});
     assert.equal(await page.locator("#candidate-panel").isVisible(),true);
     assert.equal(await page.locator("#clarification-reply").isVisible(),false);
-  }finally{await context.close();await browser.close();await host.close();}
+  }finally{await context.close();await host.close();}
 });
 
 test("Round8 UI: case list orders initial, new, and SSE-updated cases without replacing the focused row", {timeout:35_000}, async()=>{
   const host=await startWorkspaceFixture();
-  const browser=await chromium.launch({headless:true});
+  const browser=await fixtureBrowser();
   const context=await browser.newContext({baseURL:host.baseUrl,viewport:{width:1440,height:900}});
   await context.route("**/*",r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());
   const page=await context.newPage();
@@ -333,12 +335,12 @@ test("Round8 UI: case list orders initial, new, and SSE-updated cases without re
     assert.equal(await firstRow.evaluate((node,original)=>node===original&&document.activeElement===node,row),true);
     assert.deepEqual((await(await page.request.get("/api/cases")).json()).cases.map((s:{caseId:string})=>s.caseId),[firstId,secondId]);
     await captureRound8(page,"sidebar-order-and-status");
-  }finally{await context.close();await browser.close();await host.close();}
+  }finally{await context.close();await host.close();}
 });
 
 test("Round8 UI: a blocked booking popup cannot persist a departure or mark a return", {timeout:25_000}, async()=>{
   const host=await startWorkspaceFixture({multiSlot:true});
-  const browser=await chromium.launch({headless:true});
+  const browser=await fixtureBrowser();
   const context=await browser.newContext({baseURL:host.baseUrl,viewport:{width:390,height:844}});
   await context.route("**/*",r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());
   const page=await context.newPage();
@@ -356,7 +358,7 @@ test("Round8 UI: a blocked booking popup cannot persist a departure or mark a re
     assert.equal(await page.evaluate(()=>Object.keys(localStorage).some(key=>key.endsWith(":return"))),false);
     const rows=await host.database.query<{total:number}>("select count(*)::int as total from restaurant_booking_departures");
     assert.equal(rows.rows[0]?.total,0);
-  }finally{await context.close();await browser.close();await host.close();}
+  }finally{await context.close();await host.close();}
 });
 
 async function round20Projection(page:Page,host:Host,view:import('../../application/agent-workspace.js').RestaurantCaseView){
@@ -365,7 +367,7 @@ async function round20Projection(page:Page,host:Host,view:import('../../applicat
  await page.reload();await page.locator('#candidate-panel').waitFor();
 }
 for(const size of [{width:390,height:844},{width:1440,height:900}])test(`Round20 UI: ${size.width} design rows, source equivalence, batch actions and revision summaries`,{timeout:35_000},async()=>{
- const host=await startWorkspaceFixture({multiSlot:true}),browser=await chromium.launch({headless:true}),context=await browser.newContext({viewport:size,baseURL:host.baseUrl});
+ const host=await startWorkspaceFixture({multiSlot:true}),browser=await fixtureBrowser(),context=await browser.newContext({viewport:size,baseURL:host.baseUrl});
  await context.route('**/*',r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());const page=await context.newPage();
  try{
   const original=await open(page,host) as import('../../application/agent-workspace.js').RestaurantCaseView,projected=structuredClone(original),id=projected.restaurant.presentedCandidateIds![0]!,c=projected.restaurant.candidates.find(c=>c.restaurant.id===id)!;
@@ -399,10 +401,10 @@ for(const size of [{width:390,height:844},{width:1440,height:900}])test(`Round20
   projected.restaurant.revisionDiff={fromRevision:2,toRevision:3,added:[],removed:removed.slice(0,1)};await update();assert.equal(await page.locator('#revision-changes summary').textContent(),'1 no longer match▾');
   for(const count of [2,1]){projected.restaurant.revisionDiff={fromRevision:3,toRevision:4,added:added.slice(0,count),removed:[]};await update();assert.equal(await page.locator('#revision-changes summary').textContent(),count===1?'1 new place':'2 new places');await page.locator('#revision-changes summary').dispatchEvent('click');assert.equal(await page.locator('#revision-changes').evaluate(n=>(n as HTMLDetailsElement).open),false);}
   delete projected.restaurant.revisionDiff;await update();assert.equal(await page.locator('#revision-changes').textContent(),'');assert.equal(await page.locator('#removed-list li').count(),0);
- }finally{await context.close();await browser.close();await host.close();}
+ }finally{await context.close();await host.close();}
 });
 for(const size of [{width:390,height:844},{width:1440,height:900}])test(`Round20 UI: ${size.width} citation reading groups, About provenance and bilingual Handoff`,{timeout:35_000},async()=>{
- const host=await startWorkspaceFixture({questions:true,provider:"TABELOG",cancellationConflict:true}),browser=await chromium.launch({headless:true}),context=await browser.newContext({viewport:size,baseURL:host.baseUrl});
+ const host=await startWorkspaceFixture({questions:true,provider:"TABELOG",cancellationConflict:true}),browser=await fixtureBrowser(),context=await browser.newContext({viewport:size,baseURL:host.baseUrl});
  await context.route('**/*',r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());const page=await context.newPage();
  try{
   const original=await open(page,host) as import('../../application/agent-workspace.js').RestaurantCaseView,projected=structuredClone(original),id=projected.restaurant.presentedCandidateIds![0]!,time='2026-11-21T08:04:00Z',later='2026-11-21T08:05:00Z',url='https://www.k-daia.com/terms';
@@ -450,5 +452,5 @@ for(const size of [{width:390,height:844},{width:1440,height:900}])test(`Round20
   const h=projected.restaurant.bookingHandoffs!.find(h=>h.candidateId===id)!;assert.ok(h.cancellationNotice,"Tabelog bilingual conflict Fixture is required");for(const term of h.terms)for(const quote of term.citations){assert.ok((await page.locator('#handoff-terms').textContent())!.includes(quote.text));assert.ok((await page.locator('#handoff-terms').textContent())!.includes(term.label));}
   const conflict=page.locator('[data-kind="cancellation-conflict"]');assert.match(await conflict.innerText(),/English page:[\s\S]*Confirm cancellation terms on the website/);
   const expected=new Set(h.terms.flatMap(t=>t.citations.map(c=>JSON.stringify([c.url,c.readAt]))));assert.equal(await page.locator('#handoff-terms .citation-footer').count(),expected.size);await page.locator('#handoff-terms summary').click();await captureRound8(page,`round20-${size.width}-handoff-reading-groups`);
- }finally{await context.close();await browser.close();await host.close();}
+ }finally{await context.close();await host.close();}
 });

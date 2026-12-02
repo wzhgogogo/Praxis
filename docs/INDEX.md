@@ -69,6 +69,9 @@ Accepted ADR
 
 ## 验证、阶段与历史
 
+- [Phase 3d 后 Slice 1 Web 测试审计](reviews/WEB-TEST-HARDENING-20261201.md) 保留 14 个文件的覆盖迁移、耗时热点及 7 笔上云修复的本地覆盖核查。
+- [Slice 2 待审退役与归并决策表](reviews/SLICE-2-RETIREMENT-REVIEW-20261201.md) 记录消费者、覆盖迁移与收益估算，供后续退役复核。
+
 - [胶囊原地30字符编辑](reviews/WEB-INLINE-CONDITIONS-20261111.md)：用户新决定已实现，底部草稿保持，五门禁通过；原3c回放/设备门槛不变，未合main。
 
 - [3c同步与设备反馈](reviews/WEB-WORKSPACE-SLICE2-SYNC-20261111.md)：本地五门禁全绿、67张Fixture图；D01/D02回放匹配/覆盖待定位、R2交复核者、设备未完成，A/main1bc已同步，未合main。

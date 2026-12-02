@@ -3,12 +3,16 @@ import {test} from 'node:test';
 import {readFile,mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {once} from 'node:events';
-import {chromium,type Page} from 'playwright-core';
+import { type Page} from 'playwright-core';
 import type {ModelGateway,ModelResponse} from '../../core/model/contracts.js';
 import {bookingTermsComposition} from '../../application/fixtures/booking-terms-composition.js';
 import {PilotSessionService} from '../../application/persistent-restaurant-agent.js';
 import {createLocalWebServer} from '../../server/local-web-server.js';
 import {datedWorkspaceRequest, startWorkspaceFixture} from '../workspace-fixture-server.js';
+import { createFixtureBrowser, waitForWorkspaceCards } from "./workspace-browser-fixture.js";
+const width = 390;
+
+const fixtureBrowser = createFixtureBrowser();
 
 const latch=()=>{let release!:()=>void;const promise=new Promise<void>(r=>{release=r;});return{release,promise};};
 async function until(read:()=>Promise<boolean>|boolean){const deadline=Date.now()+12000;while(!await read()){if(Date.now()>deadline)throw Error('Round24 Fixture boundary timeout');await new Promise(r=>setTimeout(r,15));}}
@@ -26,25 +30,25 @@ async function termsHost(){
  }catch(error){await f.close();throw error;}
 }
 
-for(const width of [390,1440])for(const pending of [false,true])test(`Round24 UI: B1 ${width} pending=${pending} condition edit retains selected outlet and two handoff terms`,{timeout:45000},async()=>{
- const host=await termsHost(),browser=await chromium.launch({headless:true}),context=await browser.newContext({baseURL:host.baseUrl,viewport:{width,height:width===390?844:900},hasTouch:width===390,reducedMotion:'reduce'}),a=await context.newPage(),b=await context.newPage(),release=latch();
+for(const pending of [false,true])test(`Round24 UI: B1 ${width} pending=${pending} condition edit retains selected outlet and two handoff terms`,{timeout:45000},async()=>{
+ const host=await termsHost(),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:{width,height:width===390?844:900},hasTouch:width===390,reducedMotion:'reduce'}),a=await context.newPage(),b=await context.newPage(),release=latch();
  await context.route('**/*',r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());const append=host.f.app.store.appendMessage.bind(host.f.app.store);let question:Promise<import('playwright-core').Response>|undefined,parked=false;
  try{a.setDefaultTimeout(10000);b.setDefaultTimeout(10000);await login(a,host.baseUrl,host.clock);await select(a,host.id,width);await b.clock.install({time:host.clock.now()});await b.goto(host.baseUrl);await b.locator('#app').waitFor();await select(b,host.id,width);
   if(pending){host.f.app.store.appendMessage=async input=>{if(input.content==='Does this restaurant require a credit card?'){parked=true;await release.promise;}return append(input);};await a.locator('#details-button').click();question=a.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/questions'));await a.locator('#message').fill('Does this restaurant require a credit card?');await a.locator('#send').click();await until(()=>parked);}
   await b.locator('#request-conditions').getByRole('button',{name:'19:00',exact:true}).click();await b.locator('#request-conditions input[type=time]').nth(1).fill('19:30');const edit=b.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/messages'));await b.getByRole('button',{name:'Save',exact:true}).click();assert.equal((await edit).status(),200);release.release();if(question)assert.equal((await question).status(),200);
   await until(async()=>{const v=await host.f.project();return v.case.phase==='PRESENT_RESULTS'&&!v.restaurant.progress.active&&v.restaurant.intentDraft?.timeWindow?.latest==='19:30';});await b.reload();await b.locator('#candidate-panel').waitFor();const v=await host.f.project();assert.equal(v.restaurant.selectedCandidateId,host.selected);assert.equal(v.restaurant.bookingHandoffs![0]!.terms.length,2);
   await b.getByRole('button',{name:/^Time 19:00 on /}).click();await b.locator('#choose').click();await b.locator('#handoff').waitFor();const text=await b.locator('#handoff-terms').innerText();assert.match(text,/100%/);assert.match(text,/Card required/);await capture(b,`round24-b1-${width}-${pending?'pending':'control'}-terms`);
- }finally{release.release();await question?.catch(()=>{});host.f.app.store.appendMessage=append;await context.close();await browser.close();await host.close();}
+ }finally{release.release();await question?.catch(()=>{});host.f.app.store.appendMessage=append;await context.close();await host.close();}
 });
 
-for(const width of [390,1440])for(const changes of [1,2])test(`Round24 UI: B3 ${width} answer survives ${changes} concurrent shortlist changes after reload`,{timeout:45000},async()=>{
- const host=await startWorkspaceFixture({questions:true}),browser=await chromium.launch({headless:true}),context=await browser.newContext({baseURL:host.baseUrl,viewport:{width,height:width===390?844:900},hasTouch:width===390,reducedMotion:'reduce'}),a=await context.newPage(),b=await context.newPage(),release=latch();
+for(const changes of [1,2])test(`Round24 UI: B3 ${width} answer survives ${changes} concurrent shortlist changes after reload`,{timeout:45000},async()=>{
+ const host=await startWorkspaceFixture({questions:true}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:{width,height:width===390?844:900},hasTouch:width===390,reducedMotion:'reduce'}),a=await context.newPage(),b=await context.newPage(),release=latch();
  await context.route('**/*',r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());type Runtime=typeof host.application['runtime'];const runtime=(host.application as unknown as {runtime:Runtime}).runtime,dispatch=runtime.dispatch.bind(runtime);let requestId='',question:Promise<import('playwright-core').Response>|undefined;
- try{a.setDefaultTimeout(10000);b.setDefaultTimeout(10000);await login(a,host.baseUrl,host.clock);await a.locator('#message').fill(datedWorkspaceRequest('Dinner in Tokyo'));await a.locator('#send').click();await a.waitForFunction(()=>document.getElementById('card-counter')?.textContent==='1 of 3'&&document.getElementById('progress')?.hidden);const id=(await a.locator('.case-link.active').getAttribute('data-case-id'))!;
+ try{a.setDefaultTimeout(10000);b.setDefaultTimeout(10000);await login(a,host.baseUrl,host.clock);await a.locator('#message').fill(datedWorkspaceRequest('Dinner in Tokyo'));await a.locator('#send').click();await waitForWorkspaceCards(a);const id=(await a.locator('.case-link.active').getAttribute('data-case-id'))!;
   await b.clock.install({time:host.clock.now()});await b.goto(host.baseUrl);await b.locator('#app').waitFor();await select(b,id,width);
   runtime.dispatch=async(envelope,version)=>{if(!requestId&&envelope.event.type==='PAGE_QUESTION_COMPLETED'&&envelope.event.result.status==='ANSWERED'){requestId=envelope.event.requestId;await release.promise;}return dispatch(envelope,version);};await a.locator('#details-button').click();question=a.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/questions'));await a.locator('#message').fill('Does this place require a card?');await a.locator('#send').click();await until(()=>!!requestId);
   for(let i=0;i<changes;i++){await b.reload();await b.locator('#candidate-panel').waitFor();const save=b.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/shortlist'));await b.locator('#bookmark').click();assert.equal((await save).status(),200);}
   release.release();assert.equal((await question).status(),200);await until(async()=>{const response=await a.request.get('/api/cases/'+id);const value=await response.json();return !!value.view.restaurant.questionHistory.find((q:{requestId:string;result?:unknown})=>q.requestId===requestId&&q.result);});await a.reload();await a.locator('#details').waitFor();const view=(await(await a.request.get('/api/cases/'+id)).json()).view;
   assert.equal(view.restaurant.shortlistCandidateIds.length,changes===1?1:0);const completions=(await runtime.listEvents(id)).filter(row=>row.event.type==='PAGE_QUESTION_COMPLETED'&&row.event.requestId===requestId);assert.equal(completions.length,1);assert.equal(view.restaurant.questionHistory.find((q:{requestId:string})=>q.requestId===requestId).result.status,'ANSWERED');assert.match(await a.locator('#asked-result').innerText(),/card/i);await capture(a,`round24-b3-${width}-${changes}-changes-answered`);
- }finally{release.release();await question?.catch(()=>{});runtime.dispatch=dispatch;await context.close();await browser.close();await host.close();}
+ }finally{release.release();await question?.catch(()=>{});runtime.dispatch=dispatch;await context.close();await host.close();}
 });

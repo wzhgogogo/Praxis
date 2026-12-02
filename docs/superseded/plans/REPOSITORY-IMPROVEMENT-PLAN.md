@@ -86,7 +86,7 @@ Review覆盖AGENTS、项目Skills、产品与架构文档、运行入口、配�
 
 ### A05 — 收敛验证职责与实验授权规则
 
-**发现：** [Test](skills/test/SKILL.md)与[Post-change Verify](skills/post-change-verify/SKILL.md)重复定义检查矩阵；后者列四条命令却写“以上三项”，还对首次Adapter接入一律要求Replay。Test仍记录过时的当前测试数量。文档同步列表容易被执行为无条件修改所有文档。
+**发现：** [Test](../../skills/test/SKILL.md)与[Post-change Verify](skills/post-change-verify/SKILL.md)重复定义检查矩阵；后者列四条命令却写“以上三项”，还对首次Adapter接入一律要求Replay。Test仍记录过时的当前测试数量。文档同步列表容易被执行为无条件修改所有文档。
 
 **调整：** Test唯一维护“改动范围→必要验证→能证明什么”；Post-change引用矩阵并负责交付检查与结果汇报。将当前通过数量移交STATUS、详细运行记录交TEST-LOG。无真实Replay样本时明确标为未验证，先只读观察再建立脱敏回归；Fixture不得冒充Replay。文档只在职责、行为、契约或验证口径确实变化时同步。
 

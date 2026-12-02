@@ -77,7 +77,7 @@ B 完成提交主任务独立 review；不要只用 scripted model 合法路径�
 
 ## 验证顺序、预算和评价
 
-执行覆盖只引用 [Test](skills/test/SKILL.md)，质量与证据只引用 [Eval](skills/eval/SKILL.md)，交付按 [Post-change](skills/post-change-verify/SKILL.md)，不改写这些总纲。
+执行覆盖只引用 [Test](../../skills/test/SKILL.md)，质量与证据只引用 [Eval](skills/eval/SKILL.md)，交付按 [Post-change](skills/post-change-verify/SKILL.md)，不改写这些总纲。
 
 1. 各切片先红例/相关测试；变更稳定后一次 typecheck、arch:check、npm test、build，加真实 Chromium 本地 Fixture。无新改动/失败不重复全套。
 2. 比较冻结层开工 hash。共享浏览器动作发生变化可调整所属测试；不动语义或Gold迎合结果。

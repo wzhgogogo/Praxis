@@ -194,7 +194,7 @@ ADR-0032 当前明确规定“原生候选只能进入其所属平台的事实�
 
 ## 9 验证与独立签收
 
-验证矩阵只以 [Test Skill](skills/test/SKILL.md) 为准，质量口径以 [Eval Skill](skills/eval/SKILL.md) 为准。先复用现有行为覆盖，只为本轮真实遗漏补反例；不以模块或测试数量驱动扩张。
+验证矩阵只以 [Test Skill](../../skills/test/SKILL.md) 为准，质量口径以 [Eval Skill](skills/eval/SKILL.md) 为准。先复用现有行为覆盖，只为本轮真实遗漏补反例；不以模块或测试数量驱动扩张。
 
 ### 受控行为
 

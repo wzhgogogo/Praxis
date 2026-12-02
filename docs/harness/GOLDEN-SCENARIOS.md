@@ -17,8 +17,8 @@
 # Golden Scenarios
 
 - Status: Accepted
-- Document revision: 0.18
-- Last updated: 2026-10-19
+- Document revision: 0.19
+- Last updated: 2026-12-01
 - Source of truth for: 首批Harness场景目录和核心断言
 - Related ADRs: [ADR-0004](../decisions/0004-single-candidate-authorization.md), [ADR-0006](../decisions/0006-web-first-agent-workspace.md)
 - Related documents: [Harness Design](HARNESS-DESIGN.md), [MVP PRD](../product/MVP-PRD.md)
@@ -27,7 +27,9 @@
 
 ## 当前自动化基线
 
-当前Mock切片已实现13个Bootstrap Harness场景，覆盖：授权成功预约、最多3个候选、未授权禁止提交、明确失败返回选择、弱Evidence进入`OUTCOME_UNKNOWN`、Unknown禁止换候选、Command重放不重复副作用、预约字段冲突、错误Attempt Evidence、Run Artifact因果链完整性，以及Agent发起的第二次搜索与A→B Availability策略。测试位于 [`restaurant-harness.test.ts`](../../src/harness/restaurant-harness.test.ts)。
+当前Mock切片的Bootstrap Harness覆盖授权成功预约、最多3个候选、未授权禁止提交、明确失败返回选择、弱Evidence进入`OUTCOME_UNKNOWN`、Unknown禁止换候选、Command重放不重复副作用、预约字段冲突、错误Attempt Evidence、Run Artifact因果链完整性，以及A→B Availability策略。测试位于 [`restaurant-harness.test.ts`](../../src/harness/restaurant-harness.test.ts)。
+
+Agent发起并实际执行第二批搜索，由[生产组装回归](../../src/eval/restaurant/agent-loop/native-discovery-composition.test.ts)验证。第二批同时返回已查旧店和新店时，候选合并、去重及旧查位结果保留由[状态回归](../../src/domains/restaurant/search-continuation-state.test.ts)验证。
 
 `G03-coordination-parent-child`已作为PGlite Runtime Graph场景实现：两个关键子任务成功后Goal才进入`ACHIEVED`；未满足依赖为`WAITING`、失败上游为`BLOCKED`、环依赖被拒绝。它不代表跨Domain Child Task Command或自动启动已经实现。
 

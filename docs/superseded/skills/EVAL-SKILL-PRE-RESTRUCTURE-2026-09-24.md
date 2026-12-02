@@ -163,13 +163,13 @@ npm run eval:restaurant:search:fixture
 
 实际实验开始前写入独占的开始记录，成功、失败或取消保存独立结果；未正常收尾的开始记录表示运行未完成。阶段区分执行、失败、未到达，早期模型失败不能伪造下游故障。只保存脱敏原因、已有调用指标和必要环境摘要；日志不记录Cookie、挑战token、接管输入或原始Provider错误。
 
-Browser检测、尝试、生效验证分别报告；静态禁止写入声明不作为实测副作用计数。网络路径和profile来源说明用户声明与实际观察的区别。新的诊断记录不得覆盖任何既有artifact。具体功能检查引用[Test](../test/SKILL.md)。
+Browser检测、尝试、生效验证分别报告；静态禁止写入声明不作为实测副作用计数。网络路径和profile来源说明用户声明与实际观察的区别。新的诊断记录不得覆盖任何既有artifact。具体功能检查引用[Test](../../skills/test/SKILL.md)。
 
 ## Hybrid Live artifact 诊断 evaluator
 
 ### 执行结果与诊断的独立核验
 
-以下是维护要求，不表示当前Evaluator已经覆盖全部维度；实际实现与未覆盖项在STATUS和对应报告中说明。验证执行顺序只在[Test](../test/SKILL.md#执行链变更的三步验证)维护。
+以下是维护要求，不表示当前Evaluator已经覆盖全部维度；实际实现与未覆盖项在STATUS和对应报告中说明。验证执行顺序只在[Test](../../skills/test/SKILL.md#执行链变更的三步验证)维护。
 
 共享执行契约变更必须同切片说明Evaluator/rubric和来源样本影响，不得以原Evaluator仍能运行替代口径审查。分开“执行到了什么状态”“结论是否被证据支持”“调查质量是否合格”；一种正常终态或一个生产端verified标志不能自动产生通过结论。
 

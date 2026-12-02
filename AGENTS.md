@@ -8,6 +8,8 @@
 
 ## Git、版本与命名
 
+对外产品品牌为 Keenway，运行变量、Cookie 与自定义头分别使用 `KEENWAY_*`、`keenway_`、`x-keenway-`，仓库内部工程代号及历史 ADR、分支命名沿用 Praxis 与 `codex/*`。
+
 - 继续同一任务时优先复用原工作树；开新 chat、运行新一轮 eval 或补证据都不要求新建工作树，使用新的批次输出目录并记录代码/输入 SHA。只有需要并行修改代码，或隔离验证另一个代码版本时，才新建工作树。
 - 确需新建时统一使用 `npm run create:worktree -- <path> --branch codex/<purpose> [--ref <commit>]`，默认取本地 `main`；历史验证用 `--detach --ref <commit>`。入口及按需历史取回见 `docs/WORKTREE-CREATION.md`。不得用裸 `git worktree add`、复制项目或先全量检出再删除档案代替；入口不重配已有工作树或共享 Git 配置。
 
@@ -27,17 +29,20 @@
 - Task Runtime 不得依赖具体 Domain；Domain 之间不得直接依赖。
 - 提交后结果不明确时进入 `OUTCOME_UNKNOWN`，禁止盲目重试。
 - 新增或修改外部平台 Adapter，必须补充 Capability Matrix 和 Harness 场景。
+- 外部网站适配优先依赖通用页面观察机制与 `web-skills/` 站点 Skill 引导，禁止以固定操作序列、私有选择器或模板/拼接 URL 代替当前页面观察（见 `ADR-0046`、`ADR-0051`）。代码可直接打开来源已提供的确切 URL 或空白会话的初始来源入口，并保留安全 Guard、来源协议、已审核数据响应绑定、权威核验与 B1 双重核验。
 - 新增通用业务抽象前必须证明至少有两个真实使用者；合成测试 Domain 不算。授权、幂等、Outcome和PII等难以后补的通用控制边界，可按Accepted ADR建立当前闭环所需的最小实现。
 - Mock、Replay、Live Read-only 和 Controlled Live-write 的结果必须分开汇报。
 - 评测输入（Gold、变体、见证、回放种子）和Live外层编排脚本属于被评测配置：运行前提交并记录SHA，运行中不改；评价按`docs/skills/eval/SKILL.md`的四层结构报告，错误声明（S0）必须有独立于生产代码的证据。
+- 线上 PILOT 鉴权、配额与配置：访问私有资源须验证服务端会话和资源归属，浏览器写请求按适用边界校验同源。应用表启用 RLS，服务端仍核对用户与 Case 归属。每次逻辑读取原子预留额度，后台模型和来源调用继承该预留，照片、缓存换批和 B1 出发不占读取额度。失败、取消或单协调实例重启时须释放在途读取槽位。邮件须经独立发送授权，幂等键绑定挑战，结果不明不自动重发。必需安全与依赖配置须在接流量前 fail-fast 校验，日志与告警不得泄露凭据、OAuth 回调参数、邀请码或无关 PII。
+- 来源证据与未核实边界：外部页面私有 DOM/CSS/testid 仅作导航提示，用户评论与模型自评标签不得充当权威事实。各结论须按能力类型及对应 ADR 绑定来源、身份、请求范围、允许缓存边界与新鲜度。缺证或核验失败不得补造，须区分未核实或未完成（`UNKNOWN`、`UNVERIFIED`）与已核验页面明确未说明（`NOT_STATED`）。
 
 ## 实现原则
 
 - 选择能够完整满足**当前明确需求**的最简单实现；不为假设中的未来需求增加抽象、配置、策略层、兼容层或间接调用。
 - 按可运行的纵向切片逐层建设：每增加一层能力，现有产品仍应能端到端运行和验证；避免连续建设多个没有用户入口的基础设施阶段。
 - 对大概率存在但尚无真实使用者的未来能力，优先在Design中预留职责和依赖方向，不创建完整代码路径。小型架构探针必须有Harness、明确停止点，并且不能延迟当前纵向Stage。
-- 当前项目尚未进入生产 Pilot。未发布的接口、Schema 和代码路径默认**不保留向后兼容**：修改所有调用方和 Fixture，删除旧路径；不得增加兼容分支、双写、旧版 Adapter 或无真实数据需要的迁移层。
-- 一旦存在需要保留的生产数据、进行中现实任务或外部消费者，不得直接破坏；先明确数据重置或迁移方案。该例外用于保护真实状态，不作为长期保留旧代码的理由。
+- 需要保留的生产数据、进行中现实任务、外部消费者，以及已进入线上 Pilot 的 DB Migration、RLS、Auth/Session 与公开接口不得直接破坏。须保持向后兼容或先获批数据迁移/重置方案，已上线的 Migration 不得原地修改。该例外用于保护真实状态，不作为长期保留旧代码的理由。
+- 未对外发布的内部接口、Schema、代码路径和开发 Harness，以及已替代的旧 Runner/Adapter 与冗余或墓碑测试，默认**不保留向后兼容**。修改全部调用方和 Fixture，经验证后直接删除旧路径。不得增加兼容分支、双写、旧版 Adapter 或无真实数据需要的迁移层。
 - 不为极低概率且低影响的情况堆叠兜底逻辑。普通依赖失败采用一个明确、可观察的失败结果；不默认加入备用 Provider、多级重试或隐式降级。
 - 低概率但会造成重复预约、重复支付、错误取消、隐私泄露或错误成功判定的情况属于安全不变量，仍必须 fail closed；`OUTCOME_UNKNOWN`、Authorization 和幂等保护不属于可省略的产品兜底。
 - 历史思考、ADR、Eval Plan与Annotation Guide、Golden/Regression Set、Manifest与评分口径、运行结果摘要、`DEVLOG`和`TEST-LOG`属于可审计开发证据，应保留或移入Superseded Archive；必须标明`current baseline`、`frozen regression`、`superseded retrospective`或`draft / not integrated`及污染状态，不得把历史材料报告为当前能力或Clean Baseline。私有Clean Holdout原文不得提交、复制进Prompt或公开日志。

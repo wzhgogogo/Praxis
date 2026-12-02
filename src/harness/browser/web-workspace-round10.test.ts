@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { chromium, type Page, type Route } from "playwright-core";
+import { type Page, type Route } from "playwright-core";
 import type { RestaurantCaseView } from "../../application/agent-workspace.js";
 import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixture-server.js";
+import { createFixtureBrowser } from "./workspace-browser-fixture.js";
+
+const isolatedNetworkBrowser = createFixtureBrowser({headless:true,args:["--disable-background-networking"]});
 
 type Options = NonNullable<Parameters<typeof startWorkspaceFixture>[0]>;
 type Host = Awaited<ReturnType<typeof startWorkspaceFixture>>;
@@ -14,7 +17,7 @@ declare const state: { stream: EventSource; deferredView?: { view: RestaurantCas
 
 async function fixture(options: Options, run: (page: Page, host: Host) => Promise<void>, mobile = false) {
   const host = await startWorkspaceFixture(options);
-  const browser = await chromium.launch({ headless: true, args: ["--disable-background-networking"] });
+  const browser = await isolatedNetworkBrowser();
   const context = await browser.newContext({
     baseURL: host.baseUrl, viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
     serviceWorkers: "block",
@@ -28,7 +31,6 @@ async function fixture(options: Options, run: (page: Page, host: Host) => Promis
   } finally {
     host.release();
     await context.close();
-    await browser.close();
     await host.close();
   }
 }
@@ -712,6 +714,8 @@ test("Round13 UI: the card keeps short source labels while About omits category 
     const id = persisted.restaurant.presentedCandidateIds![0];
     assert.deepEqual(persisted.restaurant.candidates.find(c => c.restaurant.id === id)?.matchReasons, matchReasons);
     assert.equal(await page.locator("#recommendation").innerText(), matchReasons[2]);
+    assert.equal(persisted.case.phase, "PRESENT_RESULTS");
+    assert.equal(await page.locator("#source-categories a").count(), 2);
     const labels = page.locator("#source-categories p");
     assert.deepEqual(await labels.allTextContents(), [
       "Google Maps ↗ cantonese restaurant, dim sum restaurant",
@@ -752,25 +756,6 @@ test("Round13 UI: selected slot keeps its place in the two-row mobile grid", { t
     assert.deepEqual(await measure(), before);
     await screenshot(page, "round13-two-row-slot-grid");
   }, true);
-});
-
-test("Round13 UI: the revision summary expands above the result card", { timeout: 30_000 }, async () => {
-  await fixture({ revisionScenario: "structured" }, async (page) => {
-    await signin(page);
-    await createPlan(page, "Dinner in Tokyo");
-    await updateRequirement(page, "For three people at 20:00 show two options under 10000 JPY");
-    const changes = page.locator("#revision-changes");
-    await changes.waitFor();
-    await changes.locator("summary").click();
-    await page.locator("#removed-list").waitFor();
-    assert.equal(await changes.evaluate(node => {
-      const progress = document.getElementById("progress")!;
-      const card = document.getElementById("candidate-panel")!;
-      return !!(progress.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)
-        && node.getBoundingClientRect().bottom < card.getBoundingClientRect().top;
-    }), true);
-    await screenshot(page, "round13-revision-above-card");
-  });
 });
 
 test("Round13 UI: About shows pending and newest-first answers and keeps rejected questions", { timeout: 30_000 }, async () => {
@@ -1166,7 +1151,7 @@ for(const action of ["next","Back","Saved","Find more"] as const)test("Round16 U
 });
 
 
-for(const mobile of [false,true])for(const boundary of ["SSE","reload","same-revision choice"] as const)test(`Round17 UI: ${mobile?"mobile":"desktop"} Handoff ${boundary} distinguishes changed conditions from another tab's slot`,{timeout:30_000},async()=>{
+for(const [boundary,mobile] of [["SSE",false],["reload",true],["same-revision choice",false]] as const)test(`Round17 UI: ${mobile?"mobile":"desktop"} Handoff ${boundary} distinguishes changed conditions from another tab's slot`,{timeout:30_000},async()=>{
  await fixture({multiSlot:true,sourceValidityMs:60_000},async(page,host)=>{
   await signin(page);const {view}=await createPlan(page,"Dinner in Tokyo");
   const initial=await host.application.getCase(userId,view.case.caseId),candidateId=initial.restaurant.presentedCandidateIds![0]!;
@@ -1227,7 +1212,7 @@ for(const mobile of [false,true])for(const boundary of ["SSE","reload","same-rev
  },mobile);
 });
 
-for(const mobile of [false,true])test(`Round17 UI: ${mobile?"mobile":"desktop"} superseded semantic edit returns 409 and keeps its draft`,{timeout:30_000},async()=>{
+test(`Round17 UI: mobile superseded semantic edit returns 409 and keeps its draft`,{timeout:30_000},async()=>{
  const entered=latch(),release=latch();
  await fixture({beforeSemantic:async message=>{if(message==="Change 2 guests to 3"){entered.release();await release.ready;}}},async(page,host)=>{
   try{
@@ -1249,10 +1234,10 @@ for(const mobile of [false,true])test(`Round17 UI: ${mobile?"mobile":"desktop"} 
    const persisted=await host.application.getCase(userId,view.case.caseId);
    assert.ok(persisted.conversation.messages.some(m=>m.role==="USER"&&m.content==="Change 2 guests to 4"));
    assert.ok(!persisted.conversation.messages.some(m=>m.role==="USER"&&m.content==="Change 2 guests to 3"));
-   await alertAboveComposer(page);await screenshot(page,`round17-${mobile?"mobile":"desktop"}-concurrent-edit-conflict`);
+   await alertAboveComposer(page);await screenshot(page,`round17-mobile-concurrent-edit-conflict`);
    await other.close();
   }finally{release.release();}
- },mobile);
+ },true);
 });
 
 
@@ -1264,7 +1249,7 @@ async function assertReconfirmation(page:Page){
  await page.locator("#choose").dispatchEvent("click");assert.equal(await page.locator("#handoff").isVisible(),false);
 }
 
-for(const mobile of [false,true])for(const navigation of ["next","Saved","own edit"] as const)test(`Round18 UI: ${mobile?"mobile":"desktop"} explicit ${navigation} restaurant change clears reconfirmation and own card edit stays ordinary`,{timeout:30_000},async()=>{
+for(const [navigation,mobile] of [["next",false],["Saved",true],["own edit",true]] as const)test(`Round18 UI: ${mobile?"mobile":"desktop"} explicit ${navigation} restaurant change clears reconfirmation and own card edit stays ordinary`,{timeout:30_000},async()=>{
  await fixture({multiSlot:true},async(page,host)=>{
   await signin(page);const {view}=await createPlan(page,"Dinner in Tokyo");
   if(navigation==="Saved"){
@@ -1287,7 +1272,7 @@ for(const mobile of [false,true])for(const navigation of ["next","Saved","own ed
  },mobile);
 });
 
-for(const mobile of [false,true])test(`Round18 UI: ${mobile?"mobile":"desktop"} delayed version0 Stop cannot cancel a replacement version0 preparation`,{timeout:30_000},async()=>{
+test(`Round18 UI: mobile delayed version0 Stop cannot cancel a replacement version0 preparation`,{timeout:30_000},async()=>{
  const first=latch(),firstRelease=latch(),replacement=latch(),replacementRelease=latch(),stop=latch(),stopRelease=latch();
  await fixture({beforeSemantic:async text=>{if(text===datedWorkspaceRequest("Dinner in Tokyo")){first.release();await firstRelease.ready;}if(text===datedWorkspaceRequest("Replacement dinner in Tokyo")){replacement.release();await replacementRelease.ready;}}},async(page,host)=>{
   let b:Page|undefined,c:Page|undefined;
@@ -1295,7 +1280,7 @@ for(const mobile of [false,true])test(`Round18 UI: ${mobile?"mobile":"desktop"} 
    await signin(page);const initialResponse=page.waitForResponse(r=>r.request().method()==="POST"&&new URL(r.url()).pathname==="/api/cases",{timeout:25000});void initialResponse.catch(()=>{});
    await page.locator("#message").fill(datedWorkspaceRequest("Dinner in Tokyo"));await page.locator("#send").click();await first.ready;
    const initial=(await host.application.listCases(userId))[0]!;
-   b=await page.context().newPage();await b.clock.install({time:host.clock.now()});await b.goto("/");if(mobile)await b.locator("#menu").click();await byCase(b,initial.caseId).click();await b.locator("#stop").waitFor();
+   b=await page.context().newPage();await b.clock.install({time:host.clock.now()});await b.goto("/");await b.locator("#menu").click();await byCase(b,initial.caseId).click();await b.locator("#stop").waitFor();
    const before=await host.application.getCase(userId,initial.caseId);assert.equal(before.case.taskVersion,0);
    let body:{readRunId:string;taskVersion:number;handleId?:string}|undefined;
    await b.route("**/api/cases/*/run",async route=>{body=route.request().postDataJSON();stop.release();await stopRelease.ready;await route.continue();});
@@ -1315,7 +1300,7 @@ for(const mobile of [false,true])test(`Round18 UI: ${mobile?"mobile":"desktop"} 
    firstRelease.release();assert.equal((await initialResponse).status(),409);
    const final=await host.application.getCase(userId,initial.caseId);assert.equal(final.case.phase,"PRESENT_RESULTS");assert.equal(final.case.stopped,undefined);assert.ok(host.providerCalls.length>0);assert.ok(host.providerCalls.every(call=>!call.aborted));
   }finally{firstRelease.release();replacementRelease.release();stopRelease.release();await b?.close();await c?.close();}
- },mobile);
+ },true);
 });
 
 // A Case lock outlives passive navigation and missed revision events; explicit consumption is final.
@@ -1334,7 +1319,7 @@ async function confirmDeparture(page:Page,host:Host,view:RestaurantCaseView,part
  const rows=await host.database.query<{candidate_id:string;offer_id:string}>("SELECT candidate_id,offer_id FROM restaurant_booking_departures WHERE conversation_id = $1",[view.case.conversationId]);
  assert.deepEqual(rows.rows,[{candidate_id:candidateId,offer_id:offerId}]);
 }
-for(const mobile of [false,true])for(const entry of ["candidates","About","Saved","other-plan","resolved-old-lock-after-away-revision"] as const)test(`Round19 UI: ${mobile?"mobile":"desktop"} ${entry} restores only unresolved Case reconfirmation`,{timeout:40_000},async()=>{
+for(const [entry,mobile] of [["candidates",false],["About",false],["Saved",true],["other-plan",true],["resolved-old-lock-after-away-revision",true]] as const)test(`Round19 UI: ${mobile?"mobile":"desktop"} ${entry} restores only unresolved Case reconfirmation`,{timeout:40_000},async()=>{
  await fixture({multiSlot:true,sourceValidityMs:60_000},async(page,host)=>{
   await signin(page);const {view}=await createPlan(page,"Dinner in Tokyo");
   const initial=await host.application.getCase(userId,view.case.caseId);
@@ -1384,7 +1369,7 @@ async function round20Barrier(promise:Promise<void>,label:string){
  let timer:ReturnType<typeof setTimeout>|undefined;
  try{await Promise.race([promise,new Promise<never>((_resolve,reject)=>{timer=setTimeout(()=>reject(new Error('Round20 barrier not reached: '+label)),8000);})]);}finally{clearTimeout(timer);}
 }
-for(const mobile of [false,true])test(`Round20 UI: ${mobile?'mobile':'desktop'} stopped About supports preparation Stop, execution Stop, answer and reload`,{timeout:40_000},async()=>{
+test(`Round20 UI: mobile stopped About supports preparation Stop, execution Stop, answer and reload`,{timeout:40_000},async()=>{
  const executing=latch();let holdQuestion=true;
  await fixture({staged:true,questions:{beforeAnswer:async(_input,signal)=>{if(holdQuestion){executing.release();await new Promise<void>((_resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));}}}},async(page,host)=>{
   await signin(page);const {view}=await createPlan(page,'Dinner in Tokyo',false);await host.waitForCheck();await page.locator('#progress.has-card').waitFor();
@@ -1399,14 +1384,14 @@ for(const mobile of [false,true])test(`Round20 UI: ${mobile?'mobile':'desktop'} 
    await page.locator('#question-stop').waitFor();assert.equal(await page.locator('#send').isDisabled(),true);assert.equal(await page.locator('#send').getAttribute('aria-busy'),'true');
    const preparing=await host.application.getCase(userId,view.case.caseId);assert.equal(preparing.restaurant.progress.active,true);assert.equal(preparing.restaurant.progress.stage,'CHECKING');assert.equal(preparing.case.status,'ACTIVE');
    const handleId=preparing.restaurant.sourceReadContext!.handleId;
-   await screenshot(page,`round20-${mobile?'mobile':'desktop'}-stopped-question-preparing`);
+   await screenshot(page,`round20-mobile-stopped-question-preparing`);
    const stop=page.waitForResponse(r=>r.request().method()==='DELETE'&&r.url().endsWith('/run'));await page.locator('#question-stop').click();const receipt=await stop;assert.equal(receipt.status(),200);assert.equal(receipt.request().postDataJSON().handleId,handleId);
    assert.equal(host.questionRequests.length,0);
   }finally{release.release();host.application.store.appendMessage=append;}
   assert.equal((await prepResponse).status(),200);await page.waitForFunction(()=>!document.querySelector('#send')?.hasAttribute('disabled'));await page.locator('#answer-sheet').waitFor();await page.locator('#answer-dismiss').click();
   const execResponse=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/questions'));
   await page.locator('#message').fill('Question during execution?');await page.locator('#send').click();assert.equal((await execResponse).status(),200);await round20Barrier(executing.ready,'executing');await page.locator('#question-stop').waitFor();
-  await screenshot(page,`round20-${mobile?'mobile':'desktop'}-stopped-question-executing`);
+  await screenshot(page,`round20-mobile-stopped-question-executing`);
   const cancel=page.waitForResponse(r=>r.request().method()==='DELETE'&&r.url().endsWith('/run'));await page.locator('#question-stop').click();assert.equal((await cancel).status(),200);
   await page.waitForFunction(()=>!document.querySelector('#send')?.hasAttribute('disabled'));await page.locator('#answer-sheet').waitFor();await page.locator('#answer-dismiss').click();holdQuestion=false;
   const answer=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/questions'));await page.locator('#message').fill('Does the page require a card?');await page.locator('#send').click();assert.equal((await answer).status(),200);
@@ -1414,25 +1399,25 @@ for(const mobile of [false,true])test(`Round20 UI: ${mobile?'mobile':'desktop'} 
   const answered=await host.application.getCase(userId,view.case.caseId);assert.equal(answered.case.stopped,true);assert.equal(answered.restaurant.progress.active,false);assert.equal(answered.restaurant.questionHistory.length,3);assert.equal(answered.restaurant.questionHistory[0]!.result!.status,'ANSWERED');
   assert.ok(answered.restaurant.questionHistory.slice(1).every(q=>q.result?.status==='UNVERIFIED'&&q.result.reason==='CANCELLED'));
   await page.reload();await page.locator('#details').waitFor();assert.equal(await page.locator('#asked-question').innerText(),'Does the page require a card?');assert.equal(await page.locator('#send').isEnabled(),true);assert.equal(await page.locator('#refresh').isVisible(),false);
-  await screenshot(page,`round20-${mobile?'mobile':'desktop'}-stopped-question-reloaded`);
- },mobile);
+  await screenshot(page,`round20-mobile-stopped-question-reloaded`);
+ },true);
 });
-for(const mobile of [false,true])test(`Round20 UI: ${mobile?'mobile':'desktop'} semantic and discovery barriers project real progress through reconnect and Stop`,{timeout:35_000},async()=>{
+test(`Round20 UI: mobile semantic and discovery barriers project real progress through reconnect and Stop`,{timeout:35_000},async()=>{
  const semantic=latch(),semRelease=latch(),search=latch();let holdSearch=false;
  await fixture({beforeSemantic:async text=>{if(text==='Change 2 guests to 3'){semantic.release();await semRelease.ready;}},beforeSearch:async signal=>{if(holdSearch){search.release();await new Promise<void>((_resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));}},semanticFailureMessage:'Fail progress'},async(page,host)=>{
   try{
    await signin(page);const {view}=await createPlan(page,'Dinner in Tokyo');holdSearch=true;
    const updating=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/messages'),{timeout:25000});void updating.catch(()=>{});await page.locator('#message').fill('Change 2 guests to 3');await page.locator('#send').click();await round20Barrier(semantic.ready,'semantic');
    await page.locator('#stages').getByText('Understanding your request',{exact:true}).waitFor();assert.equal((await host.application.getCase(userId,view.case.caseId)).restaurant.progress.stage,'UNDERSTANDING');
-   await screenshot(page,`round20-${mobile?'mobile':'desktop'}-semantic-progress`);semRelease.release();assert.equal((await updating).status(),200);await round20Barrier(search.ready,'search');
+   await screenshot(page,`round20-mobile-semantic-progress`);semRelease.release();assert.equal((await updating).status(),200);await round20Barrier(search.ready,'search');
    await page.locator('#stages').getByText('Finding places',{exact:true}).waitFor();await page.locator('#stages .done').getByText('Request understood',{exact:true}).waitFor();
    assert.equal((await host.application.getCase(userId,view.case.caseId)).restaurant.progress.stage,'FINDING');
-   await page.reload();await page.locator('#stages').getByText('Finding places',{exact:true}).waitFor();await screenshot(page,`round20-${mobile?'mobile':'desktop'}-finding-reconnected`);
+   await page.reload();await page.locator('#stages').getByText('Finding places',{exact:true}).waitFor();await screenshot(page,`round20-mobile-finding-reconnected`);
    const stop=page.waitForResponse(r=>r.request().method()==='DELETE'&&r.url().endsWith('/run'));await page.locator('#stop').click();assert.equal((await stop).status(),200);await page.locator('#progress').waitFor({state:'hidden'});holdSearch=false;
    await updateRequirement(page,'Change Tokyo to nearby');await page.locator('#use-location').waitFor();assert.equal(await page.locator('#progress').isVisible(),false);
    await updateRequirement(page,'Fail progress');await page.locator('#understanding-error').waitFor();assert.equal(await page.locator('#progress').isVisible(),false);
   }finally{semRelease.release();}
- },mobile);
+ },true);
 });
 
 for (const outcome of ["answer","preparation-stop","execution-stop","interrupted"] as const) {
@@ -1546,37 +1531,10 @@ for (const outcome of ["answer","preparation-stop","execution-stop","interrupted
   });
 }
 
-for (const mobile of [true,false]) {
-  test(`Round21 UI: ${mobile ? "390" : "1440"} removing beer only changes its phrase in actual search requests`, {timeout:40_000}, async () => {
-    for (const [query,area,preserved] of [
-      ["Find me a restaurant that serves beer","Shibuya","Find me a restaurant"],
-      ["sushi bar for lunch with beer in Ginza","Ginza","sushi bar for lunch"],
-      ["café with outdoor seating and serving beer in Ginza","Ginza","café with outdoor seating"],
-    ]) {
-      await fixture({beerDiscoveryQuery:query!},async (page,host) => {
-        await signin(page);
-        await createPlan(page,"Find me a restaurant that serves beer",false);
-        await page.locator("#messages").waitFor();
-        assert.equal(host.searches.length,0);
-        await updateRequirement(page,area!);
-        await ready(page);
-        assert.match(host.searches.at(-1)!.intent.target!.query,/beer/i);
-        const before = host.searches.length;
-        await page.locator("#request-conditions").getByRole("button",{name:"serves beer",exact:true}).click();
-        const response = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/messages"));
-        await page.getByRole("button",{name:"Remove serves beer",exact:true}).click();
-        assert.equal((await response).status(),200);
-        await ready(page);
-        assert.ok(host.searches.length > before,"the edited case issued another discovery request");
-        assert.equal(host.searches[before]!.intent.target!.query,`${preserved} in ${area}`);
-        assert.doesNotMatch(host.searches[before]!.intent.target!.query,/beer/i);
-      },mobile);
-    }
-  });
-}
-
-for(const mobile of [true,false])test(`Round22 UI: ${mobile?'390':'1440'} local phrase and Japanese query edits reach search transport`,{timeout:60_000},async()=>{
+test('Desktop search transport retains unedited clauses after inline edits',{timeout:60_000},async()=>{
  const cases=[
+  {query:"Find me a restaurant that serves beer",criterion:"serves beer",area:"Shibuya",remove:true,kept:["Find me a restaurant","Shibuya"],removed:"beer"},
+  {query:"café with outdoor seating and serving beer in Ginza",criterion:"serves beer",area:"Ginza",remove:true,kept:["café","outdoor seating","Ginza"],removed:"beer"},
   {query:"Restaurants with beer",criterion:"serves beer",area:"Ginza",remove:true,kept:["Restaurants","Ginza"],removed:"beer"},
   {query:"restaurant that has beer",criterion:"serves beer",area:"Ginza",remove:true,kept:["restaurant","Ginza"],removed:"beer"},
   {query:"café with outdoor seating and beer in Ginza",criterion:"serves beer",area:"Ginza",remove:true,kept:["café","outdoor seating","Ginza"],removed:"beer"},
@@ -1584,11 +1542,12 @@ for(const mobile of [true,false])test(`Round22 UI: ${mobile?'390':'1440'} local 
   {query:"sushi bar for lunch with beer in Ginza",criterion:"serves beer",area:"Ginza",remove:true,kept:["sushi bar","for lunch","Ginza"],removed:"beer"},
   {query:"銀座の寿司店",criterion:"寿司",area:"銀座",remove:false,kept:["渋谷","寿司店"],removed:"銀座"},
   {query:"銀座の寿司店",criterion:"寿司",area:"銀座",remove:true,kept:["銀座"],removed:"寿司"},
-  {query:"銀座の寿司店 東銀座駅近く",criterion:"寿司",area:"銀座",remove:false,kept:["東銀座駅","寿司店","渋谷"],removed:"銀座の"},
  ];
  for(const row of cases)await fixture({beerDiscoveryQuery:row.query,discoveryCriterion:row.criterion},async(page,host)=>{
   await signin(page);await createPlan(page,row.query,false);
-  await page.locator("#messages").waitFor();await updateRequirement(page,row.area);await ready(page);
+  await page.locator("#messages").waitFor();assert.equal(host.searches.length,0);
+  await updateRequirement(page,row.area);await ready(page);
+  if(row.criterion==="serves beer") assert.match(host.searches.at(-1)!.intent.target!.query,/beer/i);
   const prior=host.searches.length;
   await page.locator("#request-conditions").getByRole("button",{name:row.remove?row.criterion:row.area,exact:true}).click();
   if(row.remove){
@@ -1604,6 +1563,9 @@ for(const mobile of [true,false])test(`Round22 UI: ${mobile?'390':'1440'} local 
   const request=host.searches[prior]!,query=request.intent.target!.query;
   for(const kept of row.kept)assert.ok(query.includes(kept),JSON.stringify({query,kept}));
   assert.ok(!query.includes(row.removed),JSON.stringify({query,removed:row.removed}));
+  if (row.query==="Find me a restaurant that serves beer") assert.equal(query,"Find me a restaurant in Shibuya");
+  if (row.query==="café with outdoor seating and serving beer in Ginza") assert.equal(query,"café with outdoor seating in Ginza");
+  if (row.query==="sushi bar for lunch with beer in Ginza") assert.equal(query,"sushi bar for lunch in Ginza");
   if(!row.remove){
    const {GooglePlacesClient}=await import("../../integrations/google/google-places-client.js");
    const {GooglePlacesRestaurantSearch}=await import("../../integrations/google/google-places-restaurant-search.js");
@@ -1618,5 +1580,5 @@ for(const mobile of [true,false])test(`Round22 UI: ${mobile?'390':'1440'} local 
    const query=transported.find(q=>q.includes("寿司店"));
    assert.ok(query?.includes("渋谷"));assert.ok(!query!.includes("銀座の"));
   }
- },mobile);
+ });
 });

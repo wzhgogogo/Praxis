@@ -163,3 +163,31 @@ worker 在截断诊断首行前按完整 Playwright Call log 分类。已派发�
 代码基线 `877f2f84e`，合并本地 `main` 的提交为 `cfbb8e55f659968694f295e8d959a0518727f501`。保留评测语料目录、评测 README 和双方索引链接。Phase 3d 在本地 `main` 签收 Keenway 单协调容器部署、PILOT 认证、账号与平台配额、来源限流、远端 CDP 批处理及导航前原生表单取证。收尾提交只修改文档。
 
 用户线上手工走查已确认登录、只读搜索和卡片交付。独立容器入口探针、运行延迟、渐进首卡埋点、失败重试和规模化只读质量验证转入 Phase 3e。[当前状态](../STATUS.md) · [六项门禁](TEST-LOG.md#phase-3d-closeout-20261201)
+
+<a id="phase-3d-test-hardening-20261201"></a>
+
+## 2026-12-01 · Phase 3d 后的浏览器门禁分层与回归瘦身
+
+从 `6184d1dfe` 的干净稀疏工作树采集离线、Web、完整浏览器基线。新增 Web 与来源的互补开发入口，保留 G2 独占和发布的 G6 门禁。按用户旅程审计 14 个工作区夹具，归并独立浏览器上下文下重复的视口执行，保留触控、键盘、经典滚动条和授权边界。补搜的两个假绿由实际组装和候选状态回归覆盖。Phase 3e 待办继续以 STATUS 为准。
+
+Slice 1 代码切片少跑 82 条浏览器旅程。Web 开发门禁墙钟下降 24.4%（210.63s → 159.24s），完整浏览器门禁下降 12.9%（525.34s → 457.78s）。测试及共享 helper 合计净减 4 行。
+
+[逐文件审计](../reviews/WEB-TEST-HARDENING-20261201.md) · [Slice 2 退役待审表](../reviews/SLICE-2-RETIREMENT-REVIEW-20261201.md) · [验收](TEST-LOG.md#phase-3d-test-hardening-20261201)。
+
+<a id="phase-3d-test-skill-closeout-20261201"></a>
+
+## 2026-12-01 · Slice 1 文档收口与 Test Skill rev 2.0
+
+以工作树中的 rev 1.13 原文为保真基线，将覆盖规则按 Web、服务端、远端浏览器、模型与 Eval 四个改动域归组。补齐受影响的线上模板和子态、设计对齐验证、可脱敏失败回放与真实模型抽检、事实引文核对及旧 DOM/文案断言退役。两份评审原地归档并补入索引，归档材料中指向 Test Skill 的失效相对路径同步校正。
+
+[Test Skill](../skills/test/SKILL.md) · [评审索引](../INDEX.md#验证阶段与历史) · [文档核验](TEST-LOG.md#phase-3d-test-skill-closeout-20261201)。
+
+<a id="phase-3a-3d-governance-20261202"></a>
+
+## 2026-12-02 · Phase 3a–3d 治理与 Skill 同步
+
+以 Slice 1 文档收口后的工作树为基线，仅更新已授权的治理、开发入口与账本。AGENTS 和 Arch Guard 确立线上 Pilot 兼容保护与未发布内部路径退役的两层边界，并沉淀来源证据、前端投影、鉴权、配额、脱敏及远端浏览器生命周期规则。Planning 增补先归因再修复、生产模板和交互子态、目标运行环境以及同步减法的计划要求。README 和仓库约定同步 Keenway 品牌、Praxis 工程代号、Pilot 状态与现役开发入口。
+
+[Arch Guard](../skills/arch-guard/SKILL.md) · [Planning](../skills/planning/SKILL.md) · [纯文档核验](TEST-LOG.md#phase-3a-3d-governance-20261202)。
+
+同日补充单站点防写死原则。外部站点优化优先使用通用页面观察和 `web-skills/` 站点 Skill，固定操作序列、私有选择器或构造 URL 不得替代当前观察。保留来源确切 URL 与空白会话初始入口的直接打开路径，以及 Guard、来源协议、已审核数据响应绑定、权威核验、结构变化告警与 B1 双重核验。治理条款同时明确模型观察与写能力的启用应遵循 Accepted ADR 和现有契约。[AGENTS](../../AGENTS.md#强制边界) · [Arch Guard](../skills/arch-guard/SKILL.md#执行与安全)。

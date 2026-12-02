@@ -3,8 +3,12 @@ import { test } from "node:test";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, type Page } from "playwright-core";
+import { type Page } from "playwright-core";
 import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixture-server.js";
+import { createFixtureBrowser } from "./workspace-browser-fixture.js";
+
+const fixtureBrowser = createFixtureBrowser();
+const classicScrollbarBrowser = createFixtureBrowser({headless:true,ignoreDefaultArgs:["--hide-scrollbars"]});
 
 async function noOverflow(page: Page) {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -67,7 +71,7 @@ async function alignedBrand(page: Page) {
 }
 for (const width of [390, 960, 1440]) test(`Workspace navigation ${width}: responsive single-node controls, sidebar and full-height Case`, { timeout: 45_000 }, async () => {
   const host = await startWorkspaceFixture({ multiSlot: true, questions: true });
-  const browser = await chromium.launch({ headless: true });
+  const browser = await fixtureBrowser();
   const context = await browser.newContext({ viewport: { width, height: 844 }, reducedMotion: 'reduce', hasTouch: width < 960 });
   const page = await context.newPage(), errors: string[] = [];
   page.setDefaultTimeout(10_000);page.on('pageerror', error => errors.push(error.message));
@@ -181,7 +185,7 @@ for (const width of [390, 960, 1440]) test(`Workspace navigation ${width}: respo
     await page.locator('#saved-back').click();await page.locator('#choose').click();await page.locator('#handoff').waitFor();await caseHeader(page);
     assert.equal(await page.evaluate(() => document.documentElement.scrollHeight), 844);
     await page.locator('#new-case').click();await page.locator('#home').waitFor();await noOverflow(page);assert.deepEqual(errors, []);
-  } finally { await context.close();await browser.close();await host.close(); }
+  } finally { await context.close();await host.close(); }
 });
 
 async function geometryBox(page: Page, selector: string) {
@@ -322,8 +326,9 @@ async function geometryCapture(page: Page, width: number, stage: string) {
 
 test('Workspace plan title wraps naturally and expands only when clipped', {timeout:35_000}, async () => {
   const host = await startWorkspaceFixture();
-  const browser = await chromium.launch({headless:true});
-  const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true,reducedMotion:'reduce'});
+  const browser = await fixtureBrowser();
+  const context = await browser.newContext({viewport:{width:390,height:844},hasTouch:true,reducedMotion:'reduce'});
+  const page = await context.newPage();
   page.setDefaultTimeout(7_000);
   const title = page.locator('#case-title');
   const width = (value: number) => page.setViewportSize({width:value,height:844});
@@ -388,7 +393,7 @@ test('Workspace plan title wraps naturally and expands only when clipped', {time
     assert.equal(await title.getAttribute('aria-expanded'),null);
     await noOverflow(page);
   } finally {
-    await browser.close();
+    await context.close();
     await host.close();
   }
 });
@@ -399,7 +404,7 @@ async function geometrySides(page: Page, width: number, stage: 'home'|'details')
 }
 for (const width of [390, 960, 1440]) test(`Workspace geometry ${width}: shared grid, typography, pointer and keyboard invariants in every view`, { timeout: 60_000 }, async () => {
   const options: {multiSlot:boolean;questions:boolean;naturalRecommendation:boolean;outcome?:'empty'} = {multiSlot:true,questions:true,naturalRecommendation:true}, host = await startWorkspaceFixture(options);
-  const browser = await chromium.launch({headless:true, ...(width === 1440 ? {ignoreDefaultArgs:['--hide-scrollbars']} : {})});
+  const browser = await (width === 1440 ? classicScrollbarBrowser() : fixtureBrowser());
   const context = await browser.newContext({viewport:{width,height:844},hasTouch:width===390,reducedMotion:'reduce'});
   await context.tracing.start({screenshots:true,snapshots:true,sources:false});const page = await context.newPage(), errors:string[]=[];let stage='login';page.setDefaultTimeout(10_000);page.on('pageerror',e=>errors.push(e.message));
   try {
@@ -458,5 +463,5 @@ for (const width of [390, 960, 1440]) test(`Workspace geometry ${width}: shared 
     options.outcome='empty';await page.locator('#new-case').click();await page.locator('#message').fill(datedWorkspaceRequest('Dinner with no matching result'));await page.locator('#send').click();stage='empty';await page.locator('#empty-state').waitFor();await sameGrid(page,['#empty-state','#workspace-composer']);await controlTypography(page);await geometryCapture(page,width,stage);assert.deepEqual(errors,[]);
   } catch(error) {
     const output=await mkdtemp(join(tmpdir(),'praxis-web-geometry-'));await page.screenshot({path:join(output,'failure.png')}).catch(()=>{});await context.tracing.stop({path:join(output,'trace.zip')}).catch(()=>{});await writeFile(join(output,'state.json'),JSON.stringify({width,stage,errors}));console.log('GEOMETRY_FAILURE '+JSON.stringify({width,stage,output}));throw error;
-  } finally {await context.close();await browser.close();await host.close();}
+  } finally {await context.close();await host.close();}
 });

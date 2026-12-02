@@ -270,37 +270,6 @@ describe("restaurant booking mock harness", () => {
     assert.equal(artifact.evidence[0]?.attemptId, commit.trace.attemptId);
   });
 
-  test("Agent can request a second search strategy after the first discovery", async () => {
-    const harness = createHarness({
-      agentActions: [
-        { type: "SEARCH_RESTAURANTS", retrievalHint: "initial narrow query" },
-        { type: "SEARCH_RESTAURANTS", retrievalHint: "broaden Japanese retrieval terms" },
-        { type: "ASK_USER", question: "Would you like me to continue with these fixture options?" },
-      ],
-    });
-    const snapshot = await harness.start(fixtureIntent);
-    const actions = (await harness.trajectories.list(snapshot.id)).map((step) => step.agentAction?.type);
-    assert.deepEqual(actions, ["SEARCH_RESTAURANTS", "SEARCH_RESTAURANTS", "ASK_USER"]);
-    assert.equal(snapshot.domainState.phase, "NEEDS_INPUT");
-  });
-
-  test("a same-request supplementary search preserves completed checks and deduplicates the candidate pool", async () => {
-    const first = fixtureCandidates[0]!;
-    const harness = createHarness({
-      unavailableRestaurantIds: new Set([first.restaurant.id]),
-      agentActions: [
-        { type: "SEARCH_RESTAURANTS", retrievalHint: "initial public search" },
-        { type: "CHECK_AVAILABILITY", candidateIds: [first.restaurant.id] },
-        { type: "SEARCH_RESTAURANTS", retrievalHint: "supplement public results without changing intent" },
-        { type: "ASK_USER", question: "The remaining candidates are still available for investigation." },
-      ],
-    });
-    const snapshot = await harness.start(fixtureIntent);
-    assert.equal(snapshot.domainState.candidates.length, fixtureCandidates.length);
-    assert.equal(snapshot.domainState.availabilityChecks[first.restaurant.id]?.status, "UNAVAILABLE");
-    assert.equal(snapshot.domainState.candidates.filter((candidate) => candidate.restaurant.id === first.restaurant.id).length, 1);
-  });
-
   test("a changed authoritative condition invalidates prior candidate and availability evidence", async () => {
     const harness = createHarness({
       agentActions: [

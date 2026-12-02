@@ -366,3 +366,35 @@ PILOT 定向浏览器 6/6，保留登录、预订回访立即刷新、遥测两�
 | `npm run test:browser:fixture` | Chromium 638/638（G2 5/5，其余 633/633），G6 160/160，均零失败、零跳过、零取消 | 0 |
 
 Live Cloud 部署采用用户于 2026-12-01 提供的手工实测证据。线上 Google OAuth、邮箱验证码 + Turnstile 及案例 `restaurant:4d496d8a3e2ec53577cb0d1b` 的搜索到卡片交付均通过。本次收尾未发起线上调用。独立容器内三次串行入口探针、规模化 Live Read-only 和 Controlled Live-write 各自待验。[线上结果与 Phase 3e 范围](../STATUS.md#live-cloud-部署与手工实测)
+
+<a id="phase-3d-test-hardening-20261201"></a>
+
+## 2026-12-01 · 浏览器门禁分层与覆盖审计
+
+Slice 1 代码与完整门禁验收从净树 `6184d1dfe` 量基线后实施。工作树合同 2/2，Offline 2,034/2,034，Web 235/235，来源 331/331，完整 Chromium 566/566，G6 160/160。失败、取消及跳过均为 0。
+
+少跑 82 条浏览器旅程。Web 开发门禁墙钟下降 24.4%（210.63s → 159.24s），完整浏览器门禁下降 12.9%（525.34s → 457.78s）。测试及共享 helper 合计净减 4 行。
+
+[实测、前后数据及验证边界](../reviews/WEB-TEST-HARDENING-20261201.md#测量与验收)。
+
+<a id="phase-3d-test-skill-closeout-20261201"></a>
+
+## 2026-12-01 · Slice 1 文档收口核验
+
+按当前工作树 Test Skill rev 1.13 原文逐条核对 rev 2.0。基线 SHA-256 为 `890c3758b6868215d933017658e43993d76d97f0243493a5a760d228e063b736`。既有标题锚点、规则正文、矩阵与运行边界均保留。验证出入链接、评审索引与账本锚点，并比较本轮前后的代码 diff 和评审原文字节。
+
+`npm run check:worktree`、`npm run arch:check`、`git status -sb`、`git diff --check` 均通过。本条只记录纯文档核验，代码与完整测试结果见上方 Slice 1 验收。
+
+[开发记录](DEVLOG.md#phase-3d-test-skill-closeout-20261201) · [Test Skill rev 2.0](../skills/test/SKILL.md)。
+
+<a id="phase-3a-3d-governance-20261202"></a>
+
+## 2026-12-02 · Phase 3a–3d 治理同步核验
+
+本条仅记录纯文档验证，与此前 Slice 1 代码、完整浏览器门禁及 Test Skill rev 2.0 收口验收分开。以开工工作树原文和 SHA-256 核对 AGENTS、Arch Guard 与 Planning 的旧条款及标题锚点。核对新增或修改的出链与现役跨 Skill 引用。授权范围外的文件、未跟踪文件及暂存区保持开工时的字节内容，三份账本仅追加本轮记录。
+
+`npm run check:worktree`、`npm run arch:check`、`git status -sb`、`git diff --check` 均通过。此前测试和线上证据继续按各自的验收记录查阅。
+
+[开发记录](DEVLOG.md#phase-3a-3d-governance-20261202)。
+
+同日补充的站点通用性原则为纯文档变更。核验 AGENTS 仅追加一条，Arch Guard 仅新增站点条款、更新日期和能力启用表述，保留既有条款和标题锚点，并检查 ADR 与账本链接。按源码差异及新增 fixture 的 SHA-256 核对 Slice 1 已验源码，完整离线与浏览器结果沿用 [Slice 1 验收](#phase-3d-test-hardening-20261201)。

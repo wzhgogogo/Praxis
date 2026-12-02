@@ -3,20 +3,24 @@ import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { chromium, type Page, type BrowserContext } from "playwright-core";
+import { type Page, type BrowserContext } from "playwright-core";
 import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixture-server.js";
+import { createFixtureBrowser, signInWorkspaceFixture, waitForWorkspaceCards as ready } from "./workspace-browser-fixture.js";
+
+const fixtureBrowser = createFixtureBrowser();
 
 // Actual Chromium -> HTTP/SSE -> application, interpreter/compiler, Router,
 // Runtime and PGlite. Only model/source/question transports are fixed fixtures.
 const sizes=[{name:"mobile",width:390,height:844},{name:"desktop",width:1280,height:900}];
+const desktopViewport = sizes[1]!;
+const mobileViewport = sizes[0]!;
 async function tracedPage(context:BrowserContext){
   await context.tracing.start({screenshots:true,snapshots:true,sources:false});
   return context.newPage();
 }
 const diagnosed=new WeakSet<Page>();
 async function start(page:Page,host:Awaited<ReturnType<typeof startWorkspaceFixture>>,message:string,count=3,checkEmpty=false){
-  page.setDefaultTimeout(10_000);await page.clock.install({time:host.clock.now()});await page.goto(host.baseUrl);
-  await page.getByLabel("Access token",{exact:true}).fill("workspace-fixture");await page.getByRole("button",{name:"Sign in",exact:true}).click();
+  page.setDefaultTimeout(10_000);await signInWorkspaceFixture(page,host);
   if(checkEmpty){
     assert.equal(await page.locator('#message').getAttribute('placeholder'),null);assert.equal(await page.locator('#message').getAttribute('required'),null);assert.equal(await page.locator('#composer').evaluate(n=>(n as HTMLFormElement).noValidate),true);
     await page.locator('#message').evaluate(n=>{n.setAttribute('data-invalid','0');n.addEventListener('invalid',()=>n.setAttribute('data-invalid','1'));});
@@ -26,7 +30,6 @@ async function start(page:Page,host:Awaited<ReturnType<typeof startWorkspaceFixt
   await page.locator("#message").fill(datedWorkspaceRequest(message));await page.getByRole("button",{name:"Send",exact:true}).click();
   if(count>0)await ready(page,count);else await page.locator("#empty-state").waitFor({state:"visible"});
 }
-async function ready(page:Page,count=3){await page.waitForFunction(value=>document.getElementById("card-counter")?.textContent===value,"1 of "+count);await page.locator("#progress").waitFor({state:"hidden"});}
 async function capture(page:Page,name:string){
   const folder=process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT;if(!folder)return;
   await mkdir(folder,{recursive:true});await page.evaluate(()=>document.fonts.ready.then(()=>undefined));
@@ -36,7 +39,7 @@ async function capture(page:Page,name:string){
 for(const size of sizes){
   test("Workspace slice2 "+size.name+": one composer routes by view, keeps answers isolated, edits marked conditions and reaches another batch",{timeout:45_000},async()=>{
     const host=await startWorkspaceFixture({questions:true,inferredParty:true,extraCandidates:true});
-    const browser=await chromium.launch({headless:true}),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await tracedPage(context);
+    const browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await tracedPage(context);
     const posts:Array<{path:string;body:Record<string,unknown>}>=[];
     page.on("request",r=>{if(r.method()==="POST")posts.push({path:new URL(r.url()).pathname,body:r.postDataJSON()});});
     try{
@@ -115,11 +118,11 @@ for(const size of sizes){
       assert.equal(await page.locator("#removed-count").isVisible(),false);assert.equal(await page.locator("#added-count").innerText(),"3 new places");assert.equal(await page.locator("#removed-list").isVisible(),false);assert.equal(await page.locator("#revision-changes summary").getAttribute("aria-disabled"),"true");assert.equal(await page.locator("#revision-changes summary").getAttribute("tabindex"),"-1");await page.locator("#revision-changes summary").evaluate(node=>(node as HTMLElement).click());assert.equal(await page.locator("#revision-changes").evaluate(node=>(node as HTMLDetailsElement).open),false);
       assert.equal(await page.locator("#message").inputValue(),"Keep this draft while finding more");
       assert.equal(posts.filter(p=>p.path.endsWith("/another-batch")).length,1);
-    }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await browser.close();await host.close();}
+    }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await host.close();}
   });
 
-  test("Workspace slice2 "+size.name+": native SSE reconnect preserves the draft and expired handoff uses refresh",{timeout:30_000},async()=>{
-    const host=await startWorkspaceFixture({sourceValidityMs:60_000}),browser=await chromium.launch({headless:true}),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await tracedPage(context);
+  if(size.name==="mobile")test("Workspace slice2 "+size.name+": native SSE reconnect preserves the draft and expired handoff uses refresh",{timeout:30_000},async()=>{
+    const host=await startWorkspaceFixture({sourceValidityMs:60_000}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await tracedPage(context);
     let departures=0,refreshes=0;page.on("request",r=>{const path=new URL(r.url()).pathname;if(path.endsWith("/booking-departures"))departures++;if(path.endsWith("/refresh"))refreshes++;});
     try{
       await start(page,host,"Dinner to reconnect");await page.locator("#message").fill("Keep this unsent text");
@@ -135,7 +138,7 @@ for(const size of sizes){
       assert.equal(await page.locator("#departure-title").innerText(),"Check availability again");await capture(page,size.name+"-slice2-expired-handoff");
       await page.locator("#departure").click();await page.waitForFunction(()=>document.getElementById("departure-title")?.textContent?.startsWith("Continue on TableCheck"));
       assert.equal(refreshes,1);assert.equal(departures,0);assert.equal(await page.locator("#message").inputValue(),"Keep this unsent text");
-    }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await browser.close();await host.close();}
+    }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await host.close();}
   });
 }
 
@@ -158,9 +161,9 @@ async function failureDiagnostic(page:Page,host:Awaited<ReturnType<typeof startW
   }catch(error){console.log('WORKSPACE_SLICE2_DIAGNOSTIC_ERROR '+String(error));}
 }
 
-for(const size of sizes)for(const scenario of ["structured","missing"] as const){
-  test("Workspace slice2 "+size.name+": server revision differences and saved reasons "+scenario,{timeout:35_000},async()=>{
-    const host=await startWorkspaceFixture({revisionScenario:scenario}),browser=await chromium.launch({headless:true}),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await tracedPage(context);
+for(const scenario of ["structured","missing"] as const){
+  test("Workspace slice2 "+mobileViewport.name+": server revision differences and saved reasons "+scenario,{timeout:35_000},async()=>{
+    const host=await startWorkspaceFixture({revisionScenario:scenario}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:mobileViewport}),page=await tracedPage(context);
     try{
       await start(page,host,"Three dinner options");
       await page.locator("#next").click();const oldBudget=await page.locator("#restaurant-name").innerText();await page.locator("#bookmark").click();
@@ -176,6 +179,12 @@ for(const size of sizes)for(const scenario of ["structured","missing"] as const)
       assert.deepEqual(view.restaurant.savedCandidates.map((r:{outletName:string;reasonCode:string;current:boolean})=>[r.outletName,r.reasonCode,r.current]),[[oldBudget,expected[0],false],[oldTime,expected[1],false]]);
       assert.equal(await page.locator("#removed-count").innerText(),"2 no longer match");assert.equal(await page.locator("#added-count").innerText(),"1 new, ");
       await page.locator("#revision-changes summary").click();
+      assert.ok(await page.locator("#revision-changes").evaluate(node => {
+        const progress = document.getElementById("progress")!;
+        const card = document.getElementById("candidate-panel")!;
+        return !!(progress.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)
+          && node.getBoundingClientRect().bottom < card.getBoundingClientRect().top;
+      }));
       const reasons=await page.locator("#removed-list").innerText();assert.match(reasons,new RegExp(oldBudget));assert.match(reasons,new RegExp(oldTime));
       if(scenario==="structured"){assert.match(reasons,/Over budget/);assert.match(reasons,/Doesn't match the new time/);}else{assert.equal(await page.getByText("No longer matches",{exact:true}).count(),0);assert.equal(await page.locator("#removed-list li").count(),2);}
       await page.locator("#message").fill("Keep this note while the changes stay expanded");
@@ -187,20 +196,20 @@ for(const size of sizes)for(const scenario of ["structured","missing"] as const)
         await page.waitForFunction(count=>document.getElementById("saved-count")?.textContent===count,shortlisted?"3":"2");
         assert.equal(await page.locator("#revision-changes").getAttribute("open"),"");assert.equal(await page.locator("#message").inputValue(),"Keep this note while the changes stay expanded");
       }
-      await capture(page,size.name+"-slice2-revision-"+scenario);
+      await capture(page,mobileViewport.name+"-slice2-revision-"+scenario);
       await page.locator("#saved").click();const rows=page.locator("#saved-list .saved-row");assert.equal(await rows.count(),2);
       assert.equal(await rows.nth(0).isDisabled(),true);assert.equal(await rows.nth(1).isDisabled(),true);
       assert.match(await rows.nth(0).innerText(),new RegExp(oldBudget));assert.match(await rows.nth(1).innerText(),new RegExp(oldTime));
-      await capture(page,size.name+"-slice2-saved-"+scenario);
+      await capture(page,mobileViewport.name+"-slice2-saved-"+scenario);
       await page.reload();await page.locator("#saved-panel").waitFor({state:"visible"});assert.equal(await page.locator("#saved-list .saved-row").count(),2);
       assert.match(await page.locator("#saved-list").innerText(),new RegExp(oldBudget));assert.match(await page.locator("#saved-list").innerText(),new RegExp(oldTime));
-    }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await browser.close();await host.close();}
+    }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await host.close();}
   });
 }
 
 for(const size of sizes){
-  for(const outcome of ["empty","all-sources-failed"] as const)test("Workspace slice2 "+size.name+": empty result copy is honest "+outcome,{timeout:25_000},async()=>{
-    const host=await startWorkspaceFixture({outcome}),browser=await chromium.launch({headless:true}),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await tracedPage(context);
+  if(size.name==="mobile")for(const outcome of ["empty","all-sources-failed"] as const)test("Workspace slice2 "+size.name+": empty result copy is honest "+outcome,{timeout:25_000},async()=>{
+    const host=await startWorkspaceFixture({outcome}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await tracedPage(context);
     try{
       await start(page,host,"Dinner to adjust",0);assert.equal(await page.locator("#empty-message").innerText(),outcome==="empty"?"Couldn't confirm a matching place this time. Try adjusting the area, time, or party size.":"Couldn't reach the sources. Try again?");
       assert.doesNotMatch(await page.locator("body").innerText(),/no seats|no (?:restaurants|places) nearby/i);
@@ -216,11 +225,11 @@ for(const size of sizes){
         await ready(page);assert.equal(await page.locator("#empty-state").isVisible(),false);assert.equal(host.requests.filter(r=>r.purpose==="restaurant_semantic_interpret").length,before);
         assert.equal(host.providerCalls.length,6,"Try again refreshes the three failed outlets rather than using another-batch");await capture(page,size.name+"-slice2-retry-recovered");
       }
-    }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await browser.close();await host.close();}
+    }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await host.close();}
   });
 
   test("Workspace slice2 "+size.name+": semantic model failure keeps the submitted text and hides the stale card, then accepts rephrasing",{timeout:25_000},async()=>{
-    const bad="Unreadable fixture request",host=await startWorkspaceFixture({semanticFailureMessage:bad}),browser=await chromium.launch({headless:true}),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await tracedPage(context);
+    const bad="Unreadable fixture request",host=await startWorkspaceFixture({semanticFailureMessage:bad}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await tracedPage(context);
     try{
       await start(page,host,"Dinner with friends");await page.locator("#next").click();const reads=host.providerCalls.length;
       const savedName=await page.locator("#restaurant-name").innerText();
@@ -239,24 +248,24 @@ for(const size of sizes){
       await page.locator("#saved-back").click();
       await page.locator("#message").fill("Make it three people");await page.getByRole("button",{name:"Send",exact:true}).click();await ready(page);
       assert.equal(await page.locator("#understanding-error").isVisible(),false);assert.equal(await page.locator("#message").inputValue(),"");
-    }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await browser.close();await host.close();}
+    }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await host.close();}
   });
 
-  test("Workspace slice2 "+size.name+": partial source failure keeps qualified results and places the notice at the batch end",{timeout:25_000},async()=>{
-    const host=await startWorkspaceFixture({outcome:"partial"}),browser=await chromium.launch({headless:true}),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await tracedPage(context);
+  if(size.name==="mobile")test("Workspace slice2 "+size.name+": partial source failure keeps qualified results and places the notice at the batch end",{timeout:25_000},async()=>{
+    const host=await startWorkspaceFixture({outcome:"partial"}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await tracedPage(context);
     try{
       await start(page,host,"Two dinner options",2);assert.equal(await page.locator("#empty-state").isVisible(),false);assert.equal(await page.locator("#partial-source-note").isVisible(),false);
       await page.locator("#next").click();assert.equal(await page.locator("#partial-source-note").isVisible(),false);
       assert.equal(await page.locator("#candidate-panel").isVisible(),true);assert.doesNotMatch(await page.locator("#partial-source-note").innerText(),/no seats|no restaurants nearby/i);
       await page.locator("#next").click();await page.locator("#batch-end").waitFor({state:"visible"});assert.equal(await page.locator("#partial-source-note").isVisible(),true);assert.equal(await page.locator("#partial-source-note").innerText(),"Some sources couldn't be checked.");
       await capture(page,size.name+"-slice2-partial-source");
-    }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await browser.close();await host.close();}
+    }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await host.close();}
   });
 }
 
-for(const size of sizes)for(const continuation of ["pool","search"] as const){
-  test("Workspace slice2 "+size.name+": empty continuation uses proven unread "+continuation+", is idempotent and never rereads rejected outlets",{timeout:30_000},async()=>{
-    const host=await startWorkspaceFixture({continuation}),browser=await chromium.launch({headless:true}),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await tracedPage(context);
+for(const continuation of ["pool","search"] as const){
+  test("Workspace slice2 "+mobileViewport.name+": empty continuation uses proven unread "+continuation+", is idempotent and never rereads rejected outlets",{timeout:30_000},async()=>{
+    const host=await startWorkspaceFixture({continuation}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:mobileViewport}),page=await tracedPage(context);
     const posts:Array<{path:string;body:Record<string,unknown>}>=[];page.on("request",r=>{if(r.method()==="POST")posts.push({path:new URL(r.url()).pathname,body:r.postDataJSON()});});
     try{
       await start(page,host,"Dinner with a bounded continuation",0);
@@ -270,7 +279,7 @@ for(const size of sizes)for(const continuation of ["pool","search"] as const){
           assert.equal((await stranger.request.post("/api/cases/"+encodeURIComponent(id)+"/another-batch",{data:{taskVersion:initial.case.taskVersion,requestId:crypto.randomUUID()}})).status(),404);
         }finally{await stranger.close();}
       }
-      await page.locator("#message").fill("Keep this note through continuation");await capture(page,size.name+"-slice2-continue-"+continuation);
+      await page.locator("#message").fill("Keep this note through continuation");await capture(page,mobileViewport.name+"-slice2-continue-"+continuation);
       const response=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith("/another-batch"));
       await page.locator("#empty-more").evaluate(button=>{(button as HTMLButtonElement).click();(button as HTMLButtonElement).click();});assert.equal((await response).status(),200);
       await ready(page);assert.equal(posts.filter(p=>p.path.endsWith("/another-batch")).length,1);assert.equal(await page.locator("#message").inputValue(),"Keep this note through continuation");
@@ -283,14 +292,15 @@ for(const size of sizes)for(const continuation of ["pool","search"] as const){
       assert.equal((await page.request.post(request.path,{data:request.body})).status(),200);assert.equal(host.providerCalls.length,reads);
       assert.equal((await page.request.post(request.path,{data:{...request.body,requestId:crypto.randomUUID()}})).status(),409);
       const artifact=await host.application.exportReadArtifact(id);assert.equal((artifact.events as Array<{event:{type:string}}>).filter(item=>item.event.type==="NEXT_BATCH_REPLENISHMENT_REQUESTED").length,1);
-      await capture(page,size.name+"-slice2-continued-"+continuation);
-    }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await browser.close();await host.close();}
+      await capture(page,mobileViewport.name+"-slice2-continued-"+continuation);
+    }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await host.close();}
   });
 }
 
-for(const size of sizes){
+{
+  const size=sizes[0]!;
   test("Workspace slice2 "+size.name+": Stop during empty continuation discards the late source card",{timeout:30_000},async()=>{
-    const host=await startWorkspaceFixture({continuation:"pool"}),browser=await chromium.launch({headless:true}),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await tracedPage(context);
+    const host=await startWorkspaceFixture({continuation:"pool"}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await tracedPage(context);
     try{
       await start(page,host,"Dinner to continue then stop",0);host.hold();await page.locator("#empty-more").click();await host.waitForCheck();
       const stopped=page.waitForResponse(r=>r.request().method()==="DELETE"&&new URL(r.url()).pathname.endsWith("/run"));await page.getByRole("button",{name:"Stop",exact:true}).click();
@@ -298,13 +308,13 @@ for(const size of sizes){
       const id=await page.locator(".case-link.active").getAttribute("data-case-id");assert.ok(id);const view=(await(await page.request.get("/api/cases/"+encodeURIComponent(id))).json()).view;
       assert.deepEqual(view.restaurant.readyCandidateIds,[]);assert.equal(await page.locator("#candidate-panel").isVisible(),false);assert.equal(host.providerCalls.length,2);
       await page.reload();await page.locator("#case-workspace").waitFor({state:"visible"});assert.equal(await page.locator("#candidate-panel").isVisible(),false);await capture(page,size.name+"-slice2-continuation-stopped");
-    }catch(error){await failureDiagnostic(page,host);throw error;}finally{host.release();await context.close();await browser.close();await host.close();}
+    }catch(error){await failureDiagnostic(page,host);throw error;}finally{host.release();await context.close();await host.close();}
   });
 }
 
 for(const size of sizes)test("Workspace 3c "+size.name+": each observed booking slot retains its own departure link",{timeout:30_000},async()=>{
  const host=await startWorkspaceFixture({multiSlot:true});
- const browser=await chromium.launch({headless:true}),context=await browser.newContext({viewport:size}),page=await tracedPage(context);
+ const browser=await fixtureBrowser(),context=await browser.newContext({viewport:size}),page=await tracedPage(context);
  try{
   await start(page,host,"Dinner for two",3,true);
   await page.evaluate(()=>document.fonts.ready);
@@ -345,12 +355,12 @@ for(const size of sizes)test("Workspace 3c "+size.name+": each observed booking 
   await page.locator('#departure').click();
   assert.equal((await outgoing).postDataJSON().offerId,choices[0]);
 
- }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await browser.close();await host.close();}
+ }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await host.close();}
 });
 
 for(const size of sizes)test('Workspace inline condition '+size.name+': capped local edit survives SSE and routes changes without touching composer',{timeout:45_000},async()=>{
  let release:()=>void=()=>{};
- const host=await startWorkspaceFixture({questions:true});const browser=await chromium.launch({headless:true}),context=await browser.newContext({viewport:size}),page=await tracedPage(context);
+ const host=await startWorkspaceFixture({questions:true});const browser=await fixtureBrowser(),context=await browser.newContext({viewport:size}),page=await tracedPage(context);
  try{
   const original='dinner in ginza with FRIENDS and room to talk';
   const fullRequest=datedWorkspaceRequest(original);
@@ -414,11 +424,11 @@ for(const size of sizes)test('Workspace inline condition '+size.name+': capped l
   await capture(page,size.name+'-inline-pending');release();assert.equal((await sent).postDataJSON().message,'Change 2 guests to 3');
   await page.getByRole('button',{name:'3 guests',exact:true}).waitFor();assert.equal(host.questionRequests.length,0);assert.equal(await page.locator('#message').inputValue(),'Keep my unsent question');
   assert.equal(await page.locator('.condition-editor').count(),0);
- }catch(error){await failureDiagnostic(page,host);throw error;}finally{release();await context.close();await browser.close();await host.close();}
+ }catch(error){await failureDiagnostic(page,host);throw error;}finally{release();await context.close();await host.close();}
 });
 
-for(const size of sizes)test('Workspace booking refresh '+size.name+': stale browsing stays actionable and only fresh same-candidate evidence enters handoff',{timeout:45_000},async()=>{
- const host=await startWorkspaceFixture({sourceValidityMs:60_000,multiSlot:true,naturalRecommendation:true}),browser=await chromium.launch({headless:true}),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await tracedPage(context);
+test('Workspace booking refresh '+desktopViewport.name+': stale browsing stays actionable and only fresh same-candidate evidence enters handoff',{timeout:45_000},async()=>{
+ const host=await startWorkspaceFixture({sourceValidityMs:60_000,multiSlot:true,naturalRecommendation:true}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:desktopViewport}),page=await tracedPage(context);
  let refreshes=0,departures=0;page.on('request',r=>{if(r.method()==='POST'){if(new URL(r.url()).pathname.endsWith('/refresh'))refreshes++;if(new URL(r.url()).pathname.endsWith('/booking-departures'))departures++;}});
  try{
   await start(page,host,'dinner in ginza');await page.getByRole('button',{name:'Time 19:30 on Mon, Nov 2',exact:true}).click();assert.equal(await page.locator('#recommendation').innerText(),'A good fit for your dinner plans in this area.');
@@ -426,14 +436,14 @@ for(const size of sizes)test('Workspace booking refresh '+size.name+': stale bro
   const initial=(await(await page.request.get(path)).json()).view;
   const ttl=Math.min(...Object.values(initial.restaurant.availabilityChecks).map((v:unknown)=>Date.parse((v as {displayExpiresAt:string}).displayExpiresAt)))-host.clock.now().valueOf()+100;
   host.clock.advance(ttl);await page.clock.fastForward(ttl);
-  assert.equal(await page.locator('#choose').isEnabled(),true);await capture(page,size.name+'-booking-stale');await page.locator('#message').fill('Keep draft');
+  assert.equal(await page.locator('#choose').isEnabled(),true);await capture(page,desktopViewport.name+'-booking-stale');await page.locator('#message').fill('Keep draft');
   await page.route('**/refresh',r=>r.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Sources unavailable'})}));
   await page.locator('#choose').click();await page.getByText('Sources unavailable',{exact:true}).waitFor();assert.equal(await page.locator('#handoff').isVisible(),false);assert.equal(refreshes,1);await page.unroute('**/refresh');
   await page.route('**/refresh',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({view:initial})}));
   await page.locator('#choose').click();await page.getByText("Availability couldn't be confirmed. Try again.",{exact:true}).waitFor();assert.equal(await page.locator('#handoff').isVisible(),false);assert.equal(refreshes,2);await page.unroute('**/refresh');
   host.hold();await page.locator('#choose').evaluate(b=>{(b as HTMLButtonElement).click();(b as HTMLButtonElement).click();});await host.waitForCheck();
   assert.equal(await page.locator('#choose').isDisabled(),true,await page.evaluate(async()=>{const {state}=await import(String("/assets/workspace/runtime.js"));return JSON.stringify({blocked:state.blocked,preparing:state.preparing,mode:state.ui.view});}));assert.equal(await page.locator('#choose').getAttribute('aria-busy'),'true');assert.equal(await page.locator('#handoff').isVisible(),false);host.release();
-  await page.locator('#handoff').waitFor({state:'visible'});assert.equal(refreshes,3);assert.match((await page.locator('#departure').getAttribute('href'))!,/start_time=19%3A30/);assert.equal(departures,0);assert.equal(await page.locator('#message').inputValue(),'Keep draft');assert.equal(await page.locator('#handoff-name').innerText(),initial.restaurant.candidates[0].restaurant.outletName);await capture(page,size.name+'-booking-refreshed');
+  await page.locator('#handoff').waitFor({state:'visible'});assert.equal(refreshes,3);assert.match((await page.locator('#departure').getAttribute('href'))!,/start_time=19%3A30/);assert.equal(departures,0);assert.equal(await page.locator('#message').inputValue(),'Keep draft');assert.equal(await page.locator('#handoff-name').innerText(),initial.restaurant.candidates[0].restaurant.outletName);await capture(page,desktopViewport.name+'-booking-refreshed');
   const current=(await(await page.request.get(path)).json()).view;assert.equal(current.restaurant.selectedCandidateId,initial.restaurant.selectedCandidateId);
   // A newer visit must not be pulled back into preparation by a late refresh.
   await page.locator('#handoff-back').click();host.clock.advance(61_000);await page.clock.fastForward(61_000);host.hold();
@@ -441,31 +451,31 @@ for(const size of sizes)test('Workspace booking refresh '+size.name+': stale bro
   await page.locator('#home').waitFor({state:'visible'});await eventually(()=>host.providerCalls.every(call=>call.completed||call.aborted));
   assert.equal(await page.locator('#handoff').isVisible(),false);assert.equal(await page.locator('#home').isVisible(),true);assert.equal(refreshes,4);assert.equal(departures,0);
 
- }catch(error){await failureDiagnostic(page,host);throw error;}finally{host.release();await context.close();await browser.close();await host.close();}
+ }catch(error){await failureDiagnostic(page,host);throw error;}finally{host.release();await context.close();await host.close();}
 });
 
-for(const size of sizes)test('Workspace selected slot '+size.name+': missing handoff and a refreshed different time never silently switch the choice',{timeout:35_000},async()=>{
- const options={multiSlot:true,sourceValidityMs:60_000};const host=await startWorkspaceFixture(options),browser=await chromium.launch({headless:true}),context=await browser.newContext({viewport:size}),page=await tracedPage(context);
+test('Workspace selected slot '+desktopViewport.name+': missing handoff and a refreshed different time never silently switch the choice',{timeout:35_000},async()=>{
+ const options={multiSlot:true,sourceValidityMs:60_000};const host=await startWorkspaceFixture(options),browser=await fixtureBrowser(),context=await browser.newContext({viewport:desktopViewport}),page=await tracedPage(context);
  try{
   await start(page,host,'Dinner with an explicit time choice');await page.getByRole('button',{name:'Time 19:30 on Mon, Nov 2',exact:true}).click();
   const caseId=await page.locator('.case-link.active').getAttribute('data-case-id'),view=(await(await page.request.get(host.baseUrl+'/api/cases/'+encodeURIComponent(caseId!))).json()).view;
   const candidateId=view.restaurant.presentedCandidateIds[0],offer=view.restaurant.availability[candidateId][1];assert.ok(offer);assert.equal(host.forgetPrepared(candidateId,offer.id),true);
   await page.reload();await page.locator('#candidate-panel').waitFor();await page.locator('#choose').click();await page.locator('#handoff').waitFor();
-  assert.equal(await page.locator('#departure').isVisible(),false);assert.equal(await page.locator('#handoff-unavailable').isVisible(),true);assert.equal(await page.locator('#handoff-slot').isEnabled(),true);await capture(page,size.name+'-selected-link-missing');
+  assert.equal(await page.locator('#departure').isVisible(),false);assert.equal(await page.locator('#handoff-unavailable').isVisible(),true);assert.equal(await page.locator('#handoff-slot').isEnabled(),true);await capture(page,desktopViewport.name+'-selected-link-missing');
   await page.locator('#handoff-back').click();const ttl=Math.min(...Object.values(view.restaurant.availabilityChecks).map((v:unknown)=>Date.parse((v as {displayExpiresAt:string}).displayExpiresAt)))-host.clock.now().valueOf()+100;host.clock.advance(ttl);await page.clock.fastForward(ttl);options.multiSlot=false;
   await page.locator('#choose').click();await page.getByText("Availability couldn't be confirmed. Try again.",{exact:true}).waitFor();
-  assert.equal(await page.locator('#handoff').isVisible(),false);assert.deepEqual(await page.locator('.slot-time').allTextContents(),['19:00']);await capture(page,size.name+'-selected-time-changed');
+  assert.equal(await page.locator('#handoff').isVisible(),false);assert.deepEqual(await page.locator('.slot-time').allTextContents(),['19:00']);await capture(page,desktopViewport.name+'-selected-time-changed');
   await page.getByRole('button',{name:'Time 19:00 on Mon, Nov 2',exact:true}).click();await page.locator('#choose').click();await page.locator('#handoff').waitFor();assert.match((await page.locator('#departure').getAttribute('href'))!,/start_time=19%3A00/);
   const current=(await(await page.request.get(host.baseUrl+'/api/cases/'+encodeURIComponent(caseId!))).json()).view;assert.equal(current.restaurant.selectedCandidateId,undefined);
- }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await browser.close();await host.close();}
+ }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await host.close();}
 });
 
 async function activeView(page:Page):Promise<import('../../application/agent-workspace.js').RestaurantCaseView>{
  const id=await page.locator('.case-link.active').getAttribute('data-case-id');assert.ok(id);
  const response=await page.request.get(new URL('/api/cases/'+encodeURIComponent(id),page.url()).href);assert.equal(response.status(),200);return(await response.json()).view;
 }
-for(const size of sizes)test('Workspace equivalent intent '+size.name+': reaffirmation retains the batch without a phantom revision diff',{timeout:35_000},async()=>{
- const host=await startWorkspaceFixture(),browser=await chromium.launch({headless:true}),context=await browser.newContext({viewport:size}),page=await tracedPage(context);
+test('Workspace equivalent intent '+desktopViewport.name+': reaffirmation retains the batch without a phantom revision diff',{timeout:35_000},async()=>{
+ const host=await startWorkspaceFixture(),browser=await fixtureBrowser(),context=await browser.newContext({viewport:desktopViewport}),page=await tracedPage(context);
  try{
   await start(page,host,'Dinner with friends');await page.locator('#bookmark').click();await page.waitForFunction(()=>document.getElementById('saved-count')?.textContent==='1');
   const before=await activeView(page),artifact=await host.application.exportReadArtifact(before.case.caseId),reads=host.providerCalls.length;
@@ -483,7 +493,7 @@ for(const size of sizes)test('Workspace equivalent intent '+size.name+': reaffir
    assert.equal(after.restaurant.savedCandidates[0]?.current,true);
   }
   await page.reload();await page.locator('#candidate-panel').waitFor();assert.equal(await page.locator('#revision-changes').isVisible(),false);
- }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await browser.close();await host.close();}
+ }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await host.close();}
 });
 
 const unchangedEdits=[
@@ -492,8 +502,8 @@ const unchangedEdits=[
  {kind:'time',label:'19:00–19:30',changed:'20:00',restored:'19:00'},
  {kind:'guests',label:'2 guests',changed:'3',restored:'2.0'},
 ];
-for(const size of sizes)for(const item of unchangedEdits)test('Workspace unchanged Save '+size.name+' '+item.kind+': equivalent native value cancels without a message',{timeout:25_000},async()=>{
- const host=await startWorkspaceFixture(),browser=await chromium.launch({headless:true}),context=await browser.newContext({viewport:size}),page=await tracedPage(context);
+for(const item of unchangedEdits)test('Workspace unchanged Save '+desktopViewport.name+' '+item.kind+': equivalent native value cancels without a message',{timeout:25_000},async()=>{
+ const host=await startWorkspaceFixture(),browser=await fixtureBrowser(),context=await browser.newContext({viewport:desktopViewport}),page=await tracedPage(context);
  const messages:string[]=[];page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/messages'))messages.push(r.postDataJSON().message);});
  try{
   await start(page,host,'Dinner with friends');const before=await activeView(page),reads=host.providerCalls.length;
@@ -504,11 +514,11 @@ for(const size of sizes)for(const item of unchangedEdits)test('Workspace unchang
   assert.deepEqual(messages,[],'unchanged Save must not submit even for native controls');
   const after=await activeView(page);assert.equal(after.case.taskVersion,before.case.taskVersion);assert.equal(after.restaurant.requirementRevision,before.restaurant.requirementRevision);
   assert.equal(host.providerCalls.length,reads);assert.equal(await page.locator('#message').inputValue(),'Keep my unsent draft');
- }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await browser.close();await host.close();}
+ }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await host.close();}
 });
 
 for(const size of sizes)test('Workspace inline Save end to end '+size.name+': area date time and guests reach the reducer, fresh sources and chips',{timeout:60_000},async()=>{
- const host=await startWorkspaceFixture({multiSlot:true}),browser=await chromium.launch({headless:true}),context=await browser.newContext({viewport:size}),page=await tracedPage(context);
+ const host=await startWorkspaceFixture({multiSlot:true}),browser=await fixtureBrowser(),context=await browser.newContext({viewport:size}),page=await tracedPage(context);
  const sent:string[]=[];page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/messages'))sent.push(r.postDataJSON().message);});
  try{
   await start(page,host,'Dinner with friends');await page.locator('#message').fill('Keep this unrelated draft');
@@ -543,13 +553,13 @@ for(const size of sizes)test('Workspace inline Save end to end '+size.name+': ar
   await page.locator('#message').fill('Same dinner, please');const reaffirm=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/messages'));await page.locator('#send').click();assert.equal((await reaffirm).status(),200);await page.waitForFunction(()=>(document.getElementById('message') as HTMLTextAreaElement).value==='');
   const afterReaffirm=await activeView(page);assert.deepEqual(afterReaffirm.restaurant.intentDraft,beforeReaffirm.restaurant.intentDraft,'reaffirmation after edits must not restore the original fixture conditions');assert.equal(afterReaffirm.restaurant.requirementRevision,beforeReaffirm.restaurant.requirementRevision);assert.equal(host.providerCalls.length,readCount);assert.deepEqual(afterReaffirm.restaurant.revisionDiff,beforeReaffirm.restaurant.revisionDiff);
   await page.reload();await page.locator('#candidate-panel').waitFor();assert.equal(await page.getByRole('button',{name:'Ginza',exact:true}).count(),1);assert.equal(await page.getByRole('button',{name:'Tue, Nov 3',exact:true}).count(),1);assert.equal(await page.getByRole('button',{name:'20:00–20:30',exact:true}).count(),1);assert.equal(await page.getByRole('button',{name:'3 guests',exact:true}).count(),1);
- }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await browser.close();await host.close();}
+ }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await host.close();}
 });
 
 for(const size of sizes)test('Workspace composer keyboard '+size.name+': Enter sends, IME and Shift+Enter do not, workspace height resets',{timeout:40_000},async()=>{
- const host=await startWorkspaceFixture({questions:true}),browser=await chromium.launch({headless:true}),context=await browser.newContext({viewport:size}),page=await tracedPage(context);let release=()=>{};
+ const host=await startWorkspaceFixture({questions:true}),browser=await fixtureBrowser(),context=await browser.newContext({viewport:size}),page=await tracedPage(context);let release=()=>{};
  try{
-  page.setDefaultTimeout(10_000);await page.clock.install({time:host.clock.now()});await page.goto(host.baseUrl);await page.getByLabel('Access token',{exact:true}).fill('workspace-fixture');await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.locator('#home').waitFor();
+  page.setDefaultTimeout(10_000);await signInWorkspaceFixture(page,host);
   const message=page.locator('#message'),height=()=>message.evaluate(e=>e.getBoundingClientRect().height);
   await message.fill('Line\n'.repeat(10));assert.equal(await height(),64,'home retains its default height');
   await page.locator('#composer').evaluate(e=>{e.setAttribute('data-submits','0');e.addEventListener('submit',()=>e.setAttribute('data-submits',String(Number(e.getAttribute('data-submits'))+1)));});
@@ -566,11 +576,11 @@ for(const size of sizes)test('Workspace composer keyboard '+size.name+': Enter s
   const updated=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/messages'));release();assert.equal((await updated).status(),200);await page.waitForFunction(()=>document.querySelector<HTMLTextAreaElement>('#message')?.value==='');assert.ok(Math.abs(await height()-oneLine)<1);await page.unroute('**/api/conversations/*/messages');
   await page.locator('#details-button').click();await message.fill('Is a credit card required?');const question=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/questions'));await message.press('Enter');assert.equal((await question).status(),200);await page.locator('#answer-sheet').waitFor();assert.equal(host.questionRequests.length,1);assert.equal(await message.inputValue(),'');await page.keyboard.press('Escape');await page.locator('#answer-sheet').waitFor({state:'hidden'});
   await message.fill('Line\n'.repeat(20));assert.equal(await height(),140);await page.locator('#new-case').click();await page.locator('#home').waitFor();assert.equal(await message.inputValue(),'');assert.equal(await height(),64);assert.equal(await message.evaluate(e=>(e as HTMLElement).style.height),'');
- }catch(error){await failureDiagnostic(page,host);throw error;}finally{release();await context.close();await browser.close();await host.close();}
+ }catch(error){await failureDiagnostic(page,host);throw error;}finally{release();await context.close();await host.close();}
 });
 
 for(const size of sizes)test('Workspace profile dismissal '+size.name+': one account label, outside/Escape close and Saved hides its own entry',{timeout:30_000},async()=>{
- const host=await startWorkspaceFixture(),browser=await chromium.launch({headless:true}),context=await browser.newContext({viewport:size}),page=await tracedPage(context);
+ const host=await startWorkspaceFixture(),browser=await fixtureBrowser(),context=await browser.newContext({viewport:size}),page=await tracedPage(context);
  try{
   await start(page,host,'Dinner for two');await page.locator('#bookmark').click();await page.waitForFunction(()=>document.getElementById('saved-count')?.textContent==='1');
   const mobile=size.name==='mobile',openSidebar=async()=>{if(mobile&&!await page.locator('#plans').isVisible())await page.locator('#menu').click();};
@@ -581,11 +591,11 @@ for(const size of sizes)test('Workspace profile dismissal '+size.name+': one acc
   await page.locator('#saved').click();await page.locator('#saved-panel').waitFor();assert.equal(await page.locator('#saved').isVisible(),false);assert.equal(await page.locator('#saved-list .saved-row').count(),1);await page.keyboard.press('ArrowRight');assert.equal(await page.locator('#saved-panel').isVisible(),true);
   await page.locator('#saved-back').click();assert.equal(await page.locator('#saved').isVisible(),true);assert.equal(await page.locator('#saved').getAttribute('aria-label'),'Saved 1');
   await openSidebar();await page.locator('#profile > summary').click();await page.locator('#logout').click();await page.locator('#login').waitFor();
- }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await browser.close();await host.close();}
+ }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await host.close();}
 });
 
-for(const size of sizes)test('Workspace card keyboard '+size.name+': arrows use pagination and respect editors, input, overlays, modifiers and batch end',{timeout:35_000},async()=>{
- const host=await startWorkspaceFixture({questions:true}),browser=await chromium.launch({headless:true}),context=await browser.newContext({viewport:size}),page=await tracedPage(context);
+test('Workspace card keyboard '+mobileViewport.name+': arrows use pagination and respect editors, input, overlays, modifiers and batch end',{timeout:35_000},async()=>{
+ const host=await startWorkspaceFixture({questions:true}),browser=await fixtureBrowser(),context=await browser.newContext({viewport:mobileViewport}),page=await tracedPage(context);
  try{
   await start(page,host,'Dinner for two');const counter=page.locator('#card-counter');const unchanged=async()=>assert.equal(await counter.textContent(),'2 of 3');
   await page.locator('#next').focus();await page.keyboard.press('ArrowRight');await unchanged();
@@ -593,9 +603,9 @@ for(const size of sizes)test('Workspace card keyboard '+size.name+': arrows use 
   await page.locator('#next').focus();for(const modifier of [{ctrlKey:true},{metaKey:true},{altKey:true}]){await page.locator('#next').dispatchEvent('keydown',{key:'ArrowRight',...modifier});await unchanged();}
   await page.getByRole('button',{name:'Tokyo',exact:true}).click();await page.locator('#next').focus();await page.keyboard.press('ArrowRight');await unchanged();await page.keyboard.press('Escape');assert.equal(await page.locator('.condition-editor').count(),0);
   for(const kind of ['input','select','editable']){await page.evaluate(kind=>{const e=document.createElement(kind==='editable'?'div':kind);e.id='keyboard-editable';if(kind==='editable')e.contentEditable='true';if(kind==='select')e.append(document.createElement('option'));document.body.append(e);e.focus();},kind);await page.keyboard.press('ArrowLeft');await unchanged();await page.locator('#keyboard-editable').evaluate(e=>e.remove());}
-  if(size.name==='mobile'){await page.locator('#menu').click();await page.keyboard.press('ArrowRight');await unchanged();await page.locator('#collapse-plans').click();}
+  if(mobileViewport.name==='mobile'){await page.locator('#menu').click();await page.keyboard.press('ArrowRight');await unchanged();await page.locator('#collapse-plans').click();}
   await page.locator('#details-button').click();await page.locator('#message').fill('Is a credit card required?');await page.locator('#send').click();await page.locator('#answer-sheet').waitFor();await page.keyboard.press('ArrowRight');assert.equal(await page.locator('#details').isVisible(),true);await page.keyboard.press('Escape');await page.locator('#details-back').click();await unchanged();
   await page.locator('#next').focus();await page.keyboard.press('ArrowRight');assert.equal(await counter.textContent(),'3 of 3');await page.keyboard.press('ArrowRight');await page.locator('#batch-end').waitFor();await page.keyboard.press('ArrowLeft');assert.equal(await page.locator('#batch-end').isVisible(),true,'batch-end view cannot silently page backwards');
   await page.locator('#batch-back').click();await page.locator('#next').focus();await page.keyboard.press('ArrowLeft');await unchanged();await page.keyboard.press('ArrowLeft');assert.equal(await counter.textContent(),'1 of 3');await page.keyboard.press('ArrowLeft');assert.equal(await counter.textContent(),'1 of 3');
- }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await browser.close();await host.close();}
+ }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await host.close();}
 });

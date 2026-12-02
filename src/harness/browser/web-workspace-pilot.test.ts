@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
-import { chromium, type Locator, type Request, type Response } from "playwright-core";
+import { type Locator, type Request, type Response } from "playwright-core";
 import { hashPilotToken } from "../../application/pilot-authentication.js";
 import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixture-server.js";
+import { createFixtureBrowser } from "./workspace-browser-fixture.js";
+
+const isolatedNetworkBrowser = createFixtureBrowser({headless:true,args:["--disable-background-networking"]});
 
 function isPilotEvents(request: Request) {
   return request.method()==="POST" && new URL(request.url()).pathname==="/api/pilot-events";
@@ -16,7 +19,7 @@ for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
     const host = await startWorkspaceFixture({outcome:"empty",pilot:{
       turnstile:{siteKey:"fixture-site-key",verify:async response => response === token ? {ok:true} : {ok:false,reason:"REJECTED"}},
     }});
-    const browser = await chromium.launch({headless:true,args:["--disable-background-networking"]});
+    const browser = await isolatedNetworkBrowser();
     const mobile = viewport.width < 960;
     const context = await browser.newContext({baseURL:host.baseUrl,viewport,hasTouch:mobile,isMobile:mobile,reducedMotion:"reduce"});
     await context.route("**/*",route => new URL(route.request().url()).origin === host.baseUrl ? route.continue() : route.abort());
@@ -120,7 +123,6 @@ for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
       await capture("empty");
     } finally {
       await context.close();
-      await browser.close();
       await host.close();
     }
   });
@@ -128,7 +130,7 @@ for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
 
 test("PILOT workspace redirects on an initial 401, then an email session opens a plan without Fixture controls", {timeout:45_000}, async () => {
   const host = await startWorkspaceFixture({pilot:true});
-  const browser = await chromium.launch({headless:true,args:["--disable-background-networking"]});
+  const browser = await isolatedNetworkBrowser();
   const context = await browser.newContext({baseURL:host.baseUrl,reducedMotion:"reduce"});
   const page = await context.newPage();
   await context.route("**/*",route=>new URL(route.request().url()).origin===host.baseUrl ? route.continue() : route.abort());
@@ -218,8 +220,6 @@ test("PILOT workspace redirects on an initial 401, then an email session opens a
     await page.locator("#message").fill(datedWorkspaceRequest("Find a sushi dinner for two in Tokyo"));
     await page.locator("#send").click();
     await page.locator("#candidate-card").waitFor({state:"visible"});
-    assert.equal(await page.locator("#pilot-usefulness").count(),0);
-    assert.equal(await page.getByText("Was this helpful?",{exact:false}).count(),0);
     const caseId = await page.locator(".case-link.active").getAttribute("data-case-id");
     assert.ok(caseId);
     const post = (path:string,data:unknown) => page.request.post(path,{headers:{origin:host.baseUrl},data});
@@ -299,14 +299,13 @@ test("PILOT workspace redirects on an initial 401, then an email session opens a
     assert.equal(sessionChecks,2,"a CLOSED SSE connection checks the session once");
   } finally {
     await context.close();
-    await browser.close();
     await host.close();
   }
 });
 
 test("PILOT home survives a plan-list failure and booking feedback survives immediate reload", {timeout:45_000}, async () => {
   const host = await startWorkspaceFixture({pilot:true});
-  const browser = await chromium.launch({headless:true,args:["--disable-background-networking"]});
+  const browser = await isolatedNetworkBrowser();
   const context = await browser.newContext({baseURL:host.baseUrl,reducedMotion:"reduce"});
   const page = await context.newPage();
   await context.route("**/*",route=>new URL(route.request().url()).origin===host.baseUrl ? route.continue() : route.abort());
@@ -326,7 +325,6 @@ test("PILOT home survives a plan-list failure and booking feedback survives imme
     await page.locator("#message").fill(datedWorkspaceRequest("Find a sushi dinner for two in Tokyo"));
     await page.locator("#send").click();
     await page.locator("#candidate-card").waitFor();
-    assert.equal(await page.locator("#pilot-usefulness").count(),0);
     const clickAndReload = async (button:Locator) => {
       const reload = page.waitForEvent("load");
       await button.evaluate(element=>{
@@ -358,14 +356,13 @@ test("PILOT home survives a plan-list failure and booking feedback survives imme
       [{answer:"NO",outcome_note:null}]);
   } finally {
     await context.close();
-    await browser.close();
     await host.close();
   }
 });
 
 test("PILOT telemetry upload failures leave search and About usable", {timeout:45_000}, async () => {
   const host = await startWorkspaceFixture({pilot:true});
-  const browser = await chromium.launch({headless:true,args:["--disable-background-networking"]});
+  const browser = await isolatedNetworkBrowser();
   const context = await browser.newContext({baseURL:host.baseUrl,reducedMotion:"reduce"});
   await context.route("**/*",route=>new URL(route.request().url()).origin===host.baseUrl ? route.continue() : route.abort());
   const page = await context.newPage();
@@ -405,8 +402,6 @@ test("PILOT telemetry upload failures leave search and About usable", {timeout:4
     await page.locator("#message").fill(datedWorkspaceRequest("Find a sushi dinner for two in Tokyo"));
     await page.locator("#send").click();
     await page.locator("#candidate-panel").waitFor();
-    assert.equal(await page.locator("#pilot-usefulness").count(),0);
-    assert.equal(await page.getByText("Was this helpful?",{exact:false}).count(),0);
     assert.equal(await page.locator("#landing-atmosphere").getAttribute("data-mode"),"off");
     await page.clock.runFor(5_100);
     assert.equal(await (await firstFailure).finished(),null);
@@ -428,14 +423,13 @@ test("PILOT telemetry upload failures leave search and About usable", {timeout:4
     await page.locator("#details").waitFor();
   } finally {
     await context.close();
-    await browser.close();
     await host.close();
   }
 });
 
 test("PILOT mobile invite login retries a wrong code and retains the draft at the daily read limit", {timeout:45_000}, async () => {
   const host = await startWorkspaceFixture({pilot:{signupMode:"INVITE_ONLY",dailyReadLimit:1}});
-  const browser = await chromium.launch({headless:true,args:["--disable-background-networking"]});
+  const browser = await isolatedNetworkBrowser();
   const context = await browser.newContext({baseURL:host.baseUrl,viewport:{width:390,height:844},hasTouch:true,reducedMotion:"reduce"});
   await context.route("**/*",route=>new URL(route.request().url()).origin===host.baseUrl ? route.continue() : route.abort());
   const page = await context.newPage();
@@ -498,7 +492,6 @@ test("PILOT mobile invite login retries a wrong code and retains the draft at th
     await page.locator("#send").tap();
     await page.locator("#candidate-card").waitFor();
     await page.locator("#progress").waitFor({state:"hidden"});
-    assert.equal(await page.locator("#pilot-usefulness").count(),0);
     await page.locator("#new-case").tap();
     await page.locator("#home").waitFor();
     const draft = datedWorkspaceRequest("Find a different dinner for two in Tokyo");
@@ -517,7 +510,6 @@ test("PILOT mobile invite login retries a wrong code and retains the draft at th
     await send.tap({trial:true});
   } finally {
     await context.close();
-    await browser.close();
     await host.close();
   }
 });

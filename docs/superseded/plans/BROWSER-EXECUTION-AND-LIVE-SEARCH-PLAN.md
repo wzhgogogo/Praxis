@@ -8,7 +8,7 @@ Status: superseded retrospective
 - Last updated: 2026-09-08
 - Source of truth for: 本次浏览器执行优化、原始 H001 验证和本地真实搜索体验的实施顺序与验收
 - Related ADRs: [ADR Index](decisions/README.md)，重点 0007、0010–0016
-- Related documents: [STATUS](STATUS.md)、[Roadmap](roadmap.md)、[Planning](skills/planning/SKILL.md)、[Test](skills/test/SKILL.md)、[Post-change](skills/post-change-verify/SKILL.md)
+- Related documents: [STATUS](STATUS.md)、[Roadmap](roadmap.md)、[Planning](skills/planning/SKILL.md)、[Test](../../skills/test/SKILL.md)、[Post-change](skills/post-change-verify/SKILL.md)
 
 > 2026-09-16 后续执行入口：[Browser Agent 餐厅实施与 Review 计划](BROWSER-AGENT-RESTAURANT-IMPLEMENTATION-PLAN.md)。本页保留历史计划与验收记录；后续改造的范围、顺序和门槛以新计划及当前 Accepted 文档为准，不能据此页历史成功推断当前验收通过。
 
@@ -164,7 +164,7 @@ Status: superseded retrospective
 
 ## 7. 验证与报告
 
-验证矩阵仅以 [Test Skill](skills/test/SKILL.md) 为准。复用现有测试；新增只针对缺失的独立失败机制，不按模块数扩充测试。
+验证矩阵仅以 [Test Skill](../../skills/test/SKILL.md) 为准。复用现有测试；新增只针对缺失的独立失败机制，不按模块数扩充测试。
 
 本轮重点补充/复用：真实页面动态加载和条件回读；无专属方法路径；陈旧引用或条件变化后的旧 slot 被拒绝；错误年份/人数/时段、旧结果与加载中不能形成结论；普通 role 控件与日历导航可操作而敏感操作被阻断；父级超时后没有迟到操作；首三家失败后继续调查候选池而展示仍至多三家；同页接管恢复重新验证；跨用户会话不可接管；Live 模式不混 Fixture。
 

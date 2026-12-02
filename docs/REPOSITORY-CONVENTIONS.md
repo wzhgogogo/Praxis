@@ -1,8 +1,8 @@
 # Repository Naming and Version Conventions
 
 - Status: Accepted
-- Document revision: 1.11
-- Last updated: 2026-11-14
+- Document revision: 1.12
+- Last updated: 2026-12-01
 - Source of truth for: Git branch/tag、版本标识、目录、文件、Eval数据和文档命名
 - Related ADRs: [ADR Index](decisions/README.md)
 - Related documents: [Documentation Index](INDEX.md), [Agent Instructions](../AGENTS.md)
@@ -12,6 +12,8 @@
 本文件是仓库命名与版本治理的唯一Source of Truth。`AGENTS.md`只保留必须遵守的摘要和本文件入口；`arch-guard`只保护架构、安全、状态权威和执行边界，不承载Git或文件命名规则。
 
 命名治理不改变Accepted ADR的技术决策。历史ADR、Dev Log、Test Log、Git提交和已生成Artifact保留当时使用的名称，不为追求表面一致而重写历史。
+
+Keenway 是对外产品品牌，运行变量、Cookie 与自定义头分别沿用 `KEENWAY_*`、`keenway_`、`x-keenway-`，仓库内部工程代号和历史 ADR、分支命名沿用 Praxis 与 `codex/*`。
 
 ## 版本轴
 
@@ -59,7 +61,7 @@ codex/docs-repository-conventions
 - 分支名使用小写ASCII kebab-case；除固定`codex/`前缀外不增加层级。
 - 分支名不包含产品Release、State、Schema、Prompt、Dataset或Evaluator版本。
 - 不兼容Schema或架构变化通过对应Schema常量、ADR和迁移说明表达，不为此创建`-vN`分支。
-- 从第三阶段起，`main`是唯一主线。所有新工作分支均从同步后的最新`main`创建；完成验证且复核通过后合并回`main`。只有真实并行维护的已发布Release才建立长期Release branch，Pilot前默认不建立。
+- 从第三阶段起，`main`是唯一主线。所有新工作分支均从同步后的最新`main`创建；完成验证且复核通过后合并回`main`。除非需并行维护多个已发布版本，否则默认不建立长期 Release branch。
 - `codex/feat-live-restaurant-read-path`保留为第二阶段历史指针，对应`phase2-signoff`；不再提交新内容或合入新工作，不随`main`前移，也不再作为新工作分支的起点。
 - 用户于2026-10-23决定保留全部远端分支，不删除任何分支；此前第二阶段的分支删除提案关闭。已合并、已打tag或已退役均不构成自动清理的依据。
 - 历史检查点使用不可移动的annotated tag，例如`checkpoint/adr-0010`；产品交付使用`praxis-v<semver>`。Tag只能指向已验证提交。
@@ -68,7 +70,7 @@ codex/docs-repository-conventions
 ## Migration与开发数据重置
 
 - 已进入`POSTGRES_MIGRATIONS`的Migration ID及其SQL语义不可原地修改。修复Schema必须追加新的Migration；即使当前只有本地开发库，也不得改写已经被其他开发环境应用的历史ID。
-- `restaurant-state@7`、`restaurant-state@8`、`restaurant-state@9`、`restaurant-state@11`与当前`restaurant-state@12`不兼容。它们只可能存在于Pilot前的本地开发数据中，绝不自动转换、重放或在应用启动时删除。
+- `restaurant-state@7`、`restaurant-state@8`、`restaurant-state@9`、`restaurant-state@11` 是早于 Pilot 的不兼容历史开发 State，只可能存在于当时的本地开发数据中，绝不自动转换、重放或在应用启动时删除。当前持久 State 以 [TaskDefinition 中的 schemaVersion](../src/domains/restaurant/task-definition.ts) 和文末 [restaurant-state@25 边界](#2026-11-03-named-outlet-intent-boundary) 为准。
 - 如需继续使用同一台本机开发数据库，先备份所需调试信息，再显式执行`KEENWAY_ALLOW_DEV_RESTAURANT_STATE_RESET=1 npm run reset:dev:restaurant-state`。该命令只接受localhost `DATABASE_URL`，且只删除schema version为`7`、`8`或`9`的`restaurant.booking` Task及其级联本地记录。
 - 该重置命令不是迁移工具，不得用于Pilot、staging、production或任何含真实进行中Task的数据。出现这类数据时，必须先设计并接受专门的迁移/保留方案。
 

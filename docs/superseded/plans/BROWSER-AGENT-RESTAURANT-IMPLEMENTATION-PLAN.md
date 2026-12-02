@@ -7,7 +7,7 @@ Status: superseded retrospective
 - Last updated: 2026-09-16
 - Source of truth for: 本次 Browser Agent 改造范围、执行顺序、交付验收与独立 Review
 - Related documents: [INDEX](INDEX.md)、[STATUS](STATUS.md)、[联合诊断](brainstorming/2026-09-16-browser-observation-action-memory-validation.md)、[此前实施计划](BROWSER-EXECUTION-AND-LIVE-SEARCH-PLAN.md)
-- Governance: [Planning](skills/planning/SKILL.md)、[Test](skills/test/SKILL.md)、[Eval](skills/eval/SKILL.md)、[Post-change](skills/post-change-verify/SKILL.md)
+- Governance: [Planning](skills/planning/SKILL.md)、[Test](../../skills/test/SKILL.md)、[Eval](skills/eval/SKILL.md)、[Post-change](skills/post-change-verify/SKILL.md)
 - Executor: Terra；Reviewer: 本任务的原研究者，执行完成后独立审阅实际 diff 和证据
 
 当前执行结果：原 Reviewer 已继续修复并完成约定餐厅只读切片的真实比较/修订验收，详见[最终复核](history/BROWSER-AGENT-FINAL-REVIEW-2026-09-16.md)。下面的早期交接记录保留作历史，不再作为当前状态；新商户迁移失败、未完成地图语义和其他限制均逐项列明。

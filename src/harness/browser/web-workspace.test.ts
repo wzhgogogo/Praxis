@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { chromium, type Page } from "playwright-core";
+import { type Page } from "playwright-core";
 import type { RestaurantCaseView } from "../../application/agent-workspace.js";
 import type { RestaurantTaskState } from "../../domains/restaurant/contracts.js";
 import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixture-server.js";
+import { createFixtureBrowser, signInWorkspaceFixture } from "./workspace-browser-fixture.js";
+
+const fixtureBrowser = createFixtureBrowser();
 
 // Real browser -> HTTP/SSE -> application, interpreter/compiler, Router, reducer and PGlite.
 // Only model and source transports are synthetic. This is not a model or live-site evaluation.
@@ -33,13 +36,6 @@ async function ready(page:Page,total=3){
   await page.waitForFunction(expected=>document.getElementById("card-counter")?.textContent===expected,"1 of "+total);
   await page.locator("#progress").waitFor({state:"hidden"});
 }
-async function signIn(page:Page,baseUrl:string,time:Date){
-  page.setDefaultTimeout(10_000);
-  await page.clock.install({time});await page.goto(baseUrl);
-  await page.getByLabel("Access token",{exact:true}).fill("workspace-fixture");
-  await page.getByRole("button",{name:"Sign in",exact:true}).click();
-  await page.getByRole("heading",{name:"What do you want to plan?",exact:true}).waitFor();
-}
 async function openPlan(page:Page,id:string){
   const menu=page.locator("#menu");if(await menu.isVisible())await menu.click();
   await page.locator('.case-link[data-case-id="'+id+'"]').click();
@@ -56,7 +52,7 @@ async function noSelection(host:Awaited<ReturnType<typeof startWorkspaceFixture>
 for(const size of sizes){
   test("Workspace "+size.name+": progressive card, saved isolation, preserved position, current reference and B1 return",{timeout:60_000},async()=>{
     const host=await startWorkspaceFixture({staged:true});
-    const browser=await chromium.launch({headless:true});
+    const browser=await fixtureBrowser();
     const context=await browser.newContext({baseURL:host.baseUrl,viewport:{width:size.width,height:size.height}});
     const page=await context.newPage(),errors:string[]=[],writes:Array<{path:string;body:Record<string,unknown>}>=[];
     let destinationRequests=0;
@@ -65,7 +61,7 @@ for(const size of sizes){
     // A departure is observed in a local receiver; no browser request reaches a real source.
     await context.route("https://www.tablecheck.com/**",route=>{destinationRequests++;return route.fulfill({contentType:"text/html",body:"<h1>Fixture destination</h1>"});});
     try{
-      await signIn(page,host.baseUrl,host.clock.now());await capture(page,size.name+"-home");
+      page.setDefaultTimeout(10_000);await signInWorkspaceFixture(page,host);await capture(page,size.name+"-home");
       const plan=await createPlan(page,"Dinner with friends");
       await host.waitForCheck();
       await page.getByRole("heading",{name:"Fixture Sushi",exact:true}).waitFor();
@@ -194,7 +190,8 @@ for(const size of sizes){
       const resolved=await current(page,plan.case.caseId);
       assert.equal(resolved.restaurant.intentDraft?.target?.query,"Fixture Yakiniku Shinjuku 2");
       await noSelection(host,plan.case.caseId);
-      // A forged reference is rejected before cancelling work or calling a model.
+      // API rejection depends on Case ownership and payload, so exercise it once.
+      if(size.name==="desktop"){
       const calls=host.requests.length;
       for(const bad of [
         {view:"CANDIDATES",candidateId:"outside-this-case",comparedCandidateIds:[]},
@@ -205,16 +202,17 @@ for(const size of sizes){
         assert.equal(response.status(),400);
       }
       assert.equal(host.requests.length,calls);
+      }
       assert.deepEqual(errors,[]);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    }finally{host.release();await context.close();await browser.close();await host.close();}
+    }finally{host.release();await context.close();await host.close();}
   });
 
-  test("Workspace "+size.name+": stop and request revision discard late source responses",{timeout:45_000},async()=>{
-    const host=await startWorkspaceFixture({staged:true}),browser=await chromium.launch({headless:true});
-    const page=await browser.newPage({baseURL:host.baseUrl,viewport:{width:size.width,height:size.height}});
+  if(size.name==="mobile")test("Workspace "+size.name+": stop and request revision discard late source responses",{timeout:45_000},async()=>{
+    const host=await startWorkspaceFixture({staged:true}),browser=await fixtureBrowser();
+    const context=await browser.newContext({baseURL:host.baseUrl,viewport:{width:size.width,height:size.height}}),page=await context.newPage();
     try{
-      await signIn(page,host.baseUrl,host.clock.now());
+      page.setDefaultTimeout(10_000);await signInWorkspaceFixture(page,host);
       const stopped=await createPlan(page,"Dinner to stop");await host.waitForCheck();
       await page.getByRole("heading",{name:"Fixture Sushi",exact:true}).waitFor();
       const stopReply=page.waitForResponse(r=>r.request().method()==="DELETE"&&r.url().endsWith("/run"));
@@ -243,16 +241,16 @@ for(const size of sizes){
       assert.equal(view.restaurant.progress.active,false);
       assert.deepEqual(view.restaurant.readyCandidateIds,["fixture:outlet","fixture-restaurant-2","fixture-restaurant-3"]);
       await noSelection(host,edited.case.caseId);
-    }finally{host.release();await browser.close();await host.close();}
+    }finally{host.release();await context.close();await host.close();}
   });
 }
 for(const size of sizes)test("Workspace B1 "+size.name+": long conflict terms keep the departure visible without a duplicate source action",{timeout:25_000},async()=>{
   const host=await startWorkspaceFixture({provider:"TABELOG",cancellationConflict:true});
-  const browser=await chromium.launch({headless:true}),context=await browser.newContext({baseURL:host.baseUrl,viewport:{width:size.width,height:size.height}}),page=await context.newPage();
+  const browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:{width:size.width,height:size.height}}),page=await context.newPage();
   let departures=0;
   await context.route("https://tabelog.com/**",route=>{departures++;return route.fulfill({contentType:"text/html",body:"<h1>Fixture destination</h1>"});});
   try{
-    await signIn(page,host.baseUrl,host.clock.now());await createPlan(page,"Dinner and booking terms");await ready(page);
+    page.setDefaultTimeout(10_000);await signInWorkspaceFixture(page,host);await createPlan(page,"Dinner and booking terms");await ready(page);
     await page.locator("#choose").click();await page.locator("#departure").waitFor({state:"visible"});
     assert.equal(await page.locator("#handoff-provider").isVisible(),false);
     assert.equal(await page.locator("#departure").innerText(),"Continue on Tabelog ↗");
@@ -275,7 +273,7 @@ for(const size of sizes)test("Workspace B1 "+size.name+": long conflict terms ke
     }
     assert.equal(departures,1,"the single departure must reach only the local source receiver");
     await capture(page,size.name+"-cancellation-conflict");
-  }finally{await context.close();await browser.close();await host.close();}
+  }finally{await context.close();await host.close();}
 });
 
 async function aboveComposer(page:Page,ids:string[]){
@@ -294,16 +292,3 @@ async function assertEventually(predicate:()=>boolean){
   const deadline=Date.now()+5_000;
   while(!predicate()){if(Date.now()>deadline)assert.fail("fixture source transition did not complete");await new Promise(resolve=>setTimeout(resolve,10));}
 }
-
-for(const size of sizes)test('Workspace '+size.name+': cuisine source disagreement remains visible without changing qualification',{timeout:60_000},async()=>{
-  const host=await startWorkspaceFixture({provider:'TABELOG',cuisineDisagreement:true});const browser=await chromium.launch({headless:true});
-  const context=await browser.newContext({baseURL:host.baseUrl,viewport:{width:size.width,height:size.height}});const page=await context.newPage();
-  try{await signIn(page,host.baseUrl,host.clock.now());const plan=await createPlan(page,'Dinner with friends');await ready(page);
-    const statements=page.locator('#source-categories');await statements.waitFor({state:'visible'});
-    assert.match(await statements.innerText(),/Google Maps ↗\s*cantonese restaurant, dim sum restaurant/);
-    assert.match(await statements.innerText(),/Tabelog ↗\s*Chinese, Dumpling, Izakaya/);
-    assert.equal(await statements.locator('a').count(),2);
-    assert.equal((await current(page,plan.case.caseId)).case.phase,'PRESENT_RESULTS');
-    await capture(page,size.name+'-source-categories');
-  }finally{await context.close();await browser.close();await host.close();}
-});

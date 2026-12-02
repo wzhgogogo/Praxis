@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 
-test("browser fixture entry keeps G2 exclusive, retains every test and propagates a child failure", async () => {
+test("browser fixture groups partition the current inventory, keep G2 exclusive and propagate child failures", async () => {
   // Local construction, not website replay. A bounded held read makes overlap
   // observable. The oracle awaits process completion, not a machine-speed window.
   const directory = await mkdtemp(join(tmpdir(), "browser-fixture-order-"));
@@ -16,36 +16,54 @@ test("browser fixture entry keeps G2 exclusive, retains every test and propagate
     await writeFile(join(directory, "package.json"), '{"type":"module"}\n');
     for (const name of ["run-browser-fixtures.mjs", "browser-fixture-worker.mjs", "test-filesystem-guard.mjs"])
       await writeFile(join(directory, "scripts", name), await readFile(join("scripts", name)));
+    const web = ["web-current", "web-another", "browser-read-workspace", "restaurant-photos"];
+    const sources = ["dom-change", "other-one", "other-two"];
+    const all = [...web, ...sources];
+    const discovered = new Map<string, string[]>();
     const source = (name: string, fail: boolean) => `
       import test from 'node:test'; import assert from 'node:assert/strict';
       import {appendFileSync} from 'node:fs';
       const trace=new URL('../../../trace.jsonl',import.meta.url), name=${JSON.stringify(name)};
       test(name,async()=>{
         appendFileSync(trace,JSON.stringify({name,event:'start'})+'\\n');
-        if(name==='G2')await new Promise(resolve=>setTimeout(resolve,1000));
+        if(name==='dom-change')await new Promise(resolve=>setTimeout(resolve,1000));
         appendFileSync(trace,JSON.stringify({name,event:'end'})+'\\n');
         ${fail ? "assert.fail('constructed child failure');" : ""}
       });`;
-    await writeFile(join(fixture, "dom-change.test.ts"), source("G2", false));
-    await writeFile(join(fixture, "other-two.test.ts"), source("other-two", false));
-    for (const fail of [false, true]) {
-      await writeFile(join(fixture, "other-one.test.ts"), source("other-one", fail));
-      await writeFile(join(directory, "trace.jsonl"), "");
-      const env = { ...process.env }; delete env.NODE_TEST_CONTEXT; // A real top-level test entry, not Node's recursive-test sentinel.
-      const result = spawnSync(process.execPath, ["scripts/run-browser-fixtures.mjs"], { cwd: directory, env, encoding: "utf8", timeout: 60_000 });
-      assert.equal(result.status, fail ? 1 : 0, result.stdout + result.stderr);
-      const events = (await readFile(join(directory, "trace.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line) as { name: string; event: string });
-      const end = events.findIndex(event => event.name === "G2" && event.event === "end");
-      assert.ok(end >= 0);
-      for (const name of ["other-one", "other-two"]) {
-        assert.ok(events.findIndex(event => event.name === name && event.event === "start") > end, "remaining tests must not start during G2's held read");
-        assert.equal(events.filter(event => event.name === name && event.event === "end").length, 1);
+    for (const group of ["all", "web", "sources"] as const) {
+      const failingFile = group === "web" ? "web-current" : group === "sources" ? "other-one" : undefined;
+      for (const name of all) {
+        await writeFile(join(fixture, name + ".test.ts"), source(name, name === failingFile));
       }
-      const count = [...result.stdout.matchAll(/^ℹ tests (\d+)$/gm)].at(-1)?.[1];
-      assert.equal(count, "3", "the final summary includes both phases exactly once");
-      assert.equal([...result.stdout.matchAll(/^ℹ pass (\d+)$/gm)].at(-1)?.[1], fail ? "2" : "3");
-      assert.equal([...result.stdout.matchAll(/^ℹ fail (\d+)$/gm)].at(-1)?.[1], fail ? "1" : "0");
+      await writeFile(join(directory, "trace.jsonl"), "");
+      const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
+      const args = group === "all" ? [] : [`--group=${group}`];
+      const result = spawnSync(process.execPath, ["scripts/run-browser-fixtures.mjs", ...args], {
+        cwd: directory, env, encoding: "utf8", timeout: 60_000,
+      });
+      assert.ifError(result.error);
+      assert.equal(result.status, failingFile ? 1 : 0, result.stdout + result.stderr);
+      const events = (await readFile(join(directory, "trace.jsonl"), "utf8")).trim().split("\n")
+        .map(line => JSON.parse(line) as { name: string; event: string });
+      const expected = group === "web" ? web : group === "sources" ? sources : all;
+      const starts = events.filter(event => event.event === "start").map(event => event.name).sort();
+      discovered.set(group, starts);
+      assert.deepEqual(starts, [...expected].sort());
+      assert.deepEqual(events.filter(event => event.event === "end").map(event => event.name).sort(), starts);
+      assert.match(result.stdout, /remaining fixtures: \d+ files, concurrency 4/);
+      if (group !== "web") {
+        assert.match(result.stdout, /G2 \(exclusive\): 1 files, concurrency 1/);
+        const end = events.findIndex(event => event.name === "dom-change" && event.event === "end");
+        assert.ok(end >= 0);
+        assert.ok(events.slice(0, end).every(event => event.name === "dom-change"), "G2 has exclusive use of the browser runner");
+      }
+      const count = (key: string) => Number([...result.stdout.matchAll(new RegExp(`^ℹ ${key} (\\d+)$`, "gm"))].at(-1)?.[1]);
+      assert.equal(count("tests"), expected.length);
+      assert.equal(count("pass"), expected.length - Number(!!failingFile));
+      assert.equal(count("fail"), Number(!!failingFile));
     }
+    assert.deepEqual(discovered.get("web")!.filter(name => discovered.get("sources")!.includes(name)), []);
+    assert.deepEqual([...discovered.get("web")!, ...discovered.get("sources")!].sort(), discovered.get("all"));
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 

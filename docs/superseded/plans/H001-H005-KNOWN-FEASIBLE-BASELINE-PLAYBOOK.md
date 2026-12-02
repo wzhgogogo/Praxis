@@ -65,7 +65,7 @@ Status: superseded retrospective
 
 ### 验证
 
-复用现有组合测试或固定来源离线入口（fixture model gateway）跑一次，断言捕获行数等于模型调用数，且包含一次刻意失败的调用。按 [Test Skill](skills/test/SKILL.md) 跑 typecheck、arch:check、npm test、build。不新增测试平台。
+复用现有组合测试或固定来源离线入口（fixture model gateway）跑一次，断言捕获行数等于模型调用数，且包含一次刻意失败的调用。按 [Test Skill](../../skills/test/SKILL.md) 跑 typecheck、arch:check、npm test、build。不新增测试平台。
 
 ## 3 WP-B：已知可行变体
 

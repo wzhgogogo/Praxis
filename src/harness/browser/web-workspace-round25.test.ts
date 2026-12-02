@@ -10,28 +10,32 @@ import {datedWorkspaceRequest, startWorkspaceFixture} from '../workspace-fixture
 import {googlePhotoRecoveryFixture} from '../google-photo-recovery-fixture.js';
 import {createPhotoSourceFixture} from '../restaurant-photo-fixtures.js';
 import {questionRowFixture} from '../question-row-fixture.js';
+import { createFixtureBrowser } from "./workspace-browser-fixture.js";
+
+const fixtureBrowser = createFixtureBrowser();
 let journeySequence=0;
 type Host=Awaited<ReturnType<typeof startWorkspaceFixture>>;
 async function capture(page:Page,name:string){const root=process.env.KEENWAY_ROUND25_VISUAL_OUTPUT??process.env.KEENWAY_ROUND8_VISUAL_OUTPUT??process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT;if(root){await mkdir(root,{recursive:true});await page.evaluate(()=>document.fonts.ready.then(()=>undefined));await page.screenshot({path:join(root,name+'.png'),animations:'disabled'});}}
 async function loaded(page:Page,id:string){await page.waitForFunction(id=>{const img=document.querySelector<HTMLImageElement>(id);return img?.complete&&img.naturalWidth>0;},id);}
 async function journey(width:number,options:Parameters<typeof startWorkspaceFixture>[0],run:(page:Page,host:Host,view:RestaurantCaseView)=>Promise<void>){
- let signedIn=false;const ordinal=++journeySequence,host=await startWorkspaceFixture(options),browser=await chromium.launch({headless:true}),context=await browser.newContext({baseURL:host.baseUrl,viewport:{width,height:width===390?844:900},hasTouch:width===390,reducedMotion:'reduce'}),page=await context.newPage(),errors:string[]=[],consoleErrors:string[]=[],httpErrors:Array<{url:string;status:number;expectedStartup?:boolean}>=[];
+ let signedIn=false;const ordinal=++journeySequence,host=await startWorkspaceFixture(options),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:{width,height:width===390?844:900},hasTouch:width===390,reducedMotion:'reduce'}),page=await context.newPage(),errors:string[]=[],consoleErrors:string[]=[],httpErrors:Array<{url:string;status:number;expectedStartup?:boolean}>=[];
  await context.route('**/*',r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')consoleErrors.push(m.text());});page.on('response',r=>{if(r.status()>=400)httpErrors.push({url:r.url(),status:r.status(),...(!signedIn&&r.status()===401&&r.request().method()==='GET'&&new URL(r.url()).pathname==='/api/session'?{expectedStartup:true}:{})});});page.setDefaultTimeout(10000);
  await page.addInitScript(()=>{const Native=window.EventSource;Object.assign(window,{r25Streams:[]});window.EventSource=class extends Native{constructor(url:string|URL,init?:EventSourceInit){super(url,init);(window as unknown as {r25Streams:EventSource[]}).r25Streams.push(this);}};});
  try{await page.clock.install({time:host.clock.now()});await page.goto(host.baseUrl);await page.getByLabel('Access token',{exact:true}).fill('workspace-fixture');await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.locator('#home').waitFor();signedIn=true;await page.locator('#message').fill(datedWorkspaceRequest('Dinner in Tokyo'));await page.locator('#send').click();await page.waitForFunction(()=>document.getElementById('card-counter')?.textContent==='1 of 3'&&document.getElementById('progress')?.hidden);
   const id=(await page.locator('.case-link.active').getAttribute('data-case-id'))!,view=(await(await page.request.get('/api/cases/'+encodeURIComponent(id))).json()).view as RestaurantCaseView;
   await run(page,host,view);assert.deepEqual(errors,[]);assert.ok(consoleErrors.every(message=>message.startsWith('Failed to load resource:')),JSON.stringify(consoleErrors));assert.deepEqual(httpErrors.filter(row=>!row.expectedStartup&&(row.status!==503||!row.url.includes('/photos/'))),[]);const root=process.env.KEENWAY_ROUND25_VISUAL_OUTPUT;if(root)await writeFile(join(root,`round25-browser-${ordinal}-${width}.json`),JSON.stringify({appErrors:errors,consoleErrors,httpErrors,expectedTransportFailures:consoleErrors.length>0||httpErrors.length>0,nonLocalRequests:'context aborted'},null,2)+'\n');
- }finally{await context.close();await browser.close();await host.close();}
+ }finally{await context.close();await host.close();}
 }
 async function accept(page:Page,view:RestaurantCaseView){view.case.taskVersion++;await page.evaluate(async view=>{const path='/assets/workspace/transport.js';const {accept}=await import(path);accept(view);},view);}
-for(const width of [390,1440])for(const mode of ['same-row','crossed','repeated','legacy'] as const)test(`Round25 UI: V3 ${width} source-table ${mode} reaches persisted Q&A sheet and history`,{timeout:35000},async()=>{
- await journey(width,{questions:{beforeAnswer:async()=>{},answer:input=>questionRowFixture(input.candidate,mode)}},async(page,host,view)=>{
+const widthForSourceRows = 390;
+for(const mode of ['same-row','crossed','repeated','legacy'] as const)test(`Round25 UI: V3 ${widthForSourceRows} source-table ${mode} reaches persisted Q&A sheet and history`,{timeout:35000},async()=>{
+ await journey(widthForSourceRows,{questions:{beforeAnswer:async()=>{},answer:input=>questionRowFixture(input.candidate,mode)}},async(page,host,view)=>{
   await page.locator('#details-button').click();await page.locator('#message').fill('Does this restaurant have private rooms?');await page.locator('#send').click();await page.locator('#answer-sheet').waitFor();await page.locator('#question-result summary').click();
   const expected=mode==='same-row'?['Private rooms: Available','For 2 people or more.']:mode==='crossed'?['Private rooms','Unavailable']:['Private rooms','Available','For 2 people or more.'];
   assert.deepEqual(await page.locator('#question-result blockquote').allTextContents(),expected);assert.equal(await page.locator('#question-result > p').first().innerText(),'The page lists private-room information. Please check the quoted rows.');
   assert.equal(await page.locator('#question-result .citation-footer').innerText(),'Tabelog ↗ · Checked Nov 21');
   assert.deepEqual(JSON.parse((await page.locator('#question-result .citation-group').getAttribute('data-source-id'))!),['https://tabelog.com/en/tokyo/fixture/','2026-11-21T08:04:00Z']);
-  await capture(page,`round25-v3-${width}-${mode}-sheet`);await page.locator('#answer-close').click();await page.locator('#asked-result summary').click();assert.deepEqual(await page.locator('#asked-result blockquote').allTextContents(),expected);await capture(page,`round25-v3-${width}-${mode}-history`);
+  await capture(page,`round25-v3-${widthForSourceRows}-${mode}-sheet`);await page.locator('#answer-close').click();await page.locator('#asked-result summary').click();assert.deepEqual(await page.locator('#asked-result blockquote').allTextContents(),expected);await capture(page,`round25-v3-${widthForSourceRows}-${mode}-history`);
   const stored=await host.application.getCase('workspace-user',view.case.caseId);assert.equal(stored.restaurant.questionHistory[0]!.result!.status,'ANSWERED');
  });
 });
@@ -92,6 +96,27 @@ for(const mode of ['list','transient','persistent','local-interruption','partial
  });
 });
 
+test('Round26 M2 390 reconnect before late HEAD 503 recovers photo 2 without leaving About',{timeout:45000},async()=>{
+ const google=await googlePhotoRecoveryFixture('transient'),website=await createPhotoSourceFixture();
+ await journey(390,{photoGoogle:google.transport,photoHttp:website.http},async(page,host,view)=>{
+  await loaded(page,'#cover-image');await page.locator('#details-button').click();
+  await page.waitForFunction(()=>document.getElementById('detail-photo-counter')?.textContent==='1 of 8');
+  const id=view.restaurant.presentedCandidateIds![0]!,gallery=await(await page.request.get(`/api/cases/${encodeURIComponent(view.case.caseId)}/candidates/${encodeURIComponent(id)}/photos?scope=gallery`)).json();
+  const imageUrl=gallery.photos[1].contentUrl as string;
+  let heldResolve!:()=>void;const held=new Promise<void>(r=>{heldResolve=r;});let releaseResolve!:()=>void;const release=new Promise<void>(r=>{releaseResolve=r;});
+  await page.route('**/photos/*/content',async route=>{if(route.request().method()==='HEAD'&&new URL(route.request().url()).pathname===imageUrl){heldResolve();await release;}await route.continue();});
+  try{
+   await page.locator('#detail-photo-next').click();
+   await Promise.race([held,new Promise<never>((_,reject)=>setTimeout(()=>reject(new Error('HEAD not intercepted')),5000))]);
+   await page.evaluate(()=>{document.body.dataset.r26Reopened='false';(window as unknown as {r25Streams:EventSource[]}).r25Streams.at(-1)!.addEventListener('open',()=>{document.body.dataset.r26Reopened='true';},{once:true});});
+   host.disconnectStreams();await page.waitForFunction(()=>document.body.dataset.r26Reopened==='true');
+   const headResponse=page.waitForResponse(r=>r.request().method()==='HEAD'&&new URL(r.url()).pathname===imageUrl);
+   releaseResolve();assert.equal((await headResponse).status(),503);
+   await loaded(page,'#detail-photo');assert.equal(await page.locator('#detail-photo-counter').innerText(),'2 of 8');
+  }finally{releaseResolve();}
+ });
+});
+
 test('Round26 V3 CloudflareBrowserSession snapshot drops CSS-hidden duplicate table rows',{timeout:35000},async()=>{
  const {createServer}=await import('node:http'),{CloudflareBrowserSession}=await import('../../infrastructure/browser/cloudflare-browser-session.js'),{ModelRestaurantPageQuestion}=await import('../../integrations/restaurant-facts/model-page-question.js'),{questionCitations}=await import('../../web/browser/citation-groups.js');
  const visible='<dl><dt>Private rooms</dt><dd>Unavailable</dd><dt>Private hire</dt><dd>Available</dd></dl>';
@@ -118,25 +143,4 @@ test('Round26 V3 CloudflareBrowserSession snapshot drops CSS-hidden duplicate ta
    if(answer.status==='ANSWERED')assert.deepEqual(questionCitations(answer.citations).map(c=>c.text),mode==='visible'?['Private rooms: Available']:['Private rooms','Available']);
   }
  }finally{await session?.close();await browser.close();server.close();server.closeAllConnections();}
-});
-
-test('Round26 M2 390 reconnect before late HEAD 503 recovers photo 2 without leaving About',{timeout:45000},async()=>{
- const google=await googlePhotoRecoveryFixture('transient'),website=await createPhotoSourceFixture();
- await journey(390,{photoGoogle:google.transport,photoHttp:website.http},async(page,host,view)=>{
-  await loaded(page,'#cover-image');await page.locator('#details-button').click();
-  await page.waitForFunction(()=>document.getElementById('detail-photo-counter')?.textContent==='1 of 8');
-  const id=view.restaurant.presentedCandidateIds![0]!,gallery=await(await page.request.get(`/api/cases/${encodeURIComponent(view.case.caseId)}/candidates/${encodeURIComponent(id)}/photos?scope=gallery`)).json();
-  const imageUrl=gallery.photos[1].contentUrl as string;
-  let heldResolve!:()=>void;const held=new Promise<void>(r=>{heldResolve=r;});let releaseResolve!:()=>void;const release=new Promise<void>(r=>{releaseResolve=r;});
-  await page.route('**/photos/*/content',async route=>{if(route.request().method()==='HEAD'&&new URL(route.request().url()).pathname===imageUrl){heldResolve();await release;}await route.continue();});
-  try{
-   await page.locator('#detail-photo-next').click();
-   await Promise.race([held,new Promise<never>((_,reject)=>setTimeout(()=>reject(new Error('HEAD not intercepted')),5000))]);
-   await page.evaluate(()=>{document.body.dataset.r26Reopened='false';(window as unknown as {r25Streams:EventSource[]}).r25Streams.at(-1)!.addEventListener('open',()=>{document.body.dataset.r26Reopened='true';},{once:true});});
-   host.disconnectStreams();await page.waitForFunction(()=>document.body.dataset.r26Reopened==='true');
-   const headResponse=page.waitForResponse(r=>r.request().method()==='HEAD'&&new URL(r.url()).pathname===imageUrl);
-   releaseResolve();assert.equal((await headResponse).status(),503);
-   await loaded(page,'#detail-photo');assert.equal(await page.locator('#detail-photo-counter').innerText(),'2 of 8');
-  }finally{releaseResolve();}
- });
 });

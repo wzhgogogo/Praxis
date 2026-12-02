@@ -5,6 +5,12 @@ import { join, resolve, basename, relative } from "node:path";
 import { performance } from "node:perf_hooks";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+const workspaceFixtureNames = new Set(["browser-read-workspace.test.ts", "restaurant-photos.test.ts"]);
+
+function isWebFixture(file) {
+  const name = basename(file);
+  return name.startsWith("web-") || workspaceFixtureNames.has(name);
+}
 
 // Same Node test-file isolation/concurrency as before. Lifecycle events use a separate pipe so
 // Node's ordered spec output cannot hide a later file that is still running.
@@ -84,7 +90,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const all = readdirSync(directory).filter(name => name.endsWith(".test.ts")).sort().map(name => join(directory, name));
   // Explicit files serve bounded contention diagnostics; npm's default is the
   // complete corpus. Reject duplicates/unknown files rather than silently omit one.
-  const files = process.argv.length > 2 ? process.argv.slice(2).map(name => resolve(root, name)) : all;
+  const args = process.argv.slice(2);
+  const [group] = args;
+  let files = all;
+  if (args.length === 1 && group === "--group=web") files = all.filter(isWebFixture);
+  else if (args.length === 1 && group === "--group=sources") files = all.filter(file => !isWebFixture(file));
+  else if (args.length) files = args.map(name => resolve(root, name));
   if (!files.length || new Set(files).size !== files.length || files.some(file => !all.includes(file))) throw new Error("Unknown or duplicated browser fixture file");
   const g2 = file => basename(file).startsWith("dom-change");
   const phases = [

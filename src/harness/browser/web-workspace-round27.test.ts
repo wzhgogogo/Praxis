@@ -1,17 +1,25 @@
+import {GooglePlacesRestaurantSearch} from '../../integrations/google/google-places-restaurant-search.js';
+import {GooglePlacesClient} from '../../integrations/google/google-places-client.js';
+import type {ModelGateway} from '../../core/model/contracts.js';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {chromium,type Page} from 'playwright-core';
+import { type Page} from 'playwright-core';
 import type {RestaurantCaseView} from '../../application/agent-workspace.js';
 import type {RestaurantReadEvidence} from '../../domains/restaurant/contracts.js';
 import type {RestaurantSemanticProposal} from '../../domains/restaurant/semantic-proposal.js';
 import {datedWorkspaceRequest, startWorkspaceFixture} from '../workspace-fixture-server.js';
 import {questionRowFixture} from '../question-row-fixture.js';
+import { createFixtureBrowser, signInWorkspaceFixture, waitForWorkspaceCards } from "./workspace-browser-fixture.js";
+
+const fixtureBrowser = createFixtureBrowser();
 
 type Host=Awaited<ReturnType<typeof startWorkspaceFixture>>;
 
-for(const output of ['CONFIRM','EMPTY','RAW_MISMATCH','CORRECT'] as const)for(const width of [390,1440])test(`Round27 DATE: ${width} structured date editor ${output} never reads the wrong date`,{timeout:35000},async()=>{
+{
+const width=390;
+for(const output of ['CONFIRM','EMPTY','RAW_MISMATCH','CORRECT'] as const)test(`Round27 DATE: ${width} structured date editor ${output} never reads the wrong date`,{timeout:35000},async()=>{
  const seed='Find a table for two in Tokyo on 2026-11-26 at 18:00',edit='Change Thu, Nov 26 to 2026-11-28';
  const semanticMessages:string[]=[];const host=await startWorkspaceFixture({semanticProposal(message):RestaurantSemanticProposal{
   semanticMessages.push(message);
@@ -25,10 +33,10 @@ for(const output of ['CONFIRM','EMPTY','RAW_MISMATCH','CORRECT'] as const)for(co
   assert.equal(message,edit);return{schemaVersion:'4',facts:output==='CONFIRM'?[{field:'DATE',operation:'CONFIRM'}]:output==='EMPTY'?[]:[{field:'DATE',operation:'CORRECT',value:{kind:'DATE',value:output==='RAW_MISMATCH'?'2026-11-27':'2026-11-28',raw:output==='RAW_MISMATCH'?'2026-11-27':'2026-11-28'}}]};
  }});
  host.clock.advance(Date.parse('2026-11-24T10:00:00+09:00')-host.clock.now().valueOf());
- const browser=await chromium.launch({headless:true}),context=await browser.newContext({baseURL:host.baseUrl,viewport:{width,height:width===390?844:900},hasTouch:width===390,reducedMotion:'reduce'}),errors:string[]=[];
+ const browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:{width,height:width===390?844:900},hasTouch:width===390,reducedMotion:'reduce'}),errors:string[]=[];
  await context.route('**/*',route=>new URL(route.request().url()).origin===host.baseUrl?route.continue():route.abort());const page=await context.newPage();page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
  try{
-  await page.clock.install({time:host.clock.now()});await page.goto(host.baseUrl);await page.getByLabel('Access token',{exact:true}).fill('workspace-fixture');await page.getByRole('button',{name:'Sign in',exact:true}).click();
+  await signInWorkspaceFixture(page,host);
   await page.locator('#message').fill(seed);const created=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/api/cases'));await page.locator('#send').click();const response=await created;assert.equal(response.status(),201);const id=((await response.json()).view as RestaurantCaseView).case.caseId;
   await settled(host,id,1);await page.locator('#candidate-panel').waitFor();const before=host.providerCalls.length,searchBefore=host.searches.length,decisionsBefore=host.requests.filter(r=>r.purpose==='restaurant_agent_decide').length,semanticBefore=semanticMessages.length;assert.ok(before);
   let messagesPosted=0;page.on('request',request=>{if(request.method()==='POST'&&request.url().endsWith('/messages'))messagesPosted++;});
@@ -38,8 +46,10 @@ for(const output of ['CONFIRM','EMPTY','RAW_MISMATCH','CORRECT'] as const)for(co
   if(output==='CONFIRM'||output==='EMPTY'){assert.equal(view.case.phase,'NEEDS_INPUT');assert.ok(view.restaurant.clarificationQuestion);assert.equal(calls.length,0);assert.equal(host.searches.length,searchBefore);assert.equal(decisionCalls,0);await page.locator('#messages').waitFor();}
   else{assert.equal(view.case.phase,'PRESENT_RESULTS');assert.equal(view.restaurant.intentDraft?.date,'2026-11-28');assert.ok(calls.length);assert.ok(calls.every(call=>call.date==='2026-11-28'&&call.timeWindow.earliest==='18:00'));await page.getByRole('button',{name:'Sat, Nov 28',exact:true}).waitFor();}
   assert.deepEqual(errors,[]);await capture(page,`round27-date-${width}-structured-${output.toLowerCase()}`);
- }finally{await context.close();await browser.close();await host.close();}
+ }finally{await context.close();await host.close();}
 });
+
+}
 
 const latch=()=>{let release!:()=>void;const promise=new Promise<void>(r=>release=r);return{release,promise};};
 async function until(read:()=>Promise<boolean>|boolean){const end=Date.now()+12000;while(!await read()){if(Date.now()>end)throw Error('Round27 boundary timeout');await new Promise(r=>setTimeout(r,10));}}
@@ -48,13 +58,13 @@ async function snapshot(page:Page){const id=(await page.locator('.case-link.acti
 async function projection(page:Page,view:RestaurantCaseView){await page.evaluate(async view=>{const path='/assets/workspace/transport.js';const {closeStream,accept}=await import(path);closeStream();accept(view);},view);}
 async function settled(host:Host,id:string,assistantCount=0){await until(async()=>{const view=await host.application.getCase('workspace-user',id);return !view.restaurant.progress.active&&!view.restaurant.sourceReadContext?.handleId&&view.conversation.messages.filter(message=>message.role==='ASSISTANT').length>=assistantCount;});return host.application.getCase('workspace-user',id);}
 async function journey(width:number,options:Parameters<typeof startWorkspaceFixture>[0],ready:'card'|'empty'|'running',run:(page:Page,host:Host)=>Promise<void>,message=datedWorkspaceRequest('Dinner in Tokyo')){
- const host=await startWorkspaceFixture(options),browser=await chromium.launch({headless:true}),context=await browser.newContext({baseURL:host.baseUrl,viewport:{width,height:width===390?844:900},hasTouch:width===390,reducedMotion:'reduce'}),errors:string[]=[];
+ const host=await startWorkspaceFixture(options),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:{width,height:width===390?844:900},hasTouch:width===390,reducedMotion:'reduce'}),errors:string[]=[];
  await context.route('**/*',route=>new URL(route.request().url()).origin===host.baseUrl?route.continue():route.abort());const page=await context.newPage();page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
- try{await page.clock.install({time:host.clock.now()});await page.goto(host.baseUrl);await page.getByLabel('Access token',{exact:true}).fill('workspace-fixture');await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.locator('#home').waitFor();await page.locator('#message').fill(message);await page.locator('#send').click();
-  if(ready==='card')await page.waitForFunction(()=>document.getElementById('card-counter')?.textContent==='1 of 3'&&document.getElementById('progress')?.hidden);
+ try{await signInWorkspaceFixture(page,host);await page.locator('#message').fill(message);await page.locator('#send').click();
+  if(ready==='card')await waitForWorkspaceCards(page);
   else await page.locator(ready==='empty'?'#empty-state':'#stop').waitFor();
   await run(page,host);assert.deepEqual(errors,[]);
- }finally{await context.close();await browser.close();await host.close();}
+ }finally{await context.close();await host.close();}
 }
 
 for(const width of [390,1440])test(`Round27 UI: UI-1 ${width} pending question Stop shares status row and cancels its active read`,{timeout:35000},async()=>{
@@ -112,10 +122,10 @@ for(const width of [390,1440])test(`Round29 UI: ${width} neutral text and compac
  });
 });
 
-for(const width of [390,1440])test(`Round27 UI: UI-3 ${width} pure facts hide refresh; recommendation slots and availability keep it`,{timeout:35000},async()=>{
- await journey(width,{multiSlot:true},'card',async(page,host)=>{
+test(`Round27 UI: UI-3 ${1440} pure facts hide refresh; recommendation slots and availability keep it`,{timeout:35000},async()=>{
+ await journey(1440,{multiSlot:true},'card',async(page,host)=>{
   const original=await snapshot(page),view=structuredClone(original);assert.ok(view.restaurant.intentDraft?.target);view.restaurant.intentDraft.target.goal='RECOMMENDATION';view.restaurant.availability={};view.restaurant.availabilityChecks={};view.restaurant.readStatus.canRetry=false;view.case.taskVersion++;
-  await projection(page,view);await page.locator('#details-button').click();assert.equal(await page.locator('#refresh').isVisible(),false);await capture(page,`round27-ui3-${width}-pure-facts`);
+  await projection(page,view);await page.locator('#details-button').click();assert.equal(await page.locator('#refresh').isVisible(),false);await capture(page,`round27-ui3-${1440}-pure-facts`);
   view.restaurant.availability=structuredClone(original.restaurant.availability);view.case.taskVersion++;await projection(page,view);assert.equal(await page.locator('#refresh').isVisible(),false,'fresh availability hides on-demand refresh');
   view.restaurant.availability={};view.restaurant.availabilityChecks=structuredClone(original.restaurant.availabilityChecks);view.case.taskVersion++;await projection(page,view);assert.equal(await page.locator('#refresh').isVisible(),true);assert.equal(await page.locator('#refresh').innerText(),'Refresh availability');
   // Restore actual authority and expire slots before the real availability-refresh POST.
@@ -124,7 +134,7 @@ for(const width of [390,1440])test(`Round27 UI: UI-3 ${width} pure facts hide re
   host.clock.advance(duration);await page.clock.fastForward(duration);
   await page.evaluate(async view=>{const path='/assets/workspace/runtime.js';const {state}=await import(path);state.view=null;const transport='/assets/workspace/transport.js';const {accept,openStream}=await import(transport);accept(view);openStream(view.case.caseId,state.nav);},original);
   await page.locator('#refresh').waitFor();
-  const before=host.providerCalls.length,response=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/refresh'));await page.locator('#refresh').click();assert.equal((await response).status(),200);await settled(host,original.case.caseId);await page.waitForFunction(()=>document.getElementById('refresh')!.hidden);assert.ok(host.providerCalls.length>before);await capture(page,`round27-ui3-${width}-availability-refreshed`);
+  const before=host.providerCalls.length,response=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/refresh'));await page.locator('#refresh').click();assert.equal((await response).status(),200);await settled(host,original.case.caseId);await page.waitForFunction(()=>document.getElementById('refresh')!.hidden);assert.ok(host.providerCalls.length>before);await capture(page,`round27-ui3-${1440}-availability-refreshed`);
  });
 });
 
@@ -326,4 +336,24 @@ test('Round28 UI: failed revision renders MODEL_FAILURE before requesting the sc
   assert.equal(await page.locator('#message').inputValue(),'Unreadable revision');
   await capture(page,'round28-390-model-failure-visible-before-scroll');
  });
+});
+
+// Search request semantics after inline condition edits.
+const cases=[['beer-triple','café with outdoor seating, beer and wine in Ginza'],['beer-double','café with outdoor seating and beer in Ginza'],['japanese-niaru','銀座にある寿司店'],['japanese-shuhen','銀座周辺の寿司店'],['japanese-fukin','銀座付近の寿司店'],['japanese-compound-control','銀座の寿司店 東銀座駅近く']] as const;
+for(const [name,query] of cases)test(`Mobile search edit: ${name} keeps unrevoked intent through the next Google request`,{timeout:30000},async()=>{
+ const japanese=name.startsWith('japanese'),criterion=japanese?'寿司':'serves beer',area=japanese?'銀座':'Ginza',host=await startWorkspaceFixture({beerDiscoveryQuery:query,discoveryCriterion:criterion});
+ // Fix only the external semantic transport; Interpreter/Compiler/Reducer stay real.
+ const gateway=(host.application as unknown as {interpreter:{modelGateway:ModelGateway}}).interpreter.modelGateway,complete=gateway.complete.bind(gateway);
+ if(name==='beer-triple')gateway.complete=async request=>{const result=await complete(request);if(request.purpose==='restaurant_semantic_interpret'){const body=JSON.parse(result.outputText) as RestaurantSemanticProposal;if(body.facts.some(f=>f.field==='TARGET'))return{...result,outputText:JSON.stringify({...body,facts:[...body.facts,...['outdoor seating','serves wine'].map(text=>({field:'CRITERION',operation:'ASSERT',value:{kind:'CRITERION',text,polarity:'POSITIVE',strength:'SOFT'}}))]})};}return result;};
+ const browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:{width:390,height:844},hasTouch:true,reducedMotion:'reduce'}),page=await context.newPage();await context.route('**/*',r=>new URL(r.request().url()).origin===host.baseUrl?r.continue():r.abort());page.setDefaultTimeout(10000);
+ try{await signInWorkspaceFixture(page,host);await page.locator('#message').fill(datedWorkspaceRequest(query));await page.locator('#send').click();await page.locator('#messages').waitFor();await page.locator('#message').fill(area);await page.locator('#send').click();await waitForWorkspaceCards(page);const before=host.searches.length;
+  await page.locator('#request-conditions').getByRole('button',{name:japanese?area:criterion,exact:true}).click();if(japanese)await page.getByRole('textbox',{name:'Edit '+area,exact:true}).fill('渋谷');const response=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/messages'));await page.getByRole('button',{name:japanese?'Save':'Remove serves beer',exact:true}).click();assert.equal((await response).status(),200);await waitForWorkspaceCards(page);assert.ok(host.searches.length>before);const request=host.searches[before]!,wires:string[]=[];
+  const adapter=new GooglePlacesRestaurantSearch(new GooglePlacesClient({apiKey:'fixture',fetchImplementation:async(_url,init)=>{const text=init?.method==='POST'?JSON.parse(String(init.body)).textQuery as string:'';if(text)wires.push(text);return new Response(JSON.stringify({places:['Ginza','渋谷'].includes(text)?[{id:'fixture-area',displayName:{text},formattedAddress:text,types:['locality'],location:{latitude:35.66,longitude:139.7}}]:[]}));}}),()=>host.clock.now().toISOString());await adapter.search(request,new AbortController().signal);const wire=wires.find(text=>text.includes(japanese?'寿司':'café'));assert.ok(wire);
+  if(japanese){assert.match(wire,/渋谷/);assert.doesNotMatch(wire.replaceAll('東銀座駅',''),/銀座/);if(name==='japanese-compound-control'){
+   assert.match(wire,/東銀座駅/);assert.match(request.intent.target!.query,/東銀座駅/);assert.match(request.intent.target!.query,/寿司店/);
+   assert.match(request.intent.target!.query,/渋谷/);assert.doesNotMatch(request.intent.target!.query,/銀座の/);
+  }}
+  else{assert.doesNotMatch(wire,/beer/i);assert.match(wire,/café/);assert.match(wire,/outdoor seating/);if(name==='beer-triple'){assert.match(wire,/wine/);assert.deepEqual(request.intent.criteria.map(c=>c.text),['outdoor seating','serves wine']);}assert.equal(await page.locator('#request-conditions').getByRole('button',{name:'serves beer',exact:true}).count(),0);}
+  assert.equal(request.intent.target?.goal,host.searches[before-1]!.intent.target?.goal);assert.equal(request.intent.target?.selectionScope,'OPEN_ENDED');const root=process.env.KEENWAY_ROUND24_VISUAL_OUTPUT??process.env.KEENWAY_ROUND8_VISUAL_OUTPUT;if(root){await mkdir(root,{recursive:true});await page.screenshot({path:join(root,`round24-b4-390-${name}.png`),animations:'disabled'});}
+ }finally{gateway.complete=complete;await context.close();await host.close();}
 });

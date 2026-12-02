@@ -14,3 +14,20 @@ test('same request after key-reordered persistence retains checked candidates th
   assert.deepEqual(next.availabilityChecks,changed?{}:state.availabilityChecks);
  }
 });
+
+test('a mixed second search batch admits the new candidate once and preserves the old check', () => {
+ const ctx = {taskId:'continuation',runId:'continuation',now:'2026-11-10T03:00:00Z',createId:(prefix:string)=>prefix};
+ const [known, fresh] = [fixtureCandidates[0]!, fixtureCandidates[1]!];
+ const knownId = known.restaurant.id;
+ const check: RestaurantTaskState['availabilityChecks'][string] = {
+  status:'UNKNOWN',checkedAt:ctx.now,evidenceIds:[],reasonCode:'AVAILABILITY_RESULT_UNOBSERVED',
+ };
+ const state: RestaurantTaskState = {schemaVersion:'25',phase:'SEARCHING',intent:fixtureIntent,candidates:[known],
+  availability:{},availabilityChecks:{[knownId]:check},readEvidence:[],searchRevision:2};
+ const next = restaurantBookingTaskDefinition.transition(state,{
+  type:'SEARCH_COMPLETED',request:{intent:fixtureIntent},candidates:[known,fresh],evidence:[],
+  metadata:{provider:'TABELOG',route:'GENERIC_BROWSER',latencyMs:0},
+ },ctx).state;
+ assert.deepEqual(next.candidates.map(candidate=>candidate.restaurant.id),[knownId,fresh.restaurant.id]);
+ assert.deepEqual(next.availabilityChecks,{[knownId]:check});
+});

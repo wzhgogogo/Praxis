@@ -2,15 +2,18 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {chromium,type Page} from 'playwright-core';
+import { type Page} from 'playwright-core';
 import {datedWorkspaceRequest, startWorkspaceFixture} from '../workspace-fixture-server.js';
 import {createGooglePhotoFixture} from '../google-photo-fixtures.js';
 import {createPhotoSourceFixture} from '../restaurant-photo-fixtures.js';
+import { createFixtureBrowser } from "./workspace-browser-fixture.js";
+
+const fixtureBrowser = createFixtureBrowser();
 async function capture(page:Page,name:string){const root=process.env.KEENWAY_ROUND24_VISUAL_OUTPUT??process.env.KEENWAY_ROUND8_VISUAL_OUTPUT??process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT;if(root){await mkdir(root,{recursive:true});await page.waitForFunction(()=>{const viewer=document.getElementById('photo-viewer') as HTMLDialogElement;const img=document.getElementById(viewer.open?'large-photo':'detail-photo') as HTMLImageElement;return img.complete&&img.naturalWidth>0;});await page.screenshot({path:join(root,name+'.png'),animations:'disabled'});}}
 async function save(name:string,data:unknown){const root=process.env.KEENWAY_ROUND24_OBSERVATIONS;if(root){await mkdir(root,{recursive:true});await writeFile(join(root,name+'.json'),JSON.stringify(data,null,2)+'\n');}}
 async function loaded(page:Page,id:string){await page.waitForFunction(id=>{const img=document.querySelector<HTMLImageElement>(id);return img?.complete&&img.naturalWidth>0;},id);}
 for(const mobile of [true,false])test(`Round24 UI: U4 ${mobile?390:1440} ${mobile?'native middle-photo pinch and multi-pointer isolation':'real mouse dragging'} preserves gallery controls`,{timeout:45000},async()=>{
- const width=mobile?390:1440,google=await createGooglePhotoFixture(),source=await createPhotoSourceFixture(),host=await startWorkspaceFixture({photoHttp:source.http,photoGoogle:google.transport,provider:'TABELOG',cuisineDisagreement:'Long original About category. '.repeat(150)}),browser=await chromium.launch({headless:true}),context=await browser.newContext({baseURL:host.baseUrl,viewport:{width,height:mobile?844:900},deviceScaleFactor:mobile?2:1,isMobile:mobile,hasTouch:mobile,reducedMotion:'reduce'}),page=await context.newPage(),cdp=await context.newCDPSession(page),destinations:string[]=[];
+ const width=mobile?390:1440,google=await createGooglePhotoFixture(),source=await createPhotoSourceFixture(),host=await startWorkspaceFixture({photoHttp:source.http,photoGoogle:google.transport,provider:'TABELOG',cuisineDisagreement:'Long original About category. '.repeat(150)}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:{width,height:mobile?844:900},deviceScaleFactor:mobile?2:1,isMobile:mobile,hasTouch:mobile,reducedMotion:'reduce'}),page=await context.newPage(),cdp=await context.newCDPSession(page),destinations:string[]=[];
  await context.route('**/*',r=>{const url=r.request().url();if(new URL(url).origin===host.baseUrl)return r.continue();if(r.request().isNavigationRequest()){destinations.push(url);return r.fulfill({contentType:'text/html',body:'<title>Offline attribution</title>'});}return r.abort();});
  const record:{width:number;pinch?:{before:string;after:string;scale:number;resetScale:number};multiPointer?:{before:string;after:string};drags:Array<{before:string;after:string;events:string[]}>;destinations:string[]}={width,drags:[],destinations};page.setDefaultTimeout(10000);
  async function credits(selector:string){const links=page.locator(selector+' a');for(let i=0;i<await links.count();i++){const href=await links.nth(i).getAttribute('href');assert.match(href!,/^https:/);const popup=page.waitForEvent('popup');await links.nth(i).click();const tab=await popup;await tab.waitForLoadState();assert.equal(tab.url(),href);assert.ok(destinations.includes(href!));await tab.close();}}
@@ -30,5 +33,5 @@ for(const mobile of [true,false])test(`Round24 UI: U4 ${mobile?390:1440} ${mobil
    await scroller.evaluate(n=>n.scrollTop=0);await credits('#detail-photo-source');
   }else{await drag('#detail-photo','#detail-photo-counter');assert.equal(await page.locator('#photo-viewer').isVisible(),false);await capture(page,'round24-u4-1440-about-mouse-drag');await page.locator('#detail-photo-open').click();await loaded(page,'#large-photo');await drag('#large-photo','#photo-counter');await capture(page,'round24-u4-1440-viewer-mouse-drag');await page.locator('#photo-next').click();assert.equal(await page.locator('#photo-counter').innerText(),'2 of 8');await page.keyboard.press('ArrowLeft');assert.equal(await page.locator('#photo-counter').innerText(),'1 of 8');await credits('#photo-source');await page.locator('#photo-close').click();assert.equal(await page.locator('#details').isVisible(),true);await credits('#detail-photo-source');await page.locator('#detail-photo-open').click();assert.equal(await page.locator('#photo-viewer').isVisible(),true);}
   await save('photo-'+width,record);
- }finally{await context.close();await browser.close();await host.close();}
+ }finally{await context.close();await host.close();}
 });
