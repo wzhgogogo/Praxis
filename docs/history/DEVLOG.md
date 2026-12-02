@@ -191,3 +191,13 @@ Slice 1 代码切片少跑 82 条浏览器旅程。Web 开发门禁墙钟下降 
 [Arch Guard](../skills/arch-guard/SKILL.md) · [Planning](../skills/planning/SKILL.md) · [纯文档核验](TEST-LOG.md#phase-3a-3d-governance-20261202)。
 
 同日补充单站点防写死原则。外部站点优化优先使用通用页面观察和 `web-skills/` 站点 Skill，固定操作序列、私有选择器或构造 URL 不得替代当前观察。保留来源确切 URL 与空白会话初始入口的直接打开路径，以及 Guard、来源协议、已审核数据响应绑定、权威核验、结构变化告警与 B1 双重核验。治理条款同时明确模型观察与写能力的启用应遵循 Accepted ADR 和现有契约。[AGENTS](../../AGENTS.md#强制边界) · [Arch Guard](../skills/arch-guard/SKILL.md#执行与安全)。
+
+<a id="docs-archive-and-consolidate-20261202"></a>
+
+## 2026-12-02 · 文档分级留痕与现役规范整理
+
+从本地 `703a00483` 建立独立稀疏文档工作树。六份原件按 Git blob 字节封存，现役入口分别整理视觉、平台、餐厅规则、用户流程和持久接口。八份 Web 阶段复核原地保留，由历史专题导航。ADR 主表、Phase 3d 部署、25 张表的 RLS 边界与 Keenway 品牌定位同步。Golden Scenarios 标题前的五段重复记录已在能力矩阵快照核对，同标题起的正文逐字节保留。
+
+后续与 Slice 2 并行分支合流时，逐项并列保留双方在 INDEX、DEVLOG、TEST-LOG 和 2026-12 月索引的新记录。当前切片为待复核的纯文档分支。[归档登记](../superseded/README.md#2026-12-02-规范快照) · [验收记录](TEST-LOG.md#docs-archive-and-consolidate-20261202)。
+
+同日复核四项现役表述。区分 B1 候选投射与明确选店才触发的同渠道条款读取，明确仅最新一次 departure 的回访资格，补齐照片按需、官网图预热及单次请求上限，对齐回访迁移、备注隐私边界与 Gateway。纯文档复验通过。

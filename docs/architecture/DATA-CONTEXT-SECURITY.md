@@ -9,7 +9,7 @@
 
 ## 数据实体
 
-当前已实现：
+现役 Migration 0001–0013 管理 25 张表，以下列出 24 张业务及运行时表和 1 张迁移账本 `praxis_schema_migrations`。[迁移源码](../../src/infrastructure/postgres/migrations.ts)
 
 ```text
 tasks
@@ -23,11 +23,25 @@ workspace_users
 workspace_sessions
 conversations
 conversation_messages
+restaurant_agent_trajectory_steps
 restaurant_booking_departures
+pilot_invited_emails
+pilot_invite_codes
+pilot_email_challenges
+pilot_oauth_states
+pilot_auth_limits
+pilot_daily_quota
+pilot_read_requests
+pilot_usefulness_feedback
+pilot_analytics_events
+pilot_global_daily_limits
+pilot_model_invocations
 praxis_schema_migrations
 ```
 
-`domain_state`、Event、Command、Trace和Outcome使用版本化JSONB；Task、Version、Lifecycle、Command Category、Status、Lease与时间保留独立列。数据库写入使用参数化SQL，Task State、Event与Outbox Command在同一事务提交。Stage 2B的原始Pilot Access Token只存在服务端配置，Session只持久化SHA-256 Hash；Conversation通过`root_task_id`引用Task，不复制Domain State。
+数据库层由 Migration 0013 对以上 25 张应用关系启用 RLS，范围限于这些关系。服务端入口另以可信会话身份核对用户对 Case 与私有资源的访问归属。两层分别执行。认证、同源约束和数据生命周期见 [Pilot 账号](PILOT-ACCOUNTS.md)。
+
+`domain_state`、Event、Command、Trace和Outcome使用版本化JSONB；Task、Version、Lifecycle、Command Category、Status、Lease与时间保留独立列。数据库写入使用参数化SQL，Task State、Event与Outbox Command在同一事务提交。Conversation 通过 `root_task_id` 引用 Task，避免复制 Domain State。
 
 
 3d 正式内测的邮箱、邀请、验证码、每日额度、在途读取、实用性反馈与埋点归属见[内测账号与数据运维](PILOT-ACCOUNTS.md)。在途读取由单协调实例接纳和恢复，用户删除通过维护 CLI 按 uid 执行。
@@ -47,7 +61,7 @@ booking_profiles
 source_entity_mappings
 ```
 
-Case、Activity和Artifact当前从Task与Event生成；后续加入Authorization、Attempt和Outcome后继续从这些权威Source投影。Stage 2B没有保存独立Projection Cache；若以后为查询性能增加，该Cache必须可删除重建，不能成为新的权威数据表。
+Case、Activity和Artifact当前从Task与Event生成；后续加入Authorization、Attempt和Outcome后继续从这些权威Source投影。当前权威 State 不依赖独立 Projection Cache；若以后为查询性能增加，该Cache必须可删除重建，不能成为新的权威数据表。
 
 Domain数据使用明确表或版本化JSONB，不能把所有业务事实塞入一个无Schema Blob。
 
@@ -118,7 +132,7 @@ Context Resolver按任务需要选择最小上下文，保留来源、版本和�
 
 前台Interaction Session可以读取有限近期Conversation与当前Case摘要。后台Trigger和Follow-up不得恢复完整Conversation；它们从最新Task Snapshot、必要Attempt/Authorization引用和最小Domain Context重建。Conversation中的模型解释、Working Plan和“已经完成”文本不能覆盖Task State或Outcome。
 
-Restaurant Agent Decision只接收Domain-owned的`restaurant-agent-context@7`，而不是完整Task State。该投影只包含当前Intent Draft、派生缺失字段、显示安全的完整候选池摘要、选择、phase、稳定failure code、结果批次目标和业务含义的Availability Check状态；Authorization、Proposal terms、Provider名、Browser运行时/引擎、URL、原始Provider输出、Execution Result、Evidence Artifact和Reservation不得进入模型输入。trajectory持久化模型实际看到的这份脱敏Context及其`contextSchemaVersion`，以及独立的执行元数据，以审计`Context → Action → Validation → Execution → Observation → State/Outcome`；不得持久化raw prompt或Chain-of-Thought。完整权威State仍只供Runtime、Action Validator、Router、Policy和Verifier使用。
+Restaurant Agent Decision只接收[Domain-owned 脱敏投影](../../src/domains/restaurant/agent-context.ts)，而不是完整Task State。该投影只包含当前Intent Draft、派生缺失字段、显示安全的完整候选池摘要、选择、phase、稳定failure code、结果批次目标和业务含义的Availability Check状态；Authorization、Proposal terms、Provider名、Browser运行时/引擎、URL、原始Provider输出、Execution Result、Evidence Artifact和Reservation不得进入模型输入。trajectory持久化模型实际看到的这份脱敏Context及其`contextSchemaVersion`，以及独立的执行元数据，以审计`Context → Action → Validation → Execution → Observation → State/Outcome`；不得持久化raw prompt或Chain-of-Thought。完整权威State仍只供Runtime、Action Validator、Router、Policy和Verifier使用。
 
 发送给DeepSeek：用户需求、结构化约束、脱敏候选、必要页面标签和错误。默认不发送银行卡、密码、Cookie、验证码、完整联系方式或与任务无关的历史。
 
@@ -130,8 +144,8 @@ Restaurant Agent Decision只接收Domain-owned的`restaurant-agent-context@7`，
 - `ModelInvocationRecord`不保存Prompt或Completion正文；对Provider非2xx只保存HTTP status、provider request ID、error code/type和截断脱敏的provider message，绝不保存Authorization header、Key或原始错误body。真实Eval的控制台报告不输出输入消息，只输出聚合指标与每条样例ID。
 - Web不接触生产Secret，不直接调用供应商API。
 - 所有Conversation、Case、Activity、Authorization和Attempt读取均按可信服务端`userId`隔离；客户端Case ID或Deep Link不能替代鉴权。
-- 生产姓名、电话、邮箱和地址采用字段级加密，密钥与数据库分离。Stage 2B只允许本地Fixture身份和非真实显示名；生产身份与PII加密尚未实现，不能存放真实用户资料。
-- 用户声明的过敏及其补充说明属于敏感健康信息。首个Restaurant实现只在当前Case内使用；原始披露文本默认不进入模型日志、长期开关、群体学习数据或Private Memory。只有用户在Consent Card中确认后，Adapter才可将本次最小必要内容发送给选定餐厅；持久化、保留期和加密细节在真实Booking Stage与隐私评审中确定。
+- 现役 Pilot 数据字段、环境管理与留存范围见 [Pilot 账号](PILOT-ACCOUNTS.md)。将来处理完整预约资料中的姓名、电话和地址时，采用字段级加密，密钥与数据库分离。
+- 用户声明的过敏及其补充说明属于敏感健康信息。首个Restaurant实现只在当前Case内使用；原始披露文本默认不进入模型日志、长期开关、群体学习数据或Private Memory。当前 B1 披露由用户自行在来源处理。未来若实施获准代提交，只有用户在 Consent Card 中确认后，Adapter 才可将本次最小必要内容发送给选定餐厅；持久化、保留期和加密细节在真实Booking Stage与隐私评审中确定。
 - 日志默认脱敏；禁止记录密码、OTP、银行卡、Cookie和接管按键。
 - Booking Profile由Adapter直接使用，不经模型。
 
@@ -159,7 +173,7 @@ Pilot默认目标：
 - 审计元数据：90天。
 - 用户删除账户时删除可归属的Profile、Task内容和证据；依法必须保留的审计记录单独处理。
 
-保留期上线前需经过正式隐私与合规评审，当前为proposed。
+上述证据与审计保留天数是设计目标。实际 Pilot 账号及供应商数据保留由 [Pilot 账号运维](PILOT-ACCOUNTS.md#读取和隐私) 管理。
 
 ## 安全事件
 
@@ -167,4 +181,6 @@ Pilot默认目标：
 
 ## B1 user-reported return feedback
 
-Accepted ADR0049 uses a dedicated departure/feedback interaction table (append-only migration0010 registration). It contains Case/conversation references, opaque departure/offer/candidate IDs, source enum, timestamps and Yes/No/Skip with USER_REPORTED provenance; it contains no contact/card/profile/free-text answer or source account data. Per-Case row locking and a partial unique index admit at most one durable prompt. Replies never write Task State, Authorization or a verified booking Outcome; owner isolation and conversation deletion cascade apply.
+Migration 0010 建立 `restaurant_booking_departures`，存放对话引用、离站和候选等内部标识、来源、时刻及 `USER_REPORTED` 回访。Migration 0011 移除每 Case 唯一提示索引。按 [ADR-0054](../decisions/0054-per-departure-booking-feedback-prompt.md)，服务端锁定已鉴权的 Case 后，仅对同一对话内最新一次独立 departure 领取一次提示，按离站时间降序、同一时间按 ID 降序确定。已领取时不回溯。Migration 0013 新增可选备注列 `outcome_note`。
+
+回访表没有联系方式、银行卡、用户资料或来源账号的专用字段。PILOT 的 `YES` / `NO` 回答可附最多 500 字符的自由文本备注。对该字段，服务端仅校验类型、长度并去除首尾空白。回访绝不写入 Task State、Authorization 或已验证预约 Outcome。沿用服务端归属隔离与随对话级联删除。

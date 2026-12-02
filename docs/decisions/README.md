@@ -1,21 +1,14 @@
 # Architecture Decision Records
 
 - Status: Accepted
-- Document revision: 1.28
-- Last updated: 2026-10-29
-
+- Document revision: 1.29
+- Last updated: 2026-12-02
 
 - Source of truth for: 已接受架构决策及其替代关系
 - Related ADRs: 本目录
 - Related documents: [Architecture Overview](../architecture/OVERVIEW.md)
 
-Accepted [ADR-0039](0039-immediate-thirty-minute-window.md): thirty-minute immediate window and default Gold@7, user approved 2026-10-09 after independent review.
-
-Accepted G1 supplement: [ADR-0036 supplement](0036-tablecheck-reserve-read-supplement.md); user approved integration on 2026-10-09, fixed-query public GET documents only.
-
 ## 当前决策
-
-本分支新增：[ADR-0051](0051-observed-actions-and-get-form-provenance.md)，用户2026-11-05批准的观察循环、GET表单值来源及候选门控退役；实施未集成，不代表已验收能力。
 
 | ADR | Status | Decision |
 |---|---|---|
@@ -57,19 +50,21 @@ Accepted G1 supplement: [ADR-0036 supplement](0036-tablecheck-reserve-read-suppl
 | [0036](0036-generic-public-read-network-policy.md) | Accepted; implemented and Phase 1 verified | Generic public GET reads, sensitive-request blocking and shared guarded UI permissions |
 | [0037](0037-request-driven-discovery-source-packs.md) | Accepted; implemented, Phase2 offline verified | 请求驱动来源计划、Source Pack及通用续查游标；保留Google与证据门槛 |
 | [0038](0038-model-call-default-delivery-window.md) | Accepted; C0 offline and recorded-context real-model verified | 剩余共享模型调用≤4且已有合格默认首批时复用交付窗口 |
-
-| [0039](0039-immediate-thirty-minute-window.md) | Accepted | 零偏移现在的30分钟窗口、Gold@7默认与页面营业事实的有界提前结束 |
+| [0039](0039-immediate-thirty-minute-window.md) | Accepted，用户 2026-10-09 独立复核后批准 | 零偏移现在的30分钟窗口、Gold@7默认与页面营业事实的有界提前结束 |
 | [0040](0040-agent-selected-directory-region-entrances.md) | Accepted; 用户批准 2026-10-10 | Agent选择已观察目录地区入口，权威LOCATION、坐标半径兜底与一次换入口；实现/发现探测待独立复核 |
 | [0042](0042-agent-planned-discovery-and-search-availability-hints.md) | Accepted; 用户批准 2026-10-17 | Agent有界检索规划与搜索级空位线索；P2-1a离线实施，来源实测与P2-1b待后续 |
 | [0043](0043-provisional-directory-entrance-coordinate-check.md) | Accepted | 临时入口、两样本与共享一次纠正；机制已Live验证，例01能力未达成并转已知限制 |
-
 | [0044](0044-recommendation-availability-boundary.md) | Accepted; revision1.1，用户停止点3修正 2026-10-26 | 推荐/查位两个语义锚点、灰区模型判断与 goalBasis 当前消息引用核验；仅提议保存依据，不升 State/TaskDefinition |
-
-| [0046](0046-observed-actions-and-source-quoted-answers.md) | **Accepted；用户2026-10-27批准revision 0.2文本** | 统一观察原则/G2验收/G1简短答案+引文合同；未接入口核心，不改变共享状态/权限 |
+| [0045](0045-bounded-read-conclusion-reserve.md) | Accepted，revision 1.1 | 20 秒收尾预留与动作中位数准入，deadline−20 秒取消及完整子结果交接。离线和 Live 缺口见记录。 |
+| [0046](0046-observed-actions-and-source-quoted-answers.md) | **Accepted；用户2026-10-27批准revision 0.2文本** | 统一观察原则、G2 验收与 G1 简答引文合同。共享 State 与授权边界保持。 |
 | [0047](0047-g3-observed-task-behavior-acceptance.md) | Accepted；用户2026-10-28直接决定 | G3以严格DOM变异与真实任务行为验收，适配器行数仅参考；仅取代0046的行数门槛 |
 | [0048](0048-tabelog-calendar-response-evidence.md) | Accepted；独立复核2026-10-28、用户批准 | Tabelog日期状态只取自绑定的数据响应，class仅导航提示，无响应未知；A修订日历基线，B继续其它组 |
 | [0049](0049-source-bound-b1-booking-handoff.md) | Accepted, user 2026-10-29. Hint presentation updated by ADR-0050 and prompt scope updated by ADR-0054 | B1 source-bound departure, parallel bilingual cancellation evidence, dated English fee policy and durable USER_REPORTED return feedback |
 | [0050](0050-two-line-handoff-presentation.md) | Accepted; user2026-10-29 | 最多两行出发提示：选择项、核对项；取消冲突确认提醒靠近推荐卡片取消规定，B1链接/证据/自报规则不变 |
+| [0051](0051-observed-actions-and-get-form-provenance.md) | Accepted，用户 2026-11-05 批准 | 当前页面观察循环、GET 表单值来源、退出固定候选门控及来源确切 URL 例外。 |
+| [0052](0052-relative-day-offset-and-date-binding.md) | Accepted，Round 27，部分由 ADR-0053 替代 | 补充 ADR-0024，约束 DATE 偏移、遗漏和错误日期。 |
+| [0053](0053-structured-date-edit-and-raw-consistency-guard.md) | Accepted，Round 28 | 结构化日期编辑与 DATE.raw 一致性，替代 ADR-0052 的自由文本推断规则。 |
+| [0054](0054-per-departure-booking-feedback-prompt.md) | Accepted | 按独立 departure 提示返回自报，替代 ADR-0049 的每 Case 提示上限。 |
 | [0055](0055-single-container-deployment.md) | Accepted for 3d slice | Cloudflare 单协调容器、Browser Run CDP 和东京 Postgres |
 | [0056](0056-pilot-identity-and-read-quota.md) | Accepted for 3d slice | 受邀身份、Postgres 读取配额与内测数据生命周期 |
 
@@ -77,11 +72,9 @@ Accepted G1 supplement: [ADR-0036 supplement](0036-tablecheck-reserve-read-suppl
 
 ADR一经Accepted不得静默重写Decision。改变决策时新增ADR，并将旧ADR标记`Superseded by ADR-XXXX`。格式固定为Status、Context、Decision、Consequences、Alternatives considered、Related documents。
 
-
-Accepted supplement [ADR-0036 G1](0036-tablecheck-reserve-read-supplement.md) admits only the fixed public reservation-entry GET document. [ADR-0039](0039-immediate-thirty-minute-window.md) changes immediate time semantics; neither grants reservation submission rights.
+[ADR-0036 G1 历史补充](0036-tablecheck-reserve-read-supplement.md) 记录 2026-10-09 用户批准过的固定公共 GET 合同。现役自动读取使用 [Capability Matrix](../integrations/CAPABILITY-MATRIX.md#tablecheck) 所列禁止 `/reserve` 的来源规则。即时窗口见 [ADR-0039](0039-immediate-thirty-minute-window.md)。
 
 - [ADR-0042显式观察通用列表补充](0042-explicit-observed-general-list-supplement.md)：Accepted，关闭F3-034隐式回退；原ADR正文和历史评价保留。
-
 
 3b原则/问答合同统一由B维护为ADR-0046（`0046-observed-actions-and-source-quoted-answers.md`，revision0.2文本已于2026-10-27获批Accepted并随G1核心合入main；Agent/Web另批接入）。C的0047重复稿已按用户复核撤除，历史版本由Git保留。
 
@@ -89,10 +82,4 @@ Accepted supplement [ADR-0036 G1](0036-tablecheck-reserve-read-supplement.md) ad
 
 - [ADR-0036脚本类型与预检补充](0036-script-request-types-and-preflight-draft.md)：第1–7条Accepted并离线实施；地点类型关联项未批准，留3f。当前来源reserve永久拒绝不变。
 
-- [ADR-0045收尾时间预留](0045-bounded-read-conclusion-reserve.md)：Accepted1.1，20秒+动作中位数准入、原截止−20秒取消和完整子结果交接已接线；离线结果及Live缺口见实施报告。ADR-0044的批准与revision1.1修正已按用户直接确认整合，见上表。
-
-0047/0048 are reserved by B’s G3 branch. C’s reviewed0048 draft is renumbered0049 by user decision; original draft/report remain historical evidence at6b867b34.
-
-- [ADR-0052 Relative day offsets and current-message date binding](0052-relative-day-offset-and-date-binding.md): Accepted, user-directed Round27; supplements ADR-0024 with bounded DATE offsets and omission/wrong-date protection.
-- [ADR-0053 Structured date edits and DATE.raw consistency](0053-structured-date-edit-and-raw-consistency-guard.md): Accepted, user-directed Round28. Replaces ADR-0052’s free-text date inference rules.
-- [ADR-0054 Per-departure booking feedback](0054-per-departure-booking-feedback-prompt.md) is Accepted. It replaces ADR-0049's per-Case prompt limit.
+分支期 B 的 G3 使用 0047/0048。经用户决定，C 审查过的 0048 草案改编号为 0049。原草案与报告保留在历史提交 `6b867b34`。

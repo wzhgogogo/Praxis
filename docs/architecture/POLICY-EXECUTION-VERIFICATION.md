@@ -63,7 +63,7 @@ Validated business action
         user performs login, CAPTCHA, payment, 3DS, or accepts new high-risk terms
 ```
 
-当前Restaurant切片实现了`STRUCTURED_ADAPTER`的Google Places Discovery与`GENERIC_BROWSER`的TableCheck→Tabelog只读Availability source chain；真实兼容性仍未验证。Router固定来源顺序，Agent只提出`CHECK_AVAILABILITY(candidate)`，不选择provider；一个来源的challenge、页面不可用、session/runtime或解析失败只使该来源失败，不能在另一个来源可用前终止候选。Fixture/Mock/Live是execution mode或provider metadata，不是长期route taxonomy。每个read均携带Router提供的`AbortSignal`；Structured与Browser read分别采用有界deadline，Router同时竞速deadline，因此不遵守取消的Provider也不能无限占用Agent Loop。`GENERIC_BROWSER`经Cloudflare Browser Run CDP或显式local Playwright运行确定性、来源专用的只读操作；这不是Agent业务决策。Browser Observation始终以`ADAPTER` Trace actor进入Runtime，不是SYSTEM事实。三类路线均使用统一的prepare/commit/verify/cancel边界：`prepare`可自动执行，`commit`必须持有有效Authorization。Browser Runtime不能授权、提交或写State。
+当前 Restaurant 经 `STRUCTURED_ADAPTER` 访问 Google Places，按意图、身份与已观察入口调度 [Source Pack](../../src/integrations/restaurant-search/source-packs.ts) 的只读事实和库存。Router 绑定权威参数与候选，Agent 依据当前允许动作提出读取，不指定未经准入的 Provider 或 URL。来源挑战、不可用、会话错误及解析失败保留来源级结果，只在预算和 Guard 允许时继续其他合法路径。[当前组装范围](../STATUS.md) · [Router 源码](../../src/application/restaurant-execution-router.ts)。Fixture/Mock/Live是execution mode或provider metadata，不是长期route taxonomy。每个read均携带Router提供的`AbortSignal`；Structured与Browser read分别采用有界deadline，Router同时竞速deadline，因此不遵守取消的Provider也不能无限占用Agent Loop。`GENERIC_BROWSER`经Cloudflare Browser Run CDP或显式local Playwright运行受 Guard 约束的只读操作。Restaurant Agent 业务决策与来源观察分别受各自合同约束。Browser Observation始终以`ADAPTER` Trace actor进入Runtime，不是SYSTEM事实。三类路线均使用统一的prepare/commit/verify/cancel边界：`prepare`可自动执行，`commit`必须持有有效Authorization。Browser Runtime不能授权、提交或写State。
 
 ## Browser与Takeover
 

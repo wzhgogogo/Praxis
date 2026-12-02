@@ -114,8 +114,8 @@ DeepSeek 可以提出子任务拆解，只有 Runtime 可以创建、激活和�
 以下目录同时包含已实现和proposed部分，具体状态以对应设计文档为准：
 
 ```text
-apps/web/                  未来独立Responsive Web包；当前页面内嵌于Local Server
-src/server/                Stage 2B Fixture Agent Gateway、HTTP/SSE与Responsive HTML入口
+src/web/                  Responsive Web 模板、浏览器模块和交互投影
+src/server/               Agent Gateway、PILOT 与 Fixture 身份、HTTP/SSE 和 Web 入口
 src/application/           Agent Workspace与Restaurant纵向应用编排，不包含Provider Secret或写入权限
 src/core/task-runtime/     通用 Goal/Task/Event/Command
 src/core/policy/           Action、Authorization、硬规则
@@ -147,3 +147,5 @@ LLM ─X→ Task State / Tool / Adapter
 ## 部署边界
 
 Pilot采用模块化单体：Agent Gateway、Application、Runtime和Domain共享同一代码库与PostgreSQL；普通Worker和隔离Browser Worker可以是不同进程。暂不拆微服务，不建立万能Workflow DSL、通用App Platform或Multi-Agent协调层。
+
+Phase 3d 正式流量由 Cloudflare Worker 接收，经固定名 `keenway-workspace` 的 Durable Object 交给单协调 Node 容器。容器保持 HTTP、SSE 与读取协调，使用东京 Supabase PostgreSQL 持久化，接入 Cloudflare Browser Run 的远端 Chromium CDP 完成有界只读观察。浏览器会话按读任务隔离。容器进程替换时从 PostgreSQL 恢复 Case 视图，收尾中断的读取。部署拓扑及身份运维以 [Cloudflare 部署](CLOUDFLARE-DEPLOYMENT.md)、[Pilot 账号](PILOT-ACCOUNTS.md) 与 [当前验证范围](../STATUS.md) 为准。

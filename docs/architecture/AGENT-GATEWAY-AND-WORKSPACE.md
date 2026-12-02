@@ -91,12 +91,12 @@ Trigger / External Event
 - 工作区内切换Conversation、候选、详情、备选、比较和预约准备，Activity仍来自权威事件投影；比较不属于前端第一段；
 - 可重连的服务端事件流；
 - 绑定用户和目标Action的短期Deep Link；
-- 在Mobile Web查看、补充、留作备选、明确选店及主动出发到来源网站；返回自报非阻断且最多一次；
+- 在Mobile Web查看、补充、留作备选、明确选店及主动出发到来源网站；按 [ADR-0054](../decisions/0054-per-departure-booking-feedback-prompt.md) 仅对最新一次独立 departure 非阻断提示最多一次。
 - 新工作区按ID增量接纳SSE投影，更新后保留输入、当前卡片与展开状态；刷新恢复原视图和当前候选，停止或需求更新后不接纳旧轮迟到结果。
 
 Web只提交用户意图和版本化Action，不持有Provider Secret，不推断权威状态。第一版按ADR-0049只做决策、准备和用户自主来源交接，不提供代提交或远程接管；未来任何授权入口仍须展示Domain要求的完整对象、时间、价格和条款，并在执行前重新验证。
 
-查找进度只能投影实际事件及已知计数，三至四个阶段即可；不得模拟百分比。`Stop`必须调用现有后端取消能力，停止后结束进度并拒绝迟到卡片。若取消或进度生产端不存在，实施切片停止报告，不由前端模拟补齐。本轮仅写设计，不声称这些新交互已经实现。
+查找进度只能投影实际事件及已知计数，三至四个阶段即可；不得模拟百分比。`Stop`必须调用现有后端取消能力，停止后结束进度并拒绝迟到卡片。若取消或进度生产端不存在，实施切片停止报告，不由前端模拟补齐。
 
 ## Domain Workspace
 
@@ -122,11 +122,11 @@ Restaurant在当前纵向切片内直接拥有自己的Artifact类型和Web组�
 
 ## Implementation Status
 
-Status: `implemented: Stage 2B Fixture subset + local Live Read-only composition`。当前模块化单体已经实现Pilot Session、PostgreSQL Conversation、`Conversation → Case → Root Task`映射、Case列表/详情、Domain Artifact、Event Activity和可重连SSE；Desktop/Mobile Web共享同一后端状态。`KEENWAY_RESTAURANT_PROVIDER_MODE`默认`FIXTURE`；显式`LIVE_READ`时服务端注入与H001相同的DeepSeek、Google和受控浏览器availability组合，缺任一gate/服务端配置会拒绝启动，绝不回落Fixture。Case仍是一对一Root Task投影，未新增通用Case Graph。
+Phase 3d 的模块化单体提供 PILOT 会话、持久 Conversation、`Conversation → Case → Root Task`、Case 列表与详情、Domain 投影、Event Activity 和可重连 SSE。Desktop/Mobile Web 共享后端 State。生产身份与限制见 [Pilot 账号](PILOT-ACCOUNTS.md)。明确选择的开发 Fixture 和服务端 LIVE_READ 由[实际启动与路由](../../src/server/local-web-server.ts)判定，必要配置缺失时拒绝启动。Case 保持一对一 Root Task 投影。
 
-当前未实现生产身份提供方、后台主动通知、跨任务Memory、Authorization UI、远程Takeover或生产执行进度。Live Read-only页面只展示已grounded的结果、来源链接和稳定失败原因；它没有预约、付款、取消、登录、PII提交、远程验证码控制或公网部署承诺。SSE重连采用“先发送最新完整Snapshot”的简单协议，不是持久消息队列；Activity由持久化Event ID确定性生成，从而允许客户端替换和去重。
+受邀或开放的正式登录由服务器完成。产品支持异步进度和停止读取。外部预约提交、付款、取消、远程验证码接管、后台主动通知与跨任务 Memory 不在此入口范围。SSE 重连先发送最新完整 Snapshot。Activity 由持久化 Event ID 确定性生成，供客户端替换和去重。
 
-ADR-0049的B1交接、来源二次校验和独立持久化`USER_REPORTED`反馈已在main `00519783`整合；普通启动的来源链接读者/G3接线仍未启用，不据此宣称真实来源已验收。这里的取消不支持现实预约取消。当前SSE完整Snapshot协议可继续作为服务端投影输入；新前端须按ID合并，不能把它当作整页重建理由。新工作区外壳、查看上下文、逐家显示与恢复交互已在前端第一段工作分支完成本地Fixture浏览器链路，独立视觉复核及门禁状态见[计划](../superseded/plans/WEB-WORKSPACE-SLICE1-PLAN.md)。进度从当前轮持久事件与活动生命周期投影，首家复用生产证据资格；SSE完整Snapshot按候选ID保留交互位置。查找中SHORTLIST_UPDATED与完成的只读事件发生版本冲突时，Application仅在证明同run且所有中间事件均为备选编辑后，将该只读事件按最新版本重交一次；需求/停止/其他状态变化均不适用，不重跑来源读取。
+现役 B1 保留来源二次校验、用户自主出发和独立持久化的 `USER_REPORTED` 反馈。Stop 只停止读取。当前 Web 与 Live 证据边界见 [STATUS](../STATUS.md) 及 [User Flows](../product/USER-FLOWS.md)。进度从当前轮持久事件与活动生命周期投影，首家复用生产证据资格。SSE完整Snapshot按候选ID保留交互位置。查找中SHORTLIST_UPDATED与完成的只读事件发生版本冲突时，Application仅在证明同run且所有中间事件均为备选编辑后，将该只读事件按最新版本重交一次。需求/停止/其他状态变化均不适用，不重跑来源读取。
 
 ## G1 displayed-restaurant follow-up (offline implementation)
 
@@ -134,7 +134,7 @@ After results are displayed, ask through the question field on one restaurant ca
 
 The answer panel shows one short answer, verbatim source quotations in their original language, source URLs and read times. `NOT_STATED` shows “Not stated on the page” and the pages actually checked. Sensitive categories add “Please confirm with the restaurant”; unverified answers are discarded. This does not establish HARD satisfaction, reception policy or availability.
 
-Current-run identity-bound pages are reused first. Each question now has an independent 60-second deadline from submission, at most three model calls and two new document visits across sessions, configured in page-question-limits.ts. A cache miss uses the same bound-outlet reader, Guard and supplied source pacing; a process restart may reread the bound outlet without a completed search budget. Twenty distinct accepted questions per conversation are counted from persistent events, including cancelled/unverified work; duplicate delivery does not count twice, and the next question asks the user to start a new search. Search results and search accounting remain unchanged. Cancellation, expiry or a newer question discards late output. State24/TaskDefinition22 are unchanged; old State23 tasks are not silently migrated or reset.
+Current-run identity-bound pages are reused first. Each question now has an independent 60-second deadline from submission, at most three model calls and two new document visits across sessions, configured in page-question-limits.ts. A cache miss uses the same bound-outlet reader, Guard and supplied source pacing; a process restart may reread the bound outlet without a completed search budget. Twenty distinct accepted questions per conversation are counted from persistent events, including cancelled/unverified work; duplicate delivery does not count twice, and the next question asks the user to start a new search. Search results and search accounting remain unchanged. Cancellation, expiry or a newer question discards late output. Use the current [TaskDefinition and schema entry](INTERFACES-AND-SCHEMAS.md) for persisted versions and explicit replay or migration.
 
 This slice has offline fixture and local Chromium evidence only. Real-model answer faithfulness, sensitivity classification and “not stated” accuracy await the independently scored G1 evaluation; no Live quality claim is made. See [ADR-0046](../decisions/0046-observed-actions-and-source-quoted-answers.md).
 
@@ -151,6 +151,8 @@ After results are displayed, the main composer in DETAILS calls the existing que
 Current-run identity-bound pages are reused first. Each question now has an independent 60-second deadline from submission, at most three model calls and two new document visits across sessions, configured in page-question-limits.ts. A cache miss uses the same bound-outlet reader, Guard and supplied source pacing; a process restart may reread the bound outlet without a completed search budget. Twenty distinct accepted questions per conversation are counted from persistent events, including cancelled/unverified work; duplicate delivery does not count twice, and the next question asks the user to start a new search. Search results and search accounting remain unchanged. Cancellation, expiry or a newer question discards late output. At G1 integration, State24/TaskDefinition22 were unchanged; old State23 tasks are not silently migrated or reset.
 
 ## 第2段只读工作区投影（工作分支）
+
+下列工作分支与 Round 6–10 段落保留历史原文。现役行为与验证范围从 [User Flows](../product/USER-FLOWS.md) 及 [STATUS](../STATUS.md) 查阅。
 
 Case project复用已读取的同一用户/Case事件，不新增表、State字段、模型/来源调用或数据库往返。searchRevision表达搜索页/批次数，替代原误名requestRevision；requirementRevision比较应用patch后的完整意图草稿是否实际改变，而非只看SEMANTIC_PROPOSAL_COMPILED是否含字段；沿用Reducer的完整值/来源元数据相等规则，重放已接纳的地点绑定以恢复真实比较上下文，与another-batch分开。等价patch不切空分组，复用保留的展示集合及最近一次真实版本差异，不要求重发RESULTS_PRESENTED。revisionDiff只在批次结束后发布，比较最近两个条件版本内经Runtime接纳的展示ID集合；removed/added不由浏览器计算。savedCandidates从同Case历史恢复已保存对象的店名，仅当前合格对象标current，旧证据不成为当前可用性。
 

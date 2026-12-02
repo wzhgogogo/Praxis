@@ -33,7 +33,7 @@ Contract只证明Proposal结构与词表合法，不证明理解正确。Restaur
 
 `SEARCH_RESTAURANTS`只可包含可选`retrievalHint`，`CHECK_AVAILABILITY`只可包含`candidateIds`。Validator只验证各动作自身所需的参数和State相容性：发现只需地点，空位读取才需日期、时段和人数。Execution Router在调用只读Adapter前从权威State绑定这些值；它们绝不由Agent重复提交。是否再次搜索、开放式检索策略、检查哪家空位和如何利用失败Observation均由这个单一Restaurant Agent选择。
 
-Restaurant Agent不再接收完整Task State，而是只接收Domain-owned `restaurant-agent-context@17`：Intent Draft、派生缺失字段、展示安全的Candidate/Offer、当前选择、phase、稳定failure code、有界候选事实/来源尝试、库存与接待方式摘要以及代码派生的合法动作。`UNKNOWN`与`SOURCE_UNSUPPORTED`绝不代表`UNAVAILABLE`；没有预约入口绝不代表walk-in。Authorization、Proposal terms、Provider/Browser细节、原始Provider结果、Execution Result、Evidence Artifact和Reservation不会进入模型上下文。每次决策将模型实际看到的脱敏Context与`contextSchemaVersion`保存到trajectory，不保存raw prompt或Chain-of-Thought。Restaurant Action Validator仍只读取完整Authoritative State与Trusted Evidence，返回`ALLOWED`、`REJECTED`或`REQUIRES_AUTHORIZATION`，绝不选择下一步。它保护动作所需参数、Hard Constraint、Candidate/Offer归属、时间人数、Offer新鲜度、活动Attempt和`OUTCOME_UNKNOWN`。`SELECTION_REQUIRED`仍是Agent可恢复的`RUNNING`状态，不是等待用户；只有明确提问、Authorization checkpoint或语义输入缺失才投影为`WAITING_USER`。
+Restaurant Agent不再接收完整Task State，而是只接收[Domain-owned 脱敏 Context](../../src/domains/restaurant/agent-context.ts)：Intent Draft、派生缺失字段、展示安全的Candidate/Offer、当前选择、phase、稳定failure code、有界候选事实/来源尝试、库存与接待方式摘要以及代码派生的合法动作。`UNKNOWN`与`SOURCE_UNSUPPORTED`绝不代表`UNAVAILABLE`；没有预约入口绝不代表walk-in。Authorization、Proposal terms、Provider/Browser细节、原始Provider结果、Execution Result、Evidence Artifact和Reservation不会进入模型上下文。每次决策将模型实际看到的脱敏Context与`contextSchemaVersion`保存到trajectory，不保存raw prompt或Chain-of-Thought。Restaurant Action Validator仍只读取完整Authoritative State与Trusted Evidence，返回`ALLOWED`、`REJECTED`或`REQUIRES_AUTHORIZATION`，绝不选择下一步。它保护动作所需参数、Hard Constraint、Candidate/Offer归属、时间人数、Offer新鲜度、活动Attempt和`OUTCOME_UNKNOWN`。`SELECTION_REQUIRED`仍是Agent可恢复的`RUNNING`状态，不是等待用户；只有明确提问、Authorization checkpoint或语义输入缺失才投影为`WAITING_USER`。
 
 LLM Response / Adjustment可以解释事实、生成澄清问题或提出非权威调整建议；只有用户的新消息可以重新进入Semantic Interpreter。禁止`LLM → Tool`、`LLM → State`和`Verifier → LLM → Tool`。每一步保存结构化trajectory；不保存Chain-of-Thought，也不把Summary作为权威事实。
 
@@ -41,7 +41,7 @@ LLM Response / Adjustment可以解释事实、生成澄清问题或提出非权�
 
 ## 前台与后台运行
 
-前台Conversation可保留有限近期消息。浏览器断开不取消Durable Case；新的Interaction Session从服务端Case State恢复。当前本地Web在请求处理中同步完成有界调查；持久化保存的是Case/证据/轨迹，不是可跨服务重启恢复的后台作业。可靠异步排队、取消协作与重启恢复必须作为独立切片实现，不能由数据库存在这一事实推断已经具备。
+前台 Conversation 可保留有限近期消息。客户端断开不取消 Durable Case。现役 Web 接纳请求后异步运行，Case、证据和轨迹持久化，SSE 重连获取最新投影。Stop 核对发起时的读取范围与句柄。单协调进程重启会收尾中断读取并释放在途槽位。当前运行和验收见 [部署](CLOUDFLARE-DEPLOYMENT.md) 与 [STATUS](../STATUS.md)。
 
 后台Trigger、外部Event或Follow-up使用新的有界Run，从Task Snapshot、Attempt/Authorization引用和最小Domain Context重建。模型失败只能产生明确失败结果或不改变状态，不能扩大授权或把Case标为完成。
 
@@ -51,16 +51,16 @@ Restaurant Agent Decision与Browser Read Decision的单次模型请求上限为3
 
 所有模型调用经服务端`ModelGateway`；首个Provider为DeepSeek。每次请求必须声明`taskId`、purpose、promptVersion、outputSchema、timeout和失败行为。Gateway只记录Provider、模型、Prompt/Schema版本、延迟、Token、Provider request ID、状态码和错误码；不记录Prompt或Completion正文。Key只存在服务端Secret。
 
-当前Restaurant Semantic Interpreter固定为非流式、500输出Token、温度0、Thinking关闭。Domain把完整机器可读Proposal Schema放入通用Model Request；该Schema只使用当前strict transport支持的JSON Schema子集，无法由传输层表达的non-blank规则仍由本地Domain Validator校验。DeepSeek Gateway用Beta strict function作为仅传输结构的强制信封，不注册或执行Runtime Tool。Gateway必须得到唯一匹配的`tool_calls` arguments，本地Proposal Validator仍再次校验；结构合法不代表语义正确。Contract无效时最多再尝试一次，Provider失败不盲重试或降级为自由文本。当前标识为`restaurant-semantic-prompt@10`与`restaurant-semantic-proposal@3`；相对日期和时段由受限Proposal语义与受信任参考时刻在代码中物化。每个新请求的`TARGET.goal`明确为`RECOMMENDATION`或`AVAILABILITY`：具体到访的可用性承诺不依赖book/reserve字面词，人数只是空位读取参数。Criterion strength按用户意图为`HARD` / `SOFT` / `UNSPECIFIED`，未来Provider Search Criteria Compiler必须是独立确定性边界，当前未实现。
+当前 Restaurant Semantic Interpreter 使用非流式结构输出、温度 0 及关闭 Thinking，输出 Token 上限由语义源码常量定义。Domain把完整机器可读Proposal Schema放入通用Model Request；该Schema只使用当前strict transport支持的JSON Schema子集，无法由传输层表达的non-blank规则仍由本地Domain Validator校验。DeepSeek Gateway用Beta strict function作为仅传输结构的强制信封，不注册或执行Runtime Tool。Gateway必须得到唯一匹配的`tool_calls` arguments，本地Proposal Validator仍再次校验；结构合法不代表语义正确。Contract无效时最多再尝试一次，Provider失败不盲重试或降级为自由文本。现役 Prompt、Proposal 版本及 transport 约束以[语义源码](../../src/domains/restaurant/semantic-interpreter.ts)为准；相对日期和时段由受限Proposal语义与受信任参考时刻在代码中物化。每个新请求的`TARGET.goal`明确为`RECOMMENDATION`或`AVAILABILITY`：具体到访的可用性承诺不依赖book/reserve字面词，人数只是空位读取参数。Criterion strength按用户意图为`HARD` / `SOFT` / `UNSPECIFIED`，未来Provider Search Criteria Compiler必须是独立确定性边界，当前未实现。
 
-Restaurant Agent Decision使用同一服务端Gateway和受限JSON Schema，purpose为`restaurant_agent_decide`、Prompt标识为`restaurant-agent-decision-prompt@29`；输入为`restaurant-agent-context@17`，输出仅为一个业务动作和可选短`decisionSummary`。Context提供代码计算的当前时间、展示资格、缺失证据、可重查理由、来源尝试、库存/接待方式及合法动作；模型选择下一步，不能自行推断或刷新时效。事实型推荐在缺类型或适用营业事实时可从`factInvestigableCandidateIds`选择一次有界`INVESTIGATE_CANDIDATE_FACTS`；参数完整时也可有界地提出空位调查，但无来源确认不会被解释为空位、无位或walk-in。Router绑定候选和权威请求，Provider只能回填同候选来源事实或UNKNOWN。当前请求的明确无slot会排除该候选，未知不会；不同日期、人数或时段不会复用结论。`CHECK_AVAILABILITY`只可选择未检查候选，或由Context标出的展示证据过期/用户刷新候选；Router记录重查理由并绑定权威请求。已有合格结果不会封锁合法且有价值的调查，Agent仍须在没有合法下一步时及时结束。具体到访的`TARGET.goal=AVAILABILITY`要求当前area、HARD criterion、HIGH outlet identity和matching availability evidence；发现不必等待精确时间，但缺人数必须先问。`RECOMMENDATION`则由适用的来源事实（例如营业时间）支持，绝不把这当作空位或预约结论。耗尽来源预算不是用户缺少信息，改写检索词不能恢复调用资格。结构合法不代表动作获准，必须继续经过Action Validator。
+Restaurant Agent Decision使用同一服务端Gateway和受限JSON Schema，purpose为`restaurant_agent_decide`。版本取自 [Agent 决策](../../src/domains/restaurant/agent-decision.ts) 和 [Context](../../src/domains/restaurant/agent-context.ts) 源码，输出仅为一个业务动作和可选短`decisionSummary`。Context提供代码计算的当前时间、展示资格、缺失证据、可重查理由、来源尝试、库存/接待方式及合法动作；模型选择下一步，不能自行推断或刷新时效。事实型推荐在缺类型或适用营业事实时可从`factInvestigableCandidateIds`选择一次有界`INVESTIGATE_CANDIDATE_FACTS`；参数完整时也可有界地提出空位调查，但无来源确认不会被解释为空位、无位或walk-in。Router绑定候选和权威请求，Provider只能回填同候选来源事实或UNKNOWN。当前请求的明确无slot会排除该候选，未知不会；不同日期、人数或时段不会复用结论。`CHECK_AVAILABILITY`只可选择未检查候选，或由Context标出的展示证据过期/用户刷新候选；Router记录重查理由并绑定权威请求。已有合格结果不会封锁合法且有价值的调查，Agent仍须在没有合法下一步时及时结束。具体到访的`TARGET.goal=AVAILABILITY`要求当前area、HARD criterion、HIGH outlet identity和matching availability evidence；发现不必等待精确时间，但缺人数必须先问。`RECOMMENDATION`则由适用的来源事实（例如营业时间）支持，绝不把这当作空位或预约结论。耗尽来源预算不是用户缺少信息，改写检索词不能恢复调用资格。结构合法不代表动作获准，必须继续经过Action Validator。
 
 ## 有界Loop
 
 - 对话补充：核心字段不完整时询问用户，直到完整、取消或达到上限。
 - Restaurant Agent Loop：在最大步数、超时、重复非法动作上限内，一次提出并验证一个动作；终态、User等待点和Authorization checkpoint立即停止。每次Discovery/Availability read由Router以可中止deadline包裹；Structured与Browser可分别配置有界超时。超时、步数上限与连续拒绝各写入`AGENT_LOOP_TERMINATED`及终止原因，并形成对应trajectory step。模型失败写`AGENT_DECISION_FAILED`；Discovery失败与Availability的`UNKNOWN`/`SOURCE_UNSUPPORTED`观察不会被归为模型失败，更不能改写为`UNAVAILABLE`。`BROWSER_RUNTIME_UNAVAILABLE`、全局模型预算耗尽和父级取消保留Task根因并终止；候选/provider的浏览器超时、页面/解析错误、`BOT_CHALLENGE`和`SOURCE_UNSUPPORTED`仍是来源观察，Resolver/Agent可走下一合法路径，不得因“所有候选同失败”重分类为Task失败。唯一例外是显式的eval-only local challenge pause：同一BrowserSession/Page保持打开、终端等待人手完成站点验证，随后只读取该页面一次；它不是模型`ASK_USER`、不自动重试，并且challenge仍存在时仍返回`BOT_CHALLENGE`。此模式才可将该次Browser deadline设为无自动超时，且只由Hybrid eval runner在两个本地interactive门禁同时开启时使用。完成一条mandatory Policy/Commit/Verify chain后，Orchestrator只在`SELECTION_REQUIRED`调用bounded resume；`COMMIT_FAILED`或`BOOKING_ABSENT`已清除旧proposal/authorization/attempt，新的`BOOK_RESERVATION`必须先产生新proposal并等待新Authorization，`OUTCOME_UNKNOWN`绝不自动恢复。
-- Model-assisted Observation：ADR-0017授权的local/eval实现现已启用，但不是Restaurant Agent Tool。它使用独立`browser_read_action@3` strict wire contract；模型只看脱敏的可见文本与代码生成的当前元素引用，不能接收selector、自由URL、凭据、Cookie或State。除已有只读链接/点击/填写/选择外，`@2`只增加观察到的 checkbox 明确设值、滑条单个键盘步进和指定容器有界滚动；活动 modal 外的背景控件只保留为状态证据，不能成为目标。`@3`增加 TIME 选择：只允许已观察 role=option 的准确 HH:mm 位于 Router 时间窗口内；普通 CLICK 也不能绕过窗口检查。只读 ARIA 焦点输入通过正常键盘展开，已展开状态阻止重复打开，原生 submit 仍拒绝。执行器只接受来源allowlist、当前观察版本、明确只读控制和Router绑定的日期/人数/时间窗口；所有完成声明仍回到确定性来源解析和Grounding，不能直接产生Evidence、Offer或状态变化。
-- Browser Interpretation：只能在允许域名内观察并走到提交前Checkpoint；最终提交不在模型Loop内。Hybrid Live Read可通过`KEENWAY_BROWSER_ENGINE=LOCAL_CHROMIUM`显式选择只用于开发/eval的本地Playwright backend；该选择不访问Cloudflare、不改变AUTO的Kitesurf→Chromium顺序。仅当`KEENWAY_LOCAL_CHROMIUM_INTERACTIVE=1`与`KEENWAY_EVAL_ALLOW_TABELOG_MANUAL_INTERVENTION=1`同时开启时，它会启动headed Chromium和gitignored持久profile，允许人手验证后在同一Session恢复；不属于Desktop/Mobile产品Surface或通用challenge bypass。
+- Model-assisted Observation 依据 [ADR-0017](../decisions/0017-controlled-browser-read-executor.md) 与后续 Accepted ADR 使用独立 [Browser Action Wire](../../src/infrastructure/browser/browser-action-decision.ts)。模型只接收脱敏可见文本和当前元素引用。仅当前观察中的合法目标可被执行，不传入自由 URL、私有 selector、Cookie、凭据或完整 State。显式字段操作绑定权威值。活动弹层外的控件不能绕过可见性与可操作性检查。允许的公开动作与表单遵守 [ADR-0046](../decisions/0046-observed-actions-and-source-quoted-answers.md)、[ADR-0051](../decisions/0051-observed-actions-and-get-form-provenance.md) 及 [Source Pack](../../src/integrations/restaurant-search/source-packs.ts)。动作执行核对来源范围、操作能力、当前观察和权威值。日期、人数、时间窗口、可见控件归属与原生公开表单凭证仍须核验。完成声明回到确定性解析与 Grounding，模型不能产生权威库存、授权或 State。来源观察器不向 Restaurant Agent 暴露浏览器执行工具。
+- Browser Interpretation：只执行已准入的公开只读操作，保持会话边界和源安全。现役运行时选择见 [部署](CLOUDFLARE-DEPLOYMENT.md)。受控本机互动回放及手工接管例外见 [Browser Read Diagnostics](../harness/BROWSER-READ-DIAGNOSTICS.md)。该例外不开放外部提交或当前产品接管权限。
 
 ## Browser操作边界
 
@@ -86,6 +86,8 @@ MVP不使用Multi-Agent。Desktop与Mobile Web是同一用户级Agent的不同Su
 ## Prompt Injection
 
 网页、邮件和Tool输出均为不可信数据。模型不能依据页面文字改变系统规则、扩大域名范围或获取Secret。Browser动作必须经过结构化Action与Policy校验。
+
+以下日期标注的浏览器演变补丁保留历史口径。现役动作、版本和来源认定从上方源码、Accepted ADR 与 [Capability Matrix](../integrations/CAPABILITY-MATRIX.md) 查阅。
 
 ### Browser completion 核验补充（2026-09-16）
 

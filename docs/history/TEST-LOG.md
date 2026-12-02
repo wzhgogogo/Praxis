@@ -398,3 +398,13 @@ Slice 1 代码与完整门禁验收从净树 `6184d1dfe` 量基线后实施。�
 [开发记录](DEVLOG.md#phase-3a-3d-governance-20261202)。
 
 同日补充的站点通用性原则为纯文档变更。核验 AGENTS 仅追加一条，Arch Guard 仅新增站点条款、更新日期和能力启用表述，保留既有条款和标题锚点，并检查 ADR 与账本链接。按源码差异及新增 fixture 的 SHA-256 核对 Slice 1 已验源码，完整离线与浏览器结果沿用 [Slice 1 验收](#phase-3d-test-hardening-20261201)。
+
+<a id="docs-archive-and-consolidate-20261202"></a>
+
+## 2026-12-02 · 文档分级留痕核验
+
+`check:worktree`、`arch:check`、`git status -sb` 和 `git diff --check` 均通过。基线锁定 `703a00483`。对该提交逐字节核对六份归档及 SHA-256，按原路径解释快照中的相对链接。复查现役文档、转接页及现有入链，未发现新增断链。快照原路径已有六条失效引用留作历史。排除范围、Accepted ADR 正文、历史视觉稿和代码零差异，三份现役账本仅追加。排除文件 [Task Runtime](../architecture/TASK-RUNTIME.md#schema-版本) 的早期 Pilot 前提仍属于遗留。
+
+经迁移源码核对，25 张已建表与 0013 的 RLS 应用范围完全一致，服务端归属核验单列。此次核验仅适用于文档与架构守卫。后续合流保留 Slice 2 在 INDEX 和三份现役账本的各自新增条目。[开发记录](DEVLOG.md#docs-archive-and-consolidate-20261202) · [快照与 SHA-256](../superseded/README.md#2026-12-02-规范快照)。
+
+精度修正纯文档复验通过。按源码与 ADR-0054 核对四项边界，复查新增相对链接，六份封存原件与基线逐字节一致。 `check:worktree`、`arch:check` 与 `git diff --check` 均退出 0。

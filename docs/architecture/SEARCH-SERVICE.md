@@ -58,7 +58,7 @@ interface DomainSearchStrategy<Intent, SourceHit, Entity, Candidate> {
 ```text
 Authoritative SearchIntent + Agent retrieval hint
 → 日英查询词与地理范围
-→ Google / Hot Pepper / approved sources并行Discovery
+→ 根据当前意图、地点和范围选择结构化发现及已准入 Source Pack
 → Source normalization
 → Brand与Outlet实体解析
 → 硬约束过滤
@@ -66,10 +66,10 @@ Authoritative SearchIntent + Agent retrieval hint
 → 返回RestaurantCandidate Discovery Observation
 → Restaurant Agent选择候选和时机进行Availability检查
 → 返回AvailabilityOffer Observation
-→ Agent选择可订组合或调整Retrieval
+→ Agent 按资格、证据和预算提出展示、继续调查或结束
 ```
 
-目标时间预算：
+现役来源由 [Source Pack](../../src/integrations/restaurant-search/source-packs.ts) 按请求范围计划，证据与规范见 [Capability Matrix](../integrations/CAPABILITY-MATRIX.md)。运行截止和收尾使用 [实际预算](../../src/application/live-read-investigation-budget.ts) 与 [ADR-0045](../decisions/0045-bounded-read-conclusion-reserve.md)。早期面向低时延的目标保留如下，当前已测时延与下一阶段见 [STATUS](../STATUS.md)。
 
 - 0–3秒：Intent与Query。
 - 3–8秒：Discovery、合并、预排序。
