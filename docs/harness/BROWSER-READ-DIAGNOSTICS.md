@@ -19,7 +19,7 @@ P1-F、P2-0 与 T1 的原始补丁、环境和验证记录见 [rev 0.21 封存�
 
 Hybrid Runner 的 `--record-browser` 可保存脱敏 HTML、经遮盖的截图、targets、请求形状和受控动作投影。Recorder 为 `browser-read-recording@6`。`NETWORK_RESOURCE_TYPES` 分别保存 Playwright、CDP Network、Fetch 的原始类型与采用路径；预检及实际请求字段完整性必须可独立核对。未捕获、不安全或超限的响应记 `NOT_REPLAYABLE`，缺运行依赖不从最终 DOM 倒推。 [Recorder 版本](../../src/eval/restaurant/agent-loop/runners/browser-read-recording.ts#L14) · [请求类型扩展](../decisions/0036-script-request-types-and-preflight-draft.md)
 
-本机回放仅用冻结的已审录制与既有 [Replay 实现](../../src/eval/restaurant/agent-loop/runners/replay-read-recording.ts)；固定原始 HAR、trace、SHA、Source Pack、原请求及位置上下文。`openSession` 仍安装对应 Guard，未录请求 abort，无外站或新模型回退。动作重绑定须指向本次观察中唯一目标；缺请求、目标、动作、脚本或动态响应为 `NO_COVERAGE`。静态 DOM、可回放格式、完整回放与现时外站测试分别报告。生成的 `reviewedReads` 须独立复核后才能采用。
+本机回放仅用冻结的已审录制与既有 [Replay 实现](../../src/eval/restaurant/agent-loop/runners/replay-read-recording.ts)；固定原始 HAR、trace、SHA、Source Pack、原请求及位置上下文。`openSession` 仍安装对应 Guard，未录请求 abort，无外站或新模型回退。录制材料因响应未捕获、不安全或超限而缺回放资格时记 `NOT_REPLAYABLE`。动作重绑定须指向本次观察中唯一目标。执行完整 Replay 时，缺必要录制响应、决策序列分叉或动作重绑定失败，记 `REPLAY_INCOMPLETE` 和具体 `stop.reason`，剩余执行记 `NOT_EVALUATED`。静态 DOM、可回放格式、完整回放与现时外站测试分别报告。生成的 `reviewedReads` 须独立复核后才能采用。
 
 保留有界的已审核 GET/HEAD 文档、JSON、文本与必要 JS/CSS。未知查询字段、未捕获的 POST body、媒体和非安全资源不作通过证据；重定向保留原状态/合格 Location，JSON-LD 的可用坐标与公开资源按录制规则处理。逐项核对实际出现的原始页面状态或独立接收端效果。
 

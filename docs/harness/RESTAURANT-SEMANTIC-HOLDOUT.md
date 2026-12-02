@@ -75,7 +75,7 @@ User message → Semantic Interpreter → Proposal Contract → Restaurant Compi
 - `expectedDraft`保留此前事实；稳定槽位的修正替换旧值。Criterion的添加、整体替换或删除必须反映在最终累计数组中。
 - 不要用已暴露Regression、旧分类Criteria Contract标注、文档示例或用来修改Prompt/Contract/实现/Scorer的表达作为Clean Holdout。人工创建Query和Gold本身不污染；用于优化后才污染。
 - 标注时运行`npm run eval:restaurant:semantic:holdout:preflight`；完成后运行`npm run eval:restaurant:semantic:holdout:preflight:complete`。只有`READY_FOR_BASELINE`允许下一步。
-- 任何Prompt、Proposal Schema、Gateway strict transport或Provider配置改动后，首次Clean Baseline前必须先运行已暴露`restaurant-semantic-regression@3`的真实DeepSeek Smoke。它不读取Holdout、不能替代Baseline，并仍需要显式付费网络授权。
+- 任何Prompt、Proposal Schema、Gateway strict transport或Provider配置改动后，首次Clean Baseline前必须先运行已暴露回归集 Gold5（`restaurant-semantic-regression-v5`）的真实DeepSeek Smoke。它不读取Holdout、不能替代Baseline，并仍需要显式付费网络授权。
 - 第一次真实Baseline开始前，runner以独占方式写入Git忽略artifact的`datasetStatus: EXPOSED`与`exposedAt`；其中包含Dataset SHA、git commit SHA、scorer版本和prompt/schema hash。无论成功或中断，该Dataset都不得再次作为Clean Holdout使用。
 - 旧暴露集跨 Prompt 纵向比较 CLI 已退役。其输入 SHA、冻结结果、共同未变 turn 的比较定义与执行入口按 Git `60782a981` 追溯。历史首次 Baseline 与已暴露结果保持原文件及原口径。
 - 已暴露数据继续标明 `baselineEligible: false`。后续如需比较，先批准并冻结新口径，分开同一 Gold、变更 Gold、共同未变及上游阻断的 turn。改变 Gold 无法恢复 Clean 资格，也不能据此跨 cohort 推断改进。原 Baseline artifact 不可修改。

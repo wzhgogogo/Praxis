@@ -1,7 +1,7 @@
 # Eval 专项盘点与退役决策表
 
 - 日期：2026-12-02
-- 状态：第一刀验收完成，待合入复核
+- 状态：第一刀验收完成
 - 基线：本地 `main` `60782a9819f7254f8e86ebfd6f6625f099e4f9d0`，原稀疏工作树 `/private/tmp/praxis-test-hardening-and-trim`。
 - 方法：Git 文件清点、TypeScript AST 依赖索引、常量和路径读取核对、反向引用、既有离线计时。没有运行新的默认/浏览器/模型/Live 测试。
 

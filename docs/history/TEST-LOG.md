@@ -432,3 +432,5 @@ Slice 1 代码与完整门禁验收从净树 `6184d1dfe` 量基线后实施。�
 - 工作树合同 2/2。默认离线 1,995/1,995，104.118s；历史 `bc5d5ab48` 103.906s / 2,034 项、`60782a981` 120.871s / 2,034 项分别保留，单次差值不能单独归因。同 SHA 首轮仅原有 Tabelog document 429 冷却用例失败（open 3，预期 2），未修改断言，保留输出后原样复跑。架构守卫 0 违规、0 陈旧条目。
 - 语义 fixture 15/15 turn；仅用仓库内公开空模板 preflight，为 `READY_FOR_ANNOTATION`，0 sessions、0 turns、0 issues。G2 定向 5/5。
 - 完整浏览器 459.984s，Chromium 565/565（含 G2 5），G6 160/160、40.154s。 [审计](../reviews/EVAL-AUDIT-20261202.md) · [开发](DEVLOG.md#eval-track-c2a-20261202)
+
+已校准网络审计的四类判定、录制与 Replay 的两层状态及 Holdout 的 Gold5 引用，相对实测提交 `b16a6b3bc` 仅改文档，复用全部离线与浏览器门禁。
