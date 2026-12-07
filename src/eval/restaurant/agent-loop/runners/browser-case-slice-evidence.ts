@@ -272,7 +272,8 @@ export function traceBrowserSession(
   const trace = (kind: string, detail: unknown): number => {
     const scoped={...(detail as Record<string,unknown>),sessionRef};
     const sequence = record(kind, scoped);
-    recording?.record(kind, scoped);
+    // The evaluator needs an observation owner. Replay entries retain their native shape.
+    recording?.record(kind, detail);
     return sequence;
   };
   let recordedEntryEvents=0;
