@@ -250,9 +250,6 @@ function assistantSummary(state: RestaurantTaskState, publicView: boolean): stri
       }
       return ["This bounded read-only investigation found no result with evidence strong enough to present. It does not mean every restaurant is unavailable.", ...(publicView ? [] : state.noVerifiedResult?.remainingGaps ?? []), "You can refine the request to start a new investigation."].join("\n");
     case "FAILED": {
-      if (state.failure?.code === "SEMANTIC_INTERPRETATION_FAILED") {
-        return "I couldn't understand the request. Please rephrase it and send your change again.";
-      }
       const resultKind = state.intentDraft?.target?.goal === "RECOMMENDATION"
         ? "evidence-grounded recommendation"
         : "verified availability result";
@@ -638,7 +635,9 @@ export class PersistentRestaurantAgentApplication {
       const semanticFailed = before.failure?.code === "SEMANTIC_INTERPRETATION_FAILED";
       if ((semanticFailed && retry) || (acknowledgement && (semanticFailed || !priorActive))) {
         await this.appendReadRequestMessage(record, input.requestId, input.message);
-        await this.appendAssistant(record, input.requestId);
+        await this.appendAssistant(record, input.requestId, retry
+          ? "I couldn't understand the request. Please rephrase it and send your change again."
+          : undefined);
         await this.notifyCaseUpdate(record);
         return this.project(record);
       }
@@ -1600,14 +1599,15 @@ export class PersistentRestaurantAgentApplication {
     }));
   }
 
-  private async appendAssistant(record: ConversationRecord, requestId: string): Promise<string | undefined> {
+  private async appendAssistant(record: ConversationRecord, requestId: string, reply?: string): Promise<string | undefined> {
     const snapshot = await this.runtime.snapshot(record.rootTaskId);
+    const question = snapshot.domainState.pageQuestion;
     await this.store.appendMessage({
       id: `message:1:${hash(`${record.id}:${requestId}`).slice(0, 24)}`,
       conversationId: record.id,
       role: "ASSISTANT",
-      content: snapshot.domainState.pageQuestion?.requestId === requestId && snapshot.domainState.pageQuestion.result
-        ? pageQuestionSummary(snapshot.domainState.pageQuestion.result) : assistantSummary(snapshot.domainState,this.redactProviderErrors),
+      content: reply ?? (question?.requestId === requestId && question.result
+        ? pageQuestionSummary(question.result) : assistantSummary(snapshot.domainState,this.redactProviderErrors)),
       requestId: `assistant:${requestId}`,
       createdAt: this.clock.now().toISOString(),
     });
