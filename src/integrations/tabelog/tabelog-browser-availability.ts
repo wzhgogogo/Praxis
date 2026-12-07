@@ -123,7 +123,7 @@ function mergeOutlets<T extends { sourceUrl: string }>(listed: T | undefined, di
 function diagnosticUrl(value: string): string {
   try {
     const url = new URL(value);
-    const searchQuery = /^\/en\/(?:tokyo\/)?rstLst\/$/.test(url.pathname) ? url.searchParams.get("sw") : undefined;
+    const searchQuery = /^\/en\/(?:[a-z-]+\/)?rstLst\/$/.test(url.pathname) ? url.searchParams.get("sw") : undefined;
     url.search = searchQuery === null || searchQuery === undefined ? "" : `?sw=${encodeURIComponent(searchQuery)}`;
     url.hash = "";
     return url.toString();

@@ -161,7 +161,7 @@ export class RestaurantBookingTerms implements RestaurantBookingTermsRead {
         signal.throwIfAborted();
         if(Date.parse(this.now())>=readDeadline)throw Object.assign(new Error("B1 terms reached conclusion reserve"),{termsReason:"RESERVE"});
         if(answer.status==="UNVERIFIED"&&answer.reason==="BUDGET_EXHAUSTED")throw Object.assign(new Error("B1 terms model budget exhausted"),{termsReason:"BUDGET"});
-        this.record(view,answer.status==="UNVERIFIED"?"QUESTION_UNVERIFIED":answer.status==="NOT_STATED"?"NOT_STATED":"ANSWERED",
+        this.record(view,answer.status==="ANSWERED"?"ANSWERED":answer.status==="NOT_STATED"?"NOT_STATED":"QUESTION_UNVERIFIED",
           {topic:question===cardQuestion?"card":"cancellation",...(answer.status==="UNVERIFIED"?{answerReason:answer.reason}:{}),pageCount:documents.length,boundPageCount:documents.length});
         return {answer,pages:structuredClone(documents)};
       };

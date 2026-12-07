@@ -46,6 +46,7 @@ interface WorkspaceElements {
   'saved': HTMLButtonElement;
   'saved-count': HTMLElement;
   'understanding-error': HTMLElement;
+  'scope-notice': HTMLElement;
   'progress': HTMLElement;
   'stages': HTMLElement;
   'stop': HTMLButtonElement;

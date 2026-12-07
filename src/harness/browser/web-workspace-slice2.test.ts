@@ -310,6 +310,32 @@ for(const size of sizes){
     finally { await context.close(); await host.close(); }
   });
 
+  if(size.name==="mobile") test("Workspace slice2: an out-of-scope message displays a notice and keeps the active card", {timeout:25_000}, async()=>{
+    const outside = "Buy me a Shinkansen ticket";
+    const host = await startWorkspaceFixture({semanticProposal:message=>message===outside
+      ? {schemaVersion:"5",scope:"OUT_OF_SCOPE",scopeReason:"UNSUPPORTED_ACTION",facts:[]} : undefined});
+    const browser = await fixtureBrowser(), context = await browser.newContext({baseURL:host.baseUrl,viewport:size}),page = await tracedPage(context);
+    try {
+      await start(page,host,"Dinner for 2");
+      await page.locator("#next").click();
+      const restaurant = await page.locator("#restaurant-name").innerText();
+      const calls = [host.searches.length,host.providerCalls.length];
+      await page.locator("#message").fill(outside);
+      await page.getByRole("button",{name:"Send",exact:true}).click();
+      await page.locator("#scope-notice").waitFor({state:"visible"});
+      assert.match(await page.locator("#scope-notice").innerText(),/restaurant recommendations and availability in Japan/);
+      assert.equal(await page.locator("#candidate-panel").isVisible(),true);
+      assert.equal(await page.locator("#restaurant-name").innerText(),restaurant);
+      assert.deepEqual([host.searches.length,host.providerCalls.length],calls);
+      await page.locator("#message").fill("Make it three people");
+      await page.getByRole("button",{name:"Send",exact:true}).click();
+      await ready(page);
+      await page.getByRole("button",{name:"3 guests",exact:true}).waitFor();
+      assert.equal(await page.locator("#scope-notice").isVisible(),false);
+    } catch (error) { await failureDiagnostic(page,host); throw error; }
+    finally { await context.close(); await host.close(); }
+  });
+
   if(size.name==="mobile")test("Workspace slice2 "+size.name+": partial source failure keeps qualified results and places the notice at the batch end",{timeout:25_000},async()=>{
     const host=await startWorkspaceFixture({outcome:"partial"}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await tracedPage(context);
     try{

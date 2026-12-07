@@ -1,3 +1,4 @@
+import { inJapan, observedJapanCountry, possiblyJapaneseCoordinates } from "../restaurant-search/japan-geography.js";
 import {restaurantReserveCancelled} from "../../domains/restaurant/read-time-reserve.js";
 import {generalDiscoveryCategory} from "../../domains/restaurant/discovery-planner.js";
 import { restaurantFailureCode, type RestaurantFailureCode } from "../../domains/restaurant/failure-codes.js";
@@ -32,12 +33,6 @@ function possibleNamedOutlet(query:string,name:string):boolean {
 function addressLocalities(observation:UntrustedGooglePlaceObservation):string[]{
   return (observation.addressComponents??[]).filter(c=>c.types.some(t=>t==="locality"||t.startsWith("sublocality")||t.startsWith("administrative_area_level_")))
     .flatMap(c=>[c.longText,...(c.shortText?[c.shortText]:[])]);
-}
-
-function inTokyo(observation:UntrustedGooglePlaceObservation):boolean {
-  const prefectures=observation.addressComponents?.filter(c=>c.types.includes("administrative_area_level_1"));
-  return prefectures?.length?prefectures.some(c=>/^(?:tokyo(?:to)?|東京都)$/iu.test(c.longText.normalize("NFKC")))
-    :/東京都|(?:^|[\s,])Tokyo(?:[\s,]|$)/iu.test(observation.formattedAddress??"");
 }
 
 function coordinates(place: GooglePlacesRawPlace): { latitude?: number; longitude?: number } | undefined {
@@ -182,7 +177,7 @@ function publicNamedLocationObservations(places: readonly GooglePlacesRawPlace[]
 }
 
 function namedLocationResolutionError(
-  code: "GOOGLE_LOCATION_UNRESOLVED" | "GOOGLE_LOCATION_AMBIGUOUS",
+  code: "GOOGLE_LOCATION_UNRESOLVED" | "GOOGLE_LOCATION_AMBIGUOUS" | "GOOGLE_LOCATION_OUTSIDE_JAPAN",
   message: string,
   places: readonly GooglePlacesRawPlace[],
 ): GooglePlacesError & { publicLocationObservations: PublicNamedLocationObservation[] } {
@@ -287,7 +282,7 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
     const names=new Map<string,string>();
     if(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(query))for(const place of places.slice(0,this.maxResults)){
       const id=string(place.id);
-      if(!id||!inTokyo(rawObservation(place))||possibleNamedOutlet(query,string(place.displayName?.text)??""))continue;
+      if(!id||!inJapan(rawObservation(place))||possibleNamedOutlet(query,string(place.displayName?.text)??""))continue;
       const name=await this.japaneseName(id,readRunId,signal);names.set(id,name.text);
     }
     return names;
@@ -295,7 +290,10 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
 
   private readonly addressObservations = new Map<string, { point: string; read: Promise<{ addressComponents?: Array<{ longText: string; shortText?: string; types: string[] }>; addressObservation: import("../../domains/restaurant/contracts.js").LocationAddressObservation }> }>();
 
-  async observeCoordinateAddress(location: { latitude: number; longitude: number }, readRunId: string | undefined, signal: AbortSignal) {
+  async observeCoordinateAddress(location: { latitude: number; longitude: number }, readRunId: string | undefined, signal: AbortSignal): Promise<{
+    addressComponents?: NonNullable<UntrustedGooglePlaceObservation["addressComponents"]>;
+    addressObservation: import("../../domains/restaurant/contracts.js").LocationAddressObservation;
+  }> {
     const key = readRunId ?? "unscoped", point = JSON.stringify([location.latitude, location.longitude]);
     const prior = this.addressObservations.get(key);
     const unavailable = (reasonCode: string) => ({ addressObservation: { source: "GOOGLE_GEOCODING", observedAt: this.now(), status: "UNAVAILABLE" as const, reasonCode } });
@@ -314,6 +312,19 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
     })();
     this.addressObservations.set(key, { point, read });
     return read;
+  }
+
+  async verifyCoordinateLocation(location: { latitude:number; longitude:number; addressComponents?: NonNullable<Parameters<typeof observedJapanCountry>[0]> },
+      readRunId: string | undefined, signal: AbortSignal, requireCountry = false) {
+    if (!possiblyJapaneseCoordinates(location) || observedJapanCountry(location.addressComponents) === false) {
+      throw new GooglePlacesError("GOOGLE_LOCATION_OUTSIDE_JAPAN", "Restaurant discovery is only available in Japan");
+    }
+    if (!requireCountry || inJapan(location)) return;
+    const address = await this.observeCoordinateAddress(location, readRunId, signal);
+    if (observedJapanCountry(address.addressComponents) === false) {
+      throw new GooglePlacesError("GOOGLE_LOCATION_OUTSIDE_JAPAN", "Google located the device outside Japan");
+    }
+    if (!inJapan(address)) throw new GooglePlacesError("GOOGLE_LOCATION_UNRESOLVED", "The device country could not be confirmed");
   }
 
   /**
@@ -367,9 +378,16 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
     if (!placeId || !label || !resolved) {
       throw namedLocationResolutionError("GOOGLE_LOCATION_UNRESOLVED", `Google Places could not resolve coordinates for the named location ${JSON.stringify(query)}. Observations: ${sourceObservations}`, places);
     }
+    const observation = rawObservation(place!);
+    if (observedJapanCountry(observation.addressComponents) === false) {
+      throw namedLocationResolutionError("GOOGLE_LOCATION_OUTSIDE_JAPAN", "Google located the requested place outside Japan", places);
+    }
     const distance = context ? googleDiscoveryGeoDiagnostics({ location: resolved }, { evaluationLocation: { ...context, label: "bound location context" } }).distanceMeters : undefined;
     if (distance !== undefined && distance > MAX_NAMED_LOCATION_CONTEXT_DISTANCE_METERS) {
       throw namedLocationResolutionError("GOOGLE_LOCATION_AMBIGUOUS", `Named location is ${Math.round(distance)} meters from the bound context, exceeding ${MAX_NAMED_LOCATION_CONTEXT_DISTANCE_METERS}. Observations: ${sourceObservations}`, places);
+    }
+    if (!possiblyJapaneseCoordinates({latitude:resolved.latitude!,longitude:resolved.longitude!})) {
+      throw namedLocationResolutionError("GOOGLE_LOCATION_OUTSIDE_JAPAN", "Google located the requested place outside Japan", places);
     }
     const observedAt = this.now();
     const radiusMeters = request.intent.area.radiusMeters ?? NAMED_PLACE_NEARBY_RADIUS_METERS;
@@ -406,7 +424,7 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
     const namedLocation=area&&!area.coordinates&&!request.continuation?await this.resolveNamedNearbyLocation(request,signal):{};
     const locationContext=area?.coordinates?{latitude:area.coordinates.latitude,longitude:area.coordinates.longitude,radiusMeters:area.radiusMeters??DEFAULT_NEARBY_RADIUS_METERS,label:area.query,areaMatchBasis:"TASK_LOCATION_RADIUS" as const}
       :request.continuation?.locationContext??namedLocation.location;
-    const textQuery=`${query} ${area?.query??"Tokyo"}`;
+    const textQuery=`${query} ${area?.query??"Japan"}`;
     const selectedId=reference?.restaurant.sourceIds.googlePlaces;
     const read=async(pageToken?:string)=>{
       if(!this.hasBudget(request.readRunId))throw new GooglePlacesError("GOOGLE_LOCAL_REQUEST_BUDGET_EXCEEDED","Named-outlet lookup exhausted the enclosing Google budget");
@@ -429,7 +447,7 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
     const japanese=selectedId?new Map<string,string>():await this.namedJapaneseAliases(query,pages.flatMap(p=>p.places),request.readRunId,signal);
     const candidates=[...new Map(pages.flatMap(page=>page.places).map(place=>[place.id,place])).values()].flatMap(place=>{
       const o=rawObservation(place);
-      if(!inTokyo(o)||!selectedId&&!possibleNamedOutlet(query,o.displayName??"")&&outletNameKey(japanese.get(o.placeId??"")??"")!==key)return [];
+      if(!inJapan(o)||!selectedId&&!possibleNamedOutlet(query,o.displayName??"")&&outletNameKey(japanese.get(o.placeId??"")??"")!==key)return [];
       const result=groundGoogleDiscovery(o,{...groundingIntent(request.intent),timezone:request.intent.timezone,observedAt,requestFingerprint:restaurantSearchIntentFingerprint(request.intent),areaQuery:area?.query??"",...(locationContext?{evaluationLocation:locationContext}:{})});
       return result.accepted?[{...result,evidence:{...result.evidence,claims:{...result.evidence.claims,
         namedOutletLocalities:addressLocalities(o)}}}]:[];
@@ -440,7 +458,7 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
     const sourceNames=await this.observedSourceNames(accepted.map(r=>r.candidate),request.readRunId);
     return {candidates:accepted.map(r=>({...r.candidate,matchReasons:area?r.candidate.matchReasons:[`Location from named outlet resolution: ${r.candidate.restaurant.address}`],warnings:unique?[]:candidates.length===1?["Google lists this outlet under a different name."]:["Confirm which branch or area you mean; the outlet name is not uniquely resolved."]})),evidence:[...(namedLocation.evidence?[namedLocation.evidence]:[]),...accepted.flatMap(r=>{
       const {areaQuery:_area,areaMatch:_match,...claims}=r.evidence.claims as RestaurantReadEvidence["claims"];
-      return [{...r.evidence,claims:{...(area?r.evidence.claims:claims),...(!area?{locationBasis:"NAMED_OUTLET_RESOLUTION"}:{}),namedOutletStatus:status,requestedOutletName:query,serviceArea:"Tokyo",namedOutletCandidateCount:candidates.length,namedOutletSearchComplete:!pages.at(-1)!.nextPageToken,
+      return [{...r.evidence,claims:{...(area?r.evidence.claims:claims),...(!area?{locationBasis:"NAMED_OUTLET_RESOLUTION"}:{}),namedOutletStatus:status,requestedOutletName:query,serviceArea:"Japan",namedOutletCandidateCount:candidates.length,namedOutletSearchComplete:!pages.at(-1)!.nextPageToken,
         ...(reference?{userSelectionEventId:reference.userEventId,...Object.fromEntries(["googlePlaces","tabelog","tablecheck"].flatMap(key=>reference.restaurant.sourceIds[key]?[[`selectedIdentity:${key}`,reference.restaurant.sourceIds[key]!]]:[]))}:{})}},...r.additionalEvidence,...sourceNames.filter(e=>e.candidateId===r.candidate.restaurant.id)];
     })],continuation:{intentFingerprint:restaurantSearchIntentFingerprint(request.intent),usedPageTokens:first.nextPageToken?[first.nextPageToken]:[],pagesRead:pages.length,exhausted:true,...(!selectedId?{sourceRequestContext:{textQuery}}:{}),...(locationContext?{locationContext}:{}),...(!unique&&accepted.length?{lastFailureCode:"ENTITY_MATCH_UNCERTAIN" as const}:{})},
       metadata:{provider:"GOOGLE_PLACES" as const,route:this.executionRoute,latencyMs:Date.now()-startedAt,googleRequests:this.googleRequestUsage(request.readRunId),
@@ -460,6 +478,13 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
         metadata: { provider: "GOOGLE_PLACES" as const, route: this.executionRoute, latencyMs: Date.now() - startedAt, googleRequests: this.googleRequestUsage(request.readRunId) },
       };
     }
+    const boundLocation = request.discoveryQuery?.location ?? request.continuation?.locationContext;
+    const taskCoordinates = request.intent.area?.coordinates;
+    if (boundLocation) await this.verifyCoordinateLocation(boundLocation, request.readRunId, signal);
+    if (taskCoordinates) await this.verifyCoordinateLocation({ ...taskCoordinates,
+      ...(boundLocation?.latitude === taskCoordinates.latitude && boundLocation.longitude === taskCoordinates.longitude
+        ? { addressComponents: boundLocation.addressComponents } : {}),
+    }, request.readRunId, signal, taskCoordinates.source === "DEVICE");
     if(request.intent.target?.selectionScope==="SPECIFIC_OUTLET"&&request.intent.target.query.trim())return this.searchNamedOutlet(request,signal,reference);
     if(!request.intent.area)throw new GooglePlacesError("GOOGLE_LOCATION_UNRESOLVED","Open-ended search requires a user area");
     const nearbyCategory = request.discoveryQuery?.keyword||request.discoveryRetrieval?.keyword ? undefined
@@ -534,7 +559,8 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
     };
     const groundPage = (places: typeof first.places) => places.map((place) => {
       const observation = rawObservation(place);
-      const result = groundGoogleDiscovery(observation, groundingInput);
+      const result = inJapan(observation) ? groundGoogleDiscovery(observation, groundingInput)
+        : { accepted: false as const, reasonCode: "GOOGLE_LOCATION_OUTSIDE_JAPAN" as const };
       return { result, observation, sourcePlaceId: observation.placeId, diagnostics: googleDiscoveryGeoDiagnostics(observation, groundingInput) };
     });
     const grounded = groundPage(first.places);

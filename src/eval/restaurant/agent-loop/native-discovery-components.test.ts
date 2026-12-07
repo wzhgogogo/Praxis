@@ -96,9 +96,9 @@ test("coordinate-only discovery passes source-attributed address observations, i
       click: async () => {}, fill: async () => {}, select: async () => [], waitFor: async () => {}, screenshot: async () => new Uint8Array(), close: async () => {},
     };
     const search = new NativeRestaurantSearch({ openSession: async () => session }, locality, fixtureRetrieval, () => reference.toISOString(), undefined, { decide: async input => { modelInputs.push(input.goal.location); return { type: "REQUEST_HUMAN_HELP", reason: "Fixture input observed; stop without navigation" }; } }, undefined, undefined, { maxAutomaticElapsedMs: 300_000,  maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24 }, discoveryPackNetworkPolicy([tabelogDiscoveryPack]), [tabelogDiscoveryPack]);
-    await search.search({ intent: { timezone: "Asia/Tokyo", area: { query: "nearby", coordinates: { latitude: 1, longitude: 2, observedAt: reference.toISOString(), source: "DEVICE" } }, criteria: [], target: { goal: "RECOMMENDATION", query: "restaurants nearby" } }, readRunId: `coordinate-input-${failure}` }, new AbortController().signal);
+    await search.search({ intent: { timezone: "Asia/Tokyo", area: { query: "nearby", coordinates: { latitude: 35.66, longitude: 139.7, observedAt: reference.toISOString(), source: "EVALUATION" } }, criteria: [], target: { goal: "RECOMMENDATION", query: "restaurants nearby" } }, readRunId: `coordinate-input-${failure}` }, new AbortController().signal);
     assert.equal(modelInputs.length, 1);
-    assert.deepEqual(modelInputs[0], { latitude: 1, longitude: 2, radiusMeters: 1000,label:"nearby",name:"nearby",areaMatchBasis:"TASK_LOCATION_RADIUS",
+    assert.deepEqual(modelInputs[0], { latitude: 35.66, longitude: 139.7, radiusMeters: 1000,label:"nearby",name:"nearby",areaMatchBasis:"TASK_LOCATION_RADIUS",
       ...(!failure ? { addressComponents: [{ longText: "Observed district", types: ["sublocality"] }] } : {}),
       addressObservation: { source: "GOOGLE_GEOCODING", observedAt: reference.toISOString(), status: failure ? "UNAVAILABLE" : "OBSERVED", ...(failure ? { reasonCode: "GOOGLE_SERVICE_QUOTA_OR_PERMISSION" } : {}) } });
     assert.equal(locality.googleRequestUsage(`coordinate-input-${failure}`).total, 1);

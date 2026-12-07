@@ -10,12 +10,14 @@ import type {
   RestaurantSemanticProposal,
   RestaurantSemanticValue,
 } from "./semantic-proposal.js";
+import type { RestaurantScopeReason } from "./restaurant-scope.js";
 import { bindRestaurantRelativeDate } from "./relative-date-binding.js";
 import { materializeRestaurantTemporalFacts } from "./temporal-materialization.js";
 
 export type RestaurantSemanticCompilation =
   | { status: "COMPILED"; patch: RestaurantIntentPatch }
-  | { status: "CONFLICT"; conflict: RestaurantSemanticConflict };
+  | { status: "CONFLICT"; conflict: RestaurantSemanticConflict }
+  | { status: "OUT_OF_SCOPE"; reason: RestaurantScopeReason };
 
 function semanticValueKey(value: RestaurantSemanticValue): string {
   switch (value.kind) {
@@ -225,6 +227,7 @@ export function compileRestaurantSemanticProposal(
   proposal: RestaurantSemanticProposal,
   temporalContext?: { referenceTime: string; timezone: "Asia/Tokyo"; message?: string },
 ): RestaurantSemanticCompilation {
+  if (proposal.scope === "OUT_OF_SCOPE") return { status: "OUT_OF_SCOPE", reason: proposal.scopeReason };
   const conflict = findConflict(proposal);
   if (conflict) return { status: "CONFLICT", conflict };
   if (temporalContext?.message !== undefined) {

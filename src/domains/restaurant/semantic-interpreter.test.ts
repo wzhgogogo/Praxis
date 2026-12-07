@@ -22,8 +22,8 @@ class QueuedGateway implements ModelGateway {
   }
 }
 
-test("Semantic prompt v29 binds relative-day directives; viewing context instructions stay conditional",()=>{
-  const baseline=JSON.parse(readFileSync(new URL("./fixtures/semantic-prompt-v29-sha.json",import.meta.url),"utf8")) as {rows:Array<{input:Parameters<typeof buildRestaurantSemanticInterpreterSystemPrompt>[0];sha256:string}>};
+test("Semantic prompt v30 binds relative-day directives; viewing context instructions stay conditional",()=>{
+  const baseline=JSON.parse(readFileSync(new URL("./fixtures/semantic-prompt-v30-sha.json",import.meta.url),"utf8")) as {rows:Array<{input:Parameters<typeof buildRestaurantSemanticInterpreterSystemPrompt>[0];sha256:string}>};
   for(const row of baseline.rows){
     const plain=buildRestaurantSemanticInterpreterSystemPrompt(row.input);
     assert.equal(createHash("sha256").update(plain).digest("hex"),row.sha256);
@@ -50,7 +50,7 @@ test("Semantic Interpreter sends the proposal schema and separates user data fro
   const gateway = new QueuedGateway([
     response(
       JSON.stringify({
-        schemaVersion: "4",
+        schemaVersion: "5", scope: "IN_SCOPE", scopeReason: null,
         facts: [
           {
             field: "PARTY_SIZE",
@@ -80,14 +80,14 @@ test("Semantic Interpreter sends the proposal schema and separates user data fro
   assert.equal(gateway.calls.length, 1);
   const request = gateway.calls[0]!;
   assert.equal(request.purpose, "restaurant_semantic_interpret");
-  assert.equal(request.promptVersion, "v29");
+  assert.equal(request.promptVersion, "v30");
   assert.match(request.messages[0]!.content, /even when no visit date or time is given/);
   assert.match(request.messages[0]!.content, /neither a visit date\/time nor booking wording/);
   assert.match(request.messages[0]!.content, /keep its AVAILABILITY goal without re-emitting TARGET/);
   assert.match(request.messages[0]!.content, /Every descriptive qualifier in a condition must correspond to words the user actually supplied/);
   assert.deepEqual(request.outputSchema, {
     name: "restaurant-semantic-proposal",
-    version: "4",
+    version: "5",
     jsonSchema: RESTAURANT_SEMANTIC_PROPOSAL_JSON_SCHEMA,
   });
   assert.equal(request.responseFormat, "JSON_SCHEMA");
@@ -114,7 +114,7 @@ test("Semantic Interpreter sends the proposal schema and separates user data fro
 });
 
 test("Semantic Interpreter preserves an existing target scope in its bounded model context", async () => {
-  const gateway = new QueuedGateway([response(JSON.stringify({ schemaVersion: "4", facts: [] }))]);
+  const gateway = new QueuedGateway([response(JSON.stringify({ schemaVersion: "5", scope: "IN_SCOPE", scopeReason: null, facts: [] }))]);
   const result = await new RestaurantSemanticInterpreter(gateway).interpret({
     taskId: "target-context",
     message: "Keep the same request.",
@@ -138,20 +138,20 @@ test("named outlet survives supplemental visit inputs and goal changes while exp
     goalBasis: { type: "SPECIFIC_TIME_MEAL" as const, reason: "Current visit details change the delivery goal, not the named outlet.", quotes: ["Tomorrow between 19:00 and 19:30", "for two people"] },
   });
   const gateway = new QueuedGateway([
-    response(JSON.stringify({ schemaVersion: "4", facts: [{ field: "TARGET", operation: "ASSERT", value: {
+    response(JSON.stringify({ schemaVersion: "5", scope: "IN_SCOPE", scopeReason: null, facts: [{ field: "TARGET", operation: "ASSERT", value: {
       ...named("RECOMMENDATION"), goalBasis: { type: "JUDGMENT", reason: "User names one outlet without visit time.", quotes: ["Sushi Dai"] },
     } }] })),
-    response(JSON.stringify({ schemaVersion: "4", facts: [
+    response(JSON.stringify({ schemaVersion: "5", scope: "IN_SCOPE", scopeReason: null, facts: [
       { field: "TARGET", operation: "CORRECT", value: named("AVAILABILITY") },
       { field: "DATE", operation: "ASSERT", value: { kind: "DATE", relativeDay: "TOMORROW", raw: "Tomorrow" } },
       { field: "TIME_WINDOW", operation: "ASSERT", value: { kind: "TIME_WINDOW", earliest: "19:00", latest: "19:30", raw: "between 19:00 and 19:30" } },
       { field: "PARTY_SIZE", operation: "ASSERT", value: { kind: "PARTY_SIZE", value: 2, source: "EXPLICIT" } },
       { field: "AREA", operation: "ASSERT", value: { kind: "AREA", query: "Tsukiji" } },
     ] })),
-    response(JSON.stringify({ schemaVersion: "4", facts: [{ field: "TARGET", operation: "CORRECT", value: {
+    response(JSON.stringify({ schemaVersion: "5", scope: "IN_SCOPE", scopeReason: null, facts: [{ field: "TARGET", operation: "CORRECT", value: {
       ...named("AVAILABILITY", "Sushi A"), goalBasis: { type: "JUDGMENT", reason: "User explicitly names a replacement.", quotes: ["Sushi A instead"] },
     } }] })),
-    response(JSON.stringify({ schemaVersion: "4", facts: [{ field: "TARGET", operation: "CORRECT", value: {
+    response(JSON.stringify({ schemaVersion: "5", scope: "IN_SCOPE", scopeReason: null, facts: [{ field: "TARGET", operation: "CORRECT", value: {
       kind: "TARGET", goal: "RECOMMENDATION", query: "other restaurants in Ginza", selectionScope: "OPEN_ENDED",
       goalBasis: { type: "JUDGMENT", reason: "User withdraws the named destination.", quotes: ["Forget the named place", "other restaurants in Ginza"] },
     } }] })),
@@ -183,8 +183,8 @@ test("named outlet survives supplemental visit inputs and goal changes while exp
 
 test("Semantic Interpreter rejects a structurally valid-looking state patch", async () => {
   const gateway = new QueuedGateway([
-    response(JSON.stringify({ schemaVersion: "4", facts: [], statePatch: { phase: "SEARCHING" } })),
-    response(JSON.stringify({ schemaVersion: "4", facts: [], statePatch: { phase: "SEARCHING" } })),
+    response(JSON.stringify({ schemaVersion: "5", scope: "IN_SCOPE", scopeReason: null, facts: [], statePatch: { phase: "SEARCHING" } })),
+    response(JSON.stringify({ schemaVersion: "5", scope: "IN_SCOPE", scopeReason: null, facts: [], statePatch: { phase: "SEARCHING" } })),
   ]);
   const interpreter = new RestaurantSemanticInterpreter(gateway);
 
@@ -207,7 +207,7 @@ test("closed-party and open-group proposals stay distinct through the semantic b
   // infer either case correctly. Real-model quality remains a separately
   // authorized evaluation concern.
   const closedGateway = new QueuedGateway([response(JSON.stringify({
-    schemaVersion: "4",
+    schemaVersion: "5", scope: "IN_SCOPE", scopeReason: null,
     facts: [{ field: "PARTY_SIZE", operation: "ASSERT", value: { kind: "PARTY_SIZE", value: 2, source: "INFERRED_CLOSED_PARTY" } }],
   }))]);
   const closed = await new RestaurantSemanticInterpreter(closedGateway).interpret({
@@ -226,7 +226,7 @@ test("closed-party and open-group proposals stay distinct through the semantic b
   assert.match(prompt, /do not add\s+"suitable for"/i);
   assert.match(prompt, /paraphrase cannot change the strength determined from the\s+original user meaning/i);
 
-  const openGateway = new QueuedGateway([response(JSON.stringify({ schemaVersion: "4", facts: [] }))]);
+  const openGateway = new QueuedGateway([response(JSON.stringify({ schemaVersion: "5", scope: "IN_SCOPE", scopeReason: null, facts: [] }))]);
   const open = await new RestaurantSemanticInterpreter(openGateway).interpret({
     taskId: "open-group", message: "Find somewhere for a team dinner in Shibuya.", referenceTime: "2026-09-18T09:00:00+09:00", timezone: "Asia/Tokyo",
   });
@@ -249,7 +249,7 @@ test("party-size transport preserves an enumerated or explicit count and never s
   ] as const;
 
   for (const item of cases) {
-    const gateway = new QueuedGateway([response(JSON.stringify({ schemaVersion: "4", facts: item.facts }))]);
+    const gateway = new QueuedGateway([response(JSON.stringify({ schemaVersion: "5", scope: "IN_SCOPE", scopeReason: null, facts: item.facts }))]);
     const result = await new RestaurantSemanticInterpreter(gateway).interpret({
       taskId: item.id,
       message: item.message,
@@ -312,5 +312,21 @@ test("ADR-0044 fabricated or prior-turn quotes fail through the existing semanti
     assert.equal(result.status, "INVALID_MODEL_OUTPUT");
     if (result.status === "INVALID_MODEL_OUTPUT") assert.match(result.errors.join(" "), /goalBasis.*current (?:user )?message/);
     assert.equal(gateway.calls.length, 2, "no attempt beyond the existing bound");
+  }
+});
+
+test("3e-dev-09 in-scope landmarks, cuisines and store names compile through the current proposal wire", async () => {
+  const {japanScopeDevelopment} = await import("../../eval/restaurant/semantic/japan-scope-development.js");
+  for (const [id,message] of japanScopeDevelopment.falsePositives) {
+    const facts = [{field:"TARGET",operation:"ASSERT",value:{
+      kind:"TARGET",goal:"RECOMMENDATION",query:message,
+      goalBasis:{type:"JUDGMENT",reason:"The fixture requests a Japanese restaurant",quotes:[message]},
+    }}];
+    const gateway = new QueuedGateway([response(JSON.stringify({schemaVersion:"5",scope:"IN_SCOPE",scopeReason:null,facts}))]);
+    const result = await new RestaurantSemanticInterpreter(gateway).interpret({taskId:id,message,
+      timezone:"Asia/Tokyo",referenceTime:japanScopeDevelopment.referenceTime});
+    assert.equal(result.status,"PROPOSED",id);
+    if (result.status === "PROPOSED") assert.equal(compileRestaurantSemanticProposal(result.proposal).status,"COMPILED",id);
+    assert.equal(gateway.calls.length,1,id);
   }
 });

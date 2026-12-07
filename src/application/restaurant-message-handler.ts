@@ -47,7 +47,8 @@ export async function restaurantEventForMessage(
     };
   }
   const compilation = compileRestaurantSemanticProposal(interpreted.proposal, { referenceTime: input.referenceTime, timezone: input.timezone, message: input.message });
-  if (compilation.status !== "COMPILED") {
+  if (compilation.status === "OUT_OF_SCOPE") return { type: "OUT_OF_SCOPE_REQUEST_REJECTED", reason: compilation.reason };
+  if (compilation.status === "CONFLICT") {
     return { type: "SEMANTIC_CONFLICT_RECORDED", conflict: compilation.conflict };
   }
   const supplemented = await supplementMissingAvailabilityPartySize({

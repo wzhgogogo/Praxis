@@ -1,0 +1,77 @@
+{
+  "promptVersion": "v30",
+  "sourceSHA256": "e2af5ccade1eda15f6620383266a768852ea0a36aff43bc2d0891ced1f1f2c87",
+  "rows": [
+    {
+      "input": {
+        "referenceTime": "2026-10-29T10:00:00.000Z",
+        "timezone": "Asia/Tokyo",
+        "retryAttempt": 1
+      },
+      "sha256": "3c345e44922336593ce5232bc9f5b6170b7bd5c3ce2e35f7809e8d9388fc08d2"
+    },
+    {
+      "input": {
+        "referenceTime": "2026-10-29T10:00:00.000Z",
+        "timezone": "Asia/Tokyo",
+        "retryAttempt": 2
+      },
+      "sha256": "759fff04e97349ac90b6b0228bf45094f794d9d85eaaeaa22ea44cc4d79d8d91"
+    },
+    {
+      "input": {
+        "referenceTime": "2026-10-29T10:00:00.000Z",
+        "timezone": "Asia/Tokyo",
+        "currentDraft": {
+          "schemaVersion": "3",
+          "timezone": "Asia/Tokyo",
+          "criteria": [],
+          "target": {
+            "goal": "AVAILABILITY",
+            "query": "Sushi Dai",
+            "selectionScope": "SPECIFIC_OUTLET"
+          },
+          "date": "2026-11-02",
+          "timeWindow": {
+            "earliest": "19:00",
+            "latest": "19:30"
+          },
+          "partySize": 2,
+          "area": {
+            "query": "Tokyo"
+          }
+        },
+        "retryAttempt": 1
+      },
+      "sha256": "6bffc8f34f61f0438bfb0b0de33786de6b97baf752f97931d38d3a00951fe463"
+    },
+    {
+      "input": {
+        "referenceTime": "2026-10-29T10:00:00.000Z",
+        "timezone": "Asia/Tokyo",
+        "currentDraft": {
+          "schemaVersion": "3",
+          "timezone": "Asia/Tokyo",
+          "criteria": [],
+          "target": {
+            "goal": "AVAILABILITY",
+            "query": "Sushi Dai",
+            "selectionScope": "SPECIFIC_OUTLET"
+          },
+          "date": "2026-11-02",
+          "timeWindow": {
+            "earliest": "19:00",
+            "latest": "19:30"
+          },
+          "partySize": 2,
+          "area": {
+            "query": "Tokyo"
+          }
+        },
+        "retryAttempt": 2
+      },
+      "sha256": "1650cda0dc8ffc913967f5d05b6d825d7fee9a55efd0e99ebc4af1e46931da48"
+    }
+  ],
+  "status": "current executable / frozen regression; replaces v26-only prompt byte pin"
+}

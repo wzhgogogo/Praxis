@@ -33,7 +33,7 @@ test("stage scorer assigns valid but wrong meaning to Semantic Interpreter", () 
     schemaVersion: "4",
     facts: [{ field: "PARTY_SIZE", operation: "ASSERT", value: { kind: "PARTY_SIZE", value: 3 } }],
   };
-  assert.equal(validateRestaurantSemanticProposal(wrongMeaning).valid, true);
+  assert.equal(validateRestaurantSemanticProposal({...wrongMeaning,schemaVersion:"5",scope:"IN_SCOPE",scopeReason:null}).valid, true);
   const score = scoreRestaurantSemanticTurn({
     actualProposal: wrongMeaning,
     expectedProposal,

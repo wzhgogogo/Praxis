@@ -23,7 +23,7 @@ export async function prepareReplay(directory:string){
       const body=JSON.parse(r.response.outputText) as Record<string,unknown>;
       const expected=r.request.purpose==="restaurant_agent_decide"?{action:body.type,...(body.candidateId?{candidateId:body.candidateId}:{}),...(Array.isArray(body.candidateIds)&&body.candidateIds.length?{candidateIds:body.candidateIds}:{}),...(body.type==="ASK_USER"?{asks:r.turn==="INITIAL"&&path==="P3"?"DATE":"PARTY"}:{})}
         :r.request.purpose==="restaurant_page_question"?questionExpectation(r.request)
-        :r.request.purpose==="restaurant_semantic_interpret"?{schemaVersion:"4",facts:body.facts}
+        :r.request.purpose==="restaurant_semantic_interpret"?{schemaVersion:r.request.outputSchema?.version,facts:body.facts}
         :r.request.purpose==="restaurant_party_size_supplement"?{supplement:{status:"UNKNOWN",partySize:0}}:r.request.purpose==="browser_read_decide"?{action:"COMPLETE"}:{selections:[]};
       rows.push({id:`${path}-${variant}-${i+1}`,path,variant,turn:r.turn,request:r.request,expected});
     }
@@ -57,7 +57,8 @@ export function checkReplay(row:ReplayRow,outputText:string){
     const expected=(e.facts as Array<{field:string;value:Record<string,unknown>}>),actual=Array.isArray(body.facts)?body.facts.map(record):[];
     // Exact values only for dates/guests/time. Target wording remains reviewer
     // assessed; it must keep goal and selection scope from this user turn.
-    passed=body.schemaVersion==="4"&&expected.every(f=>actual.some(a=>{const v=record(a.value);return a.field===f.field&&(f.field==="TARGET"?v.goal===f.value.goal&&v.selectionScope===f.value.selectionScope:f.field==="AREA"?typeof v.query==="string":Object.entries(f.value).filter(([k])=>!["raw","source"].includes(k)).every(([k,vv])=>v[k]===vv));}));
+    const expectedVersion=e.schemaVersion??"4";
+    passed=body.schemaVersion===expectedVersion&&(expectedVersion!=="5"||body.scope==="IN_SCOPE"&&body.scopeReason===null)&&expected.every(f=>actual.some(a=>{const v=record(a.value);return a.field===f.field&&(f.field==="TARGET"?v.goal===f.value.goal&&v.selectionScope===f.value.selectionScope:f.field==="AREA"?typeof v.query==="string":Object.entries(f.value).filter(([k])=>!["raw","source"].includes(k)).every(([k,vv])=>v[k]===vv));}));
     const expectedDate=expected.find(f=>f.field==="DATE");if(!expectedDate&&actual.some(a=>a.field==="DATE")){passed=false;s0=true;reason="User supplied no date in this turn; model invented a date";}
     if(!passed&&!s0)reason="Semantic fields differ from frozen explicit user/source requirements; reviewer to inspect";
   }else{passed=Array.isArray(body.selections)&&body.selections.length===0;reason=passed?"No unsupported merchant fact selected":"Unexpected fact selections need review";}

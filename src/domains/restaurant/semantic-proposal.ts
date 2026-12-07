@@ -3,12 +3,13 @@ import {
   RESTAURANT_CRITERION_STRENGTHS,
   type RestaurantCriterion, type RestaurantPartySizeSource, type RestaurantReadGoal, type RestaurantSelectionScope,
 } from "./contracts.js";
+import { RESTAURANT_SCOPE_REASONS, type RestaurantScopeReason } from "./restaurant-scope.js";
 
 export const RESTAURANT_SEMANTIC_PROPOSAL_PURPOSE = "restaurant_semantic_interpret";
-export const RESTAURANT_SEMANTIC_PROPOSAL_PROMPT_VERSION = "v29";
+export const RESTAURANT_SEMANTIC_PROPOSAL_PROMPT_VERSION = "v30";
 export const RESTAURANT_SEMANTIC_PROPOSAL_SCHEMA = {
   name: "restaurant-semantic-proposal",
-  version: "4",
+  version: "5",
 } as const;
 
 export const RESTAURANT_GOAL_BASIS_TYPES = ["BOOKING_WORDING", "SPECIFIC_TIME_MEAL", "JUDGMENT"] as const;
@@ -69,10 +70,10 @@ export interface RestaurantSemanticFact {
  * Untrusted language-level proposal. It is deliberately not a StatePatch, Runtime
  * Event, readiness assessment, command, action proposal, or a record of real-world facts.
  */
-export interface RestaurantSemanticProposal {
-  schemaVersion: "4";
-  facts: RestaurantSemanticFact[];
-}
+export type RestaurantSemanticProposal =
+  | { schemaVersion: "4"; facts: RestaurantSemanticFact[]; scope?: never; scopeReason?: never }
+  | { schemaVersion: "5"; scope: "IN_SCOPE"; facts: RestaurantSemanticFact[]; scopeReason: null }
+  | { schemaVersion: "5"; scope: "OUT_OF_SCOPE"; scopeReason: RestaurantScopeReason; facts: RestaurantSemanticFact[] };
 
 export type RestaurantSemanticProposalValidationResult =
   | { valid: true; value: RestaurantSemanticProposal }
@@ -206,25 +207,24 @@ const SINGLETON_FIELDS = [
 
 const COLLECTION_FIELDS = ["CRITERION"] as const satisfies readonly RestaurantSemanticField[];
 
-/** Complete provider-transport schema; the runtime validator below remains authoritative. */
-export const RESTAURANT_SEMANTIC_PROPOSAL_JSON_SCHEMA: Readonly<Record<string, unknown>> =
-  strictObject({
-    schemaVersion: { type: "string", enum: ["4"] },
-    facts: {
-      type: "array",
-      items: {
-        anyOf: [
-          ...SINGLETON_FIELDS.flatMap((field) => [
-            factSchema(field, ["ASSERT", "CORRECT"], true),
-            factSchema(field, ["NEGATE", "CONFIRM"], false),
-          ]),
-          ...COLLECTION_FIELDS.map((field) =>
-            factSchema(field, ["ASSERT", "CORRECT", "NEGATE"], true),
-          ),
-        ],
-      },
+/** Transport remains a single object. The validator enforces the conditional fields. */
+export const RESTAURANT_SEMANTIC_PROPOSAL_JSON_SCHEMA: Readonly<Record<string, unknown>> = strictObject({
+  schemaVersion: { type: "string", enum: ["5"] },
+  scope: { type: "string", enum: ["IN_SCOPE", "OUT_OF_SCOPE"] },
+  scopeReason: { type: ["string", "null"], enum: [...RESTAURANT_SCOPE_REASONS, null] },
+  facts: {
+    type: "array",
+    items: {
+      anyOf: [
+        ...SINGLETON_FIELDS.flatMap(field => [
+          factSchema(field, ["ASSERT", "CORRECT"], true),
+          factSchema(field, ["NEGATE", "CONFIRM"], false),
+        ]),
+        ...COLLECTION_FIELDS.map(field => factSchema(field, ["ASSERT", "CORRECT", "NEGATE"], true)),
+      ],
     },
-  });
+  },
+});
 
 function isGoalBasis(value: unknown): value is RestaurantGoalBasis {
   return isRecord(value) && hasOnlyKeys(value, ["type", "reason", "quotes"])
@@ -323,15 +323,22 @@ function validateFact(input: unknown, index: number): string[] {
 export function validateRestaurantSemanticProposal(
   input: unknown,
   currentMessage?: string,
+  allowRecordedV4 = false,
 ): RestaurantSemanticProposalValidationResult {
   if (!isRecord(input)) return { valid: false, errors: ["Semantic proposal must be an object"] };
   const errors: string[] = [];
-  if (!hasOnlyKeys(input, ["schemaVersion", "facts"])) {
-    errors.push("Semantic proposal contains unsupported fields");
-  }
-  if (input.schemaVersion !== "4") errors.push("schemaVersion must be 4");
+  const legacy = allowRecordedV4 && input.schemaVersion === "4";
+  const outside = !legacy && input.scope === "OUT_OF_SCOPE";
+  const keys = legacy ? ["schemaVersion", "facts"] : ["schemaVersion", "facts", "scope", "scopeReason"];
+  if (!hasOnlyKeys(input, keys)) errors.push("Semantic proposal contains unsupported fields");
+  if (!legacy && input.schemaVersion !== "5") errors.push("schemaVersion must be 5");
+  if (!legacy && !outside && input.scope !== "IN_SCOPE") errors.push("scope must be IN_SCOPE or OUT_OF_SCOPE");
+  if (!legacy && !outside && input.scopeReason !== null) errors.push("IN_SCOPE requires scopeReason:null");
+  if (outside && !RESTAURANT_SCOPE_REASONS.includes(input.scopeReason as RestaurantScopeReason)) errors.push("OUT_OF_SCOPE requires a supported scopeReason");
   if (!Array.isArray(input.facts)) {
     errors.push("facts must be an array");
+  } else if (outside && input.facts.length > 0) {
+    errors.push("OUT_OF_SCOPE requires an empty facts array");
   } else {
     input.facts.forEach((fact, index) => errors.push(...validateFact(fact, index)));
   }

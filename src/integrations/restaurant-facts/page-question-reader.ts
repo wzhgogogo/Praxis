@@ -157,7 +157,7 @@ export class RestaurantPageQuestionReader implements RestaurantPageQuestionPort 
         combined.throwIfAborted();
         return expired() || modelExhausted ? failure("BUDGET_EXHAUSTED") : result;
       }, deadlineAt);
-      if(!signal.aborted && answer.status!=="UNVERIFIED")this.answered.set(JSON.stringify([input.readContext.runId,id,input.requestId]),
+      if(!signal.aborted && (answer.status==="ANSWERED" || answer.status==="NOT_STATED"))this.answered.set(JSON.stringify([input.readContext.runId,id,input.requestId]),
         {input:structuredClone(input),answer:structuredClone(answer),pages:usedPages});
       return answer;
     } catch (error) {

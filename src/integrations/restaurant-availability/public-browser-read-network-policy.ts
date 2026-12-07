@@ -7,6 +7,7 @@ export const restaurantPublicReadNetworkPolicy: BrowserReadNetworkPolicy = {
   startupDocuments: [...(tableCheckPublicReadNetworkPolicy.startupDocuments ?? []), ...(tabelogPublicReadNetworkPolicy.startupDocuments ?? [])],
   documentOrigins: [...tableCheckPublicReadNetworkPolicy.documentOrigins, ...tabelogPublicReadNetworkPolicy.documentOrigins],
   prohibitedPaths: [...(tableCheckPublicReadNetworkPolicy.prohibitedPaths ?? []), ...(tabelogPublicReadNetworkPolicy.prohibitedPaths ?? [])],
+  reviewedOnlyPaths: tabelogPublicReadNetworkPolicy.reviewedOnlyPaths ?? [],
   genericPublicRead: true,
   staticResources: [...tableCheckPublicReadNetworkPolicy.staticResources, ...tabelogPublicReadNetworkPolicy.staticResources],
   dynamicReads: [...tableCheckPublicReadNetworkPolicy.dynamicReads, ...tabelogPublicReadNetworkPolicy.dynamicReads],

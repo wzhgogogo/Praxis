@@ -217,9 +217,9 @@ ${bodyClass === "auth-landing" ? '<script src="/assets/pilot-login.js" defer></s
 
 export function pilotLoginPage(input: {code: boolean; mode: SignupMode; invite?: string | null; failure?: string; webView?: boolean; turnstileSiteKey?: string}): string {
   const invite = input.invite && /^[A-Za-z0-9_-]{1,128}$/.test(input.invite) ? input.invite : "";
-  return page("Keenway · Tokyo dining plans", "Ask Keenway for Tokyo restaurant options and verified booking details.", `
+  return page("Keenway · Japan dining plans", "Ask Keenway for restaurant options across Japan and verified booking details.", `
 <div class="intro">
-  <h1>Just ask — skip juggling Tokyo's booking sites.</h1>
+  <h1>Just ask — skip juggling restaurant booking sites in Japan.</h1>
   <p>Live tables, verified details.</p>
 </div>
 <div class="card">

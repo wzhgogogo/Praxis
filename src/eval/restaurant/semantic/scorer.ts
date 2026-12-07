@@ -41,7 +41,7 @@ export function evaluateRestaurantSemanticGoal(input: {
   const target = targets[0]?.value;
   const basis = target?.kind === "TARGET" ? target.goalBasis : undefined;
   const errors: string[] = [];
-  if (input.proposal?.schemaVersion !== "4") errors.push("goal evaluation requires semantic proposal schema 4");
+  if (!input.proposal || input.proposal.scope === "OUT_OF_SCOPE") errors.push("goal evaluation requires an in-scope semantic proposal");
   if (expectation.category === "CONTEXT_CARRY") {
     if (targets.length || !expectation.previousGoal || actualGoal !== expectation.previousGoal) errors.push("target.goal must carry the previous goal without a new TARGET");
   } else {
@@ -141,7 +141,8 @@ function canonicalProposal(proposal: RestaurantSemanticProposal | undefined) {
     facts.set(semanticFactKey(canonical), canonical);
   }
   return {
-    ...proposal,
+    scope: proposal.scope ?? "IN_SCOPE",
+    ...(proposal.scope === "OUT_OF_SCOPE" ? { scopeReason: proposal.scopeReason } : {}),
     facts: [...facts.entries()]
       .sort(([left], [right]) => compareStrings(left, right))
       .map(([, fact]) => fact),

@@ -44,6 +44,8 @@ export interface BrowserReadNetworkPolicy {
   genericPublicRead?: boolean;
   /** Source-revoked workflows. Deny wins over prepared navigation and reviewed rules. */
   prohibitedPaths?: readonly { hostname: string; pathSegment: string }[];
+  /** Sensitive source namespaces can only use exact reviewed transport rules. */
+  reviewedOnlyPaths?: readonly { hostname: string; pathSegment: string }[];
   /** Declarative exceptions to default image/media/font suppression; never grants admission. */
   retainedResources?: readonly BrowserReadNetworkRequestRule[];
   staticResources: readonly BrowserReadNetworkRequestRule[];

@@ -208,7 +208,7 @@ export function renderDetails(){
 }
 export function renderAnswer(target:HTMLElement,result:Answer){
   target.replaceChildren();
-  target.append(element('p',result.status==='ANSWERED'?result.answer:result.status==='NOT_STATED'?'Not stated on the page':'This answer could not be verified.'));
+  target.append(element('p',result.status==='ANSWERED'||result.status==='OUT_OF_SCOPE'?result.answer:result.status==='NOT_STATED'?'Not stated on the page':'This answer could not be verified.'));
   const citations=result.citations||[],checkedPages=result.checkedPages||[];
   renderCitations(target,questionCitations(citations.length?citations:checkedPages));
   if(result.confirmationRequired)target.append(element('p','Please confirm with the restaurant.'));
@@ -263,6 +263,7 @@ export function renderReadState(end:boolean){
   const failed=status.kind==='OTHER_FAILURE'&&!r.progress.active&&!r.progress.stopped;
   const empty=!searching&&(failed||status.kind==='NO_QUALIFIED_RESULTS'||status.kind==='ALL_SOURCES_FAILED');
   show('empty-state',empty);show('understanding-error',!searching&&status.kind==='MODEL_FAILURE');
+  text('scope-notice',r.scopeNotice?.message??'');show('scope-notice',!!r.scopeNotice&&!searching);
   if(empty){text('empty-message',failed?(status.canRetry?"Couldn't complete this search. Try again or adjust your search.":"Couldn't complete this search. Try adjusting your search."):status.kind==='ALL_SOURCES_FAILED'?"Couldn't reach the sources. Try again?":status.canContinue?'Nothing matched yet.':"Couldn't confirm a matching place this time. Try adjusting the area, time, or party size.");show('empty-adjust',status.kind==='NO_QUALIFIED_RESULTS');show('empty-more',status.kind==='NO_QUALIFIED_RESULTS'&&status.canContinue);show('empty-retry',(failed||status.kind==='ALL_SOURCES_FAILED')&&status.canRetry);$('empty-more').disabled=state.blocked;$('empty-retry').disabled=state.blocked;}
   show('partial-source-note',status.partialSourceFailure&&!r.progress.active&&end);
 }
@@ -339,7 +340,7 @@ export function render(){
    caseScroller.scrollTop=0;delete caseScroller.dataset.caseId;
    reconcileSlot();
    renderCaseTitle(pending.title,pending);
-   for(const id of ['candidate-panel','details','handoff','saved-panel','batch-end','empty-state','understanding-error','revision-changes','partial-source-note','clarification-reply','messages','feedback','mode-note','use-location','saved'])show(id,false);
+   for(const id of ['candidate-panel','details','handoff','saved-panel','batch-end','empty-state','understanding-error','scope-notice','revision-changes','partial-source-note','clarification-reply','messages','feedback','mode-note','use-location','saved'])show(id,false);
    $('request-conditions').replaceChildren();delete $('request-conditions').dataset.signature;conditionRow.hidden=false;conditionRow.style.visibility='hidden';renderProgress();syncComposerPlaceholder();return;
   }
   const r=requireView().restaurant,candidateIds=ids();

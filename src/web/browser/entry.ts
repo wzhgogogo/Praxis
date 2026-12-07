@@ -130,7 +130,7 @@ export async function submitRequirement(message:string,preserveComposer=false){
   const path=old?'/api/conversations/'+encodeURIComponent(old.conversation.id)+'/messages':'/api/cases';
   const body={message,requestId:requestId(),viewContext:context,...(old?{taskVersion:old.case.taskVersion}:{})};
   const p=await api<{view:WorkspaceView}>(path,{method:'POST',body:JSON.stringify(body)});
-  const modelFailed=p.view.restaurant.readStatus.kind==='MODEL_FAILURE';
+  const modelFailed=p.view.restaurant.readStatus.kind==='MODEL_FAILURE',scopeRejected=!!p.view.restaurant.scopeNotice;
   if(!preserveComposer&&!modelFailed){
     const targetKey=caseId||'HOME';
     if(state.drafts.get(targetKey)?.trim()===message)state.drafts.delete(targetKey);
@@ -140,7 +140,7 @@ export async function submitRequirement(message:string,preserveComposer=false){
   if(caseId)recoverCaseStream(nav,caseId);
   state.pendingCase=null;state.blocked=false;state.sending=false;
   if(!modelFailed&&old&&context.view==='CANDIDATES'&&p.view.restaurant.requirementRevision!==old.restaurant.requirementRevision)forgetSlotSelection();
-  if(!modelFailed||!old)state.ui={view:'CANDIDATES',candidateId:null,reselectSlot:false};
+  if(!old||!modelFailed&&!scopeRejected)state.ui={view:'CANDIDATES',candidateId:null,reselectSlot:false};
   state.detailKey='';state.handoffKey='';
   if(!old&&modelFailed&&!$('message').value)setMessage(draft);
   if(!old&&previewPace&&fixturePresentation(p.view))state.entryPace=startedAt;

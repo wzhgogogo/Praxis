@@ -1,3 +1,4 @@
+import { RESTAURANT_SCOPE_NOTICE } from "../domains/restaurant/restaurant-scope.js";
 import { isDeepStrictEqual } from "node:util";
 import type { RecordedEventEnvelope } from "../core/task-runtime/contracts.js";
 import type { RestaurantCandidate, RestaurantEvent, RestaurantIntentDraft, RestaurantReadEvidence, RestaurantTaskState } from "../domains/restaurant/contracts.js";
@@ -123,11 +124,17 @@ export function projectWorkspaceRead(input: {
   // Displayed cards can remain browsable after their inventory expires.
   const hasResults = !semanticFailed && (state.phase === "PRESENT_RESULTS" ? openable.size > 0
     : state.phase !== "NO_VERIFIED_RESULT" && ready.size > 0);
-  const kind = state.phase === "NO_VERIFIED_RESULT" ? (allRestaurantSourcesFailed(state) ? "ALL_SOURCES_FAILED" : "NO_QUALIFIED_RESULTS")
+  const scopeEvent = group.events.findLast(event => event.type === "OUT_OF_SCOPE_REQUEST_REJECTED"
+    || event.type === "SEMANTIC_PROPOSAL_COMPILED" && restaurantIntentPatchHasChanges(event.patch)
+    || event.type === "SEMANTIC_CONFLICT_RECORDED" || event.type === "SEMANTIC_INTERPRETATION_FAILED");
+  const kind = state.phase === "OUT_OF_SCOPE" ? "OUT_OF_SCOPE"
+    : state.phase === "NO_VERIFIED_RESULT" ? (allRestaurantSourcesFailed(state) ? "ALL_SOURCES_FAILED" : "NO_QUALIFIED_RESULTS")
     : modelFailed ? "MODEL_FAILURE" : hasResults ? "RESULTS" : input.active ? "PENDING"
     : finished && allRestaurantSourcesFailed(state) ? "ALL_SOURCES_FAILED"
     : state.phase === "FAILED" ? "OTHER_FAILURE" : "PENDING";
-  return { requirementRevision: group.revision, questionHistory: [...completedQuestions.values()].reverse(), savedCandidates, ...(revisionDiff ? { revisionDiff } : {}),
+  return { requirementRevision: group.revision,
+    ...(scopeEvent?.type === "OUT_OF_SCOPE_REQUEST_REJECTED" ? { scopeNotice: { reason: scopeEvent.reason, message: RESTAURANT_SCOPE_NOTICE } } : {}),
+    questionHistory: [...completedQuestions.values()].reverse(), savedCandidates, ...(revisionDiff ? { revisionDiff } : {}),
     readStatus: { kind, partialSourceFailure: hasResults && unchecked,
       canContinue: !input.active && canContinueRestaurantRead(state, input.now),
       canRetry: !input.active && (((kind === "OTHER_FAILURE" || kind === "ALL_SOURCES_FAILED") && canRetryFailedRestaurantRead(state))

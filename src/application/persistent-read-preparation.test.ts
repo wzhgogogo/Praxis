@@ -1,3 +1,4 @@
+import { japanScopeDevelopment } from "../eval/restaurant/semantic/japan-scope-development.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -932,5 +933,46 @@ test("3e-1.1 a returned semantic failure writes the exact READ_FINISHED failure 
     assert.equal(failed.restaurant.readStatus.kind,"MODEL_FAILURE");
     const row = await readReceipt(host,original.case.caseId,"EDIT");
     assert.equal(row.failure_code,"SEMANTIC_INTERPRETATION_FAILED");
+  } finally { await host.close(); }
+});
+
+test("3e-dev-09 refusals preserve an existing dinner and leave a new case idle", {timeout:20_000}, async t => {
+  const refusals = new Map<string, typeof japanScopeDevelopment.refusals[number][2]>(
+    japanScopeDevelopment.refusals.map(([,message,reason])=>[message,reason]));
+  const outside = japanScopeDevelopment.refusals.find(([id])=>id === japanScopeDevelopment.accountForExistingResults)![1];
+  const host = await startWorkspaceFixture({
+    semanticProposal: message => {
+      const reason = refusals.get(message);
+      return reason ? {schemaVersion:"5",scope:"OUT_OF_SCOPE",scopeReason:reason,facts:[]} : undefined;
+    },
+  });
+  try {
+    const created = await create(host);
+    const before = await settled(host,created.case.caseId);
+    assert.equal(before.case.phase,"PRESENT_RESULTS");
+    const {agentLoop} = host.application as unknown as {agentLoop:import("./restaurant-agent-loop.js").RestaurantAgentLoopCoordinator};
+    const runs = t.mock.method(agentLoop,"run");
+    const calls = () => ({
+      loop:runs.mock.callCount(),
+      agent:host.requests.filter(request=>request.purpose!=="restaurant_semantic_interpret").length,
+      search:host.searches.length, sources:host.providerCalls.length,
+    });
+    const usage = calls();
+    const rejected = await sendEdit(host,before,outside,"scope-edit");
+    assert.equal(rejected.restaurant.scopeNotice?.reason,"UNSUPPORTED_ACTION");
+    assert.equal(rejected.case.phase,"PRESENT_RESULTS");
+    assert.deepEqual(rejected.restaurant.intentDraft,before.restaurant.intentDraft);
+    assert.deepEqual(rejected.restaurant.presentedCandidateIds,before.restaurant.presentedCandidateIds);
+    for (const [id,message,reason] of japanScopeDevelopment.refusals) {
+      const empty = await host.application.createCase(userId,message,"scope-"+id);
+      assert.equal(empty.case.phase,"OUT_OF_SCOPE",id);
+      assert.equal(empty.restaurant.progress.active,false,id);
+      assert.equal(empty.restaurant.scopeNotice?.reason,reason,id);
+    }
+    assert.deepEqual(calls(),usage);
+    await sendEdit(host,rejected,editFive,"scope-edit-recovered");
+    const recovered = await settled(host,before.case.caseId);
+    assert.equal(recovered.restaurant.scopeNotice,undefined);
+    assert.equal(recovered.restaurant.intentDraft?.partySize,5);
   } finally { await host.close(); }
 });

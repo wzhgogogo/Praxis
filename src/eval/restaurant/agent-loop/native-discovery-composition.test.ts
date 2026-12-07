@@ -191,7 +191,8 @@ class H001NativeModel implements ModelGateway {
   }
 }
 
-async function runScenario(scenario: SourceScenario, options: { postAvailabilityDiscovery?: boolean; availabilityFirst?: boolean; bareReserveLink?: boolean; guardedDiscoverySubmit?: boolean; packs?: readonly DiscoverySourcePack[]; areaQuery?: string; decisionCapture?: ReturnType<typeof createHybridDecisionCapture>; failSecondBrowserCall?: boolean; repeatCheckedAvailability?: boolean; unresolvedLocation?: boolean; advancingClock?: boolean } = {}) {
+async function runScenario(scenario: SourceScenario, options: { postAvailabilityDiscovery?: boolean; availabilityFirst?: boolean; bareReserveLink?: boolean; guardedDiscoverySubmit?: boolean; packs?: readonly DiscoverySourcePack[]; areaQuery?: string; decisionCapture?: ReturnType<typeof createHybridDecisionCapture>; failSecondBrowserCall?: boolean; repeatCheckedAvailability?: boolean; unresolvedLocation?: boolean; advancingClock?: boolean;
+  regionalFixture?: { region: string; city: string; point: typeof center; address: string } } = {}) {
   const startedAt = Date.now();
   const frozen = (await loadFrozenLiveCases(RESTAURANT_READ_DEVELOPMENT_CASE_PATH)).find((item) => item.id === "h001")!;
   const navigations: string[] = [];
@@ -213,7 +214,7 @@ async function runScenario(scenario: SourceScenario, options: { postAvailability
     }
     const requested = options.areaQuery ?? "Shibuya";
     return new Response(JSON.stringify({ places: options.unresolvedLocation ? [] : [{ id: `${requested.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-landmark`, displayName: { text: requested },
-      formattedAddress: `${requested}, Tokyo`, location: center, types: ["locality", "political"],
+      formattedAddress: requested + ", Japan", location: options.regionalFixture?.point ?? center, types: ["locality", "political"],
       addressComponents: [{ longText: requested, types: ["locality", "political"] }] }] }), { status: 200 });
   } });
   const model = new H001NativeModel(scenario, options.availabilityFirst, options.areaQuery, options.failSecondBrowserCall);
@@ -236,6 +237,7 @@ async function runScenario(scenario: SourceScenario, options: { postAvailability
     guardedReadBoundary: true,
     guardedQuerySubmit: options.guardedDiscoverySubmit === true,
     networkRequests,
+    ...(options.regionalFixture ? {regionalFixture:options.regionalFixture} : {}),
     ...(options.bareReserveLink ? { bareReserveLink: true } : {}),
   });
   // These two existing unavailable controls previously relied on a private
@@ -304,7 +306,8 @@ async function runScenario(scenario: SourceScenario, options: { postAvailability
   const composition = createHybridReadComposition({ taskId, runId: `run:${taskId}`, clock: { now: () => options.advancingClock ? new Date(reference.valueOf() + clockTicks++) : reference },
     model: gateway, ...native,
   });
-  const semantic = await composition.interpretAndDispatch({ taskId, message: String(frozen.content),
+  const semantic = await composition.interpretAndDispatch({ taskId,
+    message: String(frozen.content).replaceAll("Shibuya",options.regionalFixture?.city ?? "Shibuya"),
     referenceTime: frozen.reference_time, timezone: "Asia/Tokyo" });
   const loop = await composition.coordinator.run(taskId);
   const snapshot = composition.runtime.snapshot(taskId);
@@ -337,7 +340,7 @@ async function runScenario(scenario: SourceScenario, options: { postAvailability
     const directory = resolve(".eval-artifacts", process.env.KEENWAY_NATIVE_STAGE2_ARTIFACT_DIR ?? "h001-native-stage2-20260929-review2-final");
     await writeFile(resolve(directory, executionPath.replace(".execution.json", ".evaluation.json")), JSON.stringify(evaluation, null, 2), { flag: "wx" });
   }
-  return { postAvailabilityDiscovery, callsBeforeDiscovery, networkRequests, semantic, loop, state: snapshot.domainState, navigations, sessionsOpened, navigationSessionIds, closedSessionIds, googleCalls, model, evaluation, trajectories: composition.trajectories.steps, elapsedMs: Date.now() - startedAt, artifact };
+  return { regionalSearch:native.search, postAvailabilityDiscovery, callsBeforeDiscovery, networkRequests, semantic, loop, state: snapshot.domainState, navigations, sessionsOpened, navigationSessionIds, closedSessionIds, googleCalls, model, evaluation, trajectories: composition.trajectories.steps, elapsedMs: Date.now() - startedAt, artifact };
 }
 
 test("H001 native first batch presents three source-bound Tabelog results without TableCheck", async () => {
@@ -1004,7 +1007,8 @@ test('Google-only planned retrieval omits nearby from place context and query wh
       return reply(JSON.stringify({choice:'KEYWORD',keyword:'local food',criterionRef:'criterion:0',generalRef:'',categoryUrl:'',reason:'Positive criterion'}), request.purpose);
     }};
     const assembly = createLiveReadAssembly({...LIVE_READ_DEBUG_INVESTIGATION_BUDGET, packs:[googlePlacesDiscoveryPack]}, {
-      model, google: new GooglePlacesClient({apiKey:'FIXTURE', fetchImplementation:async (_url, init) => {
+      model, google: new GooglePlacesClient({apiKey:'FIXTURE', fetchImplementation:async (url, init) => {
+        if (new URL(String(url)).hostname === "geocode.googleapis.com") return new Response(JSON.stringify({results:[{addressComponents:[{longText:"Japan",shortText:"JP",types:["country"]}]}]}));
         bodies.push(JSON.parse(String(init?.body)));
         return new Response(JSON.stringify({places:[]}), {status:200});
       }}),
@@ -1033,7 +1037,7 @@ test('H002 without positive HARD uses general shared retrieval and Google nearby
    if(request.purpose==='restaurant_discovery_retrieval')return reply(JSON.stringify({choice:'KEYWORD',keyword:'first date',criterionRef:'criterion:0',generalRef:'',categoryUrl:'',reason:'Original H002 UNSPECIFIED proposal'}),request.purpose);
    return base.complete(request);
   }};
-  const assembly=createLiveReadAssembly({...LIVE_READ_DEBUG_INVESTIGATION_BUDGET,packs},{model,browser:sourcePages('BOTH_BOUNDED_EMPTY',[],[],[],[],{guardedReadBoundary:true}),google:new GooglePlacesClient({apiKey:'FIXTURE',fetchImplementation:async(url,init)=>{googleRequests.push({url:String(url),body:JSON.parse(String(init?.body))});return new Response(JSON.stringify({places:[]}),{status:200});}}),clock:{now:()=>reference}});
+  const assembly=createLiveReadAssembly({...LIVE_READ_DEBUG_INVESTIGATION_BUDGET,packs},{model,browser:sourcePages('BOTH_BOUNDED_EMPTY',[],[],[],[],{guardedReadBoundary:true}),google:new GooglePlacesClient({apiKey:'FIXTURE',fetchImplementation:async(url,init)=>{if(new URL(String(url)).hostname==="geocode.googleapis.com")return new Response(JSON.stringify({results:[{addressComponents:[{longText:"Japan",shortText:"JP",types:["country"]}]}]}));googleRequests.push({url:String(url),body:JSON.parse(String(init?.body))});return new Response(JSON.stringify({places:[]}),{status:200});}}),clock:{now:()=>reference}});
   // Actual frozen H002 criteria, not Gold or a rewritten HARD preference.
   const intent={timezone:'Asia/Tokyo' as const,target:{goal:'AVAILABILITY' as const,query:'first-date restaurant near Higashi-Ginza'},date:'2026-10-31',timeWindow:{earliest:'18:30',latest:'18:30'},partySize:2,area:{query:'near Higashi-Ginza',coordinates:{...center,observedAt:reference.toISOString(),source:'DEVICE' as const}},criteria:[{text:'first-date restaurant',polarity:'POSITIVE' as const,strength:'UNSPECIFIED' as const},{text:'around 10,000 yen per person',polarity:'POSITIVE' as const,strength:'SOFT' as const},{text:'hot-pot restaurants',polarity:'NEGATIVE' as const,strength:'HARD' as const},{text:'Sichuan/Hunan-style cuisine where spicy food is the main focus',polarity:'NEGATIVE' as const,strength:'HARD' as const}]};
   const before=structuredClone(intent);let continuation: import("../../../domains/restaurant/contracts.js").RestaurantSearchContinuation | undefined;
@@ -1188,4 +1192,29 @@ test('F6 reserve search hands completed Native and Google children through SEARC
   assert.ok(after.readEvidence.some(e=>e.candidateId===after.candidates[0]!.restaurant.id&&e.kind==='DISCOVERY'));
   assert.equal(after.presentedResults,undefined,'discovery retention alone grants no qualification');
  });
+});
+
+test("3e-dev-09 regional discovery and same-outlet check use the real Google and guarded Tabelog composition", async t => {
+  for (const fixture of [
+    {region:"osaka",city:"Osaka",point:{latitude:34.7037,longitude:135.4959},address:"大阪府大阪市北区梅田1-1-"},
+    {region:"kyoto",city:"Kyoto",point:{latitude:34.9858,longitude:135.7588},address:"京都府京都市下京区東塩小路町"},
+    {region:"hokkaido",city:"Sapporo",point:{latitude:43.0687,longitude:141.3508},address:"北海道札幌市北区北6条西"},
+  ]) await t.test(fixture.city, async()=>{
+    const result = await runScenario("TABELOG_DELIVERS",{areaQuery:fixture.city,regionalFixture:fixture,packs:[tabelogDiscoveryPack]});
+    assert.ok(result.googleCalls.some(call=>call.query===fixture.city));
+    assert.ok(result.networkRequests.some(read=>read.outcome==="ADMITTED" && read.pathname.startsWith("/en/"+fixture.region+"/")));
+    assert.equal(result.state.phase,"PRESENT_RESULTS");
+    const id = result.state.presentedResults!.candidateIds[0]!;
+    const candidate = result.state.candidates.find(item=>item.restaurant.id===id)!;
+    assert.ok(result.state.readEvidence.some(item=>item.candidateId===id&&item.kind==="AVAILABILITY"&&item.provider==="TABELOG"));
+    assert.match(candidate.restaurant.address!,new RegExp("^"+fixture.address));
+    const read = await result.regionalSearch.search({
+      intent:{...result.state.intent!,target:{goal:"AVAILABILITY",selectionScope:"SPECIFIC_OUTLET",query:candidate.restaurant.outletName}},
+    },new AbortController().signal,{
+      restaurant:candidate.restaurant, userEventId:"user:regional-selection",
+      discovery:result.state.readEvidence.filter(item=>item.kind==="DISCOVERY"&&item.candidateId===id),
+    });
+    assert.deepEqual(read.candidates.map(item=>item.restaurant.id),[id]);
+    assert.equal(read.evidence[0]?.claims.observationKind,"USER_SELECTION_REFERENCE");
+  });
 });

@@ -747,6 +747,7 @@ export type RestaurantVerificationResult =
 
 export type RestaurantPhase =
   | "UNDERSTANDING"
+  | "OUT_OF_SCOPE"
   | "NEEDS_INPUT"
   | "SEARCHING"
   | "AWAITING_AUTHORIZATION"
@@ -866,6 +867,7 @@ export type RestaurantSemanticExpectedDecision =
   | { type: "SEARCH" };
 
 export type RestaurantEvent =
+  | (DomainEvent & { type: "OUT_OF_SCOPE_REQUEST_REJECTED"; reason: import("./restaurant-scope.js").RestaurantScopeReason })
   | (DomainEvent & { type: "PAGE_QUESTION_REQUESTED"; question: RestaurantPageQuestionState })
   | (DomainEvent & { type: "PAGE_QUESTION_COMPLETED"; requestId: string; readRunId: string; result: RestaurantPageAnswer })
   | (DomainEvent & {

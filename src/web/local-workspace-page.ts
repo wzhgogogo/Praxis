@@ -297,6 +297,7 @@ SOFTWARE.
 <main><section id="home"><h1>What do you want to plan?</h1><div id="home-composer"></div></section>
 <section id="case-workspace" hidden><div id="topbar-sentinel" aria-hidden="true"></div><div id="reconnecting" role="status" hidden>Reconnecting…</div><div class="workspace-head"><h1 id="case-title"></h1></div><div class="workspace-conditions"><div id="request-conditions" aria-label="Plan conditions"></div><button id="saved" aria-label="Saved"><svg class="saved-icon" aria-hidden="true" viewBox="5 3 14 18"><path d="M6 4h12v17l-6-4-6 4z"/></svg><span>Saved</span><span id="saved-count">0</span></button></div>
 <p id="understanding-error" role="status" hidden>Couldn't read that. Try rephrasing?</p>
+<p id="scope-notice" class="muted" role="status" hidden></p>
 <section id="progress" aria-label="Search progress" hidden><div id="stages"></div><button id="stop">Stop</button></section>
 <details id="revision-changes" hidden><summary><span id="added-count"></span><span id="removed-count"></span><span id="revision-chevron" aria-hidden="true"></span></summary><ul id="removed-list"></ul></details>
 <section id="feedback" hidden><div class="feedback-head"><p>Did you get the booking?</p><button id="feedback-dismiss" aria-label="Skip booking feedback" data-answer="SKIP">×</button></div><div class="answers"><button data-answer="YES">Yes</button><button data-answer="NO">Not yet</button></div></section>

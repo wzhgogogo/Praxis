@@ -111,6 +111,7 @@ export interface RestaurantCaseSummary {
 export type WorkspaceCandidateChangeReason = "OVER_BUDGET" | "NEW_TIME_MISMATCH" | "NO_LONGER_MATCHES";
 export interface RestaurantWorkspaceReadProjection {
   requirementRevision: number;
+  scopeNotice?: { reason: import("../domains/restaurant/restaurant-scope.js").RestaurantScopeReason; message: string };
   /** Completed questions from this Case's existing events, newest first. */
   questionHistory: import("../domains/restaurant/page-question.js").RestaurantPageQuestionState[];
   savedCandidates: Array<{ candidateId: string; outletName: string; current: boolean; reasonCode?: WorkspaceCandidateChangeReason }>;
@@ -121,7 +122,7 @@ export interface RestaurantWorkspaceReadProjection {
     added: Array<{ candidateId: string; outletName: string }>;
   };
   readStatus: {
-    kind: "PENDING" | "RESULTS" | "NO_QUALIFIED_RESULTS" | "ALL_SOURCES_FAILED" | "MODEL_FAILURE" | "OTHER_FAILURE";
+    kind: "PENDING" | "OUT_OF_SCOPE" | "RESULTS" | "NO_QUALIFIED_RESULTS" | "ALL_SOURCES_FAILED" | "MODEL_FAILURE" | "OTHER_FAILURE";
     partialSourceFailure: boolean;
     canContinue: boolean;
     canRetry: boolean;

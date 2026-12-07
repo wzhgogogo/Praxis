@@ -1,9 +1,11 @@
+import { JAPAN_PREFECTURE_SLUGS } from "../restaurant-search/japan-geography.js";
 import type { BrowserReadNetworkPolicy } from "../../infrastructure/browser/browser-runtime.js";
 
 /** Public Tabelog read shapes captured on 2026-10-07; values remain browser-private. */
 export const tabelogPublicReadNetworkPolicy: BrowserReadNetworkPolicy = {
   startupDocuments: ["https://tabelog.com/en/"],
   documentOrigins: ["https://tabelog.com"],
+  reviewedOnlyPaths: ["booking", "reserve", "reserve_date_status_list"].map(pathSegment => ({ hostname: "tabelog.com", pathSegment })),
   staticResources: [
     {
       origin: "https://tblg.k-img.com",
@@ -36,7 +38,7 @@ export const tabelogPublicReadNetworkPolicy: BrowserReadNetworkPolicy = {
       // expression.  This Pack-owned grammar lets Recorder preserve a
       // current query URL without admitting arbitrary document fields.
       origin: "https://tabelog.com",
-      pathnamePrefix: "/en/tokyo/",
+      pathnamePattern: "^/en/(?:" + JAPAN_PREFECTURE_SLUGS.join("|") + ")(?:/A\\d+){0,2}(?:/rstLst(?:/[A-Z][A-Z0-9]+)?|/\\d+)?/?$",
       resourceTypes: ["document"],
       methods: ["GET"],
       queryKeyRules: { required: [], allowed: ["sw", "vac_net", "svd", "svt", "svps"] },

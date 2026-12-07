@@ -92,7 +92,9 @@ export function createHybridReadComposition(options: HybridReadCompositionOption
         }) : undefined;
     const event: RestaurantEvent = compilation.status === "COMPILED"
       ? { type: "SEMANTIC_PROPOSAL_COMPILED", patch: supplemented!.patch, ...(supplemented!.audit ? { partySizeSupplement: supplemented!.audit } : {}) }
-      : { type: "SEMANTIC_CONFLICT_RECORDED", conflict: compilation.conflict };
+      : compilation.status === "OUT_OF_SCOPE"
+        ? { type: "OUT_OF_SCOPE_REQUEST_REJECTED", reason: compilation.reason }
+        : { type: "SEMANTIC_CONFLICT_RECORDED", conflict: compilation.conflict };
     // Semantic input is an append-only user/model event, not a once-per-task
     // singleton.  A fresh request after cancellation must not be deduplicated
     // as the task's initial interpretation.

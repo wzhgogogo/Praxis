@@ -331,7 +331,7 @@ test("this afternoon carries its Tokyo date so a timed recommendation cannot byp
 // Captures unsupported/mis-materialized evening semantics and date loss.
 test("evening and night retain tomorrow through validation, compilation and state", () => {
   for (const raw of ["tomorrow evening", "tomorrow night"]) {
-    const parsed = validateRestaurantSemanticProposal({ schemaVersion: "4", facts: [
+    const parsed = validateRestaurantSemanticProposal({ schemaVersion: "5", scope: "IN_SCOPE", scopeReason: null, facts: [
       { field: "DATE", operation: "ASSERT", value: { kind: "DATE", relativeDay: "TOMORROW", raw: "tomorrow" } },
       { field: "TIME_WINDOW", operation: "ASSERT", value: { kind: "TIME_WINDOW", daypart: "EVENING", raw } },
     ] });

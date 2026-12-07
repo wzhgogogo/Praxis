@@ -30,6 +30,15 @@ export type RestaurantPageAnswer = {
   checkedPages: CheckedPage[];
   modelUsage?: { calls: 1; usage?: ModelUsage };
 } | {
+  status: "OUT_OF_SCOPE";
+  candidateId: string;
+  answer: string;
+  sensitiveCategory: "NONE";
+  confirmationRequired: false;
+  citations: [];
+  checkedPages: CheckedPage[];
+  modelUsage?: { calls: 1; usage?: ModelUsage };
+} | {
   status: "UNVERIFIED";
   candidateId: string;
   reason: "NO_BOUND_PAGE" | "INCOMPLETE_PAGE" | "INVALID_QUESTION" | "INVALID_MODEL_OUTPUT" | "MODEL_FAILED" | "RUN_BUDGET_UNAVAILABLE" | "BUDGET_EXHAUSTED" | "CANCELLED" | "SOURCE_READ_FAILED" | "ACTION_REJECTED";

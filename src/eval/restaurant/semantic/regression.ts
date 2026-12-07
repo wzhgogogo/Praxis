@@ -229,6 +229,13 @@ export async function runRestaurantSemanticRegression(
       if (expectedCompilation?.status === "CONFLICT") {
         throw new Error(`Development-stage Proposal oracle conflicts for ${turn.id}`);
       }
+      if (compiled.status === "OUT_OF_SCOPE") {
+        dispatch({ type: "OUT_OF_SCOPE_REQUEST_REJECTED", reason: compiled.reason }, "MODEL");
+        results.push(result({ sessionId: session.id, turnId: turn.id, status: "FAIL", firstFailureStage: "SEMANTIC_INTERPRETER",
+          modelStatus: interpreted.status, errors: ["An in-scope regression request was refused"], proposal: interpreted.proposal }));
+        blocked = true;
+        continue;
+      }
       if (compiled.status === "CONFLICT") {
         dispatch({ type: "SEMANTIC_CONFLICT_RECORDED", conflict: compiled.conflict }, "MODEL");
         results.push(

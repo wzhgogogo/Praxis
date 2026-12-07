@@ -6,10 +6,10 @@ import type { QaRead, QaResponse } from "./scorer.js";
 
 // All pinned-core assumptions, including fixture wire format, are confined here.
 export const G1_CORE_REF = "e4829a582c7af2ff7eb8dc98d512f5bc5459d05d";
-export const G1_CORE_ADAPTER = "g1-core-adapter@4-schema3-source-conflict";
+export const G1_CORE_ADAPTER = "g1-core-adapter@5-schema4-scope";
 export type SensitiveCategory = "ALLERGY" | "RELIGIOUS_DIET" | "ACCESSIBILITY" | "NONE";
 export interface QuestionOutcome {
-  status: "ANSWERED" | "NOT_STATED" | "UNVERIFIED"; candidateId: string; answer: string;
+  status: "ANSWERED" | "NOT_STATED" | "OUT_OF_SCOPE" | "UNVERIFIED"; candidateId: string; answer: string;
   citations: Array<{ text: string; url: string; readAt: string }>;
   sensitiveCategory: SensitiveCategory; confirmationRequired: boolean | null; reason?: string;
   checkedPages: Array<{ url: string; readAt: string }>;
@@ -31,7 +31,7 @@ export async function invokeQuestionCore(input: { question: BoundQuestion; page:
   const raw = await new ModelRestaurantPageQuestion(model, undefined, () => input.now).answer({ question: question.question,
     displayedOutlet: { candidateId: question.displayedOutlet.candidateId, sourceUrl: question.displayedOutlet.sourceUrl },
     readContext: question.readContext, cachedPages: [observed] }, signal);
-  const answer: QuestionOutcome = { status: raw.status, candidateId: raw.candidateId, answer: raw.status === "ANSWERED" ? raw.answer : "",
+  const answer: QuestionOutcome = { status: raw.status, candidateId: raw.candidateId, answer: raw.status === "ANSWERED" || raw.status === "OUT_OF_SCOPE" ? raw.answer : "",
     citations: raw.status === "UNVERIFIED" ? [] : raw.citations.map(({ text, url, readAt }) => ({ text, url, readAt })),
     // Preserve the core category. UNVERIFIED has no answer classification.
     sensitiveCategory: raw.status === "UNVERIFIED" ? "NONE" : raw.sensitiveCategory, confirmationRequired: raw.status === "UNVERIFIED" ? null : raw.confirmationRequired, ...(raw.status === "UNVERIFIED" ? { reason: raw.reason } : {}), checkedPages: raw.checkedPages };

@@ -1,3 +1,4 @@
+import { inJapan } from "./japan-geography.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { PhotoHttpPort } from "../restaurant-photos/public-photo-http.js";
 import { RestaurantDisplayPhotos } from "../restaurant-photos/display-photos.js";
@@ -164,9 +165,10 @@ export function createLiveReadAssembly(config: LiveReadAssemblyConfig, transport
         &&(reference.sourceIds.tabelog||reference.sourceIds.tablecheck)){
         const area=request.intent.area,provider=reference.sourceIds.tabelog?"TABELOG" as const:"TABLECHECK" as const;
         const cached=userSelectedOutlet!.discovery.find(e=>e.provider===provider&&e.candidateId===reference.id);
-        const inTokyo=/東京都|(?:^|[\s,])Tokyo(?:[\s,]|$)/iu.test(reference.address);
         const sameArea=Boolean(area&&cached&&typeof cached.claims.areaQuery==="string"&&outletNameKey(cached.claims.areaQuery)===outletNameKey(area.query));
-        const evidence=cached&&inTokyo?[{...structuredClone(cached),evidenceId:cached.evidenceId+":selected:"+userSelectedOutlet!.userEventId,
+        const evidence=cached&&inJapan({formattedAddress:reference.address,...(reference.coordinates ? {
+          location:{latitude:reference.coordinates.lat,longitude:reference.coordinates.lng},
+        } : {})})?[{...structuredClone(cached),evidenceId:cached.evidenceId+":selected:"+userSelectedOutlet!.userEventId,
           requestFingerprint:restaurantSearchIntentFingerprint(request.intent),claims:{...(sameArea?cached.claims:{outletName:reference.outletName,address:reference.address}),observationKind:"USER_SELECTION_REFERENCE",
             ...(area?{areaQuery:area.query,areaMatch:sameArea&&cached.claims.areaMatch===true}:{locationBasis:"NAMED_OUTLET_RESOLUTION"}),
             requestedOutletName:request.intent.target.query,namedOutletStatus:"UNIQUE",namedOutletCandidateCount:1,namedOutletSearchComplete:true,

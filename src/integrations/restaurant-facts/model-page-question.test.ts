@@ -293,7 +293,7 @@ test("G1 revision returns a short English answer with Japanese table label and v
   assert.equal(result.status, "ANSWERED");
   assert.equal(result.answer, answer);
   assert.deepEqual(result.citations.map(c => c.text), lines);
-  assert.equal(calls[0]!.promptVersion, "3");
+  assert.equal(calls[0]!.promptVersion, "4");
   assert.equal(calls[0]!.outputSchema.version, "3");
 });
 
@@ -431,4 +431,16 @@ test('Round26 V3 sourceRowProof fails closed when visibleHtml is absent or visib
  const mismatch=await new ModelRestaurantPageQuestion(fixtureModel(selected(['Private rooms','Available'])),undefined,now).answer(question([rogueHtml],'Does this restaurant have private rooms?'),signal());
  assert.equal(mismatch.status,'ANSWERED');
  if(mismatch.status==='ANSWERED')assert.deepEqual(questionCitations(mismatch.citations).map(row=>row.text),['Private rooms','Available']);
+});
+
+test("3e-dev-09 G1 refuses a ticket request in the existing question call",async()=>{
+  const requests: ModelRequest[] = [];
+  let visits = 0;
+  const core = new ModelRestaurantPageQuestion(fixtureModel(() => ({
+    status:"OUT_OF_SCOPE",answer:null,citations:[],sensitiveCategory:"NONE",
+  }),requests),async()=>{visits++;return [page()];},now);
+  const result = await core.answer(question([],"Buy me two train tickets"),signal());
+  assert.equal(result.status,"OUT_OF_SCOPE");
+  assert.equal(requests.length,1);
+  assert.equal(visits,1);
 });

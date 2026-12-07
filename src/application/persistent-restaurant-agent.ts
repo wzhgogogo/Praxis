@@ -1,3 +1,4 @@
+import { RESTAURANT_SCOPE_NOTICE } from "../domains/restaurant/restaurant-scope.js";
 import {canAskPageQuestion,canSettlePageQuestion,restaurantInvestigationReadRunId,restaurantReadyCandidateIds} from '../domains/restaurant/read-assessment.js';
 import type { PilotReadQuota } from "./pilot-read-quota.js";
 import type { PilotProperties, ReadStage } from "../infrastructure/postgres/postgres-pilot-store.js";
@@ -117,6 +118,8 @@ function eventActivity(
 ): ActivityItem {
   const display: ActivityItem["display"] = (() => {
     switch (event.event.type) {
+      case "OUT_OF_SCOPE_REQUEST_REJECTED":
+        return { title: "Request outside restaurant scope", detail: RESTAURANT_SCOPE_NOTICE };
       case "SEMANTIC_PROPOSAL_COMPILED":
         return {
           title: "Request updated",
@@ -205,6 +208,7 @@ function eventActivity(
 
 function pageQuestionSummary(result: RestaurantPageAnswer): string {
   if (result.status === "UNVERIFIED") return "The page answer could not be verified.";
+  if (result.status === "OUT_OF_SCOPE") return result.answer;
   return (result.status === "ANSWERED" ? result.answer : "Not stated on the page")
     + (result.confirmationRequired ? " Please confirm with the restaurant." : "");
 }
@@ -690,7 +694,8 @@ export class PersistentRestaurantAgentApplication {
             const sourced=event.type==="SEMANTIC_PROPOSAL_COMPILED"&&event.patch.partySizeSource
               ? {...event,partySizeSourceMessageRequestId:"user:"+input.requestId}:event;
             const envelope=this.userEvent(beforeCancellation,input.requestId,sourced);
-            const replacing = !(event.type === "SEMANTIC_PROPOSAL_COMPILED" && !restaurantIntentPatchHasChanges(event.patch));
+            const replacing = event.type !== "OUT_OF_SCOPE_REQUEST_REJECTED"
+              && !(event.type === "SEMANTIC_PROPOSAL_COMPILED" && !restaurantIntentPatchHasChanges(event.patch));
             const handle = replacing ? this.prepareRead(record, beforeCancellation, input.requestId, undefined, false) : undefined;
             if (handle) this.committingReads.set(envelope.id, handle);
             let result: Awaited<ReturnType<RestaurantRuntime['dispatch']>>;
@@ -702,7 +707,9 @@ export class PersistentRestaurantAgentApplication {
                 id: "message:0:" + hash(record.id + ":" + input.requestId).slice(0,24), conversationId:record.id,
                 role:"USER",content:input.message,requestId:"user:"+input.requestId,createdAt:this.clock.now().toISOString(),
               });
-              if (result.snapshot.domainState.phase==="FAILED") {
+              if (event.type === "OUT_OF_SCOPE_REQUEST_REJECTED") {
+                await this.appendAssistant(record,input.requestId,RESTAURANT_SCOPE_NOTICE);
+              } else if (result.snapshot.domainState.phase==="FAILED") {
                 this.readQuota?.noteReturnedFailure(record.rootTaskId, result.snapshot.domainState.failure?.code);
                 await this.notifyReadFinished(record.rootTaskId);
                 await this.appendAssistant(record,input.requestId);
@@ -1357,7 +1364,13 @@ export class PersistentRestaurantAgentApplication {
       requestId: `user:${requestId}`,
       createdAt: this.clock.now().toISOString(),
     });
+    if (event.type === "OUT_OF_SCOPE_REQUEST_REJECTED") {
+      await this.appendAssistant(record, requestId, RESTAURANT_SCOPE_NOTICE);
+      await this.notifyCaseUpdate(record);
+      return;
+    }
     const updated = await this.runtime.snapshot(record.rootTaskId);
+    if (updated.domainState.phase === "OUT_OF_SCOPE") return;
     if (updated.domainState.phase === "FAILED") {
       this.readQuota?.noteReturnedFailure(record.rootTaskId, updated.domainState.failure?.code);
       await this.notifyReadFinished(record.rootTaskId);

@@ -266,10 +266,13 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
   private async location(request: RestaurantSearchRequest, signal: AbortSignal): Promise<{ location: Location; localityEvidence?: RestaurantReadEvidence }> {
     const area = request.intent.area;
     if(!area)throw Object.assign(new Error("Regional discovery requires a user area"),{code:"GOOGLE_LOCATION_UNRESOLVED"});
-    if (area.coordinates) return { location: await this.withAddressObservation({
-      latitude: area.coordinates.latitude, longitude: area.coordinates.longitude,
-      radiusMeters: area.radiusMeters ?? DEFAULT_NEARBY_RADIUS_METERS, label: area.query, areaMatchBasis: "TASK_LOCATION_RADIUS",
-    }, request, signal) };
+    if (area.coordinates) {
+      await this.locality.verifyCoordinateLocation(area.coordinates, request.readRunId, signal, area.coordinates.source === "DEVICE");
+      return { location: await this.withAddressObservation({
+        latitude: area.coordinates.latitude, longitude: area.coordinates.longitude,
+        radiusMeters: area.radiusMeters ?? DEFAULT_NEARBY_RADIUS_METERS, label: area.query, areaMatchBasis: "TASK_LOCATION_RADIUS",
+      }, request, signal) };
+    }
     if (request.continuation?.locationContext) return { location: request.continuation.locationContext.areaMatchBasis === "NAMED_PLACE_RADIUS"
       ? request.continuation.locationContext : await this.withAddressObservation(request.continuation.locationContext, request, signal) };
     const named = await this.locality.resolveNamedNearbyLocation(request, signal);
@@ -454,6 +457,7 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
       throw Object.assign(Error("Discovery continuation belongs to a different request"), {code: "GOOGLE_MALFORMED_RESPONSE"});
     }
     const { location, localityEvidence } = await this.location(request, signal);
+    await this.locality.verifyCoordinateLocation(location, request.readRunId, signal);
     const discoveryPlan: DiscoveryPlan = structuredClone(request.continuation?.discoveryPlan
       ?? planDiscoverySources(request.intent, location, this.packs.map((pack) => pack.meta), this.now()));
     const entry = currentDiscoveryPlanEntry(discoveryPlan);

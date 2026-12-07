@@ -49,10 +49,10 @@
 | `3e-dev-06` | Phase 2 `H002` | 东银座周六 18:30 初次约会（排除火锅/川湘菜 + SOFT 1 万日元） | 负向类别排除 + 推断 2 人 + SOFT 预算比较 | `current executable development diagnostic` | [e2e-cases.gold7.yaml](../../src/eval/restaurant/agent-loop/cases/e2e-cases.gold7.yaml) |
 | `3e-dev-07` | Phase 2 `H003` / Phase 2c 例 06 | 10 人周五下班后宽时段（17:30–22:00） / 北千住内脏火锅 8 人 | 大团体可用性与宽时段/near 边界处理 | `exposed development` | [e2e-cases.gold7.yaml](../../src/eval/restaurant/agent-loop/cases/e2e-cases.gold7.yaml) · [第二阶段签收](../reviews/PHASE-2-SIGNOFF-20261023.md#L37) |
 | `3e-dev-08` / `3e-dev-08-guard` | Phase 3e | 连续多日的日期区间；配对超长区间 | 对连续日期保留清晰的请求范围。超长区间先向用户追问并收敛，等待确认后开始读取。 | `draft / not integrated` | [Roadmap](../roadmap.md) |
-| `3e-dev-09` / `3e-dev-09-false-positive` | Phase 3e | 仅限日本餐厅的越界拒答；配对误杀反例和日本非东京城市 | 拒绝明确要求日本以外餐厅的请求。订车、订票、酒店、通用闲聊等非餐厅请求一概拒答。保留日本境内的外国料理、含外国地名的店名以及大阪或京都等非东京城市请求。 | `draft / not integrated` | [Roadmap](../roadmap.md) |
+| `3e-dev-09` / `3e-dev-09-false-positive` | Phase 3e | 仅限日本餐厅的越界拒答；配对误杀反例和日本非东京城市 | 拒绝明确要求日本以外餐厅的请求。订车、订票、酒店、通用闲聊等非餐厅请求一概拒答。保留日本境内的外国料理、含外国地名的店名以及大阪或京都等非东京城市请求。 | 本分支离线开发回归，真实模型待授权 | [结构化开发集](../../src/eval/restaurant/semantic/japan-scope-development.ts) |
 
 > [!NOTE]
-> `3e-dev-01` 与 `3e-dev-02`（含配对安全反例）以及 3e-dev-08、3e-dev-09 和各自配对用例当前标为 `draft / not integrated`，按 [Eval Modules](../../src/eval/README.md) 规则暂不进入默认门禁。Phase 3e 正式接管运行前，需补齐机器可读 Case 定义、Runner/Scorer 接线及冻结 SHA。
+> `3e-dev-01` 与 `3e-dev-02`（含配对安全反例）以及 3e-dev-08 及其配对用例当前标为 `draft / not integrated`，按 [Eval Modules](../../src/eval/README.md) 规则暂不进入默认门禁。Phase 3e 正式接管运行前，需补齐机器可读 Case 定义、Runner/Scorer 接线及冻结 SHA。
 
 ### 3e 性能回归基线
 

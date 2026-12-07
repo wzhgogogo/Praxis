@@ -42,10 +42,10 @@ test("coordinate-only address observations reach the discovery goal once and fai
     } });
     const google = new GooglePlacesRestaurantSearch(client, () => "2026-10-11T00:00:00Z", 10, { maxRequests: 2 });
     const native = new NativeRestaurantSearch({ openSession: async () => { throw new Error("No browser for Google-only control"); } }, google, fixtureRetrieval, undefined, undefined, undefined, undefined, undefined, { maxAutomaticElapsedMs: 300_000,  maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24 }, undefined, [googlePlacesDiscoveryPack]);
-    const intent = { timezone: "Asia/Tokyo" as const, target: { goal: "RECOMMENDATION" as const, query: "restaurants nearby" }, area: { query: "nearby", coordinates: { latitude: 1, longitude: 2, source: "DEVICE" as const, observedAt: "2026-10-11T00:00:00Z" } }, criteria: [] };
+    const intent = { timezone: "Asia/Tokyo" as const, target: { goal: "RECOMMENDATION" as const, query: "restaurants nearby" }, area: { query: "nearby", coordinates: { latitude: 35.66, longitude: 139.7, source: "EVALUATION" as const, observedAt: "2026-10-11T00:00:00Z" } }, criteria: [] };
     const result = await native.search({ intent, readRunId: `address-${fails}` }, new AbortController().signal);
     const location = result.continuation?.locationContext!;
-    assert.equal(location.latitude, 1); assert.equal(location.longitude, 2);
+    assert.equal(location.latitude, 35.66); assert.equal(location.longitude, 139.7);
     assert.equal(location.areaMatchBasis, "TASK_LOCATION_RADIUS");
     assert.equal(location.label, "nearby");
     assert.equal(urls.filter(url => url.includes("geocode")).length, 1);
@@ -89,4 +89,22 @@ test("saved h06 bare named location reaches native source discovery with the obs
   });
   assert.equal(google.googleRequestUsage("saved-h06-named-place").namedPlaceResolution, 1);
   assert.equal(google.googleRequestUsage("saved-h06-named-place").discovery, 1);
+});
+
+test("3e-dev-09 overseas GPS stops native discovery before planning or opening the source", async () => {
+  const calls: string[] = [];
+  const google = new GooglePlacesRestaurantSearch(new GooglePlacesClient({apiKey:"fixture", fetchImplementation:async url=>{
+    calls.push(new URL(String(url)).hostname);
+    return new Response(JSON.stringify({results:[{addressComponents:[{longText:"South Korea",shortText:"KR",types:["country"]}]}]}));
+  }}));
+  const search = new NativeRestaurantSearch({openSession:async()=>assert.fail("Overseas GPS must not open a source")}, google,
+    {decide:async()=>assert.fail("Overseas GPS must not start retrieval")}, undefined, undefined, undefined, undefined, undefined,
+    {maxAutomaticElapsedMs:300_000,maxModelCallsPerCandidate:6,maxModelCallsTotal:12,maxOperationsPerCandidate:24});
+  for (const point of [{latitude:40.7,longitude:-74},{latitude:37.56,longitude:126.97}]) {
+    await assert.rejects(search.search({readRunId:"gps-"+point.latitude,intent:{
+      timezone:"Asia/Tokyo",target:{goal:"RECOMMENDATION",query:"ramen"},criteria:[],
+      area:{query:"nearby",coordinates:{...point,observedAt:"2026-12-07T00:00:00Z",source:"DEVICE"}},
+    }},new AbortController().signal),{code:"GOOGLE_LOCATION_OUTSIDE_JAPAN"});
+  }
+  assert.deepEqual(calls,["geocode.googleapis.com"]);
 });

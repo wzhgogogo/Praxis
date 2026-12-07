@@ -369,7 +369,7 @@ test("current H001-H005 raw requests complete through the real offline Hybrid co
     if (plan.area === "nearby") scenario.observations.forEach((observation, index) => {
       observation.google.coordinates = { latitude: HIGASHI_GINZA_EVALUATION_LOCATION.latitude + index * 0.0001, longitude: HIGASHI_GINZA_EVALUATION_LOCATION.longitude };
       observation.google.displayName = `Nearby source control ${index + 1}`;
-      observation.google.address = `Observed nearby control address ${index + 1}`;
+      observation.google.address = `Observed nearby control address ${index + 1}, Tokyo, Japan`;
       if (observation.tableCheck) { observation.tableCheck.displayName = observation.google.displayName; observation.tableCheck.address = observation.google.address; }
     });
     const sources = createCurrentDevelopmentFixedSources(scenario, { now: () => observedAt }, model);

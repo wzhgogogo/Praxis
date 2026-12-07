@@ -172,7 +172,8 @@ export function sourcePages(
   sessionsOpened?: number[],
   navigationSessionIds?: number[],
   closedSessionIds?: number[],
-  options: { availabilityRevealSteps?: number; guardedReadBoundary?: boolean; guardedQuerySubmit?: boolean; networkRequests?: BrowserReadNetworkObservation[]; bareReserveLink?: boolean } = {},
+  options: { availabilityRevealSteps?: number; guardedReadBoundary?: boolean; guardedQuerySubmit?: boolean; networkRequests?: BrowserReadNetworkObservation[]; bareReserveLink?: boolean;
+    regionalFixture?: { region: string; city: string; point: typeof center; address: string } } = {},
 ) {
   let tableCheckDiscoveryRevealed = false;
   let tableCheckDiscoveryInputValue = "stale query";
@@ -193,7 +194,7 @@ export function sourcePages(
     : scenario === "TABLECHECK_CONTINUES" || scenario === "TABLECHECK_EARLY_ACTIONS" ? 2 : scenario === "NATIVE_TRUE_NO_RESULT" ? 1
     : scenario === "OUTSIDE_RADIUS" || scenario === "TABLECHECK_DISCOVERY_RECOVERS" || scenario === "TABLECHECK_QUERY_READY" || scenario === "TABLECHECK_SCOPED_MENU_DELIVERS" ? 1 : 0;
   const sourcePoint = scenario === "OUTSIDE_RADIUS" ? { latitude: 35.75, longitude: 139.80 } : center;
-  const lookup = (url: string): BrowserSnapshot => {
+  const fixtureLookup = (url: string): BrowserSnapshot => {
     const parsed = new URL(url);
     if(parsed.origin==='https://tabelog.com'&&parsed.pathname==='/en/')return page(url,'<a href="/en/tokyo/rstLst/">Tokyo</a>','Source search home','Tabelog');
     // Local-constructed F5 contract controls, not website Replay. Independent
@@ -399,6 +400,17 @@ export function sourcePages(
     throw new Error(`Unconfigured public source page: ${url}`);
   };
   let reopenFailureInjected = false;
+  const lookup = (url: string): BrowserSnapshot => {
+    const region = options.regionalFixture;
+    if (!region) return fixtureLookup(url);
+    const snapshot = fixtureLookup(url.replaceAll("/"+region.region+"/","/tokyo/"));
+    // Translate only the fixed source transport; the production Guard receives the regional URL.
+    const translate = (value:string) => value.replaceAll("/tokyo/","/"+region.region+"/")
+      .replaceAll(/Shibuya (\d+), Tokyo/g, (_, id:string)=>region.address+id)
+      .replaceAll("Shibuya",region.city).replaceAll("Tokyo",region.city)
+      .replaceAll(String(center.latitude),String(region.point.latitude)).replaceAll(String(center.longitude),String(region.point.longitude));
+    return {...snapshot,url:translate(snapshot.url),html:translate(snapshot.html),title:translate(snapshot.title),text:translate(snapshot.text)};
+  };
   const runtime: BrowserRuntime = { ...(options.guardedReadBoundary ? { readNetworkBoundaryCapability: "ISOLATED_CONTEXT" as const } : {}), openSession: async (input) => {
     const sessionId = (sessionsOpened?.length ?? 0) + 1;
     if (scenario === "TABELOG_REOPEN_RETAINS" && sessionId === 2 && !reopenFailureInjected) {

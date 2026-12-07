@@ -37,6 +37,7 @@
 
 ### Tabelog
 
+- 英文公开目录覆盖日本 47 个都道府县。现有地区、公开列表及门店 GET 查询规则按路径和字段匹配。预约命名空间只接受逐条审核的只读日历请求。[ADR-0058](../decisions/0058-japan-restaurant-scope-boundary.md)
 - 公开目录或来源给出的同店详情支持发现与事实读取。私有 class 只可提示导航。日期级状态和时段库存必须来自与店、日期、人数匹配的已审核响应。[ADR-0048](../decisions/0048-tabelog-calendar-response-evidence.md)
 - 自动化浏览禁止进入预约性质的 `/reserve` 与提交、登录、支付及管理工作流。公开只读日历/库存端点由 [Tabelog 网络合同](../../src/integrations/tabelog/tabelog-public-query.ts) 指定。
 - B1 使用已审核响应中绑定同店、日期、人数和时段的 `/en/booking/form_course/new` 链接。仅用户去来源操作。来源链接准备与出发复核见 [B1 实际校验](../../src/domains/restaurant/booking-handoff.ts)。

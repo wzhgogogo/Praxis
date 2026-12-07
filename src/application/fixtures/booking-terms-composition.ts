@@ -46,7 +46,7 @@ interface Options {
   savedD3Terms?:"PENDING"|"BUSY";
   savedD2Identity?:"ONE"|"NONE"|"TWO";
   unknownThirdIdentity?:boolean;
-  namedWithoutArea?: {outputText:string;scenario?:"AMBIGUOUS"|"MISSING"|"UNRELATED"|"BRANCH"|"OUTSIDE_TOKYO";openEnded?:boolean;reaffirmTargetOnSelection?:boolean;
+  namedWithoutArea?: {outputText:string;scenario?:"AMBIGUOUS"|"MISSING"|"UNRELATED"|"BRANCH"|"OUTSIDE_JAPAN";openEnded?:boolean;reaffirmTargetOnSelection?:boolean;
     sourceNames?:{google:Record<string,unknown>;identityConflict?:boolean;twoCandidates?:boolean;pageName?:string;pageQuery?:string}};
   beforeTerms?:(deadlineAt:string)=>void;
   afterFactControls?:(url:string)=>void;
@@ -309,7 +309,7 @@ if(options.namedWithoutArea){
     if(continuity&&turn==="ADD_PARTY"&&options.continuity==="MISSING"&&init?.method!=="POST"){
       googleWires.push({turn,url:String(target),method:"GET",body:null,response:{status:404}});return new Response("{}",{status:404});
     }
-    const places=d2?d2.places:continuity?(turn==="OTHERS"?continuity.initialPlaces.slice(1).map((p:typeof place,i:number)=>({...p,websiteUri:url.replaceAll("13123456",String(13123457+i))})):options.continuity==="AMBIGUOUS"?[place,{...place,id:place.id+"-other",nationalPhoneNumber:"03-9999-9999"}]:turn==="INITIAL"?continuity.initialPlaces:options.continuity==="MISSING"?continuity.initialPlaces.slice(1):[place,...continuity.initialPlaces.slice(1)]):options.namedWithoutArea?.scenario==="MISSING"?[]:options.namedWithoutArea?.scenario==="OUTSIDE_TOKYO"?[{...place,formattedAddress:"1-2-3 Osaka Japan"}]:options.namedWithoutArea?.scenario==="UNRELATED"?[{...place,displayName:{text:"Unrelated Ramen"}}]
+    const places=d2?d2.places:continuity?(turn==="OTHERS"?continuity.initialPlaces.slice(1).map((p:typeof place,i:number)=>({...p,websiteUri:url.replaceAll("13123456",String(13123457+i))})):options.continuity==="AMBIGUOUS"?[place,{...place,id:place.id+"-other",nationalPhoneNumber:"03-9999-9999"}]:turn==="INITIAL"?continuity.initialPlaces:options.continuity==="MISSING"?continuity.initialPlaces.slice(1):[place,...continuity.initialPlaces.slice(1)]):options.namedWithoutArea?.scenario==="MISSING"?[]:options.namedWithoutArea?.scenario==="OUTSIDE_JAPAN"?[{...place,formattedAddress:"1-2-3 Little Tokyo, Los Angeles, USA",location:{latitude:34.05,longitude:-118.24}}]:options.namedWithoutArea?.scenario==="UNRELATED"?[{...place,displayName:{text:"Unrelated Ramen"}}]
       :options.namedWithoutArea?.scenario==="BRANCH"?[{...place,displayName:{text:"Kushi Katsu Dengana Asakusa ten"}}]
       :options.selectionReplay?.ambiguous||options.namedWithoutArea?.scenario==="AMBIGUOUS"||options.namedWithoutArea?.sourceNames?.twoCandidates?[place,{...place,id:source.outlet.id+"-other",formattedAddress:"9-8-7 Akabane Tokyo",nationalPhoneNumber:"03-9876-5432"}]:[place];
     const response=init?.method==="POST"?{places:query==="Shibuya"||query==="Akabane"||continuity&&/^(?:near )?Akabane Station$/i.test(query??"")?[{id:"station",types:["train_station"],displayName:{text:query},location:place.location}]:places}:places.find((p:typeof place)=>new URL(String(target)).pathname.endsWith("/"+p.id))??place;

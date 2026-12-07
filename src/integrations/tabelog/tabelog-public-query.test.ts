@@ -8,8 +8,8 @@ import { auditReadOnlyTrace, parseReviewedReads } from "../../eval/restaurant/ag
 // Historical D4 shape: it is no longer a request permission.
 const keys = ["LstAre", "LstPrf", "area_datatype", "area_id", "genre_name", "pal", "search_mode", "station_id", "sw", "utf8"];
 const query = () => new URLSearchParams(keys.map(key => [key, "public"]));
-async function dispatched(url: string, method = "GET", resourceType = "document") {
-  const guard = new PlaywrightReadNetworkGuard({ ...tabelogPublicReadNetworkPolicy, genericPublicRead: true });
+async function dispatched(url: string, method = "GET", resourceType = "document", genericPublicRead = true) {
+  const guard = new PlaywrightReadNetworkGuard({ ...tabelogPublicReadNetworkPolicy, genericPublicRead });
   // Prepare the origin first, as native discovery does, to challenge generic admission too.
   guard.prepareNavigation(new URL("/en/", url).toString());
   let sent = false;
@@ -42,4 +42,26 @@ test("independent review never accepts the old shape or a production receipt as 
   for (const patch of [{ method: "POST" }, { formSubmission: { ...claimed.formSubmission, actionOrigin: "https://other.example" } }]) {
     assert.equal(auditReadOnlyTrace(trace, [{ ...claimed, ...patch }], false, review).status, "PRESENT");
   }
+});
+
+test("3e-dev-09 the national directory admits its public query and preserves calendar and sensitive boundaries",async()=>{
+  const origin = "https://tabelog.com";
+  for (const region of ["osaka","kyoto","hokkaido","fukuoka"]) {
+    assert.equal(await dispatched(origin+"/en/"+region+"/?sw=ramen","GET","document",false),true,region);
+    assert.equal(await dispatched(origin+"/en/"+region+"/rstLst/?sw=ramen","GET","document",false),true,region);
+    assert.equal(await dispatched(origin+"/en/"+region+"/rstLst/?phone=123"),false,region);
+    assert.equal(await dispatched(origin+"/en/"+region+"/?sw=ramen","POST"),false,region);
+  }
+  for (const path of ["/en/booking/?sw=ramen","/en/login/?sw=ramen","/en/osaka/booking/?sw=ramen","/en/osaka/%6cogin/?sw=ramen"]) {
+    assert.equal(await dispatched(origin+path),false,path);
+  }
+  assert.equal(await dispatched(origin+"/en/madeup/?sw=ramen","GET","document",false),false);
+  const calendar = origin+"/en/booking/calendar/find_vacancy/";
+  const params = "?rst_id=123&svd=20261208&svps=2";
+  assert.equal(await dispatched(calendar+params,"GET","fetch"),true);
+  assert.equal(await dispatched(calendar,"GET","fetch"),false);
+  assert.equal(await dispatched(calendar+params,"GET","document"),false);
+  assert.equal(await dispatched(origin+"/en/booking/calendar/unknown/"+params,"GET","fetch"),false);
+  assert.equal(await dispatched(calendar+params+"&email=a%40example.test","GET","fetch"),false);
+  assert.equal(await dispatched(calendar+params,"POST","fetch"),false);
 });

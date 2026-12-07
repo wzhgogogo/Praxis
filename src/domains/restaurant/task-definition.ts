@@ -40,7 +40,7 @@ function requirePhase(state: Readonly<RestaurantTaskState>, allowed: RestaurantP
 function requireSemanticMutablePhase(state: Readonly<RestaurantTaskState>, eventType: string): void {
   requirePhase(
     state,
-    ["UNDERSTANDING", "NEEDS_INPUT", "SEARCHING", "SELECTION_REQUIRED", "AWAITING_AUTHORIZATION", "PRESENT_RESULTS", "NO_VERIFIED_RESULT", "FAILED"],
+    ["UNDERSTANDING", "OUT_OF_SCOPE", "NEEDS_INPUT", "SEARCHING", "SELECTION_REQUIRED", "AWAITING_AUTHORIZATION", "PRESENT_RESULTS", "NO_VERIFIED_RESULT", "FAILED"],
     eventType,
   );
 }
@@ -210,6 +210,7 @@ function lifecycleFor(phase: RestaurantPhase): TaskLifecycleState {
     case "EXECUTING":
     case "VERIFYING": return "RUNNING";
     case "AWAITING_AUTHORIZATION":
+    case "OUT_OF_SCOPE":
     case "NEEDS_INPUT": return "WAITING_USER";
     case "OUTCOME_UNKNOWN": return "NEEDS_ATTENTION";
     case "BOOKED_VERIFIED": return "SUCCEEDED";
@@ -274,6 +275,10 @@ function transition(
     case "FAILED_READ_RETRY_REQUESTED":
       if (!canRetryFailedRestaurantRead(state)) throw new Error("Retry requires a failed restaurant investigation with an authoritative draft");
       return { state: resetForSemanticUpdate(state, structuredClone(state.intentDraft)), commands: [] };
+    case "OUT_OF_SCOPE_REQUEST_REJECTED":
+      requireSemanticMutablePhase(state, event.type);
+      return { state: state.phase === "UNDERSTANDING" && !state.intentDraft
+        ? { ...state, phase: "OUT_OF_SCOPE" } : structuredClone(state), commands: [] };
     case "SEMANTIC_PROPOSAL_COMPILED": {
       requireSemanticMutablePhase(state, event.type);
       if (!restaurantIntentPatchHasChanges(event.patch)) return { state: structuredClone(state), commands: [] };

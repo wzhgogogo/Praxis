@@ -5,7 +5,7 @@ import { compileRestaurantSemanticProposal } from "./semantic-compiler.js";
 import { RESTAURANT_SEMANTIC_PROPOSAL_JSON_SCHEMA, validateRestaurantSemanticProposal, type RestaurantSemanticProposal } from "./semantic-proposal.js";
 
 const context = { referenceTime: "2026-11-24T23:50:00+09:00", timezone: "Asia/Tokyo" as const };
-const offset = (days: number): RestaurantSemanticProposal => ({ schemaVersion: "4", facts: [
+const offset = (days: number): RestaurantSemanticProposal => ({ schemaVersion: "5", scope: "IN_SCOPE", scopeReason: null, facts: [
   { field: "DATE", operation: "CORRECT", value: { kind: "DATE", relativeOffsetDays: days, raw: `in ${days} days` } },
 ] });
 

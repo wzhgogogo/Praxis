@@ -5,7 +5,7 @@ import {createHash} from "node:crypto";
 import {normalizedTextKey} from "../../core/text-key.js";
 import {observeQueryValues,type BrowserQueryValueObservation} from "./browser-query-values.js";
 import { BrowserRuntimeError, browserTransportError, type BrowserSubmitStage, type BrowserTransportError } from "./browser-runtime-errors.js";
-import {isBrowserReadPathProhibited} from "./browser-read-policy.js";
+import {isBrowserReadPathProhibited, requiresReviewedBrowserRead} from "./browser-read-policy.js";
 import { traceFormEvidence, PlaywrightObservedGetForms, type ObservedGetFormSubmission } from "./playwright-observed-get-forms.js";
 import type { BrowserContext, CDPSession, Page, Request, Route } from "playwright-core";
 
@@ -981,10 +981,10 @@ export class PlaywrightReadNetworkGuard {
   private sensitiveGenericRead(url: URL): boolean {
     if(this.policy.dynamicReads.some(rule=>url.origin===rule.origin&&matchesPath(rule,url)
       &&rule.strictQueryKeys?.some(key=>url.searchParams.has(key))))return true;
-    return isSensitiveGenericReadUrl(url);
+    return requiresReviewedBrowserRead(this.policy, url) || isSensitiveGenericReadUrl(url);
   }
 
   private sensitiveWorkflow(url: URL): boolean {
-    return isSensitiveWorkflowUrl(url);
+    return requiresReviewedBrowserRead(this.policy, url) || isSensitiveWorkflowUrl(url);
   }
 }

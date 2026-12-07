@@ -298,7 +298,7 @@ test("a named nearby place is resolved to observed coordinates and grounds candi
 
 test("geographic source labels require no spelling or administrative suffix inference", async () => {
   for (const type of ["locality", "subway_station", "park"]) {
-    const place = { id: type, displayName: { text: "Actual source label" }, location: { latitude: 1, longitude: 2 }, types: [type] };
+    const place = { id: type, displayName: { text: "Actual source label" }, location: { latitude: 35.66, longitude: 139.7 }, types: [type] };
     const client = new GooglePlacesClient({ apiKey: "fixture", fetchImplementation: async () => new Response(JSON.stringify({ places: [place] }), { status: 200 }) });
     const result = await new GooglePlacesRestaurantSearch(client).resolveNamedNearbyLocation({ intent: { ...fixtureIntent, area: { query: "near User wording" } } }, new AbortController().signal);
     assert.equal(result.location?.label, place.displayName.text);
@@ -534,12 +534,13 @@ test("the explicit one-hundred-request debug ceiling permits work beyond the ret
 
 
 test("nearby defaults to 1000 meters, preserves explicit radius and admits only the exact circle", async () => {
-  const center = { latitude: 1, longitude: 2 };
+  const center = { latitude: 35.66, longitude: 139.7 };
   const requests: unknown[] = [];
-  const client = new GooglePlacesClient({ apiKey: "fixture", fetchImplementation: async (_url, init) => {
+  const client = new GooglePlacesClient({ apiKey: "fixture", fetchImplementation: async (url, init) => {
+    if (new URL(String(url)).hostname === "geocode.googleapis.com") return new Response(JSON.stringify({results:[{addressComponents:[{longText:"Japan",shortText:"JP",types:["country"]}]}]}));
     requests.push(JSON.parse(String(init?.body)));
     return new Response(JSON.stringify({ places: [999, 1001].map(meters => ({
-      id: `distance-${meters}`, displayName: { text: `Restaurant ${meters}` }, formattedAddress: "observed address",
+      id: `distance-${meters}`, displayName: { text: `Restaurant ${meters}` }, formattedAddress: "Ginza, Tokyo",
       location: { latitude: center.latitude + meters / 111320, longitude: center.longitude }, types: ["restaurant"],
     })) }), { status: 200 });
   } });
@@ -559,7 +560,7 @@ test("nearby defaults to 1000 meters, preserves explicit radius and admits only 
 
 
 test("named area resolution binds bias, prefers geography and refuses distant or merchant authority", async () => {
-  const center = { latitude: 1, longitude: 2 };
+  const center = { latitude: 35.66, longitude: 139.7 };
   const recorded = JSON.parse(readFileSync(new URL("./fixtures/far-named-merchant.json", import.meta.url), "utf8"));
   const resolve = async (places: unknown[], query = "near Example area", context: typeof center | null = center) => {
     let body: Record<string, unknown> | undefined;
@@ -669,4 +670,25 @@ test("Round21 all Google entries distinguish whole-category exclusions from swee
       }
     }
   }
+});
+
+test("3e-dev-09 named outlets admit Japanese prefectures and reject explicit foreign country evidence",async()=>{
+  const japan = [
+    { id:"osaka",formattedAddress:"大阪府大阪市北区梅田1-1-1" },
+    { id:"kyoto",formattedAddress:"京都府京都市下京区東塩小路町" },
+    { id:"sapporo",formattedAddress:"北海道札幌市中央区大通西1-1" },
+  ];
+  const foreign = [
+    { id:"paris",formattedAddress:"1 Japan Plaza, Paris",addressComponents:[{longText:"France",shortText:"FR",types:["country"]}] },
+    { id:"new-york",formattedAddress:"〒10001 New York",addressComponents:[{longText:"United States",shortText:"US",types:["country"]}] },
+    { id:"los-angeles",formattedAddress:"Little Tokyo, Los Angeles, CA 90012, USA",location:{latitude:34.05,longitude:-118.24} },
+    { id:"paris-without-country",formattedAddress:"Japan Street, Paris, France",location:{latitude:48.85,longitude:2.35} },
+  ];
+  const adapter = new GooglePlacesRestaurantSearch(new GooglePlacesClient({apiKey:"fixture",fetchImplementation:async()=>new Response(JSON.stringify({
+    places:[...japan,...foreign].map(place=>({...place,displayName:{text:"Mori Kitchen"},types:["restaurant"]})),
+  }))}));
+  const {area:_area,...withoutArea}=fixtureIntent;
+  const result = await adapter.search({intent:{...withoutArea,target:{goal:"AVAILABILITY",selectionScope:"SPECIFIC_OUTLET",query:"Mori Kitchen"}}}, new AbortController().signal);
+  assert.deepEqual(result.candidates.map(candidate=>candidate.restaurant.sourceIds.googlePlaces),japan.map(place=>place.id));
+  assert.equal(result.evidence.find(item=>item.kind==="DISCOVERY")?.claims.serviceArea,"Japan");
 });

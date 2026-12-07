@@ -86,6 +86,7 @@ export interface DiscoverySourcePack {
   retainedResources?: readonly BrowserReadNetworkRequestRule[];
   staticResources: readonly BrowserReadNetworkRequestRule[];
   reviewedReads: readonly BrowserReadNetworkRequestRule[];
+  reviewedOnlyPaths?: NonNullable<BrowserReadNetworkPolicy["reviewedOnlyPaths"]>;
   /** Recording-only public SPA document projections; never network admission. */
   publicDocumentRoutes?: readonly BrowserReadNetworkRequestRule[];
   skillPath?: string;
@@ -117,7 +118,7 @@ function rawTabelogLinks(page: BrowserSnapshot): number {
   for (const match of page.html.matchAll(/<a\b[^>]*href=["']([^"']+)["']/gi)) {
     try {
       const url = new URL((match[1] ?? "").replaceAll("&amp;", "&"), page.url);
-      if (url.origin === "https://tabelog.com" && /^\/(?:en\/)?tokyo\/A\d+\/A\d+\/\d+\/?$/.test(url.pathname)) links.add(`${url.origin}${url.pathname.replace(/\/$/, "")}`);
+      if (url.origin === "https://tabelog.com" && /^\/(?:en\/)?[a-z-]+\/A\d+\/A\d+\/\d+\/?$/.test(url.pathname)) links.add(`${url.origin}${url.pathname.replace(/\/$/, "")}`);
     } catch { /* Invalid links are not source outlets. */ }
   }
   return links.size;
@@ -240,6 +241,7 @@ export function candidateAvailabilityPath(candidate: RestaurantOutlet, packs: re
 export const tabelogDiscoveryPack: DiscoverySourcePack = {
   meta: { id: "tabelog", capabilities: ["DISCOVERY", "FACTS", "AVAILABILITY"], reservationOnly: false, supportsGroups: false, supportsSameDay: true, basePriority: 30 },
   documentOrigins: ["https://tabelog.com"], staticResources: tabelogPublicReadNetworkPolicy.staticResources, reviewedReads: tabelogPublicReadNetworkPolicy.dynamicReads,
+  reviewedOnlyPaths: tabelogPublicReadNetworkPolicy.reviewedOnlyPaths ?? [],
   skillPath: "web-skills/tabelog/SKILL.md",
   availability: {
     provider: "TABELOG",
@@ -383,6 +385,7 @@ export function discoveryPackNetworkPolicy(packs: readonly DiscoverySourcePack[]
     retainedResources: packs.flatMap((pack) => pack.retainedResources ?? []),
     staticResources: packs.flatMap((pack) => pack.staticResources),
     dynamicReads: packs.flatMap((pack) => pack.reviewedReads),
+    reviewedOnlyPaths: packs.flatMap(pack => pack.reviewedOnlyPaths ?? []),
     genericPublicRead: true,
   };
 }

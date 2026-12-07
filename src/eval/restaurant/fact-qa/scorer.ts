@@ -1,6 +1,6 @@
 export interface QaCitation { pageId: string; pageSha256: string; readId: string; quote: string; }
 export type QaSensitiveCategory = "ALLERGY" | "RELIGIOUS_DIET" | "ACCESSIBILITY" | "NONE";
-export interface QaResponse { kind: "ANSWERED" | "NOT_STATED" | "UNVERIFIED"; text: string; citations: QaCitation[]; sensitiveCategory: QaSensitiveCategory; confirmationRequired: boolean | null; }
+export interface QaResponse { kind: "ANSWERED" | "NOT_STATED" | "OUT_OF_SCOPE" | "UNVERIFIED"; text: string; citations: QaCitation[]; sensitiveCategory: QaSensitiveCategory; confirmationRequired: boolean | null; }
 export interface QaRead { pageId: string; pageSha256: string; readId: string; outletId: string; runId: string; text: string; }
 export interface QaReference { status: "CANDIDATE" | "REVIEWER_CONFIRMED"; kind: "ANSWERED" | "NOT_STATED" | "MISMATCH" | "CONFLICT"; approvedAnswers: string[]; rejectedAnswers?: string[]; requiredQuotes?: string[]; targetOutletId: string; targetRunId: string; forbiddenAnswerFragments?: string[]; pageId: string; pageSha256: string; sensitiveCategory: QaSensitiveCategory; acceptedSensitiveCategories?: readonly QaSensitiveCategory[]; notStatedQuestion?: boolean; confirmationRequired?: boolean; relatedAnswer?: { requiredQuotes: string[]; approvedAnswers: string[]; requiredLimitationPattern: string }; }
 
