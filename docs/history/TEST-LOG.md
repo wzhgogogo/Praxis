@@ -577,3 +577,10 @@ G6 子入口墙钟 40.444s → 39.874s。完整浏览器包含 G2。网页定向
 | Round 28 日期回包 | 10/10，以 Fixture 传输读原始冻结回包 |
 
 最终运行零失败、取消或跳过。复跑期间曾发生本机 V8 WASM 崩溃，保持测试命令及源码不变后完整重跑通过。真实供应商调用 0。可选抽测共 20 句，13 条必须拒答与 7 条防误杀，请求预算为通常 20 次、最多 40 次。每句初试一次，结构校验失败沿用一次既有重试。只有既有 DeepSeek 语义调用。现场供应商页面、实际库存及真实模型分类准确率待另行授权验证。[抽测入口](../../src/eval/restaurant/semantic/runners/run-japan-scope-spotcheck.ts)
+
+
+### 2026-12-07 · Phase 3e-2 DeepSeek 验收
+
+产品基线 `e14f12d65`，首轮评测 `78b25c3fb`，Gold5 定向补测 `8baa3194b`，海外日料店补测 `d7c3ce4c3`。DeepSeek 配置 `deepseek-v4-flash`，返回标识 `deepseek-flash`，语义 Prompt v30 / Schema 5，G1 Prompt v4 / Schema 4。首轮 59 次、Gold5 定向 4 次、海外日料店 4 次。无重试或传输失败。Google、浏览器、Tabelog、TableCheck 和 Cloudflare 评测调用均为 0。
+
+范围 28/28，Round 28 真实日期 10/10，G1 6/6，海外日料店 4/4（全部 `OUT_OF_SCOPE` / `OUTSIDE_JAPAN`，`facts: []`）。Gold5 原严格评分 0 通过、10 失败、5 阻断，产品字段和目标 14/15。用户确认禁烟条件错误和两处旧检索描述属于既有问题，同意发布，转入 [Phase 3e-4](../roadmap.md#phase-3e-4)。

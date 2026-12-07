@@ -251,3 +251,6 @@ EDIT 从用户提交计时，首卡与批次只归属本轮已提交的新调查
 ## 2026-12-07 · Phase 3e-2 日本餐厅范围与全国目录
 
 基线 `920bcc253`，离线源码 `94ae5b8e3101e110a30112fd6a47b18010468843`。交付状态为 draft / not integrated。主对话复用语义解释，拒答写入独立事件。已有日本餐厅草稿和候选可继续使用，新 Case 等待用户修改。G1 经现有模型问答返回独立拒答。国家证据和坐标在进入来源读之前核验，Tabelog 公开目录拓展至 47 个都道府县。已有 Case、配额、预约日历只读参数和敏感引文校验继续沿用各自合同。[ADR-0058](../decisions/0058-japan-restaurant-scope-boundary.md) · [验证](TEST-LOG.md#phase-3e-2-20261207)
+
+
+用户确认 Phase 3e-2 合入发布。Gold5 禁烟条件及两处检索描述残留为既有问题，登记至 [Phase 3e-4](../roadmap.md#phase-3e-4)。本轮沿用原 Prompt。

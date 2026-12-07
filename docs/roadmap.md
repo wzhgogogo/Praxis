@@ -23,4 +23,14 @@
 
 方向是部署后的稳定性、可观察性和规模化 Live Read-only 验证。具体批次、预算、样本与签收门槛在开始前另行确定。Controlled Live-write 仍需独立授权、真实回执和清理验证。
 
+<a id="phase-3e-4"></a>
+
+### Phase 3e-4 · 语义 Prompt 瘦身
+
+同步修复 3e-2 验收识别出的三处既有问题，并保留对应 Gold5 回归。
+
+- `SR05-T01`：禁烟硬条件应将 `smoking` 作为排除对象，避免 `NEGATIVE + "no smoking"` 影响禁烟证据核验。
+- `SR01-T02`：人数改为 3 后，清理 `target.query` 残留的 `for two`。
+- `SR09-T02`：地点改为办公室附近后，清理 `target.query` 残留的酒店描述。
+
 后续预约提交、跟进和 Pilot 仍遵守现行权限、证据、隐私与 Outcome 合同。第二个真实 Domain 有明确需求后再提取共享业务抽象。
