@@ -69,7 +69,7 @@ export const tabelogPublicReadNetworkPolicy: BrowserReadNetworkPolicy = {
     },
     {
       origin: "https://tabelog.com",
-      pathname: "/en/booking/calendar/find_vacancy/",
+      pathnamePattern: "^/en/booking/calendar/find_vacancy/?$",
       resourceTypes: ["fetch", "xhr"],
       methods: ["GET"],
       queryKeyRules: { required: ["rst_id", "svd", "svps"], allowed: ["svt", "plan_id", "seat_only", "exclude_unavailable_time"] },

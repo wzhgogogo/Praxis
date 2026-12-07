@@ -92,7 +92,7 @@ test("group-window Chromium: disabled exact party stops without clicking or chan
 });
 
 test("mixed clock alternatives pass through the Live assembly with installed Guard and exact query binding",async()=>{
- const source="https://tabelog.com/en/tokyo/A1301/A130103/13292459/",endpoint="https://tabelog.com/en/booking/calendar/find_vacancy";
+ const source="https://tabelog.com/en/tokyo/A1301/A130103/13292459/",endpoint="https://tabelog.com/en/booking/calendar/find_vacancy?rst_id=13292459&svd=20261103&svps=3";
  const native={restaurant:{id:"tabelog:en/tokyo/A1301/A130103/13292459",outletName:"Window fixture",address:"1-1 Fixture Street",sourceIds:{tabelog:"en/tokyo/A1301/A130103/13292459",tabelogNativeDetailUri:source,phone:"03-1111-2222"},provenance:{}},matchReasons:[],warnings:[],executionConfidence:"HIGH" as const};
  const html=identity+`<p>Reserve Guests</p><div class="p-booking-calendar"><button class="p-booking-calendar__day is-selected" data-year="2026" data-month="11" data-day="3">3</button><fieldset><legend>Guests</legend><button aria-pressed="true" data-value="3">3</button></fieldset></div><script>fetch('${endpoint}').then(r=>r.json())</script>`;
  const slot=(time:string)=>({time,url:`/en/booking/form_course/new?rcd=13292459&member=3&visit_date=20261103&visit_time=${time.replace(':','')}`});

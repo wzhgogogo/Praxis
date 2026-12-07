@@ -59,6 +59,7 @@ test("3e-dev-09 the national directory admits its public query and preserves cal
   const calendar = origin+"/en/booking/calendar/find_vacancy/";
   const params = "?rst_id=123&svd=20261208&svps=2";
   assert.equal(await dispatched(calendar+params,"GET","fetch"),true);
+  assert.equal(await dispatched(calendar.slice(0,-1)+params,"GET","fetch"),true);
   assert.equal(await dispatched(calendar,"GET","fetch"),false);
   assert.equal(await dispatched(calendar+params,"GET","document"),false);
   assert.equal(await dispatched(origin+"/en/booking/calendar/unknown/"+params,"GET","fetch"),false);

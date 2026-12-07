@@ -1464,7 +1464,7 @@ test("T1 Web shared assembly keeps ownership during semantic parsing and complet
     let googleCalls = 0;
     const google = new GooglePlacesClient({ apiKey: "fixture", fetchImplementation: async (_url,init) => {
       googleCalls++;
-      if (JSON.parse(String(init?.body)).textQuery === "Shinjuku") return new Response(JSON.stringify({places:[{id:"fixture-station",displayName:{text:"Actual source supplied location"},types:["train_station"],location:{latitude:35.69,longitude:139.70}}]}),{status:200});
+      if (JSON.parse(String(init?.body)).textQuery === "Shinjuku") return new Response(JSON.stringify({places:[{id:"fixture-station",displayName:{text:"Actual source supplied location"},formattedAddress:"Shinjuku, Tokyo, Japan",types:["train_station"],location:{latitude:35.69,longitude:139.70}}]}),{status:200});
       return new Response(JSON.stringify({ places: [] }), { status: 200 });
     } });
     const readAssembly = createLiveReadAssembly({ ...readLimits, packs: [googlePlacesDiscoveryPack] }, {
@@ -2095,7 +2095,7 @@ test("B1 ordinary assembly exposes only the exact G3 source link", async t => {
         return new Response(JSON.stringify({id:"b1-g3-outlet",displayName:{text:"すし本店",languageCode:"ja"}}));
       }
       const query = init?.body ? JSON.parse(String(init.body)).textQuery : undefined;
-      return new Response(JSON.stringify({places:query === "Shibuya" ? [{id:"b1-location",displayName:{text:"Shibuya"},types:["train_station"],location:{latitude:35.66,longitude:139.70}}]
+      return new Response(JSON.stringify({places:query === "Shibuya" ? [{id:"b1-location",displayName:{text:"Shibuya"},formattedAddress:"Shibuya, Tokyo, Japan",types:["train_station"],location:{latitude:35.66,longitude:139.70}}]
         : [{id:"b1-g3-outlet",displayName:{text:useJapanese ? "Fixture Sushi Tokyo" : "Fixture Sushi"},formattedAddress:"1-2-3 Shibuya Tokyo",types:["restaurant"],location:{latitude:35.66,longitude:139.70},nationalPhoneNumber:"03-1234-5678",...(useJapanese ? {} : {websiteUri:pageUrl})}]}),{status:200});
     }});
     const browser: BrowserRuntime = {readNetworkBoundaryCapability:"ISOLATED_CONTEXT",async openSession() {

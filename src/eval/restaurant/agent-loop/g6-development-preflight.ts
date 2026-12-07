@@ -148,7 +148,7 @@ export async function runG6DevelopmentPreflight(output: string, path: "P1" | "P2
     const place = {id:source.outlet.id,displayName:{text:source.outlet.name},formattedAddress:source.outlet.address,nationalPhoneNumber:source.outlet.phone,websiteUri:pageUrl,
       location:{latitude:source.outlet.latitude,longitude:source.outlet.longitude},types:["restaurant"]};
     const query = init?.body ? JSON.parse(String(init.body)).textQuery : undefined;
-    return new Response(JSON.stringify(init?.method === "POST" ? {places:query === "Shibuya" ? [{id:"g6-development-station",displayName:{text:"Shibuya"},types:["train_station"],location:place.location}] : [place]} : place),{status:200});
+    return new Response(JSON.stringify(init?.method === "POST" ? {places:query === "Shibuya" ? [{id:"g6-development-station",displayName:{text:"Shibuya"},formattedAddress:"Shibuya, Tokyo, Japan",types:["train_station"],location:place.location}] : [place]} : place),{status:200});
   }});
   const assembly = createLiveReadAssembly({...limits,packs:[googlePlacesDiscoveryPack]},{model,google,browser,clock,currentTaskId:()=>counted.currentTaskId(),remainingModelCalls:id=>counted.remainingCalls(id)});
   const application = new PersistentRestaurantAgentApplication({database,clock,semanticInterpreter:new RestaurantSemanticInterpreter(model),partySizeSupplementResolver:new RestaurantPartySizeSupplementResolver(model),agentDecision:new RestaurantAgentDecision(model),
