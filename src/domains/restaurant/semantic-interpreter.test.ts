@@ -275,7 +275,7 @@ test("party-size transport preserves an enumerated or explicit count and never s
 test("ADR-0044 current-message quotes admit both goals without persisting their basis", async () => {
   for (const goal of ["RECOMMENDATION", "AVAILABILITY"] as const) {
     const proposal = {
-      schemaVersion: RESTAURANT_SEMANTIC_PROPOSAL_SCHEMA.version,
+      schemaVersion: RESTAURANT_SEMANTIC_PROPOSAL_SCHEMA.version, scope: "IN_SCOPE", scopeReason: null,
       facts: [{ field: "TARGET", operation: "ASSERT", value: { kind: "TARGET", goal, query: "cafes", goalBasis: {
         type: "JUDGMENT", reason: "The request expresses a visit.", quotes: ["CAFES  nearby", "Wednesday afternoon"],
       } } }],
@@ -299,7 +299,7 @@ test("ADR-0044 current-message quotes admit both goals without persisting their 
 
 test("ADR-0044 fabricated or prior-turn quotes fail through the existing semantic failure path", async () => {
   for (const quotes of [["book a table"], ["cafes nearby", "a nonexistent sentence"], ["a table for two yesterday"]]) {
-    const wire = JSON.stringify({ schemaVersion: RESTAURANT_SEMANTIC_PROPOSAL_SCHEMA.version, facts: [{
+    const wire = JSON.stringify({ schemaVersion: RESTAURANT_SEMANTIC_PROPOSAL_SCHEMA.version, scope: "IN_SCOPE", scopeReason: null, facts: [{
       field: "TARGET", operation: "ASSERT", value: { kind: "TARGET", goal: "AVAILABILITY", query: "cafes", goalBasis: {
         type: "JUDGMENT", reason: "Controlled bad quote.", quotes,
       } },

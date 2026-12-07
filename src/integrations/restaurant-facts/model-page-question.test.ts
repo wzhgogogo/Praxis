@@ -294,7 +294,7 @@ test("G1 revision returns a short English answer with Japanese table label and v
   assert.equal(result.answer, answer);
   assert.deepEqual(result.citations.map(c => c.text), lines);
   assert.equal(calls[0]!.promptVersion, "4");
-  assert.equal(calls[0]!.outputSchema.version, "3");
+  assert.equal(calls[0]!.outputSchema.version, "4");
 });
 
 test("G1 rejects a customer review quotation using the visible heading outline, independent of private markers", async () => {
