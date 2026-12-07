@@ -262,6 +262,54 @@ for(const size of sizes){
     }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await host.close();}
   });
 
+  if(size.name==="mobile") test("Workspace slice2 mobile: invalid semantic proposal keeps old cards hidden through retry and thanks", {timeout:25_000}, async () => {
+    const edit = "Change 2 guests to 5";
+    const host = await startWorkspaceFixture({
+      semanticProposal: message => message === edit ? {
+        schemaVersion: "4",
+        facts: [{ field: "PARTY_SIZE", operation: "CORRECT", value: { kind: "PARTY_SIZE", value: "five" as unknown as number } }],
+      } : undefined,
+    });
+    const browser = await fixtureBrowser();
+    const context = await browser.newContext({baseURL:host.baseUrl,viewport:size});
+    const page = await tracedPage(context);
+    try {
+      await start(page,host,"Dinner for 2");
+      assert.equal(await page.getByRole("button",{name:"2 guests",exact:true}).count(),1);
+      const allCalls = () => [host.requests.length,host.searches.length,host.providerCalls.length];
+      const submit = async (message: string) => {
+        const received = page.waitForResponse(response => response.request().method() === "POST"
+          && new URL(response.url()).pathname.endsWith("/messages"));
+        await page.locator("#message").fill(message);
+        await page.getByRole("button",{name:"Send",exact:true}).click();
+        const response = await received;
+        assert.equal(response.status(),200);
+        const { view } = await response.json();
+        return view;
+      };
+      const beforeEdit = allCalls();
+      const failed = await submit(edit);
+      assert.equal(failed.case.phase,"FAILED");
+      assert.equal(failed.restaurant.intentDraft.partySize,2);
+      const afterEdit = allCalls();
+      assert.ok(afterEdit[0]! > beforeEdit[0]!);
+      assert.deepEqual(afterEdit.slice(1),beforeEdit.slice(1));
+      for (const message of [edit,"再试一次","谢谢"]) {
+        const view = message === edit ? failed : await submit(message);
+        assert.equal(view.case.phase,"FAILED",message);
+        assert.equal(view.restaurant.readStatus.kind,"MODEL_FAILURE",message);
+        assert.equal(view.restaurant.readStatus.canRetry,false,message);
+        assert.deepEqual(view.restaurant.readyCandidateIds,[],message);
+        assert.deepEqual(view.restaurant.presentedCandidateIds ?? [],[],message);
+        await page.locator("#understanding-error").waitFor({state:"visible"});
+        assert.match(await page.locator("#understanding-error").innerText(),/rephras/i);
+        assert.equal(await page.locator("#candidate-panel").isVisible(),false,message);
+        assert.deepEqual(allCalls(),afterEdit,message);
+      }
+    } catch (error) { await failureDiagnostic(page,host); throw error; }
+    finally { await context.close(); await host.close(); }
+  });
+
   if(size.name==="mobile")test("Workspace slice2 "+size.name+": partial source failure keeps qualified results and places the notice at the batch end",{timeout:25_000},async()=>{
     const host=await startWorkspaceFixture({outcome:"partial"}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await tracedPage(context);
     try{

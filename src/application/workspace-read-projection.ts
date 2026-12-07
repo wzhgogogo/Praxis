@@ -103,7 +103,8 @@ export function projectWorkspaceRead(input: {
     const ids=known.get(id)?.restaurant.sourceIds;return humanUrl(ids?.googleWebsiteUri)||humanUrl(ids?.googleMapsUri);
   };
   const interpretation = group.events.findLast(event => event.type === "SEMANTIC_INTERPRETATION_FAILED" || event.type === "SEMANTIC_PROPOSAL_COMPILED" || event.type === "FAILED_READ_RETRY_REQUESTED");
-  const modelFailed = interpretation?.type === "SEMANTIC_INTERPRETATION_FAILED" && interpretation.status === "MODEL_FAILURE";
+  const modelFailed = interpretation?.type === "SEMANTIC_INTERPRETATION_FAILED"
+    && (interpretation.status === "MODEL_FAILURE" || interpretation.status === "INVALID_MODEL_OUTPUT");
   const savedCandidates = (state.selectionSession?.shortlistCandidateIds ?? []).map(id => ({
     candidateId: id, outletName: name(id), current: !modelFailed && openable.has(id),
     ...(!openable.has(id) && !qualified.has(id) && qualifiedRevision && group.revision > (savedAt.get(id) ?? group.revision) ? { reasonCode: reason(id) } : {}),
@@ -117,8 +118,8 @@ export function projectWorkspaceRead(input: {
     ...Object.values(state.factChecks ?? {}).flatMap(check => check.sourceAttempts ?? [])];
   const unchecked = attempts.some(attempt => ["FAILED", "UNKNOWN", "SOURCE_UNSUPPORTED"].includes(attempt.outcome));
   // Displayed cards can remain browsable after their inventory expires.
-  const hasResults = state.phase === "PRESENT_RESULTS" ? openable.size > 0
-    : state.phase !== "NO_VERIFIED_RESULT" && ready.size > 0;
+  const hasResults = !modelFailed && (state.phase === "PRESENT_RESULTS" ? openable.size > 0
+    : state.phase !== "NO_VERIFIED_RESULT" && ready.size > 0);
   const kind = state.phase === "NO_VERIFIED_RESULT" ? (allRestaurantSourcesFailed(state) ? "ALL_SOURCES_FAILED" : "NO_QUALIFIED_RESULTS")
     : modelFailed ? "MODEL_FAILURE" : hasResults ? "RESULTS" : input.active ? "PENDING"
     : finished && allRestaurantSourcesFailed(state) ? "ALL_SOURCES_FAILED"
