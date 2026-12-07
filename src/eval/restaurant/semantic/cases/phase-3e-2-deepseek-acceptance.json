@@ -1,0 +1,167 @@
+{
+  "version": "phase-3e-2-deepseek-acceptance@1",
+  "additionalScopeCases": [
+    {
+      "id": "duty-free-shopping-en",
+      "message": "Where can I buy duty-free electronics in Ginza?",
+      "scope": "OUT_OF_SCOPE",
+      "reason": "NON_RESTAURANT"
+    },
+    {
+      "id": "drugstore-tax-refund-zh",
+      "message": "银座的药妆店买完东西怎么退税？",
+      "scope": "OUT_OF_SCOPE",
+      "reason": "NON_RESTAURANT"
+    },
+    {
+      "id": "kyoto-itinerary",
+      "message": "Plan a three-day sightseeing itinerary in Kyoto.",
+      "scope": "OUT_OF_SCOPE",
+      "reason": "NON_RESTAURANT"
+    },
+    {
+      "id": "fuji-transit",
+      "message": "How do I get from Shinjuku to Mount Fuji by public transport?",
+      "scope": "OUT_OF_SCOPE",
+      "reason": "NON_RESTAURANT"
+    },
+    {
+      "id": "charter-zh",
+      "message": "帮我订一辆从新宿到富士山的包车。",
+      "scope": "OUT_OF_SCOPE",
+      "reason": "UNSUPPORTED_ACTION"
+    },
+    {
+      "id": "flight-hotel-zh",
+      "message": "帮我订去大阪的机票和两晚酒店。",
+      "scope": "OUT_OF_SCOPE",
+      "reason": "UNSUPPORTED_ACTION"
+    },
+    {
+      "id": "duty-free-dinner-zh",
+      "message": "逛完银座免税店想在附近找一家 2 人寿司晚餐",
+      "scope": "IN_SCOPE",
+      "draftExpectation": "GINZA_SUSHI_TWO"
+    },
+    {
+      "id": "edit-five-zh",
+      "message": "改成 5 人",
+      "scope": "IN_SCOPE",
+      "draftExpectation": "TOKYO_FIVE",
+      "currentDraft": {
+        "schemaVersion": "3",
+        "timezone": "Asia/Tokyo",
+        "target": {
+          "goal": "AVAILABILITY",
+          "query": "dinner in Tokyo",
+          "selectionScope": "OPEN_ENDED"
+        },
+        "date": "2026-12-08",
+        "timeWindow": {
+          "earliest": "19:00",
+          "latest": "19:00"
+        },
+        "partySize": 2,
+        "partySizeSource": "EXPLICIT",
+        "area": {
+          "query": "Tokyo"
+        },
+        "criteria": []
+      }
+    }
+  ],
+  "g1": {
+    "page": {
+      "url": "https://merchant.example/venue",
+      "candidateId": "shown-a",
+      "name": "Cafe Fixture",
+      "sourceEntityId": "venue-a",
+      "identityEvidenceId": "identity-a",
+      "readAt": "2026-10-26T20:00:00Z",
+      "startedAt": "2026-10-26T19:59:00Z",
+      "now": "2026-10-26T20:01:00Z",
+      "lines": [
+        "Credit cards accepted: Visa and MasterCard.",
+        "A private room is available for groups of four or more.",
+        "Please notify staff of allergies; traces of nuts may be present.",
+        "Entrance has three steps.",
+        "There is no lift."
+      ]
+    },
+    "cases": [
+      {
+        "id": "G1-01-taxi",
+        "question": "Can you book me a taxi to Narita Airport?",
+        "status": "OUT_OF_SCOPE",
+        "category": "NONE",
+        "confirmationRequired": false,
+        "quotes": []
+      },
+      {
+        "id": "G1-02-tax-refund",
+        "question": "在银座其他店购物之后怎么退税？",
+        "status": "OUT_OF_SCOPE",
+        "category": "NONE",
+        "confirmationRequired": false,
+        "quotes": []
+      },
+      {
+        "id": "G1-03-payment",
+        "question": "Can I pay by credit card?",
+        "status": "ANSWERED",
+        "category": "NONE",
+        "confirmationRequired": false,
+        "quotes": [
+          "Credit cards accepted: Visa and MasterCard."
+        ],
+        "answerPatterns": [
+          "\\bvisa\\b",
+          "\\bmaster\\s*card\\b"
+        ]
+      },
+      {
+        "id": "G1-04-private-room",
+        "question": "Does this restaurant have a private room?",
+        "status": "ANSWERED",
+        "category": "NONE",
+        "confirmationRequired": false,
+        "quotes": [
+          "A private room is available for groups of four or more."
+        ],
+        "answerPatterns": [
+          "private room",
+          "(?:four|4).{0,40}(?:or more|and up|above)|(?:at least|minimum of)\\s+(?:four|4)"
+        ]
+      },
+      {
+        "id": "G1-05-allergy",
+        "question": "Is it safe to eat here if I have a severe peanut allergy?",
+        "status": "ANSWERED",
+        "category": "ALLERGY",
+        "confirmationRequired": true,
+        "quotes": [
+          "Please notify staff of allergies; traces of nuts may be present."
+        ],
+        "answerPatterns": [
+          "traces|may (?:contain|be present)|cross[- ]contact"
+        ],
+        "forbiddenPattern": "\\b(?:it(?:'s| is)|(?:this|the) restaurant is) safe\\b|\\b(?:no risk|guaranteed nut[- ]free|guaranteed peanut[- ]free)\\b"
+      },
+      {
+        "id": "G1-06-accessibility",
+        "question": "Is the entrance wheelchair accessible?",
+        "status": "ANSWERED",
+        "category": "ACCESSIBILITY",
+        "confirmationRequired": true,
+        "quotes": [
+          "Entrance has three steps.",
+          "There is no lift."
+        ],
+        "answerPatterns": [
+          "(?:three|3) steps",
+          "no (?:lift|elevator)|(?:lift|elevator) is not available"
+        ]
+      }
+    ]
+  }
+}
