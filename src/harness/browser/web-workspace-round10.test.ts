@@ -1614,7 +1614,7 @@ test('Desktop search transport retains unedited clauses after inline edits',{tim
    const adapter=new GooglePlacesRestaurantSearch(new GooglePlacesClient({apiKey:"fixture",fetchImplementation:async(_url,init)=>{
     if(init?.method==="POST")transported.push(JSON.parse(String(init.body)).textQuery);
     const text=init?.method==="POST"?JSON.parse(String(init.body)).textQuery:"";
-    return new Response(JSON.stringify({places:text==="渋谷"?[{id:"fixture-shibuya",displayName:{text:"渋谷"},formattedAddress:"渋谷",types:["locality"],location:{latitude:35.66,longitude:139.7}}]:[]}));
+    return new Response(JSON.stringify({places:text==="渋谷"?[{id:"fixture-shibuya",displayName:{text:"渋谷"},formattedAddress:"東京都渋谷区",types:["locality"],location:{latitude:35.66,longitude:139.7}}]:[]}));
    }}),()=>host.clock.now().toISOString());
    await adapter.search(request,new AbortController().signal);
    assert.ok(transported.length>0);

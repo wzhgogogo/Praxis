@@ -378,8 +378,9 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
     if (!placeId || !label || !resolved) {
       throw namedLocationResolutionError("GOOGLE_LOCATION_UNRESOLVED", `Google Places could not resolve coordinates for the named location ${JSON.stringify(query)}. Observations: ${sourceObservations}`, places);
     }
-    const observation = rawObservation(place!);
-    if (observedJapanCountry(observation.addressComponents) === false) {
+    const { location: _point, ...address } = rawObservation(place!);
+    if (observedJapanCountry(address.addressComponents) === false
+      || address.formattedAddress && !inJapan(address)) {
       throw namedLocationResolutionError("GOOGLE_LOCATION_OUTSIDE_JAPAN", "Google located the requested place outside Japan", places);
     }
     const distance = context ? googleDiscoveryGeoDiagnostics({ location: resolved }, { evaluationLocation: { ...context, label: "bound location context" } }).distanceMeters : undefined;
@@ -388,6 +389,9 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
     }
     if (!possiblyJapaneseCoordinates({latitude:resolved.latitude!,longitude:resolved.longitude!})) {
       throw namedLocationResolutionError("GOOGLE_LOCATION_OUTSIDE_JAPAN", "Google located the requested place outside Japan", places);
+    }
+    if (!inJapan(address)) {
+      throw namedLocationResolutionError("GOOGLE_LOCATION_UNRESOLVED", "Google did not confirm the requested place is in Japan", places);
     }
     const observedAt = this.now();
     const radiusMeters = request.intent.area.radiusMeters ?? NAMED_PLACE_NEARBY_RADIUS_METERS;

@@ -298,7 +298,8 @@ test("a named nearby place is resolved to observed coordinates and grounds candi
 
 test("geographic source labels require no spelling or administrative suffix inference", async () => {
   for (const type of ["locality", "subway_station", "park"]) {
-    const place = { id: type, displayName: { text: "Actual source label" }, location: { latitude: 35.66, longitude: 139.7 }, types: [type] };
+    const place = { id: type, displayName: { text: "Actual source label" }, location: { latitude: 35.66, longitude: 139.7 }, types: [type],
+      addressComponents:[{longText:"Japan",shortText:"JP",types:["country"]}] };
     const client = new GooglePlacesClient({ apiKey: "fixture", fetchImplementation: async () => new Response(JSON.stringify({ places: [place] }), { status: 200 }) });
     const result = await new GooglePlacesRestaurantSearch(client).resolveNamedNearbyLocation({ intent: { ...fixtureIntent, area: { query: "near User wording" } } }, new AbortController().signal);
     assert.equal(result.location?.label, place.displayName.text);
@@ -571,7 +572,8 @@ test("named area resolution binds bias, prefers geography and refuses distant or
   };
   await assert.rejects(resolve(recorded.places, "near Recorded area"), { code: "GOOGLE_LOCATION_UNRESOLVED" });
   const merchant = { id: "merchant", displayName: { text: "Example area" }, location: center, types: ["restaurant"] };
-  const geographic = { id: "geographic", displayName: { text: "Example area" }, location: center, types: ["neighborhood"] };
+  const geographic = { id: "geographic", displayName: { text: "Example area" }, location: center, types: ["neighborhood"],
+    addressComponents:[{longText:"Japan",shortText:"JP",types:["country"]}] };
   const mixed = await resolve([merchant, geographic]);
   assert.equal(mixed.result.publicLocationObservation?.placeId, "geographic");
   assert.deepEqual((mixed.body?.locationBias as { circle: unknown }).circle, { center, radius: 1000 });
@@ -603,7 +605,8 @@ test("saved successful geographic observations retain their source coordinates a
   assert.equal(recorded.location?.latitude, 35.704096);
   assert.equal(recorded.location?.longitude, 139.580205);
   for (const [query, name, type] of [["Jiyugaoka", "Jiyūgaoka", "neighborhood"], ["KO EN-JI", "Kōenji", "sublocality"]]) {
-    const positive = await resolve(query!, [{ id: query, displayName: { text: name }, types: [type], location: center }]);
+    const positive = await resolve(query!, [{ id: query, displayName: { text: name }, types: [type], location: center,
+      addressComponents:[{longText:"Japan",shortText:"JP",types:["country"]}] }]);
     assert.equal(positive.location?.label, name);
   }
   await assert.rejects(resolve("Ebisu", [{ id: "merchant", displayName: { text: "Ebisu" }, types: ["restaurant"], location: { latitude: 26.9355755, longitude: -80.1379124 } }]), { code: "GOOGLE_LOCATION_UNRESOLVED" });
@@ -691,4 +694,16 @@ test("3e-dev-09 named outlets admit Japanese prefectures and reject explicit for
   const result = await adapter.search({intent:{...withoutArea,target:{goal:"AVAILABILITY",selectionScope:"SPECIFIC_OUTLET",query:"Mori Kitchen"}}}, new AbortController().signal);
   assert.deepEqual(result.candidates.map(candidate=>candidate.restaurant.sourceIds.googlePlaces),japan.map(place=>place.id));
   assert.equal(result.evidence.find(item=>item.kind==="DISCOVERY")?.claims.serviceArea,"Japan");
+});
+
+test("3e-dev-09 a resolved named area with an overseas address cannot seed discovery inside the coordinate bound",async()=>{
+  const resolve = (name:string,formattedAddress:string|undefined,latitude:number,longitude:number) => {
+    const search = new GooglePlacesRestaurantSearch(new GooglePlacesClient({apiKey:"fixture",fetchImplementation:async()=>new Response(JSON.stringify({
+      places:[{id:name,displayName:{text:name},formattedAddress,location:{latitude,longitude},types:["locality"]}],
+    }))}));
+    return search.resolveNamedNearbyLocation({intent:{...fixtureIntent,area:{query:name}}},new AbortController().signal);
+  };
+  await assert.rejects(resolve("Busan","Busan, South Korea",35.18,129.07),{code:"GOOGLE_LOCATION_OUTSIDE_JAPAN"});
+  await assert.rejects(resolve("Seoul",undefined,37.56,126.97),{code:"GOOGLE_LOCATION_UNRESOLVED"});
+  assert.equal((await resolve("Sapporo","\u5317\u6d77\u9053\u672d\u5e4c\u5e02",43.0687,141.3508)).location?.label,"Sapporo");
 });

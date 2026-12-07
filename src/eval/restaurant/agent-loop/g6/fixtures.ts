@@ -87,7 +87,7 @@ export async function g6Fixture(kind:G6FixtureKind="NORMAL") {
     const place={id:source.outlet.id,displayName:{text:kind==="JAPANESE_NAME"?"G6 Development Sushi Tokyo":source.outlet.name},formattedAddress:source.outlet.address,nationalPhoneNumber:source.outlet.phone,
       location:{latitude:source.outlet.latitude,longitude:source.outlet.longitude},types:["restaurant"],...(kind!=="JAPANESE_NAME"?{websiteUri:source.pageUrl}:{})};
     const query=init?.body?JSON.parse(String(init.body)).textQuery:undefined;
-    const body=init?.method==="POST"?{places:query==="Shibuya"?[{id:"g6-station",displayName:{text:"Shibuya"},types:["train_station"],location:place.location}]:[place]}
+    const body=init?.method==="POST"?{places:query==="Shibuya"?[{id:"g6-station",displayName:{text:"Shibuya"},formattedAddress:"Shibuya, Tokyo, Japan",types:["train_station"],location:place.location}]:[place]}
       :{...place,...(kind==="JAPANESE_NAME"?{displayName:{text:"すし本店"}}:{})};
     return new Response(JSON.stringify(body),{status:200});
   };

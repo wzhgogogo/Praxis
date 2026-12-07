@@ -167,7 +167,7 @@ export function createCurrentDevelopmentFixedSources(
       if (landmark) {
         calls.namedPlace++;
         observed("GOOGLE", "LANDMARK");
-        return new Response(JSON.stringify({ places: [{ id: "landmark:" + landmark.displayName, displayName: { text: landmark.displayName }, location: landmark.coordinates, types: ["train_station"] }] }), { status: 200 });
+        return new Response(JSON.stringify({ places: [{ id: "landmark:" + landmark.displayName, displayName: { text: landmark.displayName }, location: landmark.coordinates, types: ["train_station"], addressComponents:[{longText:"Japan",shortText:"JP",types:["country"]}] }] }), { status: 200 });
       }
       calls.search++;
       observed("GOOGLE", "SEARCH");
