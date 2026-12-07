@@ -14,7 +14,7 @@
 
 | 平台 | 现役用途 | 权限与证据边界 |
 | --- | --- | --- |
-| DeepSeek | 服务端语义解释、约束内 Agent 决策、浏览器观察建议、事实与 G1 问答 | 模型输出是建议。确定性校验、权威 State、执行许可与来源证据由各自层负责。 |
+| DeepSeek | 服务端语义解释、约束内 Agent 决策、浏览器观察建议、事实与 G1 问答 | 模型输出是建议。确定性校验、权威 State、执行许可与来源证据由各自层负责。 进行中的外部取消记为不可重试的 `CANCELLED`。 |
 | Google Places | 地点解析、结构化餐厅发现及同店资料。适用时使用同一读取预算的反向地理查询 | 结果参与发现和身份。库存、时段和取消条款须由对应该结论的来源证据支持。 |
 | Google Photos | 已绑定候选的照片，经服务端代理展示，官网公开照片可按来源规则补充 | 候选绑定、内容与来源安全独立校验。保留 Google Maps 及完整作者署名。 |
 | Tabelog | 当前页面观察引导的公开发现、同店事实、已审核日历响应查位 | 禁止自动进入预约提交工作流。用户 B1 仅使用绑定同店和时段的审核 `form_course` 响应链接。 |
@@ -44,7 +44,7 @@
 ### TableCheck
 
 - 自动化浏览只访问来源准入的公开搜索、guide 及只读库存请求。禁止自动打开 `/reserve` 及预约提交路径，不能以发现到同店入口为由放开。[TableCheck 网络合同](../../src/integrations/tablecheck/tablecheck-public-query.ts)
-- 用户 B1 可打开已观察且身份绑定的同店 `/reserve` 或 `/reserve/landing`。从该入口按受审参数绑定日期、时刻、人数，服务端在交付时和出发时核验。拒绝 `review`、`payment`、`account` 等非准入路径。缺少合格证据则不交付链接。
+- 用户 B1 可打开已观察且身份绑定的同店 `/reserve` 或 `/reserve/landing`。从该入口按受审参数绑定日期、时刻、人数，服务端在交付时和出发时核验。拒绝 `review`、`payment`、`account` 等非准入路径。缺少合格证据则不交付链接。 分开读取和组合读取均绑定当前页面 URL 与所观察的控件，仍在加载且没有控件时清除该页旧观察。
 - 合法 B1 链接只有用户主动点击才会出发。Keenway 不替用户提交、确认、付款、取消或管理预约。返回自报按 [ADR-0049](../decisions/0049-source-bound-b1-booking-handoff.md) 和 [ADR-0054](../decisions/0054-per-departure-booking-feedback-prompt.md)。
 
 ## 运行与限流

@@ -527,3 +527,31 @@ G6 子入口墙钟 40.444s → 39.874s。完整浏览器包含 G2。网页定向
 基线 `da42d29d9`。新增两项测试在基线上分别因第三家推荐事实未读取、FAILED 全来源失败无法重试而失败。修复后纯推荐调查第三家并交付三张卡，查位两卡止损对照通过。全来源失败的 FAILED Case 从刷新入口和「再试一次」各成功重开一次调查，恢复时沿用原草稿。MODEL_FAILURE 的投射保持原分类且不提供该重试入口。
 
 在干净的 `7c18b4e1808d6e5bd7551fff174659af6a0659ec` 上重跑完整离线门禁。`check:worktree`、`typecheck`、`arch:check`、`build` 和 `git diff --check` 通过。`npm test` 2,003/2,003，Chromium 569/569（G2 5，其余 564），G6 160/160。零失败、取消或跳过。未调用线上服务。
+
+<a id="phase-3e-1-1-20261207"></a>
+
+## 2026-12-07 · Phase 3e-1.1 离线验收
+
+在基线 `278cb621c` 上，新增或扩展的 8 个 Node 回归与 1 个 Chromium 回归均命中预期失败。最终源码 `f70044d4f632751dc19d0ef24859fe8e01dd4b87` 的干净稀疏树中，七项回归、两条独立审查反例和对照共 19/19 通过。独立审查在 `0ae540b6e` 复现结构非法的模型提议仍返回 RESULTS。新增真实 Chromium 回归确认，改人数失败、明确重试及致谢都显示重发提示并隐藏原三张卡。复审在 `f20fbb146` 复现空补丁覆盖失败。持久化回归验证空补丁、重试和重开 Case 都保留失败，成功重发修改后来源收到 5 人并重新出卡。首轮全量检查发现新提示覆盖初次语义失败的既有文案，最终只在明确重试时追加重发提示。
+
+| 验收项 | 基线红灯 | 热修绿灯 |
+| --- | --- | --- |
+| TableCheck B1 | 组合采样无入口，PENDING 空控件后旧入口仍可用 | 同一夹具分开和组合采样产生相同的非空入口，PENDING 空控件清除旧入口 |
+| 失败后文本重试 | 触发新模型、搜索、查位和读取额度 | 保留 MODEL_FAILURE，并提示重发修改。四项计数零增量，重发成功时来源收到 5 人 |
+| 失败后致谢 | HTTP 投影变成 RESULTS | 真实本机 Chromium 提交「谢谢」后保持 MODEL_FAILURE，旧卡仍隐藏，模型、搜索和浏览器调用零增量 |
+| EDIT 首卡和批次 | 旧卡触发打点，成功 EDIT 的耗时少算解释 | 失败 EDIT 无两个字段，成功 EDIT 两字段包含理解耗时 |
+| REFRESH 阶段 | READ_FINISHED 包含 UNDERSTANDING | 持久化 CHECKING 耗时 |
+| 语义失败码 | READ_FINISHED.failure_code 为 NULL | 持久化 SEMANTIC_INTERPRETATION_FAILED |
+| DeepSeek 外部取消 | 抛出并记录 NETWORK | 抛出并记录不可重试的 CANCELLED，已有 NETWORK 和 TIMEOUT 对照通过 |
+
+| 门禁 | 最终结果 |
+| --- | --- |
+| `npm run check:worktree` | 通过，稀疏检出 |
+| `npm run typecheck` | 通过 |
+| `npm run arch:check` | 通过，禁止依赖 0 |
+| `npm run build` | 通过 |
+| `npm test` | 2,012/2,012 |
+| `npm run test:browser:fixture` | Chromium 570/570（含 G2 5/5），G6 160/160 |
+| `git diff --check` | 通过 |
+
+最终门禁零失败、取消或跳过。验证使用本机 PGlite、Chromium、替身及录制回放，真实供应商调用 0。交付状态为 draft / not integrated。

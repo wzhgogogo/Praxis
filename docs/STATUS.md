@@ -28,6 +28,7 @@
 **Phase 3e · 运行与只读质量验证**。[路线图](roadmap.md)
 
 - Phase 3e-1 分支已实现两卡止损、原生发现上限、回环 CDP 采样合并、首卡就绪打点和失败恢复。离线结果见 [Phase 3e-1 验证](history/TEST-LOG.md#phase-3e-1-20261207)。主线及线上验收仍以本页上文的已部署检查点为准。
+- Phase 3e-1.1 热修已通过离线验证，待独立审查。覆盖 TableCheck B1、语义失败后的恢复和致谢、读取计量及 DeepSeek 外部取消。[热修验证](history/TEST-LOG.md#phase-3e-1-1-20261207)
 - 独立容器内入口探针 `source-connectivity-probe.js 3` 尚未单独执行和归档。
 - 端到端延迟优化覆盖 `source: OTHER` 的 91 秒超时、已有 2 张可交付卡时继续查第 3 张的止损策略，以及跨洋 CDP 的观察密度。渐进交付的首卡耗时 `firstCardMs` 埋点随之验证。
 - 补齐 `FAILED`（`OTHER_FAILURE`）的重试入口与模型瞬时网络故障处理。
