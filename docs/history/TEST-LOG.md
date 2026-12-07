@@ -518,3 +518,12 @@ G6 子入口墙钟 40.444s → 39.874s。完整浏览器包含 G2。网页定向
 | `git diff --check` | 通过 |
 
 部署后，获得授权再重跑同请求并记录最终阶段、合格卡数量、端到端耗时、`firstCardMs`、`batchPresentedMs` 和来源归因。目标为端到端约 220 秒，结合浏览器耗时和调用量核对瓶颈转移。组合采样记入 SNAPSHOT，与剩余 OBSERVE_CONTROLS 一起解读。独立容器入口探针使用 `source-connectivity-probe.js 3`，记录各来源具名结果、阶段耗时和 403/429。保存线上和离线各自的证据。真实供应商调用、容器探针和部署未运行。
+
+
+<a id="phase-3e-1-closeout-20261207"></a>
+
+## 2026-12-07 · Phase 3e-1 合入前回归
+
+基线 `da42d29d9`。新增两项测试在基线上分别因第三家推荐事实未读取、FAILED 全来源失败无法重试而失败。修复后纯推荐调查第三家并交付三张卡，查位两卡止损对照通过。全来源失败的 FAILED Case 从刷新入口和「再试一次」各成功重开一次调查，恢复时沿用原草稿。MODEL_FAILURE 的投射保持原分类且不提供该重试入口。
+
+在干净的 `7c18b4e1808d6e5bd7551fff174659af6a0659ec` 上重跑完整离线门禁。`check:worktree`、`typecheck`、`arch:check`、`build` 和 `git diff --check` 通过。`npm test` 2,003/2,003，Chromium 569/569（G2 5，其余 564），G6 160/160。零失败、取消或跳过。未调用线上服务。
