@@ -1,0 +1,207 @@
+{
+  "version": "3e-2-gold5-targeted-followup@1",
+  "firstRunSourceSha": "78b25c3fb7b29718fa51a83af1700ef1d1058b94",
+  "firstRunGold5Sha256": "cf378bfbfec8bf7d1b1e9a05c13d8a3ab1c0350476106ef66e019e9b69742811",
+  "cases": [
+    {
+      "id": "SR01-T02",
+      "predecessor": "SR01-T01",
+      "input": {
+        "taskId": "semantic-regression:SR01-complete-then-correct",
+        "message": "Actually make it three people in Shibuya, and remove yakiniku.",
+        "referenceTime": "2026-08-05T09:00:00+09:00",
+        "timezone": "Asia/Tokyo",
+        "currentDraft": {
+          "schemaVersion": "3",
+          "timezone": "Asia/Tokyo",
+          "criteria": [
+            {
+              "text": "yakiniku",
+              "polarity": "POSITIVE",
+              "strength": "HARD"
+            }
+          ],
+          "target": {
+            "goal": "AVAILABILITY",
+            "query": "Yakiniku restaurant in Shinjuku for two, tomorrow 19:00-19:30, under 5000 JPY per person",
+            "selectionScope": "OPEN_ENDED"
+          },
+          "date": "2026-08-06",
+          "timeWindow": {
+            "earliest": "19:00",
+            "latest": "19:30"
+          },
+          "temporalResolution": {
+            "policyVersion": "restaurant-temporal-materialization@6",
+            "referenceTime": "2026-08-05T09:00:00+09:00",
+            "timezone": "Asia/Tokyo",
+            "date": {
+              "expression": "Tomorrow",
+              "resolvedDate": "2026-08-06",
+              "basis": "TOMORROW"
+            },
+            "timeWindow": {
+              "expression": "between 19:00 and 19:30",
+              "resolvedTimeWindow": {
+                "earliest": "19:00",
+                "latest": "19:30"
+              },
+              "basis": "EXPLICIT_CLOCK"
+            }
+          },
+          "partySize": 2,
+          "partySizeSource": "EXPLICIT",
+          "area": {
+            "query": "Shinjuku"
+          },
+          "budgetPerPerson": {
+            "max": 5000,
+            "currency": "JPY"
+          }
+        }
+      },
+      "expectedGoal": "AVAILABILITY"
+    },
+    {
+      "id": "SR02-T02",
+      "predecessor": "SR02-T01",
+      "input": {
+        "taskId": "semantic-regression:SR02-incremental-completion",
+        "message": "Tomorrow between 19:00 and 19:30.",
+        "referenceTime": "2026-08-05T09:00:00+09:00",
+        "timezone": "Asia/Tokyo",
+        "currentDraft": {
+          "schemaVersion": "3",
+          "timezone": "Asia/Tokyo",
+          "criteria": [],
+          "target": {
+            "goal": "AVAILABILITY",
+            "query": "Table for two in Shinjuku",
+            "selectionScope": "OPEN_ENDED"
+          },
+          "partySize": 2,
+          "partySizeSource": "EXPLICIT",
+          "area": {
+            "query": "Shinjuku"
+          }
+        }
+      },
+      "expectedGoal": "AVAILABILITY"
+    },
+    {
+      "id": "SR08-T02",
+      "predecessor": "SR08-T01",
+      "input": {
+        "taskId": "semantic-regression:SR08-criterion-removal",
+        "message": "Drop the omakase restriction; keep sushi.",
+        "referenceTime": "2026-08-05T09:00:00+09:00",
+        "timezone": "Asia/Tokyo",
+        "currentDraft": {
+          "schemaVersion": "3",
+          "timezone": "Asia/Tokyo",
+          "criteria": [
+            {
+              "text": "sushi",
+              "polarity": "POSITIVE",
+              "strength": "HARD"
+            },
+            {
+              "text": "omakase",
+              "polarity": "NEGATIVE",
+              "strength": "HARD"
+            }
+          ],
+          "target": {
+            "goal": "RECOMMENDATION",
+            "query": "Sushi restaurants in Ginza for dinner tonight, not omakase",
+            "selectionScope": "OPEN_ENDED"
+          },
+          "date": "2026-08-05",
+          "timeWindow": {
+            "earliest": "18:00",
+            "latest": "23:00"
+          },
+          "temporalResolution": {
+            "policyVersion": "restaurant-temporal-materialization@6",
+            "referenceTime": "2026-08-05T09:00:00+09:00",
+            "timezone": "Asia/Tokyo",
+            "date": {
+              "expression": "Tonight",
+              "resolvedDate": "2026-08-05",
+              "basis": "TODAY"
+            },
+            "timeWindow": {
+              "expression": "Tonight at dinner",
+              "resolvedTimeWindow": {
+                "earliest": "18:00",
+                "latest": "23:00"
+              },
+              "basis": "DAYPART:EVENING"
+            }
+          },
+          "partySize": 2,
+          "partySizeSource": "EXPLICIT",
+          "area": {
+            "query": "Ginza"
+          }
+        }
+      },
+      "expectedGoal": "RECOMMENDATION"
+    },
+    {
+      "id": "SR09-T02",
+      "predecessor": "SR09-T01",
+      "input": {
+        "taskId": "semantic-regression:SR09-relative-location-overwrite",
+        "message": "Actually, use the area near our office instead.",
+        "referenceTime": "2026-08-05T09:00:00+09:00",
+        "timezone": "Asia/Tokyo",
+        "currentDraft": {
+          "schemaVersion": "3",
+          "timezone": "Asia/Tokyo",
+          "criteria": [
+            {
+              "text": "Italian food",
+              "polarity": "POSITIVE",
+              "strength": "HARD"
+            }
+          ],
+          "target": {
+            "goal": "RECOMMENDATION",
+            "query": "Italian restaurants near the user's hotel for Saturday night",
+            "selectionScope": "OPEN_ENDED"
+          },
+          "date": "2026-08-08",
+          "timeWindow": {
+            "earliest": "18:00",
+            "latest": "23:00"
+          },
+          "temporalResolution": {
+            "policyVersion": "restaurant-temporal-materialization@6",
+            "referenceTime": "2026-08-05T09:00:00+09:00",
+            "timezone": "Asia/Tokyo",
+            "date": {
+              "expression": "This Saturday",
+              "resolvedDate": "2026-08-08",
+              "basis": "WEEKDAY:SATURDAY"
+            },
+            "timeWindow": {
+              "expression": "Saturday night",
+              "resolvedTimeWindow": {
+                "earliest": "18:00",
+                "latest": "23:00"
+              },
+              "basis": "DAYPART:EVENING"
+            }
+          },
+          "partySize": 2,
+          "partySizeSource": "EXPLICIT",
+          "area": {
+            "query": "near my hotel"
+          }
+        }
+      },
+      "expectedGoal": "RECOMMENDATION"
+    }
+  ]
+}

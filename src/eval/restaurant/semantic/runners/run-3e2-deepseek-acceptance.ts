@@ -5,7 +5,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { ModelGateway, ModelInvocationRecord, ModelRequest } from "../../../../core/model/contracts.js";
-import type { RestaurantIntentDraft } from "../../../../domains/restaurant/contracts.js";
+import type { RestaurantIntentDraft, RestaurantReadGoal } from "../../../../domains/restaurant/contracts.js";
 import type { RestaurantScopeReason } from "../../../../domains/restaurant/restaurant-scope.js";
 import { applyRestaurantIntentPatch } from "../../../../domains/restaurant/intent-state.js";
 import { compileRestaurantSemanticProposal } from "../../../../domains/restaurant/semantic-compiler.js";
@@ -16,6 +16,7 @@ import type { RestaurantFactPageObservation } from "../../../../integrations/res
 import { ModelRestaurantPageQuestion, RESTAURANT_PAGE_QUESTION_PROMPT_VERSION, RESTAURANT_PAGE_QUESTION_SCHEMA_VERSION } from "../../../../integrations/restaurant-facts/model-page-question.js";
 import { requireRealModelEvalConfiguration, summarizeRealModelEval } from "../../../shared/real-model.js";
 import acceptance from "../cases/phase-3e-2-deepseek-acceptance.json" with { type: "json" };
+import targeted from "../cases/phase-3e-2-gold5-targeted-inputs.json" with { type: "json" };
 import { restaurantSemanticRegression as gold } from "../dataset.js";
 import { restaurantSemanticGoalAnnotation } from "../goal-boundary.js";
 import { japanScopeDevelopment as originalScope } from "../japan-scope-development.js";
@@ -45,8 +46,11 @@ const scopeCases: ScopeCase[] = [
 ];
 const goldCases = gold.sessions.flatMap(session => session.turns.map((turn,index)=>({sessionId:session.id,turn,
   previous:session.turns[index-1]?.expectedDraft})));
-const primaryCalls = scopeCases.length + goldCases.length + round28.cases.length + acceptance.g1.cases.length;
-const maximumCalls = 2*(scopeCases.length + goldCases.length + round28.cases.length) + acceptance.g1.cases.length;
+const argv = process.argv.slice(2);
+const followup = ["--run-gold-followup","--fixture-gold-followup"].includes(argv[0]!);
+const real = argv[0] === "--run-live" || argv[0] === "--run-gold-followup";
+const primaryCalls = followup ? targeted.cases.length : scopeCases.length + goldCases.length + round28.cases.length + acceptance.g1.cases.length;
+const maximumCalls = followup ? 2*primaryCalls : 2*(scopeCases.length + goldCases.length + round28.cases.length) + acceptance.g1.cases.length;
 assert.deepEqual([scopeCases.length,goldCases.length,round28.cases.length,acceptance.g1.cases.length],[28,15,10,6]);
 assert.equal(new Set(scopeCases.map(row=>row.id)).size,28);
 assert.equal(new Set(goldCases.map(({sessionId,turn})=>sessionId+" "+turn.message)).size,15);
@@ -67,9 +71,21 @@ const frozenPaths = [
   dateInputs, dateObservations,
 ];
 
-const argv = process.argv.slice(2);
-const real = argv[0] === "--run-live";
-if (!real && argv[0] !== "--fixture") throw new Error("Use --fixture or authorized --run-live, followed by a new output directory");
+const targetedPath = "src/eval/restaurant/semantic/cases/phase-3e-2-gold5-targeted-inputs.json";
+if (followup) {
+  frozenPaths.push(targetedPath);
+  assert.deepEqual(targeted.cases.map(row=>row.id),["SR01-T02","SR02-T02","SR08-T02","SR09-T02"]);
+  for (const row of targeted.cases) {
+    const goldRow = goldCases.find(item=>item.turn.id===row.id)!;
+    assert.equal(row.input.taskId,"semantic-regression:"+goldRow.sessionId);
+    assert.equal(row.input.message,goldRow.turn.message);
+    assert.equal(row.input.referenceTime,gold.referenceTime);
+    assert.equal(row.input.timezone,"Asia/Tokyo");
+    assert.equal(row.input.currentDraft.target.goal,row.expectedGoal);
+    assert.equal(restaurantSemanticGoalAnnotation(row.input.message,row.id,goldRow.sessionId).category,"CONTEXT_CARRY");
+  }
+}
+if (!real && !followup && argv[0] !== "--fixture") throw new Error("Use --fixture, --fixture-gold-followup or an authorized --run-live / --run-gold-followup, followed by a new output directory");
 const directory = resolve(argv[1] ?? "");
 if (argv.length !== 2 || !argv[1]) throw new Error("A new output directory is required");
 const configuration = real ? requireRealModelEvalConfiguration(process.env,primaryCalls) : undefined;
@@ -96,7 +112,8 @@ function line(name: string, value: unknown) {
 }
 write("started.json",{
   at:new Date().toISOString(), mode:real?"REAL_DEEPSEEK_LOCAL_INPUTS":"OFFLINE_FIXTURE", sourceSha,
-  productionBaseline:"e14f12d6555444ae1a8e966afc96cee9f8f563b0",version:acceptance.version,
+  productionBaseline:"e14f12d6555444ae1a8e966afc96cee9f8f563b0",version:followup?targeted.version:acceptance.version,
+  ...(followup ? {firstRun:{sourceSha:targeted.firstRunSourceSha,gold5Sha256:targeted.firstRunGold5Sha256}} : {}),
   baselineEligible:false,model:real?version:"fixture",primaryCalls,maximumCalls,
   prompt:{semantic:RESTAURANT_SEMANTIC_PROPOSAL_PROMPT_VERSION,semanticSchema:RESTAURANT_SEMANTIC_PROPOSAL_SCHEMA.version,
     pageQuestion:RESTAURANT_PAGE_QUESTION_PROMPT_VERSION,pageQuestionSchema:RESTAURANT_PAGE_QUESTION_SCHEMA_VERSION},
@@ -210,6 +227,39 @@ async function scopeGroup() {
   }
 }
 
+function goldProductAssessment(actual: ReturnType<typeof userResult>,
+  proposal: Extract<RestaurantSemanticInterpretResult,{status:"PROPOSED"}>["proposal"] | undefined,
+  expected: RestaurantIntentDraft, goalBoundary: Parameters<typeof evaluateRestaurantSemanticGoal>[0]["expectation"]) {
+  let draftDifferences: Record<string,{expected:unknown;actual:unknown}> | undefined;
+  let goalAssessment: ReturnType<typeof evaluateRestaurantSemanticGoal> | undefined;
+  if (actual.status==="COMPILED" && proposal) {
+    const draft = actual.draft;
+    const comparableFields = (value: RestaurantIntentDraft) => ({
+      date:value.date, timeWindow:value.timeWindow, partySize:value.partySize,
+      permittedAlternativeTimeWindow:value.permittedAlternativeTimeWindow,
+      area:value.area?.query?.trim().toLowerCase(), budgetPerPerson:value.budgetPerPerson,
+      requestedResultCount:value.target?.requestedResultCount,
+      ...(expected.target?.selectionScope?{selectionScope:value.target?.selectionScope}:{}),
+    });
+    const expectedFields = comparableFields(expected);
+    const actualFields = comparableFields(draft);
+    draftDifferences = Object.fromEntries(Object.entries(expectedFields)
+      .filter(([key,value])=>!isDeepStrictEqual(value,actualFields[key as keyof typeof actualFields]))
+      .map(([key,value])=>[key,{expected:value??null,actual:actualFields[key as keyof typeof actualFields]??null}]));
+    const criteriaOnly = (value: RestaurantIntentDraft): RestaurantIntentDraft =>
+      ({schemaVersion:"3",timezone:"Asia/Tokyo",criteria:value.criteria});
+    if (!equalRestaurantIntentDrafts(criteriaOnly(draft),criteriaOnly(expected))) {
+      draftDifferences.criteria = {expected:expected.criteria,actual:draft.criteria};
+    }
+    goalAssessment = evaluateRestaurantSemanticGoal({proposal,expectation:goalBoundary,
+      ...(draft.target?{actualGoal:draft.target.goal}:{})});
+  }
+  const verdict = draftDifferences && goalAssessment?.status==="SATISFIED" && !Object.keys(draftDifferences).length?"PASS"
+    : proposal?.scope==="OUT_OF_SCOPE"?"FALSE_REFUSAL":actual.stage==="TRANSPORT"?"TRANSPORT_FAILURE"
+    : actual.stage==="PROPOSAL"?"PARSE_FAILURE":"EXTRACTION_OR_DRAFT_FAILURE";
+  return {draftDifferences,goalAssessment,verdict};
+}
+
 async function goldGroup() {
   const captures = new Map<string,Interpretation>();
   const canonical = await runRestaurantSemanticRegression({async interpret(input) {
@@ -233,38 +283,28 @@ async function goldGroup() {
     const score = actual.status==="COMPILED" && proposal ? scoreRestaurantSemanticTurn({
       actualProposal:proposal, actualDraft:actual.draft, expectedDraft:turn.expectedDraft, goalBoundary,
     }) : undefined;
-    let draftDifferences: Record<string,{expected:unknown;actual:unknown}> | undefined;
-    let goalAssessment: ReturnType<typeof evaluateRestaurantSemanticGoal> | undefined;
-    if (actual.status==="COMPILED" && proposal) {
-      const expected = turn.expectedDraft;
-      const draft = actual.draft;
-      const comparableFields = (value: RestaurantIntentDraft) => ({
-        date:value.date, timeWindow:value.timeWindow, partySize:value.partySize,
-        permittedAlternativeTimeWindow:value.permittedAlternativeTimeWindow,
-        area:value.area?.query?.trim().toLowerCase(), budgetPerPerson:value.budgetPerPerson,
-        requestedResultCount:value.target?.requestedResultCount,
-        ...(expected.target?.selectionScope?{selectionScope:value.target?.selectionScope}:{}),
-      });
-      const expectedFields = comparableFields(expected);
-      const actualFields = comparableFields(draft);
-      draftDifferences = Object.fromEntries(Object.entries(expectedFields)
-        .filter(([key,value])=>!isDeepStrictEqual(value,actualFields[key as keyof typeof actualFields]))
-        .map(([key,value])=>[key,{expected:value??null,actual:actualFields[key as keyof typeof actualFields]??null}]));
-      const criteriaOnly = (value: RestaurantIntentDraft): RestaurantIntentDraft =>
-        ({schemaVersion:"3",timezone:"Asia/Tokyo",criteria:value.criteria});
-      if (!equalRestaurantIntentDrafts(criteriaOnly(draft),criteriaOnly(expected))) {
-        draftDifferences.criteria = {expected:expected.criteria,actual:draft.criteria};
-      }
-      goalAssessment = evaluateRestaurantSemanticGoal({proposal,expectation:goalBoundary,
-        ...(draft.target?{actualGoal:draft.target.goal}:{})});
-    }
-    const verdict = draftDifferences && goalAssessment?.status==="SATISFIED" && !Object.keys(draftDifferences).length?"PASS"
-      : proposal?.scope==="OUT_OF_SCOPE"?"FALSE_REFUSAL":actual.stage==="TRANSPORT"?"TRANSPORT_FAILURE"
-      : actual.stage==="PROPOSAL"?"PARSE_FAILURE":"EXTRACTION_OR_DRAFT_FAILURE";
+    const product = goldProductAssessment(actual,proposal,turn.expectedDraft,goalBoundary);
     line("gold5.jsonl",{id:turn.id,sessionId,
       contextSource:capture?"ACTUAL_SEQUENCE":"GOLD_PREDECESSOR_AFTER_CANONICAL_BLOCK",
       input:run.input,expected:turn.expectedDraft,canonical:original,semantic:safeResult(run.result),
-      actual,score,draftDifferences,goalAssessment,calls:run.calls,verdict});
+      actual,score,...product,calls:run.calls});
+  }
+}
+
+async function goldFollowupGroup() {
+  for (const row of targeted.cases) {
+    const goldRow = goldCases.find(item=>item.turn.id===row.id)!;
+    const input = row.input as RestaurantSemanticInterpretInput;
+    const run = await interpret("gold5-targeted/"+row.id,input);
+    const actual = userResult(run,!real);
+    const proposal = run.result.status==="PROPOSED" ? run.result.proposal : undefined;
+    const goalBoundary = {...restaurantSemanticGoalAnnotation(input.message,row.id,goldRow.sessionId),
+      previousGoal:row.expectedGoal as RestaurantReadGoal};
+    const product = goldProductAssessment(actual,proposal,goldRow.turn.expectedDraft,goalBoundary);
+    line("gold5-targeted.jsonl",{id:row.id,predecessor:row.predecessor,
+      contextSource:"ACTUAL_FIRST_RUN_PREDECESSOR",input:run.input,
+      expected:goldRow.turn.expectedDraft,expectedGoal:row.expectedGoal,semantic:safeResult(run.result),
+      actual,...product,calls:run.calls});
   }
 }
 
@@ -317,7 +357,8 @@ async function questionGroup() {
   }
 }
 
-const groups = [["scope",scopeGroup],["gold5",goldGroup],["round28",roundGroup],["g1",questionGroup]] as const;
+const groups = followup ? [["gold5-targeted",goldFollowupGroup]] as const
+  : [["scope",scopeGroup],["gold5",goldGroup],["round28",roundGroup],["g1",questionGroup]] as const;
 const results = [];
 for (const [name,run] of groups) {
   try {
