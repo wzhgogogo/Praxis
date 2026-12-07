@@ -121,8 +121,9 @@ export function defaultBatchDeliveryCandidateIds(state: Readonly<RestaurantTaskS
   return eligible.length >= 1 && eligible.length <= 2 ? eligible : [];
 }
 
-/** A third unshown card still has value when there is a lawful direct-source path. */
+/** Stop the first availability batch when only name lookups remain. */
 export function defaultBatchHasOnlyNameResolutionRemaining(state: Readonly<RestaurantTaskState>, now: string): boolean {
+  if (state.intentDraft?.target?.goal !== "AVAILABILITY") return false;
   const ready = defaultBatchDeliveryCandidateIds(state, now);
   if (ready.length !== 2) return false;
   const assessment = assessRestaurantRead(state, now);

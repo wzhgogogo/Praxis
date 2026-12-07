@@ -13,6 +13,7 @@ import { defaultBatchDeliveryCandidateIds, validateRestaurantAction } from "../d
 import { assessRestaurantRead, discoveryShortBatchDeliveryReady } from "../domains/restaurant/read-assessment.js";
 import { projectRestaurantAgentContext } from "../domains/restaurant/agent-context.js";
 import { completeRestaurantSearchIntent } from "../domains/restaurant/intent-state.js";
+import { groundTableCheckAvailability } from "../domains/restaurant/read-grounding.js";
 import { restaurantBookingTaskDefinition as definition } from "../domains/restaurant/task-definition.js";
 import { InMemoryRestaurantAgentTrajectoryStore } from "../infrastructure/postgres/restaurant-agent-trajectory-store.js";
 
@@ -481,15 +482,38 @@ test("Round14 loop: aliases from a delivered batch leave the four closing calls 
   assert.equal(current.domainState.presentedResults, undefined);
 });
 
-test("Phase 3e: two qualified cards end a name-resolution-only tail before the source read", async () => {
+function nameResolutionTailFixture() {
   const fixture = qualifiedBudgetFixture(3);
-  fixture.state.readEvidence = fixture.state.readEvidence.filter(item => !(item.candidateId === "3" && item.kind === "RESTAURANT_FACT"));
+  const thirdFact = fixture.state.readEvidence.find(item => item.evidenceId === "fact-3")!;
+  fixture.state.readEvidence = fixture.state.readEvidence.filter(item => item !== thirdFact);
   for (const evidence of fixture.state.readEvidence.filter(item => item.kind === "DISCOVERY")) {
     evidence.claims.availabilityPath = evidence.candidateId === "3" ? "NAME_RESOLUTION" : "DIRECT_SOURCE_PAGE";
   }
+  return { fixture, thirdFact };
+}
+
+test("Phase 3e: two qualified availability cards end a name-resolution-only tail before the source read", async () => {
+  const { fixture } = nameResolutionTailFixture();
+  const visit = { date: "2026-11-20", timeWindow: { earliest: "19:00", latest: "19:00" }, partySize: 2 };
+  Object.assign(fixture.state.intentDraft!, visit);
+  fixture.state.intentDraft!.target!.goal = "AVAILABILITY";
+  for (const candidate of fixture.state.candidates.slice(0, 2)) {
+    const id = candidate.restaurant.id;
+    const grounded = groundTableCheckAvailability(candidate, {
+      ...visit, candidateIds: [id], candidates: [candidate], hardCriteria: [],
+    }, {
+      candidateId: id, sourceEntityId: "tablecheck:fixture-" + id,
+      sourceUrl: "https://www.tablecheck.com/en/fixture-" + id, observedAt: fixture.now,
+      requestedDate: visit.date, requestedPartySize: visit.partySize,
+      entityMatch: { confidence: "HIGH", matchedBy: ["EXACT_PHONE"] }, pageState: "AVAILABLE", visibleSlots: ["19:00"],
+    }, fixture.now);
+    fixture.state.availability[id] = grounded.offers;
+    fixture.state.availabilityChecks[id] = grounded.check;
+    fixture.state.readEvidence.push(...grounded.evidence);
+  }
   assert.deepEqual(defaultBatchDeliveryCandidateIds(fixture.state, fixture.now), ["1", "2"]);
-  assert.ok(assessRestaurantRead(fixture.state, fixture.now).factInvestigableCandidateIds.includes("3"));
-  const decisions = [{ type: "INVESTIGATE_CANDIDATE_FACTS" as const, candidateIds: ["3"] },
+  assert.ok(assessRestaurantRead(fixture.state, fixture.now).checkableCandidateIds.includes("3"));
+  const decisions = [{ type: "CHECK_AVAILABILITY" as const, candidateIds: ["3"] },
     { type: "PRESENT_RESULTS" as const, candidateIds: ["1", "2"] }];
   const result = await stop(fixture, "NO_PROGRESS", undefined, { now: () => new Date(fixture.now), decisions });
   assert.deepEqual(result.events.slice(0, 2), ["DEFAULT_BATCH_DELIVERY_WINDOW_OPENED", "RESULTS_PRESENTED"]);
@@ -498,4 +522,32 @@ test("Phase 3e: two qualified cards end a name-resolution-only tail before the s
   fixture.state.readEvidence.find(item => item.evidenceId === "area-3")!.claims.availabilityPath = "DIRECT_SOURCE_PAGE";
   const control = await stop(fixture, "NO_PROGRESS", undefined, { now: () => new Date(fixture.now), decisions });
   assert.notEqual(control.events[0], "DEFAULT_BATCH_DELIVERY_WINDOW_OPENED", "preserve the direct path to the third card");
+});
+
+
+test("Phase 3e closeout: a recommendation keeps investigating the third candidate's facts", async () => {
+  const { fixture, thirdFact } = nameResolutionTailFixture();
+  const factReads: string[][] = [];
+  const router = new RestaurantExecutionRouter(
+    { executionRoute: "STRUCTURED_ADAPTER", async search() { throw new Error("No new discovery needed"); } },
+    { executionRoute: "STRUCTURED_ADAPTER", async check() { throw new Error("No availability read needed"); } },
+    { structuredReadTimeoutMs: 8_000, browserReadTimeoutMs: 20_000 },
+    { executionRoute: "STRUCTURED_ADAPTER", async inspectFacts(request) {
+      factReads.push(request.candidateIds);
+      return {
+        evidence: [thirdFact],
+        factChecks: { "3": { status: "COMPLETED", checkedAt: fixture.now, evidenceIds: [thirdFact.evidenceId] } },
+        metadata: { provider: "FIXTURE", route: "STRUCTURED_ADAPTER", latencyMs: 0 },
+      };
+    } },
+  );
+  assert.deepEqual(defaultBatchDeliveryCandidateIds(fixture.state, fixture.now), ["1", "2"]);
+  const decisions: RestaurantAgentAction[] = [
+    { type: "INVESTIGATE_CANDIDATE_FACTS", candidateIds: ["3"] },
+    { type: "PRESENT_RESULTS", candidateIds: ["1", "2", "3"] },
+  ];
+  const result = await stop(fixture, "NO_PROGRESS", undefined, { now: () => new Date(fixture.now), decisions, router });
+  assert.deepEqual(factReads, [["3"]]);
+  assert.deepEqual(result.events, ["CANDIDATE_FACTS_CHECKED", "RESULTS_PRESENTED"]);
+  assert.deepEqual(result.current.domainState.presentedResults?.candidateIds, ["1", "2", "3"]);
 });

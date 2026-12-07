@@ -724,3 +724,45 @@ test("Phase 3e: first card accounting occurs in the progressive Case update", {t
     } finally { marking.mock.restore(); }
   } finally { await host.close(); }
 });
+
+
+test("Phase 3e closeout: a FAILED case with all source attempts failed can retry from the button or text", { timeout: 25_000 }, async () => {
+  let failAfterChecks = Infinity;
+  const host: Host = await startWorkspaceFixture({
+    outcome: "all-sources-failed",
+    beforeAgentDecision: () => {
+      if (host.providerCalls.length >= failAfterChecks) throw new ModelGatewayError("Fixture decision failure", "NETWORK", true);
+    },
+    semanticProposal: message => message === "再试一次" ? { schemaVersion: "4", facts: [] } : undefined,
+  });
+  try {
+    await host.application.store.upsertUser({ id: userId, displayName: "Fixture" }, host.clock.now().toISOString());
+    const failed = [];
+    for (const method of ["button", "text"] as const) {
+      failAfterChecks = host.providerCalls.length + 3;
+      const initial = await host.application.createCase(userId, datedWorkspaceRequest("Dinner for two in Tokyo"), "all-failed-" + method);
+      const view = await settled(host, initial.case.caseId);
+      assert.equal(view.case.phase, "FAILED");
+      assert.equal(view.restaurant.readStatus.kind, "ALL_SOURCES_FAILED");
+      failed.push({ method, view });
+    }
+    failAfterChecks = Infinity;
+    host.recoverSources();
+    for (const { method, view } of failed) {
+      assert.equal(view.restaurant.readStatus.canRetry, true, method);
+      const input = { userId, expectedVersion: view.case.taskVersion, requestId: "retry-all-failed-" + method };
+      const searches = host.searches.length;
+      if (method === "button") {
+        await host.application.refreshAvailability({ ...input, caseId: view.case.caseId });
+      } else {
+        await host.application.submitMessage({ ...input, conversationId: view.case.conversationId, message: "再试一次" });
+      }
+      const recovered = await settled(host, view.case.caseId);
+      assert.equal(recovered.case.phase, "PRESENT_RESULTS", method);
+      assert.deepEqual(recovered.restaurant.intentDraft, view.restaurant.intentDraft);
+      assert.equal(host.searches.length, searches + 1);
+    }
+  } finally {
+    await host.close();
+  }
+});

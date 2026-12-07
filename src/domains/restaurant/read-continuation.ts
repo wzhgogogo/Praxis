@@ -24,7 +24,6 @@ function inputsReady(state: Readonly<RestaurantTaskState>, now: string): boolean
 export function canRetryFailedRestaurantRead(state: Readonly<RestaurantTaskState>): boolean {
   return state.phase === "FAILED" && !!state.intentDraft?.target
     && state.failure?.code !== "AGENT_LOOP_CANCELLED"
-    && !allRestaurantSourcesFailed(state)
     && !(state.pageQuestion && !state.pageQuestion.result);
 }
 

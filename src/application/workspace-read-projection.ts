@@ -125,5 +125,7 @@ export function projectWorkspaceRead(input: {
     : state.phase === "FAILED" ? "OTHER_FAILURE" : "PENDING";
   return { requirementRevision: group.revision, questionHistory: [...completedQuestions.values()].reverse(), savedCandidates, ...(revisionDiff ? { revisionDiff } : {}),
     readStatus: { kind, partialSourceFailure: hasResults && unchecked,
-      canContinue: !input.active && canContinueRestaurantRead(state, input.now), canRetry: !input.active && (kind === "OTHER_FAILURE" && canRetryFailedRestaurantRead(state) || failedSourceRetryCandidateIds(state, input.now).length > 0) } };
+      canContinue: !input.active && canContinueRestaurantRead(state, input.now),
+      canRetry: !input.active && (((kind === "OTHER_FAILURE" || kind === "ALL_SOURCES_FAILED") && canRetryFailedRestaurantRead(state))
+        || failedSourceRetryCandidateIds(state, input.now).length > 0) } };
 }

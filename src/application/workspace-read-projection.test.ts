@@ -27,8 +27,13 @@ test("Workspace interpretation copy uses the recorded model status, not failure 
   for(const status of ["MODEL_FAILURE","INVALID_MODEL_OUTPUT","INPUT_INVALID"] as const){
     const event:RecordedEventEnvelope<RestaurantEvent>={id:"semantic",taskId:"task",occurredAt:now,trace:{schemaVersion:"1",runId:"run",correlationId:"semantic",actor:"MODEL"},
       event:{type:"SEMANTIC_INTERPRETATION_FAILED",status,reason:"This text deliberately says MODEL_FAILURE for every control"}};
-    const projection=projectWorkspaceRead({state:{...state({}),phase:"FAILED"},events:[event],readyCandidateIds:[],openableCandidateIds:[],active:false,now});
+    const input = { events:[event], readyCandidateIds:[], openableCandidateIds:[], active:false, now };
+    const projection=projectWorkspaceRead({...input,state:{...state({}),phase:"FAILED"}});
     assert.equal(projection.readStatus.kind,status==="MODEL_FAILURE"?"MODEL_FAILURE":"OTHER_FAILURE");
+    const allFailed = projectWorkspaceRead({...input,state:{...state({a:check("FAILED"),b:check("FAILED")}),phase:"FAILED",
+      intentDraft:{...initialDraft,target:{goal:"AVAILABILITY",query:"Dinner in Tokyo",selectionScope:"OPEN_ENDED"}}}});
+    assert.equal(allFailed.readStatus.kind,status==="MODEL_FAILURE"?"MODEL_FAILURE":"ALL_SOURCES_FAILED");
+    assert.equal(allFailed.readStatus.canRetry,status!=="MODEL_FAILURE");
   }
 });
 
