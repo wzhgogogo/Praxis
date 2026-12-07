@@ -555,3 +555,25 @@ G6 子入口墙钟 40.444s → 39.874s。完整浏览器包含 G2。网页定向
 | `git diff --check` | 通过 |
 
 最终门禁零失败、取消或跳过。验证使用本机 PGlite、Chromium、替身及录制回放，真实供应商调用 0。交付状态为 draft / not integrated。
+
+<a id="phase-3e-2-20261207"></a>
+
+## 2026-12-07 · Phase 3e-2 离线验收
+
+在 `920bcc253` 上，主对话拒答、G1 越界状态、非东京具名候选、全国目录规则四条定向反例均失败。单独以禁用通用 GET 回退的 Guard 验证大阪目录未获已审规则。复审在 `8edefe4a3` 复现无 country 的釜山地点仍可启动发现。修复后釜山明确拒绝，粗筛矩形内无国家证据的定位不启动发现，「北海道札幌市」正常通过。
+
+最终源码 `94ae5b8e3101e110a30112fd6a47b18010468843`。最终默认测试与 G6 运行在 `1d5eb12026d66039b3704e161d5374fd8046f5b7`。该提交仅修正 G6 Provider 夹具的 Schema 5 封装。主对话的 13 条必拒模型夹具、新旧 Case 和继续修改验证进入真实离线路由。越界轮的搜索、查位与 Agent Loop 计数为零。7 条防误杀输入通过 v5 提议及编译夹具。G1 正常取证后一次模型调用即可返回越界状态。大阪、京都、札幌使用本机 Google 与 Tabelog 传输替身验证地点、目录、查位、同店缓存复用。东京与非东京目录保留日历允许列表，未审核的预约、登录和写路径未获放行。
+
+| 门禁 | 结果 |
+| --- | --- |
+| `npm run check:worktree` | 通过，稀疏检出 |
+| `npm run typecheck` | 通过 |
+| `npm run arch:check` | 通过，禁止依赖 0 |
+| `npm run build` | 通过 |
+| `npm test` | 2,024/2,024 |
+| `npm run eval:restaurant:semantic:fixture` | 15/15 |
+| `npm run test:browser:fixture` | Chromium 571/571（含 G2 5/5），G6 160/160 |
+| `git diff --check` | 通过 |
+| Round 28 日期回包 | 10/10，以 Fixture 传输读原始冻结回包 |
+
+最终运行零失败、取消或跳过。复跑期间曾发生本机 V8 WASM 崩溃，保持测试命令及源码不变后完整重跑通过。真实供应商调用 0。可选抽测共 20 句，13 条必须拒答与 7 条防误杀，请求预算为通常 20 次、最多 40 次。每句初试一次，结构校验失败沿用一次既有重试。只有既有 DeepSeek 语义调用。现场供应商页面、实际库存及真实模型分类准确率待另行授权验证。[抽测入口](../../src/eval/restaurant/semantic/runners/run-japan-scope-spotcheck.ts)
