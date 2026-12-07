@@ -416,3 +416,38 @@ test("malformed structured completion records cache usage without awaiting a blo
     clearTimeout(timeout);
   }
 });
+
+test("Phase 3e: a budgeted read retries NETWORK once and records every transport attempt", async () => {
+  const { RunBoundedModelGateway } = await import("../../application/run-bounded-model-gateway.js");
+  for (const scenario of ["success","twice","budget","deadline","abort","4xx","schema","unmarked"] as const) {
+    const records: ModelInvocationRecord[] = [];
+    const abort = new AbortController();
+    const times:number[] = [];
+    const model = new DeepSeekModelGateway({
+      model:"fixture", apiKey:"offline-fixture-key", observer:{observe:record=>{records.push(record);}},
+      fetchImplementation:async () => {
+        times.push(performance.now());
+        if (scenario === "4xx") return new Response("{}",{status:429});
+        if (scenario === "schema") return new Response("{}",{status:200});
+        if (scenario === "abort") setTimeout(() => abort.abort(), 25);
+        if (scenario === "twice" || times.length === 1) throw new TypeError("fixture connection reset");
+        return Response.json({model:"fixture",choices:[{finish_reason:"stop",message:{content:"{}"}}]});
+      },
+    });
+    const budget = new RunBoundedModelGateway(model, scenario === "budget" ? 1 : 4, scenario === "deadline" ? 250 : 5_000);
+    const completing = budget.run(request.taskId, () => budget.complete({...request,responseFormat:"TEXT",timeoutMs:2_000},
+      {signal:abort.signal,retryReadNetwork:scenario !== "unmarked"}));
+    if (scenario === "success") assert.equal((await completing).outputText,"{}");
+    else await assert.rejects(completing);
+    const attempts = scenario === "success" || scenario === "twice" ? 2 : 1;
+    assert.equal(times.length,attempts,scenario);
+    assert.equal(records.length,attempts,scenario);
+    assert.equal(budget.usage(request.taskId)?.calls,attempts,scenario);
+    if (attempts === 2) {
+      assert.ok(times[1]! - times[0]! >= 450);
+      assert.equal(records[0]?.errorCode,"NETWORK");
+      assert.notEqual(records[0]?.invocationId,records[1]?.invocationId);
+      assert.equal(records[1]?.outcome,scenario === "success" ? "SUCCEEDED" : "FAILED");
+    }
+  }
+});

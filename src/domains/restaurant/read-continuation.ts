@@ -20,6 +20,14 @@ function inputsReady(state: Readonly<RestaurantTaskState>, now: string): boolean
     && !immediateRequestWindowExpired(state, now) && !(state.pageQuestion && !state.pageQuestion.result);
 }
 
+/** Failed investigations restart from their authoritative draft. */
+export function canRetryFailedRestaurantRead(state: Readonly<RestaurantTaskState>): boolean {
+  return state.phase === "FAILED" && !!state.intentDraft?.target
+    && state.failure?.code !== "AGENT_LOOP_CANCELLED"
+    && !allRestaurantSourcesFailed(state)
+    && !(state.pageQuestion && !state.pageQuestion.result);
+}
+
 /** Same-condition continuation keeps checks and observed cursors, including failures. */
 export function canContinueRestaurantRead(state: Readonly<RestaurantTaskState>, now: string): boolean {
   if (state.phase !== "NO_VERIFIED_RESULT" || !inputsReady(state, now) || allRestaurantSourcesFailed(state)) return false;

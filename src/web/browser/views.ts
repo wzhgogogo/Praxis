@@ -263,7 +263,7 @@ export function renderReadState(end:boolean){
   const failed=status.kind==='OTHER_FAILURE'&&!r.progress.active&&!r.progress.stopped;
   const empty=!searching&&(failed||status.kind==='NO_QUALIFIED_RESULTS'||status.kind==='ALL_SOURCES_FAILED');
   show('empty-state',empty);show('understanding-error',!searching&&status.kind==='MODEL_FAILURE');
-  if(empty){text('empty-message',failed?"Couldn't complete this search. Please try again.":status.kind==='ALL_SOURCES_FAILED'?"Couldn't reach the sources. Try again?":status.canContinue?'Nothing matched yet.':"Couldn't confirm a matching place this time. Try adjusting the area, time, or party size.");show('empty-adjust',status.kind==='NO_QUALIFIED_RESULTS');show('empty-more',status.kind==='NO_QUALIFIED_RESULTS'&&status.canContinue);show('empty-retry',status.kind==='ALL_SOURCES_FAILED'&&status.canRetry);$('empty-more').disabled=state.blocked;$('empty-retry').disabled=state.blocked;}
+  if(empty){text('empty-message',failed?(status.canRetry?"Couldn't complete this search. Try again or adjust your search.":"Couldn't complete this search. Try adjusting your search."):status.kind==='ALL_SOURCES_FAILED'?"Couldn't reach the sources. Try again?":status.canContinue?'Nothing matched yet.':"Couldn't confirm a matching place this time. Try adjusting the area, time, or party size.");show('empty-adjust',status.kind==='NO_QUALIFIED_RESULTS');show('empty-more',status.kind==='NO_QUALIFIED_RESULTS'&&status.canContinue);show('empty-retry',(failed||status.kind==='ALL_SOURCES_FAILED')&&status.canRetry);$('empty-more').disabled=state.blocked;$('empty-retry').disabled=state.blocked;}
   show('partial-source-note',status.partialSourceFailure&&!r.progress.active&&end);
 }
 export function renderHandoff(){

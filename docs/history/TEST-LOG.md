@@ -491,3 +491,30 @@ G6 子入口墙钟 40.444s → 39.874s。完整浏览器包含 G2。网页定向
 改后没有新进入 Top 12 的文件。
 
 验收完成，待合入复核。 [开发记录](DEVLOG.md#pglite-test-speedup-track-b-20261202)
+
+<a id="phase-3e-1-20261207"></a>
+
+## 2026-12-07 · Phase 3e-1 离线验收
+
+基于 Keenway `main` / `origin/main` `fc3eb6e4265abcf0e3677c6f7ae905cabce56270`。同一稀疏树上的本地模型替身、PGlite、回环 Chromium 和录制回放。2026-12-01 线上数据仅用作对照。[开发集目录](../harness/RESTAURANT-EVAL-CORPUS-CATALOG.md#3e-性能回归基线)
+
+| 故障机制 | 修复前反例与修复后验证 |
+| --- | --- |
+| 两张卡之后继续解析店名 | 原路径进入候选读取。修复后先记录交付窗口并呈现两家。第三家有直达页或已持有新鲜库存可补事实时仍可凑满三家。 |
+| 原生发现耗尽单来源窗口 | 原路径会在已花 34,999 ms 后打开详情。修复后停止，Tabelog 和 TableCheck 诊断按实际提供方归因；连续两家缺坐标时第三家保持未查。 |
+| 重复远端页面采集 | 在回环 CDP WebSocket 转发处计数，同一受 Guard 保护的页面采集 36 → 12 条命令（−66.7%），其中 `Runtime.callFunctionOn` 19 → 4。另一用例核对 PENDING、原生 GET 接收次数与表单凭证。 |
+| 首卡埋点迟到 | 原路径首次发送含可展示卡片的 SEARCHING 投射时尚未打点。修复后在发布首个就绪投射前记录，最终批次另记 `batchPresentedMs`。 |
+| 失败后无法显式重试 | 原失败页无重试入口。实际页面桌面 1440×900 与移动 390×844 均可点击并恢复；中英文明确指令复用权威草稿。对「谢谢」「算了」「thanks」「ok」的浏览器/来源/模型新增调用均为 0。 |
+| 只读 DeepSeek 网络闪断 | 原路径在首个 NETWORK 返回失败。修复后用假传输检查一次 600 ms 退避、两次调用的独立日志以及二次失败、取消、截止、预算、4xx 和 Schema 失败。 |
+
+完整门禁全部退出 0。默认与浏览器套件均为零失败、零取消、零跳过。
+
+| 门禁 | 结果 |
+| --- | --- |
+| `npm run check:worktree` | 非 cone 稀疏树 |
+| `npm run typecheck`、`npm run arch:check`、`npm run build` | 通过，架构禁止依赖 0 |
+| `npm test` | 2,001 / 2,001，92.5 秒 |
+| `npm run test:browser:fixture` | Chromium 569 / 569（G2 5，其余 564），G6 160 / 160 |
+| `git diff --check` | 通过 |
+
+部署后，获得授权再重跑同请求并记录最终阶段、合格卡数量、端到端耗时、`firstCardMs`、`batchPresentedMs` 和来源归因。目标为端到端约 220 秒，结合浏览器耗时和调用量核对瓶颈转移。组合采样记入 SNAPSHOT，与剩余 OBSERVE_CONTROLS 一起解读。独立容器入口探针使用 `source-connectivity-probe.js 3`，记录各来源具名结果、阶段耗时和 403/429。保存线上和离线各自的证据。真实供应商调用、容器探针和部署未运行。

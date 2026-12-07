@@ -30,11 +30,12 @@ test("native source session acquisition consumes the remaining source window and
   };
   const result = await native.search({ intent, continuation: {
     intentFingerprint: restaurantSearchIntentFingerprint(intent), usedPageTokens: [], pagesRead: 0, exhausted: false,
-    sourceProgress: { sourceId: "tabelog", inspectedSourceIds: [], detailAttempts: 0, pagesRead: 0, elapsedMs: 89_999,
+    sourceProgress: { sourceId: "tabelog", inspectedSourceIds: [], detailAttempts: 0, pagesRead: 0, elapsedMs: 34_999,
       pendingSourceIds: ["tokyo/A1304/A130401/100"], pendingSourceEntries: [{ sourceEntityId: "tokyo/A1304/A130401/100", sourceUrl: "https://tabelog.com/tokyo/A1304/A130401/100/", observedAt: reference.toISOString() }] },
   } }, new AbortController().signal);
   assert.equal(navigations.length, 0, "a session that misses the remaining source window cannot begin detail navigation");
   assert.equal(result.metadata.nativeDiscoveryFunnel?.sourceTimeLimitReached, true);
+  assert.equal(result.metadata.nativeDiscoveryFunnel?.sourceElapsedCapMs, 35_000);
   assert.deepEqual(result.continuation?.sourceProgress?.pendingSourceIds, ["tokyo/A1304/A130401/100"]);
 });
 
@@ -42,6 +43,7 @@ test("the production Router advances the default three-pack cursor and reaches G
   const navigations: string[] = [];
   const browser = sourcePages("BOTH_BOUNDED_EMPTY", navigations,undefined,undefined,undefined,{guardedReadBoundary:true});
   const nearbyRequests: unknown[] = [];
+  const sourceLabels = new Set<string>();
   const google = new GooglePlacesRestaurantSearch(new GooglePlacesClient({
     apiKey: "fixture-only",
     fetchImplementation: async (url, init) => {
@@ -55,7 +57,7 @@ test("the production Router advances the default three-pack cursor and reaches G
       }] }), { status: 200, headers: { "content-type": "application/json" } });
     },
   }), () => reference.toISOString(), 10, { maxRequests: 100 });
-  const native = new NativeRestaurantSearch(browser, google, fixtureRetrieval, () => reference.toISOString(), undefined, {decide:async()=>({type:"REQUEST_HUMAN_HELP",reason:"Bounded constructed empty source; advance to next source"})}, undefined, undefined, { maxAutomaticElapsedMs: 300_000,  maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24 },discoveryPackNetworkPolicy());
+  const native = new NativeRestaurantSearch(browser, google, fixtureRetrieval, () => reference.toISOString(), undefined, {decide:async()=>({type:"REQUEST_HUMAN_HELP",reason:"Bounded constructed empty source; advance to next source"})}, undefined, event => { if (event.stage === "DISCOVERY") sourceLabels.add(event.source); }, { maxAutomaticElapsedMs: 300_000,  maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24 },discoveryPackNetworkPolicy());
   const router = new RestaurantExecutionRouter(native, {
     executionRoute: "STRUCTURED_ADAPTER",
     async check() { return { offers: [], availabilityChecks: {}, evidence: [], metadata: { provider: "FIXTURE", route: "STRUCTURED_ADAPTER", latencyMs: 0 } }; },
@@ -80,6 +82,7 @@ test("the production Router advances the default three-pack cursor and reaches G
   assert.deepEqual(nearbyRequests, [{ includedTypes: ["restaurant"], maxResultCount: 20, locationRestriction: { circle: { center, radius: 1_000 } } }]);
   assert.equal(second.event.continuation?.exhausted, true);
   assert.equal(navigations.some((url) => url.includes("tablecheck.com")), true);
+  assert.deepEqual([...sourceLabels], ["TABELOG", "TABLECHECK"]);
 });
 
 // Verifies the actual Native → Executor → browser decision boundary; no source page reconstruction.
@@ -113,4 +116,49 @@ test('two-stall source outcome advances its source scope without BUSINESS failur
  assert.equal(result.metadata.failureCode,undefined);assert.equal(result.continuation?.lastFailureCode,undefined);
  assert.equal(result.continuation?.discoveryPlan?.cursor,1);assert.equal(result.continuation?.exhausted,true);
  assert.equal(result.metadata.nativeDiscoveryFunnel?.sourceExhausted,'UNKNOWN');
+});
+
+test("native identity discovery stops after consecutive missing coordinates without admitting ungrounded outlets", async () => {
+  const navigations: string[] = [];
+  const browser = sourcePages("TABELOG_DELIVERS", navigations, undefined, undefined, undefined, {guardedReadBoundary:true});
+  const bareIdentity = {
+    async openSession(input: Parameters<typeof browser.openSession>[0]) {
+      const session = await browser.openSession(input);
+      const snapshot = session.snapshot.bind(session);
+      session.snapshot = async () => {
+        const page = await snapshot();
+        if (["/tokyo/A1304/A130401/100/", "/tokyo/A1304/A130401/101/"].includes(new URL(page.url).pathname)) {
+          const html = page.html.replace(/"geo":{[^}]+}/g, '"geo":{}');
+          return {...page, html, visibleHtml:html};
+        }
+        return page;
+      };
+      return session;
+    },
+  };
+  const locality = new GooglePlacesRestaurantSearch(new GooglePlacesClient({
+    apiKey:"fixture", fetchImplementation:async()=>{throw new Error("no Google read in this fixture");},
+  }), () => reference.toISOString(), 10, {maxRequests:0});
+  const identityLabels = new Set<string>();
+  const search = new NativeRestaurantSearch(bareIdentity, locality, fixtureRetrieval, () => reference.toISOString(), undefined,
+    undefined, undefined, event => { if (event.stage === "IDENTITY") identityLabels.add(event.source); },
+    {maxAutomaticElapsedMs:300_000,maxModelCallsPerCandidate:6,maxModelCallsTotal:12,maxOperationsPerCandidate:24},
+    discoveryPackNetworkPolicy([tabelogDiscoveryPack]), [tabelogDiscoveryPack]);
+  const intent = {
+    timezone:"Asia/Tokyo" as const, target:{goal:"AVAILABILITY" as const,query:"omakase"}, date,
+    timeWindow:{earliest:"19:00",latest:"19:00"}, area:{query:"Shibuya",coordinates:{...center,observedAt:reference.toISOString(),source:"MANUAL_PLACE" as const}}, criteria:[],
+  };
+  const entries = [100, 101, 102].map(id => ({sourceEntityId:"tokyo/A1304/A130401/"+id,
+    sourceUrl:"https://tabelog.com/tokyo/A1304/A130401/"+id+"/", observedAt:reference.toISOString()}));
+  const result = await search.search({intent,continuation:{
+    intentFingerprint:restaurantSearchIntentFingerprint(intent), usedPageTokens:[],pagesRead:1,exhausted:false,
+    sourceProgress:{sourceId:"tabelog",inspectedSourceIds:[],detailAttempts:0,pagesRead:1,
+      pendingSourceIds:entries.map(e=>e.sourceEntityId),pendingSourceEntries:entries},
+  }},new AbortController().signal);
+  assert.deepEqual([...identityLabels],["TABELOG"]);
+  assert.equal(result.metadata.nativeDiscoveryFunnel?.progressionReason,"NO_PROGRESS");
+  assert.equal(result.metadata.nativeDiscoveryFunnel?.sourceExhausted,false,"the unvisited outlet remains unknown");
+  assert.equal(result.metadata.nativeDiscoveryFunnel?.inspectedOutlets,2);
+  assert.deepEqual(navigations,entries.slice(0,2).map(e=>e.sourceUrl));
+  assert.equal(result.candidates.length,0);
 });

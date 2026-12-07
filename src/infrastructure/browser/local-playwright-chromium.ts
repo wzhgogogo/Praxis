@@ -1,4 +1,4 @@
-import { observePageImages, observeVisibleHtml } from "./observe-page-images.js";
+import { observePageImages, observeVisibleHtml, pageBusyDiagnostics, observeInteractiveState } from "./observe-page-images.js";
 import { localBrowserProxyFromEnvironment, playwrightProxy, type LocalBrowserProxySettings } from "./local-browser-proxy.js";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
@@ -10,7 +10,7 @@ import { BrowserRuntimeError } from "./browser-runtime-errors.js";
 import { PlaywrightReadNetworkGuard } from "./playwright-read-network-guard.js";
 import { assertPublicReadInput, traceFormEvidence } from "./playwright-observed-get-forms.js";
 import { PlaywrightResponseObserver } from "./playwright-response-observer.js";
-import { PlaywrightControlRegistry, waitForPageSettled, pageBusyDiagnostics, interactiveState, activateObservedControl, observedLinkCovered, watchClickNavigation } from "./playwright-browser-controls.js";
+import { PlaywrightControlRegistry, waitForPageSettled, activateObservedControl, observedLinkCovered, watchClickNavigation } from "./playwright-browser-controls.js";
 
 const INTERACTIVE_ACTION_TIMEOUT_MS = 5_000;
 
@@ -95,7 +95,7 @@ class LocalPlaywrightChromiumSession implements BrowserSession {
       // Compare this snapshot's own endpoints, never the last wait's flag.
       // G1 separately proves the 500ms window between fresh snapshots.
       const textBefore = await this.page.locator("body").innerText();
-      const state = await interactiveState(this.page).catch(() => undefined);
+      const state = await observeInteractiveState(this.page).catch(() => undefined);
       const busy = await pageBusyDiagnostics(this.page);
       const snapshot:BrowserSnapshot = {
         settlement: this.lastSettlement ? "SETTLED" : "PENDING",

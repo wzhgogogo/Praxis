@@ -1,7 +1,7 @@
 # Praxis 当前状态
 
 - Status: Accepted
-- Last updated: 2026-12-01
+- Last updated: 2026-12-07
 - 当前基线：Phase 3d 收尾完成，检查点 `checkpoint/phase3d-closeout-20261201`，代码验收基线 `877f2f84e`。
 - 阅读入口：[文档索引](INDEX.md) · [路线图](roadmap.md) · [用户流程](product/USER-FLOWS.md)
 
@@ -27,6 +27,7 @@
 
 **Phase 3e · 运行与只读质量验证**。[路线图](roadmap.md)
 
+- Phase 3e-1 分支已实现两卡止损、原生发现上限、回环 CDP 采样合并、首卡就绪打点和失败恢复。离线结果见 [Phase 3e-1 验证](history/TEST-LOG.md#phase-3e-1-20261207)。主线及线上验收仍以本页上文的已部署检查点为准。
 - 独立容器内入口探针 `source-connectivity-probe.js 3` 尚未单独执行和归档。
 - 端到端延迟优化覆盖 `source: OTHER` 的 91 秒超时、已有 2 张可交付卡时继续查第 3 张的止损策略，以及跨洋 CDP 的观察密度。渐进交付的首卡耗时 `firstCardMs` 埋点随之验证。
 - 补齐 `FAILED`（`OTHER_FAILURE`）的重试入口与模型瞬时网络故障处理。

@@ -274,6 +274,8 @@ export interface BrowserSession {
   beginReadScope?(): void;
   readBoundary?(): BrowserReadBoundary | undefined;
   snapshot(): Promise<BrowserSnapshot>;
+  /** Observe current DOM and controls while coalescing trusted form and page sampling. */
+  snapshotAndControls?(): Promise<{snapshot: BrowserSnapshot; controls: BrowserPageControl[]}>;
   /** Drain already-observed guarded responses for recording; never navigates. */
   flushRecordedResponses?(): Promise<void>;
   captureResponses?(rules: readonly BrowserResponseRule[]): Promise<void>;

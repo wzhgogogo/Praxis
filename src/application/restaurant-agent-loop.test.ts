@@ -480,3 +480,22 @@ test("Round14 loop: aliases from a delivered batch leave the four closing calls 
   assert.equal(current.domainState.phase, "NO_VERIFIED_RESULT");
   assert.equal(current.domainState.presentedResults, undefined);
 });
+
+test("Phase 3e: two qualified cards end a name-resolution-only tail before the source read", async () => {
+  const fixture = qualifiedBudgetFixture(3);
+  fixture.state.readEvidence = fixture.state.readEvidence.filter(item => !(item.candidateId === "3" && item.kind === "RESTAURANT_FACT"));
+  for (const evidence of fixture.state.readEvidence.filter(item => item.kind === "DISCOVERY")) {
+    evidence.claims.availabilityPath = evidence.candidateId === "3" ? "NAME_RESOLUTION" : "DIRECT_SOURCE_PAGE";
+  }
+  assert.deepEqual(defaultBatchDeliveryCandidateIds(fixture.state, fixture.now), ["1", "2"]);
+  assert.ok(assessRestaurantRead(fixture.state, fixture.now).factInvestigableCandidateIds.includes("3"));
+  const decisions = [{ type: "INVESTIGATE_CANDIDATE_FACTS" as const, candidateIds: ["3"] },
+    { type: "PRESENT_RESULTS" as const, candidateIds: ["1", "2"] }];
+  const result = await stop(fixture, "NO_PROGRESS", undefined, { now: () => new Date(fixture.now), decisions });
+  assert.deepEqual(result.events.slice(0, 2), ["DEFAULT_BATCH_DELIVERY_WINDOW_OPENED", "RESULTS_PRESENTED"]);
+  assert.deepEqual(result.current.domainState.presentedResults?.candidateIds, ["1", "2"]);
+
+  fixture.state.readEvidence.find(item => item.evidenceId === "area-3")!.claims.availabilityPath = "DIRECT_SOURCE_PAGE";
+  const control = await stop(fixture, "NO_PROGRESS", undefined, { now: () => new Date(fixture.now), decisions });
+  assert.notEqual(control.events[0], "DEFAULT_BATCH_DELIVERY_WINDOW_OPENED", "preserve the direct path to the third card");
+});

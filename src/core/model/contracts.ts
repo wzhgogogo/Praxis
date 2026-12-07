@@ -106,8 +106,16 @@ export interface ModelInvocationObserver {
   observe(record: ModelInvocationRecord): Promise<void> | void;
 }
 
+export interface ModelCallOptions {
+  signal?: AbortSignal;
+  /** Explicit opt-in from a pure investigation path with a shared attempt budget. */
+  retryReadNetwork?: boolean;
+  /** Called once at retry admission to enforce an enclosing reserve or source budget. */
+  canRetry?: () => boolean;
+}
+
 export interface ModelGateway {
-  complete(request: ModelRequest): Promise<ModelResponse>;
+  complete(request: ModelRequest, options?: ModelCallOptions): Promise<ModelResponse>;
 }
 
 function isNonBlankString(value: string): boolean {

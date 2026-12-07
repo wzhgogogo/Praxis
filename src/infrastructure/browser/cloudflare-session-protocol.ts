@@ -1,6 +1,6 @@
 import type {BrowserEngine,BrowserReadNetworkPolicy,BrowserResponseHeaders,BrowserSession,BrowserEntryNavigationEvent,BrowserSettlementDiagnostics} from './browser-runtime.js';
 import type {BrowserSubmitStage} from './browser-runtime-errors.js';
-export const remoteMethods=['navigate','prepareNavigation','prepareObservedNavigation','beginReadScope','snapshot','flushRecordedResponses','captureResponses','observeControls','click','openLink','fill','select','setChecked','press','pressEscape','scroll','dismissTransientObstruction','waitFor','waitForSettled','screenshot','screenshotLayoutOnly','close'] as const;
+export const remoteMethods=['navigate','prepareNavigation','prepareObservedNavigation','beginReadScope','snapshot','snapshotAndControls','flushRecordedResponses','captureResponses','observeControls','click','openLink','fill','select','setChecked','press','pressEscape','scroll','dismissTransientObstruction','waitFor','waitForSettled','screenshot','screenshotLayoutOnly','close'] as const;
 export type RemoteMethod=typeof remoteMethods[number];
 export type Recording=NonNullable<Parameters<import('./browser-runtime.js').BrowserRuntime['openSession']>[0]['recordResponse']>;
 export interface RemoteStart {endpoint:string;apiToken:string;engine:BrowserEngine;timeoutMs:number;networkPolicy?:BrowserReadNetworkPolicy;record?:boolean;observeResponseHeaders?:boolean;}

@@ -67,6 +67,7 @@
 | [0054](0054-per-departure-booking-feedback-prompt.md) | Accepted | 按独立 departure 提示返回自报，替代 ADR-0049 的每 Case 提示上限。 |
 | [0055](0055-single-container-deployment.md) | Accepted for 3d slice | Cloudflare 单协调容器、Browser Run CDP 和东京 Postgres |
 | [0056](0056-pilot-identity-and-read-quota.md) | Accepted for 3d slice | 受邀身份、Postgres 读取配额与内测数据生命周期 |
+| [0057](0057-bounded-first-batch-and-explicit-read-retry.md) | Accepted for 3e-1 | 默认首批两卡止损、工作区显式失败重试 |
 
 ## 规则
 

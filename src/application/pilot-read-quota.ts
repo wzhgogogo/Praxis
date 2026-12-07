@@ -51,7 +51,7 @@ const detailLabels: Record<"REJECTED" | "METHOD_INCOMPLETE" | "POST_ACTION_VERIF
 
 type Reading = {
   uid: string; rootTaskId: string; ready: boolean; retained: boolean;
-  started: number; firstCardMs?: number;
+  started: number; firstCardMs?: number; batchPresentedMs?: number;
   phaseStarted: number; phase: ReadPhase; phaseMs: Partial<Record<ReadPhase,number>>;
   browserSessionMs: number; openSessions: Set<number>; sourceHealth: Map<string,PilotProperties>;
   browserOps: BrowserOps | undefined;
@@ -89,12 +89,12 @@ export class PilotReadQuota {
         const browserSessionMs = read.browserSessionMs + [...read.openSessions].reduce((sum,time)=>sum+end-time,0);
         const browserOps = read.browserOps;
         read.browserOps = undefined;
-        const firstCardMs = read.firstCardMs ?? (read.phase !== "ABOUT"
-          && summary?.outcomePhase === "PRESENT_RESULTS" && Number(summary?.deliveredCount ?? 0) > 0 ? durationMs : undefined);
+        const firstCardMs = read.firstCardMs;
         try {
           const props: PilotProperties = {
             goal:stage,phaseMs,browserSessionMs:Math.round(browserSessionMs),
-            ...(firstCardMs !== undefined ? {firstCardMs} : {}),...summary,
+            ...(firstCardMs !== undefined ? {firstCardMs} : {}),
+            ...(read.batchPresentedMs !== undefined ? {batchPresentedMs:read.batchPresentedMs} : {}),...summary,
             ...(browserOps && Object.keys(browserOps).length > 0 ? {browserOps} : {}),
           };
           if (stage === "QUESTION") props.goal = stage;
@@ -148,6 +148,12 @@ export class PilotReadQuota {
     const read = this.context.getStore();
     if (!read || read.rootTaskId !== rootTaskId || read.phase === "ABOUT" || read.firstCardMs !== undefined) return;
     read.firstCardMs = Math.round(performance.now() - read.started);
+  }
+
+  markBatchPresented(rootTaskId: string): void {
+    const read = this.context.getStore();
+    if (!read || read.rootTaskId !== rootTaskId || read.phase === "ABOUT" || read.batchPresentedMs !== undefined) return;
+    read.batchPresentedMs = Math.round(performance.now() - read.started);
   }
 
   stopObserver(): (() => void) | undefined {
@@ -252,8 +258,11 @@ function addDuration(stats: DurationStats, ms: number): void {
 }
 
 function sourceLabel(value: string): string {
+  if (value === "DIRECTORY") return "TABELOG";
+  if (value === "VENUE_SEARCH") return "TABLECHECK";
+  if (value === "WEBSITE") return "WEBSITE";
   if (/(^|\.)(tabelog)(\.com)?$/i.test(value)) return "TABELOG";
   if (/(^|\.)(tablecheck)(\.(?:com|net))?$/i.test(value)) return "TABLECHECK";
-  if (/^google[_-]?[a-z]*$/i.test(value)) return "GOOGLE";
+  if (/^google(?:[_-][a-z]+)*$/i.test(value) || /(^|\.)google(?:apis)?\.com$/i.test(value)) return "GOOGLE";
   return "OTHER";
 }

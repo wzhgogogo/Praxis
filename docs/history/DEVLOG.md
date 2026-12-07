@@ -224,3 +224,11 @@ Slice 1 代码切片少跑 82 条浏览器旅程。Web 开发门禁墙钟下降 
 基线 `d2b9eb73c`，实测提交 `607b70560b69e0555e8c2b5b6e64a31bbc7a19bf`。每个测试进程应用真实迁移一次，从空业务库导出不可变 Blob 后关闭模板。每次创建独立内存实例并由调用方关闭，普通入口覆盖 Workspace fixture、Booking Terms fixture、Web Server 测试和 Postgres Runtime 测试。Migration 0006 的两条历史升级用例和迁移失败测试沿用原有入口。Eval Skill 将请求体判定前提校准为“请求体观察完整”。
 
 45 个日期场景的定向试点为 25.604s → 9.414s (-63.2%)，两轮全部通过且业务诊断逐条一致。默认离线套件 111.817s → 66.688s（-40.4%）。验收完成，待合入复核。 [阶段拆分、完整门禁与 Top 12](TEST-LOG.md#pglite-test-speedup-track-b-20261202)
+
+<a id="phase-3e-1-20261207"></a>
+
+## 2026-12-07 · Phase 3e-1 首批延迟与失败恢复
+
+基于 `fc3eb6e42` 的独立 Keenway 稀疏工作树。首批由资格校验接线判断仅余按名称解析的情形，原生发现以 35 秒单来源窗口和无进展条件收敛。回环 Browser Run 的快照与原生表单取证合用隔离世界采样，已稳定页面上的无效完成提议只重读，首卡就绪和批次呈现分别计时。
+
+工作区以 [ADR-0057](../decisions/0057-bounded-first-batch-and-explicit-read-retry.md) 定义同条件显式重试。已预算的只读 Agent 与浏览器模型决策遇到 DeepSeek 传输层 NETWORK 时有一次 600 ms 退避机会，尝试分别计入诊断和预算。状态、浏览器边界和本地验收见 [TEST-LOG](TEST-LOG.md#phase-3e-1-20261207)。

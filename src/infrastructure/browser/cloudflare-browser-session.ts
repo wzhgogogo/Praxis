@@ -1,4 +1,4 @@
-import { observePageImages, observeVisibleHtml } from "./observe-page-images.js";
+import { observePlaywrightPage, type PlaywrightPageSample } from "./observe-page-images.js";
 import { chromium, type Browser, type BrowserContext, type Page, type ConnectOverCDPOptions } from "playwright-core";
 
 import type {
@@ -15,7 +15,7 @@ import type {
 import { BrowserRuntimeError } from "./browser-runtime-errors.js";
 import { PlaywrightReadNetworkGuard } from "./playwright-read-network-guard.js";
 import { PlaywrightResponseObserver } from "./playwright-response-observer.js";
-import { PlaywrightControlRegistry, waitForPageSettled, pageBusyDiagnostics, interactiveState, activateObservedControl, observedLinkCovered, watchClickNavigation } from "./playwright-browser-controls.js";
+import { PlaywrightControlRegistry, waitForPageSettled, activateObservedControl, observedLinkCovered, watchClickNavigation } from "./playwright-browser-controls.js";
 
 const INTERACTIVE_ACTION_TIMEOUT_MS = 5_000;
 
@@ -115,36 +115,51 @@ export class CloudflareBrowserSession implements BrowserSession {
   settlementDiagnostics() { return this.lastSettlementDiagnostic; }
 
   async snapshot(): Promise<BrowserSnapshot> {
+    return this.run(async () => this.snapshotFrom(await observePlaywrightPage(this.page)));
+  }
+
+  async snapshotAndControls(): Promise<{snapshot: BrowserSnapshot; controls: BrowserPageControl[]}> {
     return this.run(async () => {
-      // Compare this snapshot's own endpoints, never the last wait's flag.
-      // G1 separately proves the 500ms window between fresh snapshots.
-      const textBefore = await this.page.locator("body").innerText();
-      const state = await interactiveState(this.page).catch(() => undefined);
-      const busy = await pageBusyDiagnostics(this.page);
-      const snapshot:BrowserSnapshot = {
-        settlement: this.lastSettlement ? "SETTLED" : "PENDING",
-        ...(this.lastSettlementDiagnostic || this.networkGuard ? { settlementDiagnostics: { pendingByType: {}, oldestPendingMs: 0, blockingDataRequests: 0, visibleTextChanging: false, ...this.lastSettlementDiagnostic, url: this.page.url(), ...busy } } : {}),
-        url: this.page.url(),
-        html: await this.page.content(),
-        images: await observePageImages(this.page),
-        visibleHtml: await observeVisibleHtml(this.page, INTERACTIVE_ACTION_TIMEOUT_MS),
-        text: await this.page.locator("body").innerText(),
-        title: await this.page.title(),
-        ...(state === undefined ? {} : { interactiveState: state }),
-        pageId: this.pageId(this.page),
-        responses: await this.responses.snapshot(this.page),
-        ...(this.networkGuard?.snapshotDiagnostics().length ? { networkDiagnostics: this.networkGuard.snapshotDiagnostics() } : {}),
-        ...(this.networkGuard?.snapshotRequests().length ? { networkRequests: this.networkGuard.snapshotRequests() } : {}),
-        ...(this.networkGuard?.snapshotResourceTypes().length ? { networkResourceTypes: this.networkGuard.snapshotResourceTypes() } : {}),
-      };
-      if (snapshot.settlementDiagnostics) snapshot.settlementDiagnostics.visibleTextChanging = textBefore !== snapshot.text;
-      const activity = this.networkGuard?.settlementActivity();
-      if (activity && snapshot.settlementDiagnostics) Object.assign(snapshot.settlementDiagnostics, {
-        pendingByType: activity.pendingByType, oldestPendingMs: activity.oldestPendingMs, blockingDataRequests: activity.pending,
-      });
-      this.networkGuard?.forms.observePageText(this.page,snapshot.text);
-      return snapshot;
+      const page = this.page;
+      let documentChanged = false;
+      const navigation = (frame: ReturnType<Page["mainFrame"]>) => { documentChanged ||= frame === page.mainFrame(); };
+      page.on("framenavigated", navigation);
+      try {
+        const controls = await this.controls.observe(page);
+        // Form credentials stay isolated from the page world and retain their
+        // observation boundary. Their sampling call also captures the DOM.
+        const sample = this.networkGuard
+          ? await this.networkGuard.forms.observeWithSnapshot(page)
+          : await observePlaywrightPage(page);
+        const snapshot = await this.snapshotFrom(sample);
+        if (documentChanged) return {snapshot: {...snapshot, settlement: "PENDING"}, controls: []};
+        this.networkGuard?.forms.observePageControls(page, controls);
+        return {snapshot, controls};
+      } finally {
+        page.off("framenavigated", navigation);
+      }
     });
+  }
+
+  private async snapshotFrom(sample: PlaywrightPageSample): Promise<BrowserSnapshot> {
+    const {busy, visibleTextChanging, ...dom} = sample;
+    const snapshot:BrowserSnapshot = {
+      settlement: this.lastSettlement ? "SETTLED" : "PENDING",
+      ...(this.lastSettlementDiagnostic || this.networkGuard ? { settlementDiagnostics: { pendingByType: {}, oldestPendingMs: 0, blockingDataRequests: 0, visibleTextChanging: false, ...this.lastSettlementDiagnostic, url: dom.url, ...busy } } : {}),
+      ...dom,
+      pageId: this.pageId(this.page),
+      responses: await this.responses.snapshot(this.page),
+      ...(this.networkGuard?.snapshotDiagnostics().length ? { networkDiagnostics: this.networkGuard.snapshotDiagnostics() } : {}),
+      ...(this.networkGuard?.snapshotRequests().length ? { networkRequests: this.networkGuard.snapshotRequests() } : {}),
+      ...(this.networkGuard?.snapshotResourceTypes().length ? { networkResourceTypes: this.networkGuard.snapshotResourceTypes() } : {}),
+    };
+    if (snapshot.settlementDiagnostics) snapshot.settlementDiagnostics.visibleTextChanging = visibleTextChanging;
+    const activity = this.networkGuard?.settlementActivity();
+    if (activity && snapshot.settlementDiagnostics) Object.assign(snapshot.settlementDiagnostics, {
+      pendingByType: activity.pendingByType, oldestPendingMs: activity.oldestPendingMs, blockingDataRequests: activity.pending,
+    });
+    this.networkGuard?.forms.observePageText(this.page,snapshot.text);
+    return snapshot;
   }
 
   async observeControls(hints?: readonly BrowserControlHint[]): Promise<BrowserPageControl[]> { return this.run(async()=>{const controls=await this.controls.observe(this.page,hints);await this.networkGuard?.forms.observe(this.page);this.networkGuard?.forms.observePageControls(this.page,controls);return controls;}); }

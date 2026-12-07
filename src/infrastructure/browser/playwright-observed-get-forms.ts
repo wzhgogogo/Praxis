@@ -1,3 +1,4 @@
+import { capturePageSource, type PlaywrightPageSample } from "./observe-page-images.js";
 import { createHash, randomUUID } from "node:crypto";
 import {normalizedTextKey} from "../../core/text-key.js";
 import type {BrowserPageControl} from "./browser-runtime.js";
@@ -222,15 +223,24 @@ export class PlaywrightObservedGetForms {
   }
 
   async observe(page: Page): Promise<void> {
+    await this.observeDocument(page, "function(){return this.observe()}");
+  }
+
+  /** Capture the DOM and refresh form credentials in the same trusted world. */
+  async observeWithSnapshot(page: Page): Promise<PlaywrightPageSample> {
+    return await this.observeDocument(page, "function(){return this.observe() ? (" + capturePageSource + ")(document.body) : false}") as PlaywrightPageSample;
+  }
+
+  private async observeDocument(page: Page, operation: string): Promise<unknown> {
     const world = this.documents.get(page) ?? await this.createWorld(page);
-    const observed = await this.call(page, world, "function(){return this.observe()}");
+    const observed = await this.call(page, world, operation);
     if (observed === false) {
       this.documentChanged(page);
-      await this.observe(page);
-      return;
+      return this.observeDocument(page, operation);
     }
     this.clearRecords(world);
     world.observed = true;
+    return observed;
   }
 
   private async call(page: Page, world: FormWorld, functionDeclaration: string,

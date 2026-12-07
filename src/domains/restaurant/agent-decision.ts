@@ -61,7 +61,7 @@ export type RestaurantAgentDecisionResult =
   | { status: "MODEL_FAILURE"; errorCode: ModelGatewayErrorCode | "MODEL_CALL_BUDGET_EXHAUSTED"; retryable: boolean };
 
 export interface RestaurantAgentDecisionPort {
-  decide(input: RestaurantAgentDecisionInput): Promise<RestaurantAgentDecisionResult>;
+  decide(input: RestaurantAgentDecisionInput, signal?: AbortSignal): Promise<RestaurantAgentDecisionResult>;
 }
 
 /** Deterministic test port for asserting that trajectories arise from proposed actions. */
@@ -161,7 +161,7 @@ function validInput(input: RestaurantAgentDecisionInput): string[] {
 export class RestaurantAgentDecision implements RestaurantAgentDecisionPort {
   constructor(private readonly modelGateway: ModelGateway) {}
 
-  async decide(input: RestaurantAgentDecisionInput): Promise<RestaurantAgentDecisionResult> {
+  async decide(input: RestaurantAgentDecisionInput, signal?: AbortSignal): Promise<RestaurantAgentDecisionResult> {
     const inputErrors = validInput(input);
     if (inputErrors.length > 0) return { status: "INVALID_MODEL_OUTPUT", errors: inputErrors };
     const deadline=input.context.readBudget?Date.now()+Math.max(0,input.context.readBudget.remainingMs-RESTAURANT_READ_FINALIZE_ALLOWANCE_MS):undefined;
@@ -197,7 +197,7 @@ export class RestaurantAgentDecision implements RestaurantAgentDecisionPort {
         maxOutputTokens: RESTAURANT_AGENT_DECISION_MAX_OUTPUT_TOKENS,
         temperature: 0,
         thinking: "disabled",
-        });
+        }, { ...(signal ? {signal} : {}), retryReadNetwork: input.context.phase === "SEARCHING" || input.context.phase === "UNDERSTANDING" });
       } catch (error) {
         if (error && typeof error === "object" && "code" in error && error.code === "MODEL_CALL_BUDGET_EXHAUSTED") {
           return { status: "MODEL_FAILURE", errorCode: "MODEL_CALL_BUDGET_EXHAUSTED", retryable: false };

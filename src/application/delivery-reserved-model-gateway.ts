@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { ModelGateway, ModelRequest, ModelResponse } from "../core/model/contracts.js";
+import type { ModelCallOptions, ModelGateway, ModelRequest, ModelResponse } from "../core/model/contracts.js";
 
 /** One shared transport for Agent decisions and their bounded provider reads. */
 export class DeliveryReservedModelGateway implements ModelGateway {
@@ -19,14 +19,20 @@ export class DeliveryReservedModelGateway implements ModelGateway {
     });
   }
 
-  complete(request: ModelRequest): Promise<ModelResponse> {
+  complete(request: ModelRequest, options?: ModelCallOptions): Promise<ModelResponse> {
     const scope = this.reads.getStore();
-    const remaining = scope?.remaining();
-    if (scope && remaining !== undefined && Number.isSafeInteger(remaining) && remaining >= 0 && remaining <= 4 && scope.qualified()) {
+    const reserved = () => {
+      const remaining = scope?.remaining();
+      return scope !== undefined && remaining !== undefined && Number.isSafeInteger(remaining)
+        && remaining >= 0 && remaining <= 4 && scope.qualified();
+    };
+    if (scope && reserved()) {
       scope.reached = true;
       return Promise.reject(this.reserveError());
     }
-    return this.delegate.complete(request);
+    return this.delegate.complete(request, scope && options?.retryReadNetwork
+      ? { ...options, canRetry: () => !reserved() && options.canRetry?.() !== false }
+      : options);
   }
 
   private reserveError(): Error & { code: string } {

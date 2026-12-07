@@ -29,7 +29,7 @@ import { restaurantIntentPatchHasChanges } from "./semantic-compiler.js";
 import { assessRestaurantRead, restaurantCurrentFactEvidence, restaurantPresentableCandidateIds, restaurantPresentationEvidenceIds } from "./read-assessment.js";
 import { defaultBatchDeliveryCandidateIds, validateRestaurantAction } from "./action-validator.js";
 import { restaurantReadStopIsSystem, restaurantUnverifiedReadSummary } from "./read-loop-termination.js";
-import { canContinueRestaurantRead, failedSourceRetryCandidateIds } from "./read-continuation.js";
+import { canContinueRestaurantRead, canRetryFailedRestaurantRead, failedSourceRetryCandidateIds } from "./read-continuation.js";
 
 function requirePhase(state: Readonly<RestaurantTaskState>, allowed: RestaurantPhase[], eventType: string) {
   if (!allowed.includes(state.phase)) {
@@ -271,6 +271,9 @@ function transition(
       return { state: { ...state, pageQuestion: { ...q, result: structuredClone(event.result) } }, commands: [] };
     }
 
+    case "FAILED_READ_RETRY_REQUESTED":
+      if (!canRetryFailedRestaurantRead(state)) throw new Error("Retry requires a failed restaurant investigation with an authoritative draft");
+      return { state: resetForSemanticUpdate(state, structuredClone(state.intentDraft)), commands: [] };
     case "SEMANTIC_PROPOSAL_COMPILED": {
       requireSemanticMutablePhase(state, event.type);
       if (!restaurantIntentPatchHasChanges(event.patch)) return { state: structuredClone(state), commands: [] };

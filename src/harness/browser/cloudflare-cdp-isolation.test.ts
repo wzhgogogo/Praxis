@@ -489,3 +489,74 @@ for (const form of ["named submitter", "Tabelog click-time sw"] as const) {
     }
   });
 }
+
+test("Phase 3e: guarded snapshot and controls use fewer physical CDP commands", {timeout:25_000}, async () => {
+  const cdp = await loopbackCdp('<!doctype html><title>Observed read</title><form method="get"><input name="q" aria-label="Search"><button>Find</button></form>', undefined, {oneWayDelayMs:10});
+  const runtime = new CloudflareBrowserRun({accountId:"fixture",apiToken:"fixture",engineMode:"CHROMIUM_ONLY",cdpEndpoint:cdp.endpoint});
+  const origin = new URL(cdp.page).origin;
+  let session: Awaited<ReturnType<typeof runtime.openSession>> | undefined;
+  try {
+    session = await runtime.openSession({signal:new AbortController().signal,networkPolicy:{documentOrigins:[origin],startupDocuments:[cdp.page],staticResources:[],dynamicReads:[]}});
+    await session.prepareNavigation?.(cdp.page,{timeoutMs:5_000});
+    await session.navigate(cdp.page,{timeoutMs:5_000});
+    cdp.requestCounts.clear();
+    const {snapshot, controls} = session.snapshotAndControls
+      ? await session.snapshotAndControls()
+      : {snapshot: await session.snapshot(), controls: await session.observeControls!()};
+    const requests = [...cdp.requestCounts.values()].reduce((sum, count) => sum + count, 0);
+    console.log("PHASE_3E_CDP_OBSERVATION", JSON.stringify(Object.fromEntries(cdp.requestCounts)));
+    assert.equal(snapshot.title,"Observed read");
+    assert.match(snapshot.visibleHtml ?? "", /<form/);
+    assert.ok(controls.some(control => control.label === "Search"));
+    assert.ok(requests <= 15, "guarded snapshot plus controls used " + requests + " actual CDP commands");
+  } finally {
+    await session?.close();
+    await cdp.close();
+  }
+});
+
+test("Phase 3e: combined CDP observation preserves PENDING and native form provenance", {timeout:25_000}, async () => {
+  let arrived = 0;
+  const cdp = await loopbackCdp(
+    '<!doctype html><title>Wait for current results</title><body aria-busy="true">'
+      + '<p>Old results</p><form method="get" action="/results"><button name="area" value="Tokyo">Find</button></form>',
+    (request, response) => {
+      if (request.url !== "/results?area=Tokyo") return false;
+      arrived++;
+      response.setHeader("content-type","text/html");
+      response.end("<title>Current results</title><h1>Current results</h1>");
+      return true;
+    }, {oneWayDelayMs:10},
+  );
+  const runtime = new CloudflareBrowserRun({accountId:"fixture",apiToken:"fixture",engineMode:"CHROMIUM_ONLY",cdpEndpoint:cdp.endpoint});
+  const origin = new URL(cdp.page).origin;
+  let session: Awaited<ReturnType<typeof runtime.openSession>> | undefined;
+  try {
+    session = await runtime.openSession({signal:new AbortController().signal,networkPolicy:{
+      documentOrigins:[origin],startupDocuments:[cdp.page],staticResources:[],dynamicReads:[],genericPublicRead:true,
+    }});
+    await session.prepareNavigation?.(cdp.page,{timeoutMs:5_000});
+    await session.navigate(cdp.page,{timeoutMs:5_000});
+    const before = await session.snapshot();
+    assert.equal(await session.waitForSettled?.(before,400),false);
+    const pending = await session.snapshotAndControls!();
+    assert.equal(pending.snapshot.settlement,"PENDING");
+    assert.match(pending.snapshot.text,/Old results/);
+    assert.ok(pending.snapshot.settlementDiagnostics?.contentBusySelectors?.includes('[aria-busy="true"]'));
+    assert.equal(arrived,0);
+    const find = pending.controls.find(control => control.label === "Find");
+    assert.ok(find?.formObservation,"combined observation attaches trusted form provenance");
+    await session.click(find.id,{timeoutMs:8_000});
+    assert.equal(await session.waitForSettled?.(pending.snapshot,4_000),true);
+    const after = await session.snapshotAndControls!();
+    assert.equal(after.snapshot.settlement,"SETTLED");
+    assert.match(after.snapshot.text,/Current results/);
+    assert.equal(arrived,1);
+    const receipt = after.snapshot.networkRequests?.find(row => row.pathname === "/results")?.formSubmission;
+    assert.equal(receipt?.actionPathname,"/results");
+    assert.deepEqual(receipt?.fields.map(field => [field.key, field.source]),[["area","PAGE"]]);
+  } finally {
+    await session?.close();
+    await cdp.close();
+  }
+});

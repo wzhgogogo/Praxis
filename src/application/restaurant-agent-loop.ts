@@ -18,7 +18,7 @@ import {
   projectRestaurantAgentContext,
   type RestaurantAgentContext,
 } from "../domains/restaurant/agent-context.js";
-import { defaultBatchDeliveryCandidateIds, validateRestaurantAction } from "../domains/restaurant/action-validator.js";
+import { defaultBatchDeliveryCandidateIds, defaultBatchHasOnlyNameResolutionRemaining, validateRestaurantAction } from "../domains/restaurant/action-validator.js";
 import { assessRestaurantRead, canSettlePageQuestion, restaurantInvestigationReadRunId, restaurantPresentableCandidateIds } from "../domains/restaurant/read-assessment.js";
 import { restaurantReadStopIsSystem } from "../domains/restaurant/read-loop-termination.js";
 import type {
@@ -259,7 +259,8 @@ export class RestaurantAgentLoopCoordinator {
       }
       const readEnd = current.domainState.readEndWindow;
       const deliveryDeadlineMs = Math.min(deadlineAt.valueOf(), now.valueOf() + 45_000, readEnd ? Date.parse(readEnd.deadlineAt) : Infinity);
-      if ((callReserve || this.timeoutMs >= 90_000 && remainingMs <= 45_000)
+      if ((callReserve || this.timeoutMs >= 90_000 && remainingMs <= 45_000
+        || defaultBatchHasOnlyNameResolutionRemaining(current.domainState, now.toISOString()))
         && (!oldWindow || Date.parse(oldWindow.deadlineAt) < now.valueOf()) && deliveryDeadlineMs >= now.valueOf()
         && defaultBatchDeliveryCandidateIds(current.domainState, now.toISOString()).length > 0) {
         return (await this.dispatch(current, {
@@ -588,13 +589,15 @@ export class RestaurantAgentLoopCoordinator {
     const ms = Math.max(0, deadline.valueOf() - this.clock.now().valueOf() - RESTAURANT_READ_FINALIZE_ALLOWANCE_MS);
     const failed = (): RestaurantAgentDecisionResult => ({ status: "MODEL_FAILURE", errorCode: "TIMEOUT", retryable: false });
     if (ms <= 0 || signal?.aborted) return failed();
+    const deadlineSignal = new AbortController();
+    const requestSignal = signal ? AbortSignal.any([signal, deadlineSignal.signal]) : deadlineSignal.signal;
     let timer: ReturnType<typeof setTimeout> | undefined, abort: (() => void) | undefined;
     const cutoff = new Promise<RestaurantAgentDecisionResult>(resolve => {
-      timer = setTimeout(() => resolve(failed()), ms);
+      timer = setTimeout(() => { deadlineSignal.abort(); resolve(failed()); }, ms);
       abort = () => resolve(failed());
       signal?.addEventListener("abort", abort, { once: true });
     });
-    try { return await Promise.race([this.decision.decide(input), cutoff]); }
+    try { return await Promise.race([this.decision.decide(input, requestSignal), cutoff]); }
     finally {
       if (timer) clearTimeout(timer);
       if (abort) signal?.removeEventListener("abort", abort);

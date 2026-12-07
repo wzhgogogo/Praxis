@@ -25,6 +25,8 @@ Stage 2A/2B的ADR-0011 Fixture基线：一条完整英文请求经HTTP API由Age
 
 Stage 2B的`W01–W05`已作为Local HTTP/SSE + PGlite集成场景实现并通过；另有Responsive页面Contract和陈旧版本场景。它们证明Fixture Workspace的持久恢复、用户隔离和非权威Projection，不证明真实PostgreSQL部署、真实浏览器视觉、生产身份或真实Provider。
 
+Phase 3e-1 扩展 R13/R17 的离线回归。原生发现组件验证过期窗口和连续两次缺坐标早停。回环 Chromium 统计 Guard 生效时的实际 CDP 命令，保留原生表单凭证和等待期间的 PENDING 断言。[原生发现](../../src/eval/restaurant/agent-loop/native-discovery-components.test.ts) · [回环 CDP](../../src/harness/browser/cloudflare-cdp-isolation.test.ts)
+
 ## A. Happy Path（6）
 
 1. `R01-api-instant-success`：API预约并取得匹配编号。

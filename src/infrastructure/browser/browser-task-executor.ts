@@ -748,6 +748,10 @@ export class BrowserTaskExecutor {
 
   async snapshot(input: Pick<BrowserSkillReadInput, "source" | "stage" | "signal"> & { session: BrowserSession }): Promise<BrowserSnapshot> {
     const snapshot = await this.operation(input, "SNAPSHOT", () => input.session.snapshot());
+    return this.acceptSnapshot(input, snapshot);
+  }
+
+  private acceptSnapshot(input: Pick<BrowserSkillReadInput, "source" | "stage">, snapshot: BrowserSnapshot): BrowserSnapshot {
     const source = input.source;
     if (isRateLimitedSource(source) && isSourceResponse(source, snapshot.url)
       && (/^(?:(?:http )?error\s*)?(?:429(?:\s+too many requests)?|too many requests)(?:\s*[-|:].*)?$/i.test(snapshot.title.trim())
@@ -760,6 +764,12 @@ export class BrowserTaskExecutor {
     }
     this.record({ source, stage: input.stage, event: "OBSERVED", url: snapshot.url });
     return this.pageUnsettled ? { ...snapshot, settlement: "PENDING" } : snapshot;
+  }
+
+  private async snapshotWithControls(input: BrowserSkillReadInput): Promise<{snapshot: BrowserSnapshot; controls?: BrowserPageControl[]}> {
+    if (!input.session.snapshotAndControls || input.controlHints) return {snapshot: await this.snapshot(input)};
+    const result = await this.operation(input, "SNAPSHOT", () => input.session.snapshotAndControls!());
+    return {snapshot: this.acceptSnapshot(input, result.snapshot), controls: result.controls};
   }
 
   /** Reuse an already captured current page; settle before inspecting controls.
@@ -821,8 +831,9 @@ export class BrowserTaskExecutor {
       if (current.settlement !== "PENDING") return first;
       if (!first.complete || !first.resultKey) return pending;
       await this.operation(input, "VERIFY_RESULT_STABILITY", () => new Promise<void>(resolve => setTimeout(resolve, 500)));
-      const next = await this.snapshot(input);
-      const observed = options.skipControlObserve ? [] : await this.observeControls(input);
+      const pair = options.skipControlObserve ? {snapshot: await this.snapshot(input)} : await this.snapshotWithControls(input);
+      const next = pair.snapshot;
+      const observed = options.skipControlObserve ? [] : pair.controls ?? await this.observeControls(input);
       const second = input.completion({ ...next, settlement: "SETTLED" }, observed);
       // Retain the newest observation even when verification fails. Reusing the
       // first snapshot could falsely match a later rotation back to old results.
@@ -836,12 +847,14 @@ export class BrowserTaskExecutor {
       return second;
     };
     const initial = !this.pageUnsettled && input.initialObservation?.snapshot.settlement !== "PENDING" ? input.initialObservation : undefined;
-    let snapshot = initial?.snapshot ?? await this.settledSnapshot(input);
+    const first = initial ?? (!this.pageUnsettled && input.session.snapshotAndControls && !input.controlHints
+      ? await this.snapshotWithControls(input) : undefined);
+    let snapshot = initial?.snapshot ?? await this.settledSnapshot(input, first?.snapshot);
     // A request-shaped HTML link can be stale while the live control carrying
     // the same URL is disabled. Read both representations before accepting a
     // completion, including on the initial snapshot and after a source-owned
     // shortcut. HTML alone is never a shortcut around current DOM evidence.
-    let verifiedObservation: Observation | undefined = await this.observe(input, snapshot, initial?.controls);
+    let verifiedObservation: Observation | undefined = await this.observe(input, snapshot, snapshot === first?.snapshot ? first.controls : undefined);
     if (this.disabledRequestedParty(input, verifiedObservation)) return {status: "NO_SAFE_ACTION", reasonCode: "PARTY_SIZE_NOT_SELECTABLE", snapshot, controls: verifiedObservation.controls};
     let completion = await assess(snapshot, verifiedObservation.controls);
     if (completion.complete) return { status: "COMPLETED", snapshot, controls: verifiedObservation.controls };
@@ -946,7 +959,7 @@ export class BrowserTaskExecutor {
         this.modelCalls += 1;
         this.budget.totalModelCalls += 1;
         this.record({ source: input.source, stage: input.stage, event: "MODEL_DECISION_STARTED", detail: "MODEL_DECISION" });
-        action = await this.bounded(input, "MODEL_DECISION", () => this.options.modelDecision!.decide({
+        action = await this.bounded(input, "MODEL_DECISION", modelSignal => this.options.modelDecision!.decide({
           taskId: input.taskId,
           history: structuredClone(history),
           source: input.source,
@@ -969,6 +982,16 @@ export class BrowserTaskExecutor {
             targets: actionTargets.map(({ controlId: _controlId, stableKey: _stableKey, controlGroupKey: _groupKey, nativeTag: _nativeTag, readOnly: _readOnly, optionNative: _optionNative, optionOwnerId: _optionOwnerId, ownerStableKey: _ownerStableKey, radioGroupKey: _radioGroupKey, ...target }) => ({
               ...target, ...(confirmedDate(observation.targets.get(target.ref)!)?{availableActions:[],rejectionReason:"SOURCE_DATE_CONFIRMED"}:this.actionHints(input, observation, observation.targets.get(target.ref)!, pendingOption !== undefined || pendingRadio !== undefined)),
             })),
+          },
+        }, {
+          signal: modelSignal,
+          retryReadNetwork: true,
+          canRetry: () => {
+            if (this.modelCalls >= this.options.maxModelCallsPerCandidate
+              || this.budget.totalModelCalls >= runModelCeiling) return false;
+            this.modelCalls += 1;
+            this.budget.totalModelCalls += 1;
+            return true;
           },
         }));
         const wire = this.options.modelDecision!.takeLastWireRecord?.();
@@ -1039,9 +1062,13 @@ export class BrowserTaskExecutor {
           this.recordBudgetExhausted(input, "OPERATION_BUDGET_EXHAUSTED");
           return { status: "BUDGET_EXCEEDED", snapshot, controls: observation.controls };
         }
-        await this.waitForSettled(input, snapshot);
-        snapshot = await this.snapshot(input);
-        verifiedObservation = await this.observe(input, snapshot);
+        if (this.pageUnsettled || snapshot.settlement !== "SETTLED" || snapshot.settlementDiagnostics?.blockingDataRequests
+          || snapshot.settlementDiagnostics?.busySelectors?.length || snapshot.settlementDiagnostics?.visibleTextChanging) {
+          await this.waitForSettled(input, snapshot);
+        }
+        const refreshed = await this.snapshotWithControls(input);
+        snapshot = refreshed.snapshot;
+        verifiedObservation = await this.observe(input, snapshot, refreshed.controls);
         completion = await assess(snapshot, verifiedObservation.controls);
         if (completion.complete && !pendingParty) return { status: "COMPLETED", snapshot, controls: verifiedObservation.controls };
         postAction = true;
@@ -1150,7 +1177,8 @@ export class BrowserTaskExecutor {
       if (partyClick) pendingParty = target?.controlGroupKey ? { groupKey: target.controlGroupKey } : {};
       const publicQuerySubmit = action.type === "CLICK" && !!target && this.guardedPublicQuerySubmit(input, target);
       if (action.type !== "WAIT") await this.waitForSettled(input, priorSnapshot);
-      snapshot = await this.snapshot(input);
+      const refreshed = input.completionUsesControls === false ? {snapshot: await this.snapshot(input)} : await this.snapshotWithControls(input);
+      snapshot = refreshed.snapshot;
       const priorConfirmedFields = completion.confirmedFields ?? [];
       // An opt-in predicate owns every terminal source check. Unresolved
       // option/radio/calendar state still needs the ordinary live observation.
@@ -1166,7 +1194,7 @@ export class BrowserTaskExecutor {
           return { status: "COMPLETED", snapshot, controls: [] };
         }
       }
-      const postActionObservation = await this.observe(input, snapshot);
+      const postActionObservation = await this.observe(input, snapshot, refreshed.controls);
       const visibleStateChanged = visibleBefore !== visibleProgressKey(snapshot.url, postActionObservation.controls);
       const observedControlChange = controlsChanged(observation.controls, postActionObservation.controls);
       const observedPageChange = !sameObservation(priorSnapshot, snapshot) || observedControlChange;
@@ -1182,9 +1210,9 @@ export class BrowserTaskExecutor {
       const stateChanged = visibleStateChanged || confirmedFieldsChanged;
       if (pendingParty && (partyGroupConfirmed(postActionObservation, input.goal, pendingParty.groupKey) || completion.confirmedFields?.includes("PARTY_SIZE"))) pendingParty = undefined;
       const optionConfirmed = !pendingOption && !pendingRadio;
-      // A source that did not show an async page change may still be settling
-      // its controls. Reobserve on the next turn in that case.
-      verifiedObservation = changed && optionConfirmed ? postActionObservation : undefined;
+      // Reuse fresh settled controls even if the action changed nothing.
+      // Pending pages and unconfirmed choices still require a new observation.
+      verifiedObservation = optionConfirmed && (changed || snapshot.settlement === "SETTLED") ? postActionObservation : undefined;
       const currentMonth = calendarNavigation ? displayedCalendarMonth(postActionObservation.controls) : undefined;
       const monthChanged = !!priorMonth && !!currentMonth && (priorMonth.year !== currentMonth.year || priorMonth.month !== currentMonth.month);
       const monthUnconfirmed = calendarNavigation && !monthChanged;
@@ -1862,7 +1890,7 @@ export class BrowserTaskExecutor {
   private async bounded<Value>(
     input: Pick<BrowserSkillReadInput, "signal">,
     label: string,
-    work: () => Promise<Value>,
+    work: (signal: AbortSignal) => Promise<Value>,
     retireClosedSession = true,
   ): Promise<Value> {
     this.assertActive(input.signal);
@@ -1871,11 +1899,14 @@ export class BrowserTaskExecutor {
     let timedOut = false;
     let handle: ReturnType<typeof setTimeout> | undefined;
     let rejectAbort: ((reason: BrowserRuntimeError) => void) | undefined;
-    const pending = work();
+    const operationDeadline = new AbortController();
+    const pending = work(AbortSignal.any([input.signal, operationDeadline.signal]));
     const deadline = new Promise<never>((_resolve, reject) => {
       handle = setTimeout(() => {
         timedOut = true;
-        reject(this.timeoutError(label));
+        const error = this.timeoutError(label);
+        reject(error);
+        operationDeadline.abort(error);
       }, timeoutMs);
     });
     const parentAbort = new Promise<never>((_resolve, reject) => {

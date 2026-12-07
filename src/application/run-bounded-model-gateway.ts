@@ -1,6 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { setTimeout as delay } from "node:timers/promises";
+import { ModelGatewayError } from "../core/model/errors.js";
 
-import type { ModelGateway, ModelRequest, ModelResponse } from "../core/model/contracts.js";
+import type { ModelCallOptions, ModelGateway, ModelRequest, ModelResponse } from "../core/model/contracts.js";
+
+const READ_NETWORK_BACKOFF_MS = 600;
 
 interface ModelRunScope {
   taskId: string;
@@ -87,13 +91,30 @@ export class RunBoundedModelGateway implements ModelGateway {
     return scope && !scope.finished ? Math.max(0, this.maxCalls - scope.calls) : undefined;
   }
 
-  async complete(request: ModelRequest): Promise<ModelResponse> {
+  async complete(request: ModelRequest, options: ModelCallOptions = {}): Promise<ModelResponse> {
     const scope = this.scopes.getStore();
-    if (!scope) return this.delegate.complete(request);
-    if (scope.finished || scope.controller.signal.aborted || this.now() >= scope.deadlineAt) throw Object.assign(new Error("Read-run deadline reached before model call"), { code: "RUN_DEADLINE_EXCEEDED" });
-    if (scope.calls >= this.maxCalls) throw Object.assign(new Error("Read-run model-call ceiling reached"), { code: "MODEL_CALL_BUDGET_EXHAUSTED" });
-    scope.calls += 1; // Failed provider attempts consume the same authorized budget.
-    return this.delegate.complete({ ...request, timeoutMs: Math.min(request.timeoutMs, scope.deadlineAt - this.now()) });
+    options.signal?.throwIfAborted();
+    if (!scope) return this.delegate.complete(request, options);
+    const signal = options.signal ? AbortSignal.any([scope.controller.signal, options.signal]) : scope.controller.signal;
+    const deadlineAt = Math.min(scope.deadlineAt, this.now() + request.timeoutMs);
+    const attempt = () => {
+      signal.throwIfAborted();
+      const remainingMs = deadlineAt - this.now();
+      if (scope.finished || remainingMs <= 0) throw Object.assign(new Error("Read-run deadline reached before model call"), { code: "RUN_DEADLINE_EXCEEDED" });
+      if (scope.calls >= this.maxCalls) throw Object.assign(new Error("Read-run model-call ceiling reached"), { code: "MODEL_CALL_BUDGET_EXHAUSTED" });
+      scope.calls += 1;
+      return this.delegate.complete({ ...request, timeoutMs: remainingMs }, { signal });
+    };
+    const canRetry = () => !signal.aborted && !scope.finished && scope.calls < this.maxCalls;
+    try {
+      return await attempt();
+    } catch (error) {
+      if (!options.retryReadNetwork || !(error instanceof ModelGatewayError) || error.code !== "NETWORK" || !error.retryable
+        || deadlineAt - this.now() <= READ_NETWORK_BACKOFF_MS || !canRetry()) throw error;
+      await delay(READ_NETWORK_BACKOFF_MS, undefined, { signal });
+      if (deadlineAt <= this.now() || !canRetry() || options.canRetry?.() === false) throw error;
+      return attempt();
+    }
   }
 
   private finish(scope: ModelRunScope): void {

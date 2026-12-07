@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { PilotReadQuota } from "./pilot-read-quota.js";
+import { ModelGatewayError } from "../core/model/errors.js";
 import { StaleTaskVersionError } from "./persistent-restaurant-agent.js";
 import { datedWorkspaceRequest, startWorkspaceFixture } from "../harness/workspace-fixture-server.js";
 
@@ -650,4 +652,75 @@ test('Round26 R1 cancelled question worker storage fault cannot fail committed s
   const events=(await privateApp.runtime.listEvents(id)).slice(active.case.taskVersion);
   assert.equal(events.some(row=>row.event.type==='AGENT_LOOP_TERMINATED'&&row.event.termination==='EXECUTION_FAILURE'),false);
  }finally{gate.release();privateApp.agentLoop.run=run;privateApp.runtime.snapshot=snap;await host.close();}
+});
+
+test("Phase 3e: failed search only restarts on explicit retry and preserves the draft", {timeout:30_000}, async () => {
+  let fail = true;
+  const host = await startWorkspaceFixture({
+    beforeAgentDecision: () => { if (fail) throw new ModelGatewayError("Fixture transport failure", "NETWORK", true); },
+    semanticProposal: message => /^(谢谢|thanks|ok|算了|再试一次|try again)$/.test(message) ? {schemaVersion:"4",facts:[]} : undefined,
+  });
+  try {
+    for (const [index, retry] of ["再试一次", "try again", "button"].entries()) {
+      fail = true;
+      await host.application.store.upsertUser({id:userId,displayName:"Fixture"},host.clock.now().toISOString());
+      const initial = await host.application.createCase(userId,datedWorkspaceRequest("Dinner for two in Tokyo"),"retry-initial-"+index);
+      let view = await settled(host, initial.case.caseId);
+      assert.equal(view.restaurant.readStatus.kind, "OTHER_FAILURE");
+      assert.equal(view.restaurant.readStatus.canRetry, true);
+      const draft = view.restaurant.intentDraft;
+      const providerCalls = host.providerCalls.length, searches = host.searches.length, modelCalls = host.requests.length;
+      const send = (message: string) => host.application.submitMessage({
+        userId, conversationId:view.case.conversationId, expectedVersion:view.case.taskVersion, requestId:message, message,
+      });
+      for (const message of ["谢谢", "thanks", "ok", "算了"]) {
+        await send(message);
+        view = await settled(host, view.case.caseId);
+        assert.equal(view.case.phase, "FAILED", message);
+        assert.equal(host.providerCalls.length, providerCalls, message);
+        assert.equal(host.searches.length, searches, message);
+        assert.equal(host.requests.length, modelCalls, message);
+      }
+      fail = false;
+      if (retry === "button") {
+        await host.application.refreshAvailability({userId,caseId:view.case.caseId,requestId:"explicit-retry",expectedVersion:view.case.taskVersion});
+      } else await send(retry);
+      const recovered = await settled(host, view.case.caseId);
+      assert.equal(recovered.case.phase, "PRESENT_RESULTS");
+      assert.deepEqual(recovered.restaurant.intentDraft, draft);
+      assert.ok(host.providerCalls.length > providerCalls);
+      assert.equal(host.searches.length, searches + 1);
+    }
+  } finally { await host.close(); }
+});
+
+test("Phase 3e: first card accounting occurs in the progressive Case update", {timeout:20_000}, async t => {
+  const firstCard = PilotReadQuota.prototype.markFirstCard;
+  const marks: string[] = [];
+  const host = await startWorkspaceFixture();
+  try {
+    const marking = t.mock.method(PilotReadQuota.prototype,"markFirstCard",function(this: PilotReadQuota, taskId: string) {
+      marks.push(taskId);
+      return firstCard.call(this,taskId);
+    });
+    try {
+      const quota = new PilotReadQuota({} as ConstructorParameters<typeof PilotReadQuota>[0], () => host.clock.now());
+      // Observe the real update path without adding an unrelated Pilot login or admission fixture.
+      quota.run = async (_uid, _task, _request, _stage, work) => work();
+      Object.assign(host.application,{readQuota:quota});
+      let sawReady = false;
+      const checks: Array<{ready:string[];marks:number}> = [];
+      const unsubscribe = host.application.subscribeCaseUpdates(view => {
+        if (view.case.phase === "SEARCHING" && view.restaurant.readyCandidateIds.length > 0) {
+          sawReady = true;
+          checks.push({ready:view.restaurant.readyCandidateIds,marks:marks.length});
+        }
+      });
+      const initial = await create(host);
+      await settled(host,initial.case.caseId);
+      unsubscribe();
+      assert.ok(sawReady);
+      assert.ok(checks[0]!.marks > 0, "record first card before the first ready projection is published");
+    } finally { marking.mock.restore(); }
+  } finally { await host.close(); }
 });

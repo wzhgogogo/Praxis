@@ -93,6 +93,60 @@ test('Round4 '+mobileViewport.width+': current state alone selects clarification
   await page.route('**/api/cases/*',r=>r.request().method()==='GET'&&!r.request().url().endsWith('/events')?r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({view:projected})}):r.continue());
   await page.reload();await page.locator('#progress').waitFor({state:'visible'});assert.equal(await page.locator('#messages').textContent(),'');assert.equal(await page.locator('#messages').isVisible(),false);
   projected.case.phase='NEEDS_INPUT';projected.restaurant.progress.active=false;projected.restaurant.clarificationQuestion='Which area would you like this time?';await page.reload();await page.locator('#messages').waitFor({state:'visible'});assert.equal(await page.locator('#messages').innerText(),projected.restaurant.clarificationQuestion);
-  projected.case.phase='FAILED';projected.restaurant.readStatus.kind='OTHER_FAILURE';delete projected.restaurant.clarificationQuestion;await page.reload();await page.locator('#empty-state').waitFor({state:'visible'});assert.equal(await page.locator('#empty-message').innerText(),"Couldn't complete this search. Please try again.");await shot(page,'round4-'+mobileViewport.width+'-retry-message');
+  projected.case.phase='FAILED';projected.restaurant.readStatus.kind='OTHER_FAILURE';delete projected.restaurant.clarificationQuestion;projected.restaurant.readStatus.canRetry=true;await page.reload();await page.locator('#empty-state').waitFor({state:'visible'});assert.equal(await page.locator('#empty-message').innerText(),"Couldn't complete this search. Try again or adjust your search.");assert.equal(await page.locator('#empty-retry').isVisible(),true);await shot(page,'round4-'+mobileViewport.width+'-retry-message');
  }finally{await context.close();await host.close();}
 });
+
+for (const viewport of [mobileViewport, {width:1440,height:900}]) {
+  test("Phase 3e: Try again restarts the failed workspace search at " + viewport.width, {timeout:30_000}, async () => {
+    const browser = await fixtureBrowser();
+    let unavailable = true;
+    const host = await startWorkspaceFixture({pilot:true,beforeAgentDecision: () => {
+      if (unavailable) throw new Error("Offline agent failure");
+    }});
+    const context = await browser.newContext({baseURL:host.baseUrl,viewport});
+    await routeWorkspaceLoopback(context);
+    const page = await context.newPage();
+    try {
+      page.setDefaultTimeout(10_000);
+      await page.clock.install({time:host.clock.now()});
+      await page.goto("/");
+      await page.getByLabel("Email",{exact:true}).fill("retry-fixture@example.test");
+      await page.getByRole("button",{name:"Continue with email",exact:true}).click();
+      await page.getByLabel("Email code").fill(host.pilotCode()!);
+      await page.getByRole("button",{name:"Verify code",exact:true}).click();
+      await page.locator("#home").waitFor();
+      assert.equal(await page.locator("body").getAttribute("data-auth-mode"),"PILOT");
+      await page.locator("#message").fill(datedWorkspaceRequest("Dinner in Tokyo"));
+      await page.locator("#send").click();
+      const retry = page.locator("#empty-retry");
+      await retry.waitFor();
+      const initial = await view(page);
+      assert.equal(initial.restaurant.readStatus.kind,"OTHER_FAILURE");
+      assert.equal(host.searches.length,0);
+      assert.ok(await retry.evaluate(button => {
+        const rect = button.getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight
+          && button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+          && document.documentElement.scrollWidth <= innerWidth;
+      }),"retry is visible and hit-testable without scrolling");
+      await shot(page,"phase-3e-retry-"+viewport.width);
+      unavailable = false;
+      const response = page.waitForResponse(r => r.request().method()==="POST" && new URL(r.url()).pathname.endsWith("/refresh"));
+      await retry.click();
+      assert.equal((await response).status(),200);
+      await waitForWorkspaceCards(page);
+      await page.waitForFunction(async () => {
+        const id = document.querySelector(".case-link.active")?.getAttribute("data-case-id");
+        return !!id && (await (await fetch("/api/cases/" + encodeURIComponent(id))).json()).view.case.phase === "PRESENT_RESULTS";
+      });
+      const recovered = await view(page);
+      assert.deepEqual(recovered.restaurant.intentDraft,initial.restaurant.intentDraft);
+      assert.equal(await retry.isVisible(),false);
+      assert.equal(host.searches.length,1);
+    } finally {
+      await context.close();
+      await host.close();
+    }
+  });
+}

@@ -37,5 +37,8 @@ export const LIVE_READ_DEBUG_INVESTIGATION_BUDGET = {
   maxRejectedActions: 5,
 } as const;
 
+/** Native listing and merchant identity share one cumulative window per source. */
+export const NATIVE_DISCOVERY_SOURCE_MS = 35_000;
+
 /** Overrides are explicit run/test configuration, never a second default. */
 export type LiveReadInvestigationBudget = { [Key in keyof typeof LIVE_READ_DEBUG_INVESTIGATION_BUDGET]: number };

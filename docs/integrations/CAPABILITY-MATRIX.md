@@ -52,6 +52,7 @@
 - Cloud 采用 Worker 和单协调容器。Browser Run 连接远端 CDP，生产配置和公开入口探针见 [Cloudflare 部署](../architecture/CLOUDFLARE-DEPLOYMENT.md)。本地 Chromium、远端会话均须有界关闭、隔离用户和读任务。
 - Tabelog 与 TableCheck 各有默认两个同时活跃读取的上限。来源主文档或已准入只读请求的 429 触发各自的进程级冷却，队列中的读取按预算和信号有界退出。来源响应归属的判定独立于准入许可。
 - 冷却接受秒值或 HTTP 日期形式的 `Retry-After`。查位最多一次有界重试，冷却超过 5 秒时本次不等待重试，保留完整上游冷却。已有可信子结果与未查来源分别保存。细节见 [来源限流源码](../../src/infrastructure/browser/source-rate-limit.ts)。
+- 原生发现按实际提供方归因。每个来源的列表和门店身份核验累计最多 35 秒，连续两次身份核验无进展提前收尾。未检查入口维持未知。
 - 账号和平台配额与来源冷却各自判定。取消或进程重启释放在途槽位。发码预算、验证码、Google 邮箱证明和态势日志由 [Pilot 账号运维](../architecture/PILOT-ACCOUNTS.md) 管理。
 
 ## 照片、身份与观测边界

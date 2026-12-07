@@ -878,6 +878,7 @@ export type RestaurantEvent =
       /** Records whether the bounded supplementary resolver ran; never stores raw user text. */
       partySizeSupplement?: { status: "RESOLVED" | "UNKNOWN" | "INVALID_MODEL_OUTPUT" | "MODEL_FAILURE" | "INPUT_INVALID"; invocationCount: number; responseAttemptCount: number };
     })
+  | (DomainEvent & { type: "FAILED_READ_RETRY_REQUESTED" })
   /** Eval-only trusted context, never a user device-location substitute or product default. */
   | (DomainEvent & { type: "EVALUATION_LOCATION_BOUND"; coordinates: RestaurantAreaCoordinates & { source: "EVALUATION"; radiusMeters?: number } })
   | (DomainEvent & { type: "SEMANTIC_CONFLICT_RECORDED"; conflict: RestaurantSemanticConflict })

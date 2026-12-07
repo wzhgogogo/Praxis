@@ -47,6 +47,7 @@ export class IsolatedCloudflareSession implements BrowserSession {
  prepareNavigation(...args:Parameters<Methods['prepareNavigation']>){return this.call('prepareNavigation',args);}
  prepareObservedNavigation(...args:Parameters<Methods['prepareObservedNavigation']>){return this.call('prepareObservedNavigation',args);}
  snapshot(...args:Parameters<Methods['snapshot']>){return this.call('snapshot',args);}
+ snapshotAndControls(...args:Parameters<Methods['snapshotAndControls']>){return this.call('snapshotAndControls',args);}
  flushRecordedResponses(...args:Parameters<Methods['flushRecordedResponses']>){return this.call('flushRecordedResponses',args);}
  captureResponses(...args:Parameters<Methods['captureResponses']>){return this.call('captureResponses',args);}
  observeControls(...args:Parameters<Methods['observeControls']>){return this.call('observeControls',args);}

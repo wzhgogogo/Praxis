@@ -1,5 +1,6 @@
 import { ProxyAgent } from "undici";
 import {
+  type ModelCallOptions,
   type ModelFinishReason,
   type ModelGateway,
   type ModelInvocationObserver,
@@ -298,7 +299,8 @@ export class DeepSeekModelGateway implements ModelGateway {
     });
   }
 
-  async complete(request: ModelRequest): Promise<ModelResponse> {
+  async complete(request: ModelRequest, options: ModelCallOptions = {}): Promise<ModelResponse> {
+    options.signal?.throwIfAborted();
     const invocationId = crypto.randomUUID();
     const startedAt = this.now();
     const validationErrors = validateModelRequest(request);
@@ -363,7 +365,7 @@ export class DeepSeekModelGateway implements ModelGateway {
           ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
           ...(request.thinking !== undefined ? { thinking: { type: request.thinking } } : {}),
         }),
-          signal: abortController.signal,
+          signal: options.signal ? AbortSignal.any([options.signal, abortController.signal]) : abortController.signal,
         },
       );
       if (!response.ok) {

@@ -188,7 +188,7 @@ export interface BrowserReadHistoryStep {
 }
 
 export interface BrowserReadActionDecisionPort {
-  decide(input: BrowserReadDecisionInput): Promise<BrowserReadAction>;
+  decide(input: BrowserReadDecisionInput, options?: import("../../core/model/contracts.js").ModelCallOptions): Promise<BrowserReadAction>;
   /** A single sanitized transport envelope, consumed by optional Record mode. */
   takeLastWireRecord?(): BrowserActionWireRecord | undefined;
 }
@@ -455,7 +455,7 @@ export class ModelBrowserReadActionDecision implements BrowserReadActionDecision
     return result;
   }
 
-  async decide(input: BrowserReadDecisionInput): Promise<BrowserReadAction> {
+  async decide(input: BrowserReadDecisionInput, options?: import("../../core/model/contracts.js").ModelCallOptions): Promise<BrowserReadAction> {
     this.lastWireRecord = undefined;
     let response: ModelResponse;
     try {
@@ -490,7 +490,7 @@ export class ModelBrowserReadActionDecision implements BrowserReadActionDecision
         maxOutputTokens: 320,
         temperature: 0,
         thinking: "disabled",
-      });
+      }, options);
     } catch (error) {
       // Runner-owned cost/deadline limits are task termination causes, not a
       // malformed browser-model response or a retryable provider network error.

@@ -7,7 +7,7 @@ import { assessRestaurantConditions, priceCondition } from "../domains/restauran
 import { restaurantCurrentFactEvidence } from "../domains/restaurant/read-assessment.js";
 import type { RestaurantWorkspaceReadProjection, WorkspaceCandidateChangeReason } from "./agent-workspace.js";
 import type { RestaurantPageQuestionState } from "../domains/restaurant/page-question.js";
-import { allRestaurantSourcesFailed, canContinueRestaurantRead, failedSourceRetryCandidateIds } from "../domains/restaurant/read-continuation.js";
+import { allRestaurantSourcesFailed, canContinueRestaurantRead, canRetryFailedRestaurantRead, failedSourceRetryCandidateIds } from "../domains/restaurant/read-continuation.js";
 
 /** Read-only Case projection from its existing authoritative events. No model,
  * storage, new event or old availability is used as a current qualification. */
@@ -102,7 +102,7 @@ export function projectWorkspaceRead(input: {
     }
     const ids=known.get(id)?.restaurant.sourceIds;return humanUrl(ids?.googleWebsiteUri)||humanUrl(ids?.googleMapsUri);
   };
-  const interpretation = group.events.findLast(event => event.type === "SEMANTIC_INTERPRETATION_FAILED" || event.type === "SEMANTIC_PROPOSAL_COMPILED");
+  const interpretation = group.events.findLast(event => event.type === "SEMANTIC_INTERPRETATION_FAILED" || event.type === "SEMANTIC_PROPOSAL_COMPILED" || event.type === "FAILED_READ_RETRY_REQUESTED");
   const modelFailed = interpretation?.type === "SEMANTIC_INTERPRETATION_FAILED" && interpretation.status === "MODEL_FAILURE";
   const savedCandidates = (state.selectionSession?.shortlistCandidateIds ?? []).map(id => ({
     candidateId: id, outletName: name(id), current: !modelFailed && openable.has(id),
@@ -125,5 +125,5 @@ export function projectWorkspaceRead(input: {
     : state.phase === "FAILED" ? "OTHER_FAILURE" : "PENDING";
   return { requirementRevision: group.revision, questionHistory: [...completedQuestions.values()].reverse(), savedCandidates, ...(revisionDiff ? { revisionDiff } : {}),
     readStatus: { kind, partialSourceFailure: hasResults && unchecked,
-      canContinue: !input.active && canContinueRestaurantRead(state, input.now), canRetry: !input.active && failedSourceRetryCandidateIds(state, input.now).length > 0 } };
+      canContinue: !input.active && canContinueRestaurantRead(state, input.now), canRetry: !input.active && (kind === "OTHER_FAILURE" && canRetryFailedRestaurantRead(state) || failedSourceRetryCandidateIds(state, input.now).length > 0) } };
 }

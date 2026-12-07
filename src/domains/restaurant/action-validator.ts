@@ -1,5 +1,6 @@
 import {canSettlePageQuestion} from './read-assessment.js';
 import {restaurantReadActionFits,restaurantReadClosing} from "./read-time-reserve.js";
+import { observedCandidateAvailabilityPath } from "./candidate-read-observations.js";
 import type { RestaurantAgentAction } from "./agent-action.js";
 import { type AvailabilityOffer, type RestaurantTaskState } from "./contracts.js";
 import { completeRestaurantIntent, completeRestaurantSearchIntent } from "./intent-state.js";
@@ -118,6 +119,20 @@ export function defaultBatchDeliveryCandidateIds(state: Readonly<RestaurantTaskS
     || state.refreshRequestedCandidateIds?.length || state.factRefreshRequestedCandidateIds?.length) return [];
   const eligible = distinctDiscoveryResultCandidateIds(state, assessRestaurantRead(state, now).presentation.filter((item) => item.eligible).map((item) => item.candidateId));
   return eligible.length >= 1 && eligible.length <= 2 ? eligible : [];
+}
+
+/** A third unshown card still has value when there is a lawful direct-source path. */
+export function defaultBatchHasOnlyNameResolutionRemaining(state: Readonly<RestaurantTaskState>, now: string): boolean {
+  const ready = defaultBatchDeliveryCandidateIds(state, now);
+  if (ready.length !== 2) return false;
+  const assessment = assessRestaurantRead(state, now);
+  const pending = new Set([...assessment.checkableCandidateIds, ...assessment.factInvestigableCandidateIds]);
+  const remaining = assessment.presentation.filter(item => !item.eligible && pending.has(item.candidateId));
+  const instant = Date.parse(now);
+  return remaining.length > 0 && remaining.every(({candidateId}) =>
+    observedCandidateAvailabilityPath(state.readEvidence, candidateId, now) === "NAME_RESOLUTION"
+    // Fresh inventory can still qualify after a fact read without a name lookup.
+    && !state.availability[candidateId]?.some(offer => Date.parse(offer.displayExpiresAt ?? offer.expiresAt) > instant));
 }
 
 export function defaultBatchDeliveryWindowActive(state: Readonly<RestaurantTaskState>, now: string): boolean {
