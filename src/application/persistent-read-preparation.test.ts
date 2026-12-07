@@ -825,6 +825,51 @@ test("3e-1.1 a failed semantic edit asks for the change again without starting a
   } finally { await host.close(); }
 });
 
+test("3e-1.1 an empty patch cannot cover a persisted semantic failure", {timeout:20_000}, async () => {
+  const acknowledgement = "嗯，知道了";
+  let failEdit = true;
+  const host = await startWorkspaceFixture({
+    beforeSemantic: async message => {
+      if (message === editFive && failEdit) throw new ModelGatewayError("Fixture failed interpretation","NETWORK",false);
+    },
+    semanticProposal: message => message === acknowledgement ? {schemaVersion:"4",facts:[]} : undefined,
+  });
+  try {
+    const created = await create(host);
+    const original = await settled(host,created.case.caseId);
+    assert.equal(original.restaurant.intentDraft?.partySize,2);
+    assert.equal(original.restaurant.presentedCandidateIds?.length,3);
+    const failed = await sendEdit(host,original,editFive,"failed-edit-empty-patch");
+    assert.equal(failed.restaurant.readStatus.kind,"MODEL_FAILURE");
+
+    const emptyPatch = await sendEdit(host,failed,acknowledgement,"commit-empty-acknowledgement");
+    assert.equal(emptyPatch.case.phase,"FAILED");
+    assert.ok(emptyPatch.case.taskVersion > failed.case.taskVersion,"the fixture must persist an empty patch");
+    const calls = () => [host.requests.length,host.searches.length,host.providerCalls.length];
+    const afterEmptyPatch = calls();
+    const retried = await sendEdit(host,emptyPatch,"再试一次","retry-after-empty-patch");
+    const reopened = await host.application.getCase(userId,original.case.caseId);
+    for (const view of [emptyPatch,retried,reopened]) {
+      assert.equal(view.case.phase,"FAILED");
+      assert.equal(view.restaurant.readStatus.kind,"MODEL_FAILURE");
+      assert.equal(view.restaurant.readStatus.canRetry,false);
+      assert.deepEqual(view.restaurant.readyCandidateIds,[]);
+      assert.deepEqual(view.restaurant.presentedCandidateIds ?? [],[]);
+    }
+    assert.deepEqual(calls(),afterEmptyPatch);
+
+    failEdit = false;
+    await sendEdit(host,reopened,editFive,"recover-after-empty-patch");
+    const recovered = await settled(host,original.case.caseId);
+    assert.equal(recovered.restaurant.readStatus.kind,"RESULTS");
+    assert.equal(recovered.restaurant.intentDraft?.partySize,5);
+    assert.ok(recovered.restaurant.presentedCandidateIds?.length);
+    const fresh = host.providerCalls.slice(afterEmptyPatch[2]);
+    assert.ok(fresh.length);
+    assert.ok(fresh.every(check=>check.partySize===5));
+  } finally { await host.close(); }
+});
+
 test("3e-1.1 a semantic failure with retained old cards records no EDIT presentation timings", {timeout:20_000}, async () => {
   const host = await startWorkspaceFixture({pilot:{dailyReadLimit:10},semanticFailureMessage:editFive});
   try {

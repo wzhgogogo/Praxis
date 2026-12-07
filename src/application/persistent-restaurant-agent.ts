@@ -1682,7 +1682,7 @@ export class PersistentRestaurantAgentApplication {
     const workspaceRead = projectWorkspaceRead({ state, events, qualifiedCandidateIds, readyCandidateIds,
       openableCandidateIds: state.phase === "PRESENT_RESULTS" ? presentedCandidateIds ?? [] : readyCandidateIds,
       active: reading, now: this.clock.now().toISOString() });
-    const canDisplayCandidates = workspaceRead.readStatus.kind !== "MODEL_FAILURE";
+    const canDisplayCandidates = state.phase !== "FAILED" || state.failure?.code !== "SEMANTIC_INTERPRETATION_FAILED";
     const draft = state.intentDraft;
     const revisedTitle = workspaceRead.requirementRevision > 1 && draft ? [
       ...draft.criteria.map(criterion => `${criterion.polarity === "NEGATIVE" ? "No " : ""}${criterion.text}`),
