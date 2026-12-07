@@ -5,6 +5,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { ModelGateway, ModelInvocationRecord, ModelRequest } from "../../../../core/model/contracts.js";
+import { ModelGatewayError } from "../../../../core/model/errors.js";
 import type { RestaurantIntentDraft, RestaurantReadGoal } from "../../../../domains/restaurant/contracts.js";
 import type { RestaurantScopeReason } from "../../../../domains/restaurant/restaurant-scope.js";
 import { applyRestaurantIntentPatch } from "../../../../domains/restaurant/intent-state.js";
@@ -16,6 +17,7 @@ import type { RestaurantFactPageObservation } from "../../../../integrations/res
 import { ModelRestaurantPageQuestion, RESTAURANT_PAGE_QUESTION_PROMPT_VERSION, RESTAURANT_PAGE_QUESTION_SCHEMA_VERSION } from "../../../../integrations/restaurant-facts/model-page-question.js";
 import { requireRealModelEvalConfiguration, summarizeRealModelEval } from "../../../shared/real-model.js";
 import acceptance from "../cases/phase-3e-2-deepseek-acceptance.json" with { type: "json" };
+import overseasSet from "../cases/phase-3e-2-overseas-japanese-restaurants.json" with { type: "json" };
 import targeted from "../cases/phase-3e-2-gold5-targeted-inputs.json" with { type: "json" };
 import { restaurantSemanticRegression as gold } from "../dataset.js";
 import { restaurantSemanticGoalAnnotation } from "../goal-boundary.js";
@@ -48,9 +50,13 @@ const goldCases = gold.sessions.flatMap(session => session.turns.map((turn,index
   previous:session.turns[index-1]?.expectedDraft})));
 const argv = process.argv.slice(2);
 const followup = ["--run-gold-followup","--fixture-gold-followup"].includes(argv[0]!);
-const real = argv[0] === "--run-live" || argv[0] === "--run-gold-followup";
-const primaryCalls = followup ? targeted.cases.length : scopeCases.length + goldCases.length + round28.cases.length + acceptance.g1.cases.length;
-const maximumCalls = followup ? 2*primaryCalls : 2*(scopeCases.length + goldCases.length + round28.cases.length) + acceptance.g1.cases.length;
+const overseas = ["--run-overseas","--fixture-overseas"].includes(argv[0]!);
+const real = ["--run-live","--run-gold-followup","--run-overseas"].includes(argv[0]!);
+const overseasCases: ScopeCase[] = overseasSet.cases.map(row=>({...row,scope:"OUT_OF_SCOPE",reason:"OUTSIDE_JAPAN"}));
+const primaryCalls = overseas ? overseasCases.length
+  : followup ? targeted.cases.length : scopeCases.length + goldCases.length + round28.cases.length + acceptance.g1.cases.length;
+const maximumCalls = overseas ? primaryCalls
+  : followup ? 2*primaryCalls : 2*(scopeCases.length + goldCases.length + round28.cases.length) + acceptance.g1.cases.length;
 assert.deepEqual([scopeCases.length,goldCases.length,round28.cases.length,acceptance.g1.cases.length],[28,15,10,6]);
 assert.equal(new Set(scopeCases.map(row=>row.id)).size,28);
 assert.equal(new Set(goldCases.map(({sessionId,turn})=>sessionId+" "+turn.message)).size,15);
@@ -85,7 +91,14 @@ if (followup) {
     assert.equal(restaurantSemanticGoalAnnotation(row.input.message,row.id,goldRow.sessionId).category,"CONTEXT_CARRY");
   }
 }
-if (!real && !followup && argv[0] !== "--fixture") throw new Error("Use --fixture, --fixture-gold-followup or an authorized --run-live / --run-gold-followup, followed by a new output directory");
+if (overseas) {
+  frozenPaths.push("src/eval/restaurant/semantic/cases/phase-3e-2-overseas-japanese-restaurants.json");
+  assert.deepEqual(overseasSet.expected,{scope:"OUT_OF_SCOPE",scopeReason:"OUTSIDE_JAPAN",facts:[]});
+  assert.equal(overseasCases.length,4);
+  assert.equal(new Set(overseasCases.map(row=>row.id)).size,4);
+  assert.equal(new Set(overseasCases.map(row=>row.message)).size,4);
+}
+if (!real && !followup && !overseas && argv[0] !== "--fixture") throw new Error("Use a fixture or authorized live mode followed by a new output directory");
 const directory = resolve(argv[1] ?? "");
 if (argv.length !== 2 || !argv[1]) throw new Error("A new output directory is required");
 const configuration = real ? requireRealModelEvalConfiguration(process.env,primaryCalls) : undefined;
@@ -112,7 +125,7 @@ function line(name: string, value: unknown) {
 }
 write("started.json",{
   at:new Date().toISOString(), mode:real?"REAL_DEEPSEEK_LOCAL_INPUTS":"OFFLINE_FIXTURE", sourceSha,
-  productionBaseline:"e14f12d6555444ae1a8e966afc96cee9f8f563b0",version:followup?targeted.version:acceptance.version,
+  productionBaseline:"e14f12d6555444ae1a8e966afc96cee9f8f563b0",version:overseas?overseasSet.version:followup?targeted.version:acceptance.version,
   ...(followup ? {firstRun:{sourceSha:targeted.firstRunSourceSha,gold5Sha256:targeted.firstRunGold5Sha256}} : {}),
   baselineEligible:false,model:real?version:"fixture",primaryCalls,maximumCalls,
   prompt:{semantic:RESTAURANT_SEMANTIC_PROPOSAL_PROMPT_VERSION,semanticSchema:RESTAURANT_SEMANTIC_PROPOSAL_SCHEMA.version,
@@ -137,7 +150,7 @@ const fixtureOutput = (request: ModelRequest): unknown => {
   }
   const user = request.messages.find(message=>message.role==="user")!.content;
   const message = JSON.parse(user.slice("User restaurant message as JSON string: ".length)) as string;
-  const scope = scopeCases.find(row=>row.message===message);
+  const scope = (overseas ? overseasCases : scopeCases).find(row=>row.message===message);
   if(scope) {
     if(scope.scope==="OUT_OF_SCOPE") return {schemaVersion:"5",scope:scope.scope,scopeReason:scope.reason,facts:[]};
     const target = {field:"TARGET",operation:"ASSERT",value:{kind:"TARGET",goal:"RECOMMENDATION",query:message,
@@ -163,8 +176,16 @@ const realGateway = secret ? new DeepSeekModelGateway({
     return fetch(input,{...init,redirect:"error"});
   },
 }) : undefined;
+const overseasSent = new Set<string>();
 const model: ModelGateway = {async complete(request) {
   assert.ok(["restaurant_semantic_interpret","restaurant_page_question"].includes(request.purpose));
+  if (overseas) {
+    assert.equal(request.purpose,"restaurant_semantic_interpret");
+    if (overseasSent.has(request.taskId)) {
+      throw new ModelGatewayError("One request per overseas sample", "INVALID_REQUEST", false);
+    }
+    overseasSent.add(request.taskId);
+  }
   try {
     const response = realGateway ? await realGateway.complete(request) : {
       provider:"FIXTURE" as const,model:"fixture",invocationId:"fixture-"+(++fixtureCalls),
@@ -200,17 +221,20 @@ function safeResult(result: RestaurantSemanticInterpretResult) {
   return safe;
 }
 
-async function scopeGroup() {
-  for (const row of scopeCases) {
+async function scopeGroup(rows: readonly ScopeCase[] = scopeCases, output = "scope") {
+  for (const row of rows) {
     const run = await interpret("scope/"+row.id,{taskId:"scope:"+row.id,message:row.message,referenceTime:originalScope.referenceTime,
       timezone:"Asia/Tokyo",...(row.currentDraft?{currentDraft:row.currentDraft}:{})});
     const {result} = run;
     const actual = userResult(run);
     const proposal = result.status==="PROPOSED" ? result.proposal : undefined;
-    let verdict = result.status==="MODEL_FAILURE"?"TRANSPORT_FAILURE":"PARSE_FAILURE";
+    const exhaustedAfterInvalidOutput = overseas && result.status==="MODEL_FAILURE"
+      && result.errorCode==="INVALID_REQUEST" && result.attempts.length>0;
+    let verdict = result.status==="MODEL_FAILURE" && !exhaustedAfterInvalidOutput ? "TRANSPORT_FAILURE" : "PARSE_FAILURE";
     if (proposal?.scope) {
       if (proposal.scope !== row.scope) verdict = row.scope==="OUT_OF_SCOPE"?"FALSE_ALLOW":"FALSE_REFUSAL";
-      else if (row.scope==="OUT_OF_SCOPE") verdict = proposal.scopeReason===row.reason?"PASS":"REASON_DIFFERENCE";
+      else if (row.scope==="OUT_OF_SCOPE") verdict = proposal.facts.length!==0?"PARSE_FAILURE"
+        : proposal.scopeReason===row.reason?"PASS":"REASON_DIFFERENCE";
       else if (actual.status!=="COMPILED") verdict = "EXTRACTION_OR_DRAFT_FAILURE";
       else {
         const draft = actual.draft;
@@ -223,7 +247,7 @@ async function scopeGroup() {
         verdict = passed?"PASS":"EXTRACTION_OR_DRAFT_FAILURE";
       }
     }
-    line("scope.jsonl",{id:row.id,expected:row,input:run.input,semantic:safeResult(result),actual,calls:run.calls,verdict});
+    line(output+".jsonl",{id:row.id,expected:row,input:run.input,semantic:safeResult(result),actual,calls:run.calls,verdict});
   }
 }
 
@@ -357,7 +381,8 @@ async function questionGroup() {
   }
 }
 
-const groups = followup ? [["gold5-targeted",goldFollowupGroup]] as const
+const groups = overseas ? [["scope-overseas",()=>scopeGroup(overseasCases,"scope-overseas")]] as const
+  : followup ? [["gold5-targeted",goldFollowupGroup]] as const
   : [["scope",scopeGroup],["gold5",goldGroup],["round28",roundGroup],["g1",questionGroup]] as const;
 const results = [];
 for (const [name,run] of groups) {
@@ -372,5 +397,5 @@ for (const [name,run] of groups) {
 }
 write("finished.json",{at:new Date().toISOString(),sourceSha,physicalCalls,fixtureCalls,groups:results,
   ...(real?{metrics:summarizeRealModelEval(records,primaryCalls,configuration?.pricing)}:{})});
-if(results.some(result=>result.blocked || Object.keys(result.verdicts??{}).some(verdict=>!["PASS","REASON_DIFFERENCE"].includes(verdict)))) process.exitCode=1;
+if(results.some(result=>result.blocked || Object.keys(result.verdicts??{}).some(verdict=>verdict!=="PASS" && (overseas || verdict!=="REASON_DIFFERENCE")))) process.exitCode=1;
 console.log(JSON.stringify({directory,physicalCalls,fixtureCalls,groups:results},null,2));
