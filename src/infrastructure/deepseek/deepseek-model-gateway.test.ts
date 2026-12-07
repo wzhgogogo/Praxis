@@ -451,3 +451,27 @@ test("Phase 3e: a budgeted read retries NETWORK once and records every transport
     }
   }
 });
+
+
+test("3e-1.1 DeepSeek records external in-flight cancellation separately from NETWORK", {timeout:5_000}, async () => {
+  const abort = new AbortController();
+  const records: ModelInvocationRecord[] = [];
+  let fetchStarted!: () => void;
+  const started = new Promise<void>(resolve => { fetchStarted = resolve; });
+  const gateway = new DeepSeekModelGateway({
+    model:"fixture",apiKey:"offline-key",observer:{observe:record=>{records.push(record);}},
+    fetchImplementation:async (_url, options) => new Promise<Response>((_resolve,reject) => {
+      const signal = options!.signal!;
+      signal.addEventListener("abort",()=>reject(signal.reason),{once:true});
+      fetchStarted();
+    }),
+  });
+  const running = gateway.complete({...request,timeoutMs:2_000},{signal:abort.signal});
+  await started;
+  abort.abort(new Error("private cancellation reason"));
+  await assert.rejects(running,{name:"ModelGatewayError",code:"CANCELLED",retryable:false});
+  assert.equal(records.length,1);
+  assert.equal(records[0]?.outcome,"FAILED");
+  assert.equal(records[0]?.errorCode,"CANCELLED");
+  assert.doesNotMatch(JSON.stringify(records),/private cancellation reason|NETWORK/);
+});

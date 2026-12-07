@@ -4,6 +4,7 @@ export type ModelGatewayErrorCode =
   | "CONFIGURATION"
   | "INVALID_REQUEST"
   | "TIMEOUT"
+  | "CANCELLED"
   | "NETWORK"
   | "PROVIDER_RATE_LIMITED"
   | "PROVIDER_REJECTED"

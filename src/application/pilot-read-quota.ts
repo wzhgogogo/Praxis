@@ -50,7 +50,8 @@ const detailLabels: Record<"REJECTED" | "METHOD_INCOMPLETE" | "POST_ACTION_VERIF
 };
 
 type Reading = {
-  uid: string; rootTaskId: string; ready: boolean; retained: boolean;
+  uid: string; rootTaskId: string; stage: ReadStage; ready: boolean; retained: boolean;
+  editReadRunId?: string; returnedFailure?: string;
   started: number; firstCardMs?: number; batchPresentedMs?: number;
   phaseStarted: number; phase: ReadPhase; phaseMs: Partial<Record<ReadPhase,number>>;
   browserSessionMs: number; openSessions: Set<number>; sourceHealth: Map<string,PilotProperties>;
@@ -77,8 +78,8 @@ export class PilotReadQuota {
     this.log({ event:"READ_STARTED",stage });
     const started = performance.now();
     const read: Reading = {
-      uid, rootTaskId, ready:stage !== "SEARCH", retained:false, started, phaseStarted:started,
-      phase:stage === "QUESTION" ? "ABOUT" : "UNDERSTANDING", phaseMs:{}, browserSessionMs:0,
+      uid, rootTaskId, stage, ready:stage !== "SEARCH", retained:false, started, phaseStarted:started,
+      phase:stage === "QUESTION" ? "ABOUT" : stage === "REFRESH" ? "CHECKING" : "UNDERSTANDING", phaseMs:{}, browserSessionMs:0,
       openSessions:new Set(),sourceHealth:new Map(),browserOps:{},
       finish: async (failure, summary) => {
         const end = performance.now();
@@ -126,7 +127,7 @@ export class PilotReadQuota {
       failure = "READ_REQUEST_FAILED";
       throw error;
     } finally {
-      if (!read.retained) await read.finish(failure,summary);
+      if (!read.retained) await read.finish(failure ?? read.returnedFailure,summary);
     }
   }
 
@@ -144,16 +145,31 @@ export class PilotReadQuota {
     read.phaseStarted = now;
   }
 
-  markFirstCard(rootTaskId: string): void {
+  bindEditInvestigation(rootTaskId: string, readRunId: string): void {
     const read = this.context.getStore();
-    if (!read || read.rootTaskId !== rootTaskId || read.phase === "ABOUT" || read.firstCardMs !== undefined) return;
-    read.firstCardMs = Math.round(performance.now() - read.started);
+    if (read?.rootTaskId === rootTaskId && read.stage === "EDIT") read.editReadRunId = readRunId;
   }
 
-  markBatchPresented(rootTaskId: string): void {
+  noteReturnedFailure(rootTaskId: string, code: string | undefined): void {
     const read = this.context.getStore();
-    if (!read || read.rootTaskId !== rootTaskId || read.phase === "ABOUT" || read.batchPresentedMs !== undefined) return;
-    read.batchPresentedMs = Math.round(performance.now() - read.started);
+    if (read?.rootTaskId === rootTaskId && code !== undefined) read.returnedFailure = code;
+  }
+
+  private presentationRead(rootTaskId: string, readRunId?: string): Reading | undefined {
+    const read = this.context.getStore();
+    if (!read || read.rootTaskId !== rootTaskId || read.phase === "ABOUT") return undefined;
+    if (read.stage === "EDIT" && (!read.editReadRunId || read.editReadRunId !== readRunId)) return undefined;
+    return read;
+  }
+
+  markFirstCard(rootTaskId: string, readRunId?: string): void {
+    const read = this.presentationRead(rootTaskId, readRunId);
+    if (read && read.firstCardMs === undefined) read.firstCardMs = Math.round(performance.now() - read.started);
+  }
+
+  markBatchPresented(rootTaskId: string, readRunId?: string): void {
+    const read = this.presentationRead(rootTaskId, readRunId);
+    if (read && read.batchPresentedMs === undefined) read.batchPresentedMs = Math.round(performance.now() - read.started);
   }
 
   stopObserver(): (() => void) | undefined {

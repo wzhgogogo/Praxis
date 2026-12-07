@@ -59,6 +59,20 @@ export class TableCheckBookingHandoffReader {
             this.reads.getStore()?.pages.delete(page.url);
             return page;
           };
+          if (key === "snapshotAndControls" && target.snapshotAndControls) {
+            const observe = target.snapshotAndControls.bind(target);
+            return async () => {
+              const result = await observe();
+              const { snapshot, controls } = result;
+              pageUrl = snapshot.url;
+              const pages = this.reads.getStore()?.pages;
+              pages?.delete(pageUrl);
+              if (snapshot.settlement !== "PENDING" || controls.length > 0) {
+                pages?.set(pageUrl, { observedAt: this.now(), entrances: entrances(pageUrl, controls) });
+              }
+              return result;
+            };
+          }
           if (key === "observeControls" && target.observeControls) {
             const observe = target.observeControls.bind(target);
             return async (hints?: readonly BrowserControlHint[]) => {

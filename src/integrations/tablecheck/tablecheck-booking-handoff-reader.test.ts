@@ -22,6 +22,8 @@ function fixture() {
   return c;
 }
 function environment() {
+  let mode: "split" | "combined" | "pending" = "split";
+  let combinedCalls = 0;
   let root: string | undefined = "root:A", controls = [link()], now = fixture().now;
   const calls = { open: 0, snapshot: 0, controls: 0, navigation: 0 };
   const runtime: BrowserRuntime = { async openSession() {
@@ -29,6 +31,11 @@ function environment() {
     return { metadata: { runtimeProvider: "LOCAL_PLAYWRIGHT_CHROMIUM", engine: "CHROMIUM", startedAt: now },
       async snapshot() { calls.snapshot++; return { url: entrance, title: "Unit source", text: "Reserve", html: "" }; },
       async observeControls() { calls.controls++; return controls; },
+      async snapshotAndControls() {
+        combinedCalls++;
+        return {snapshot:{url:entrance,title:"Unit source",text:"Reserve",html:"",settlement:mode==="pending"?"PENDING":"SETTLED"},
+          controls:mode==="pending"?[]:controls};
+      },
       async navigate() { calls.navigation++; assert.fail("The cache must never navigate"); },
       async click() { assert.fail("No action"); }, async fill() { assert.fail("No action"); }, async select() { assert.fail("No action"); },
       async waitFor() {}, async screenshot() { return new Uint8Array(); }, async close() {},
@@ -43,13 +50,16 @@ function environment() {
       metadata: { provider: "TABLECHECK", route: "GENERIC_BROWSER", latencyMs: 0 } };
     await reader.capture(request, new AbortController().signal, async () => {
       const s = await reader.runtime.openSession({ signal: new AbortController().signal });
-      await s.snapshot(); await s.observeControls!(); await s.close(); return read;
+      if (mode !== "combined") { await s.snapshot(); await s.observeControls!(); }
+      if (mode !== "split") await s.snapshotAndControls!();
+      await s.close();
+      return read;
     });
     // Deliberate unit projection stub, never an injected artifact in the A whole-chain test.
     return { case: { rootTaskId: root, phase: "SEARCHING" }, restaurant: { readyCandidateIds: [id], intentDraft: c.request, candidates: [c.candidate],
       availability: { [id]: [c.offer] }, availabilityChecks: { [id]: c.check }, readEvidence: c.evidence } } as unknown as RestaurantCaseView;
   }
-  return { reader, capture, calls, root: (value: string | undefined) => { root = value; }, now: (value: string) => { now = value; } };
+  return { reader, capture, calls, samples: (value: typeof mode) => { mode = value; }, combinedCalls: () => combinedCalls, root: (value: string | undefined) => { root = value; }, now: (value: string) => { now = value; } };
 }
 
 test("TableCheck B1 taps existing controls and serializes only the verified exact offer", async () => {
@@ -109,4 +119,23 @@ test("TableCheck B1 keeps root scopes isolated, invalidates new reads and never 
   assert.equal(e.reader.readPrepared(b).length, 1);
   const before = { ...e.calls }; e.now("2026-10-29T10:11:00.000Z"); assert.deepEqual(e.reader.readPrepared(b), []); assert.deepEqual(e.calls, before);
   e.root(undefined); const noRoot = await e.capture(); assert.deepEqual(e.reader.readPrepared(noRoot), []);
+});
+
+
+test("3e-1.1 B1 split and combined snapshots yield the same nonempty handoff", async () => {
+  const split = environment(), combined = environment();
+  combined.samples("combined");
+  const prepared = split.reader.readPrepared(await split.capture());
+  const paired = combined.reader.readPrepared(await combined.capture());
+  assert.equal(prepared.length, 1);
+  assert.deepEqual(paired, prepared);
+  assert.equal(combined.combinedCalls(), 1);
+  assert.deepEqual(combined.calls, {open:1,snapshot:0,controls:0,navigation:0});
+});
+
+test("3e-1.1 B1 pending combined observation clears the previous entrance for that page", async () => {
+  const env = environment();
+  env.samples("pending");
+  assert.deepEqual(env.reader.readPrepared(await env.capture()), []);
+  assert.equal(env.combinedCalls(), 1);
 });

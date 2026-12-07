@@ -243,6 +243,20 @@ for(const size of sizes){
       assert.equal(await saved.innerText(),savedName,"Saved retains the name without an arrow or mismatch claim");
       assert.equal(await saved.isDisabled(),true);
       await page.locator("#saved-back").click();
+      if(size.name==="mobile"){
+        const counts=()=>[host.requests.length,host.searches.length,host.providerCalls.length];
+        const before=counts();
+        const received=page.waitForResponse(r=>r.request().method()==="POST"&&new URL(r.url()).pathname.endsWith("/messages"));
+        await page.locator("#message").fill("谢谢");
+        await page.getByRole("button",{name:"Send",exact:true}).click();
+        const response=await received;
+        assert.equal(response.status(),200);
+        const body=await response.json();
+        assert.equal(body.view.restaurant.readStatus.kind,"MODEL_FAILURE");
+        await page.locator("#understanding-error").waitFor({state:"visible"});
+        assert.equal(await page.locator("#candidate-panel").isVisible(),false);
+        assert.deepEqual(counts(),before);
+      }
       await page.locator("#message").fill("Make it three people");await page.getByRole("button",{name:"Send",exact:true}).click();await ready(page);
       assert.equal(await page.locator("#understanding-error").isVisible(),false);assert.equal(await page.locator("#message").inputValue(),"");
     }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await host.close();}

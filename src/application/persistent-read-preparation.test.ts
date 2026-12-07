@@ -766,3 +766,126 @@ test("Phase 3e closeout: a FAILED case with all source attempts failed can retry
     await host.close();
   }
 });
+
+
+async function readReceipt(host: Host, caseId: string, stage: "SEARCH" | "EDIT" | "REFRESH") {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const rows = await host.database.query<{
+      failure_code: string | null;
+      props: { phaseMs: Record<string,number>; firstCardMs?: number; batchPresentedMs?: number };
+    }>("SELECT failure_code, props FROM pilot_analytics_events WHERE case_id=$1 AND stage=$2 AND event_type='READ_FINISHED'", [caseId,stage]);
+    if (rows.rows.length) return rows.rows[0]!;
+    await delay(10);
+  }
+  throw new Error("No persisted " + stage + " READ_FINISHED receipt");
+}
+
+const editFive = "Change 2 guests to 5";
+function sendEdit(host: Host, view: Awaited<ReturnType<typeof settled>>, message: string, requestId: string) {
+  return host.application.submitMessage({
+    userId, conversationId:view.case.conversationId, expectedVersion:view.case.taskVersion, message, requestId,
+  });
+}
+
+test("3e-1.1 a failed semantic edit asks for the change again without starting another paid read", {timeout:20_000}, async () => {
+  let failEdit = true;
+  const host = await startWorkspaceFixture({pilot:{dailyReadLimit:10},beforeSemantic:async message => {
+    if (message === editFive && failEdit) throw new ModelGatewayError("Fixture failed interpretation","NETWORK",false);
+  }});
+  try {
+    const created = await create(host);
+    const original = await settled(host,created.case.caseId);
+    await readReceipt(host,original.case.caseId,"SEARCH");
+    assert.equal(original.case.phase,"PRESENT_RESULTS");
+    assert.equal(original.restaurant.intentDraft?.partySize,2);
+    const failed = await sendEdit(host,original,editFive,"failed-edit-five");
+    assert.equal(failed.restaurant.readStatus.kind,"MODEL_FAILURE");
+    assert.equal(failed.restaurant.intentDraft?.partySize,2);
+    const usage = async () => ({
+      models:host.requests.length, searches:host.searches.length, providers:host.providerCalls.length,
+      admitted:(await host.database.query<{count:number}>("SELECT count(*)::int AS count FROM pilot_read_requests WHERE uid=$1",[userId])).rows[0]!.count,
+    });
+    const before = await usage();
+    const retry = await sendEdit(host,failed,"再试一次","retry-failed-edit-five");
+    const stillFailed = await settled(host,retry.case.caseId);
+    assert.deepEqual(await usage(),before);
+    assert.equal(stillFailed.restaurant.readStatus.kind,"MODEL_FAILURE");
+    const priorMessageIds = new Set(failed.conversation.messages.map(message => message.id));
+    const reply = stillFailed.conversation.messages.find(message => message.role === "ASSISTANT" && !priorMessageIds.has(message.id));
+    assert.match(reply?.content ?? "", /send.*change again/i);
+    failEdit = false;
+    await sendEdit(host,stillFailed,editFive,"resubmit-edit-five");
+    const revised = await settled(host,original.case.caseId);
+    assert.equal(revised.case.phase,"PRESENT_RESULTS");
+    assert.equal(revised.restaurant.intentDraft?.partySize,5);
+    const checks = host.providerCalls.slice(before.providers);
+    assert.ok(checks.length);
+    assert.ok(checks.every(check=>check.partySize===5));
+  } finally { await host.close(); }
+});
+
+test("3e-1.1 a semantic failure with retained old cards records no EDIT presentation timings", {timeout:20_000}, async () => {
+  const host = await startWorkspaceFixture({pilot:{dailyReadLimit:10},semanticFailureMessage:editFive});
+  try {
+    const created = await create(host);
+    const original = await settled(host,created.case.caseId);
+    await readReceipt(host,original.case.caseId,"SEARCH");
+    assert.ok(original.restaurant.readyCandidateIds.length);
+    const failed = await sendEdit(host,original,editFive,"edit-no-new-cards");
+    assert.equal(failed.restaurant.readStatus.kind,"MODEL_FAILURE");
+    const {props} = await readReceipt(host,original.case.caseId,"EDIT");
+    assert.equal(props.firstCardMs,undefined);
+    assert.equal(props.batchPresentedMs,undefined);
+  } finally { await host.close(); }
+});
+
+test("3e-1.1 EDIT first card and batch timings include interpretation and belong to the revised visit", {timeout:20_000}, async () => {
+  const understandingMs = 100;
+  const host = await startWorkspaceFixture({pilot:{dailyReadLimit:10},beforeSemantic:async message => {
+    if (message === editFive) await delay(understandingMs);
+  }});
+  try {
+    const created = await create(host);
+    const original = await settled(host,created.case.caseId);
+    await readReceipt(host,original.case.caseId,"SEARCH");
+    assert.ok(original.restaurant.readyCandidateIds.length);
+    await sendEdit(host,original,editFive,"edit-gets-new-cards");
+    const revised = await settled(host,original.case.caseId);
+    assert.equal(revised.case.phase,"PRESENT_RESULTS");
+    assert.equal(revised.restaurant.intentDraft?.partySize,5);
+    const {props} = await readReceipt(host,original.case.caseId,"EDIT");
+    assert.ok(typeof props.firstCardMs === "number" && props.firstCardMs >= understandingMs - 10, JSON.stringify(props));
+    assert.ok(typeof props.batchPresentedMs === "number" && props.batchPresentedMs >= props.firstCardMs, JSON.stringify(props));
+  } finally { await host.close(); }
+});
+
+test("3e-1.1 REFRESH READ_FINISHED starts in CHECKING", {timeout:20_000}, async () => {
+  const host = await startWorkspaceFixture({pilot:{dailyReadLimit:10}});
+  try {
+    const created = await create(host);
+    const original = await settled(host,created.case.caseId);
+    await readReceipt(host,original.case.caseId,"SEARCH");
+    const prior = host.providerCalls.length;
+    await host.application.refreshAvailability({userId,caseId:original.case.caseId,expectedVersion:original.case.taskVersion,requestId:"phase-refresh"});
+    await settled(host,original.case.caseId);
+    assert.ok(host.providerCalls.length > prior);
+    const {props} = await readReceipt(host,original.case.caseId,"REFRESH");
+    assert.equal(props.phaseMs.UNDERSTANDING,undefined);
+    assert.ok(typeof props.phaseMs.CHECKING === "number",JSON.stringify(props.phaseMs));
+  } finally { await host.close(); }
+});
+
+test("3e-1.1 a returned semantic failure writes the exact READ_FINISHED failure code", {timeout:20_000}, async () => {
+  const host = await startWorkspaceFixture({pilot:{dailyReadLimit:10},semanticFailureMessage:editFive});
+  try {
+    const created = await create(host);
+    const original = await settled(host,created.case.caseId);
+    await readReceipt(host,original.case.caseId,"SEARCH");
+    const failed = await sendEdit(host,original,editFive,"edit-failure-receipt");
+    assert.equal(failed.case.phase,"FAILED");
+    assert.equal(failed.restaurant.readStatus.kind,"MODEL_FAILURE");
+    const row = await readReceipt(host,original.case.caseId,"EDIT");
+    assert.equal(row.failure_code,"SEMANTIC_INTERPRETATION_FAILED");
+  } finally { await host.close(); }
+});

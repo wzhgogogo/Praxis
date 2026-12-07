@@ -249,11 +249,13 @@ function assistantSummary(state: RestaurantTaskState, publicView: boolean): stri
           ...(publicView ? [] : state.noVerifiedResult?.remainingGaps??[]),"Would you like me to look for other nearby restaurants?"].join("\n");
       }
       return ["This bounded read-only investigation found no result with evidence strong enough to present. It does not mean every restaurant is unavailable.", ...(publicView ? [] : state.noVerifiedResult?.remainingGaps ?? []), "You can refine the request to start a new investigation."].join("\n");
-    case "FAILED":
-      {
-        const resultKind = state.intentDraft?.target?.goal === "RECOMMENDATION"
-          ? "evidence-grounded recommendation"
-          : "verified availability result";
+    case "FAILED": {
+      if (state.failure?.code === "SEMANTIC_INTERPRETATION_FAILED") {
+        return "I couldn't understand the request. Please rephrase it and send your change again.";
+      }
+      const resultKind = state.intentDraft?.target?.goal === "RECOMMENDATION"
+        ? "evidence-grounded recommendation"
+        : "verified availability result";
       if (state.failure?.code === "AGENT_LOOP_CANCELLED") {
         return "This read-only investigation was cancelled. No result was presented; you can change the request and start a new investigation.";
       }
@@ -629,19 +631,19 @@ export class PersistentRestaurantAgentApplication {
     if (beforeCancellation.version < input.expectedVersion || events.slice(input.expectedVersion).some(event => event.trace.actor === "USER")) {
       throw new StaleTaskVersionError(input.expectedVersion, beforeCancellation.version);
     }
-    if (beforeCancellation.domainState.phase === "FAILED" && !priorActive) {
-      if (canRetryFailedRestaurantRead(beforeCancellation.domainState) && isRetryMessage(input.message)) {
-        return this.retryFailedRead(record, input, beforeCancellation, input.message);
-      }
-      if (isFailedReadAcknowledgement(input.message)) {
-        const result = await this.runtime.dispatch(this.userEvent(beforeCancellation, input.requestId,
-          { type: "SEMANTIC_PROPOSAL_COMPILED", patch: { schemaVersion: "3" } }), beforeCancellation.version);
-        if (!result.duplicateEvent) {
-          await this.appendReadRequestMessage(record, input.requestId, input.message);
-          await this.appendAssistant(record, input.requestId);
-          await this.notifyCaseUpdate(record);
-        }
+    const before = beforeCancellation.domainState;
+    if (before.phase === "FAILED") {
+      const retry = isRetryMessage(input.message);
+      const acknowledgement = isFailedReadAcknowledgement(input.message);
+      const semanticFailed = before.failure?.code === "SEMANTIC_INTERPRETATION_FAILED";
+      if ((semanticFailed && retry) || (acknowledgement && (semanticFailed || !priorActive))) {
+        await this.appendReadRequestMessage(record, input.requestId, input.message);
+        await this.appendAssistant(record, input.requestId);
+        await this.notifyCaseUpdate(record);
         return this.project(record);
+      }
+      if (!priorActive && retry && canRetryFailedRestaurantRead(before)) {
+        return this.retryFailedRead(record, input, beforeCancellation, input.message);
       }
     }
     const viewingContext = input.viewContext ? this.resolveViewingContext(beforeCancellation.domainState, input.viewContext) : undefined;
@@ -702,6 +704,7 @@ export class PersistentRestaurantAgentApplication {
                 role:"USER",content:input.message,requestId:"user:"+input.requestId,createdAt:this.clock.now().toISOString(),
               });
               if (result.snapshot.domainState.phase==="FAILED") {
+                this.readQuota?.noteReturnedFailure(record.rootTaskId, result.snapshot.domainState.failure?.code);
                 await this.notifyReadFinished(record.rootTaskId);
                 await this.appendAssistant(record,input.requestId);
               } else if (result.snapshot.domainState.phase!=="NEEDS_INPUT"
@@ -1357,6 +1360,7 @@ export class PersistentRestaurantAgentApplication {
     });
     const updated = await this.runtime.snapshot(record.rootTaskId);
     if (updated.domainState.phase === "FAILED") {
+      this.readQuota?.noteReturnedFailure(record.rootTaskId, updated.domainState.failure?.code);
       await this.notifyReadFinished(record.rootTaskId);
       await this.appendAssistant(record, requestId);
       await this.notifyCaseUpdate(record);
@@ -1394,9 +1398,13 @@ export class PersistentRestaurantAgentApplication {
   }
 
   private publishCommittedRead(handle: ActiveRead, snapshot: TaskSnapshot<RestaurantTaskState, RestaurantOutcome>): void {
+    const readRunId = restaurantInvestigationReadRunId(snapshot.domainState, snapshot.runId);
+    if (snapshot.domainState.phase === "UNDERSTANDING" && handle.readRunId !== readRunId) {
+      this.readQuota?.bindEditInvestigation(snapshot.id, readRunId);
+    }
     handle.committed = true;
     handle.startedVersion = snapshot.version;
-    handle.readRunId = restaurantInvestigationReadRunId(snapshot.domainState, snapshot.runId);
+    handle.readRunId = readRunId;
     const owner = this.currentRead(snapshot.id);
     if (!owner || owner.startedVersion <= handle.startedVersion) {
       this.preparingHandles.set(snapshot.id, handle);
@@ -1576,9 +1584,10 @@ export class PersistentRestaurantAgentApplication {
   private async notifyCaseUpdate(record: ConversationRecord): Promise<void> {
     const view = await this.project(record);
     this.readQuota?.phase(record.rootTaskId,view.restaurant.progress.stage);
-    if (view.restaurant.readyCandidateIds.length > 0) this.readQuota?.markFirstCard(record.rootTaskId);
+    const readRunId = view.restaurant.sourceReadContext?.runId;
+    if (view.restaurant.readyCandidateIds.length > 0) this.readQuota?.markFirstCard(record.rootTaskId, readRunId);
     if (view.case.phase === "PRESENT_RESULTS" && (view.restaurant.presentedCandidateIds?.length ?? 0) > 0) {
-      this.readQuota?.markBatchPresented(record.rootTaskId);
+      this.readQuota?.markBatchPresented(record.rootTaskId, readRunId);
     }
     await Promise.all([...this.updateListeners].map(async (listener) => {
       try { await listener(view); } catch { /* A disconnected UI must not affect the task. */ }

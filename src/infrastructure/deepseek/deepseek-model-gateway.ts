@@ -315,12 +315,10 @@ export class DeepSeekModelGateway implements ModelGateway {
     }
 
     let usage: ModelUsage | undefined;
-    let timedOut = false;
     const abortController = new AbortController();
-    const timeout = setTimeout(() => {
-      timedOut = true;
-      abortController.abort();
-    }, request.timeoutMs);
+    const timeoutReason = new DOMException("DeepSeek request deadline exceeded", "TimeoutError");
+    const signal = options.signal ? AbortSignal.any([options.signal, abortController.signal]) : abortController.signal;
+    const timeout = setTimeout(() => abortController.abort(timeoutReason), request.timeoutMs);
 
     try {
       const structuredOutput = request.responseFormat === "JSON_SCHEMA";
@@ -365,7 +363,7 @@ export class DeepSeekModelGateway implements ModelGateway {
           ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
           ...(request.thinking !== undefined ? { thinking: { type: request.thinking } } : {}),
         }),
-          signal: options.signal ? AbortSignal.any([options.signal, abortController.signal]) : abortController.signal,
+          signal,
         },
       );
       if (!response.ok) {
@@ -422,7 +420,8 @@ export class DeepSeekModelGateway implements ModelGateway {
       });
       return result;
     } catch (caught) {
-      const error = this.normalizeError(caught, timedOut);
+      const interruption = !signal.aborted ? undefined : signal.reason === timeoutReason ? "TIMEOUT" : "CANCELLED";
+      const error = this.normalizeError(caught, interruption);
       this.recordFailure(invocationId, request, startedAt, error, usage);
       throw error;
     } finally {
@@ -430,11 +429,14 @@ export class DeepSeekModelGateway implements ModelGateway {
     }
   }
 
-  private normalizeError(caught: unknown, timedOut: boolean): ModelGatewayError {
+  private normalizeError(caught: unknown, interruption?: "TIMEOUT" | "CANCELLED"): ModelGatewayError {
+    if (interruption === "CANCELLED") {
+      return new ModelGatewayError("DeepSeek completion request was cancelled", "CANCELLED", false);
+    }
     if (caught instanceof ModelGatewayError) {
       return caught;
     }
-    if (timedOut) {
+    if (interruption === "TIMEOUT") {
       return new ModelGatewayError(
         "DeepSeek completion request timed out",
         "TIMEOUT",
