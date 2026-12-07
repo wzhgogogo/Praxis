@@ -584,3 +584,32 @@ G6 子入口墙钟 40.444s → 39.874s。完整浏览器包含 G2。网页定向
 产品基线 `e14f12d65`，首轮评测 `78b25c3fb`，Gold5 定向补测 `8baa3194b`，海外日料店补测 `d7c3ce4c3`。DeepSeek 配置 `deepseek-v4-flash`，返回标识 `deepseek-flash`，语义 Prompt v30 / Schema 5，G1 Prompt v4 / Schema 4。首轮 59 次、Gold5 定向 4 次、海外日料店 4 次。无重试或传输失败。Google、浏览器、Tabelog、TableCheck 和 Cloudflare 评测调用均为 0。
 
 范围 28/28，Round 28 真实日期 10/10，G1 6/6，海外日料店 4/4（全部 `OUT_OF_SCOPE` / `OUTSIDE_JAPAN`，`facts: []`）。Gold5 原严格评分 0 通过、10 失败、5 阻断，产品字段和目标 14/15。用户确认禁烟条件错误和两处旧检索描述属于既有问题，同意发布，转入 [Phase 3e-4](../roadmap.md#phase-3e-4)。
+
+<a id="phase-3e-3a-20261208"></a>
+
+## 2026-12-08 · Phase 3e-3a 离线验收
+
+基线 `95bbb1bb101f156d392afd57df781be57fe35a49`。验证源码 `d9249ee38e6c2652796611001a82a15d1ffb1ceb`。日志保存在本地分支工作树的 `.eval-artifacts/local/phase-3e-3a/d9249ee38/`。
+
+| 场景 | 基线 | 最终源码 |
+| --- | --- | --- |
+| A、B 并行与 B 失败后排队的 C | 只启动 A | 两家在途，B 退出后 C 开始。A、C 的空位和各自来源证据完整，普通批按候选顺序，即时批按最早时段排序 |
+| 真实执行器争用最后一次共享模型额度 | 模型决策发出 2 次 | 恰好 1 次，另一执行器得到 `BROWSER_GLOBAL_MODEL_BUDGET_EXCEEDED` |
+| 过期卡定向刷新 | 指定门店后仍查 3 家 | 只查所选店。新空位与原选匹配才自动交接，无位、换时段及来源失败都保留批次。跨标签重新打开的无位卡仍停留在结果 |
+| 访次 EDIT | 改人数再次发现 | 直接查位录为 CHECKING。4→5 人先查 A，补搜后新增 D，A 共查 1 次，两张新卡同时交付。改日期、时段、地点、条件及目标转换均有独立断言 |
+
+另外覆盖取消、预算和交付预留后的部分结果及会话回收。使用真实产品组装与本地来源页面核对 Tabelog、TableCheck 组合采样的店名和 B1 链接始终归属原店。页面回放保留原生导航事件结构。浏览器用例覆盖 EDIT 即时反馈、模型失败保留输入及新旧空位的切换。
+
+| 离线门禁 | 结果 | 退出码 |
+| --- | --- | ---: |
+| `npm run check:worktree` | 通过，稀疏工作树 | 0 |
+| `npm run typecheck` | 通过 | 0 |
+| `npm run arch:check` | 通过，禁止依赖 0 | 0 |
+| `npm run build` | 通过 | 0 |
+| `npm test` | 2040/2040 | 0 |
+| `npm run test:browser:fixture` | Chromium 573/573，含 G2 5/5，另有 G6 160/160 | 0 |
+| `git diff --check` | 通过 | 0 |
+
+默认、Chromium 和 G6 均为零失败、零跳过、零取消。浏览器前轮的八条失败及修复后的定向 11/11 单独保留。
+
+只使用本地 Fixture、PGlite、Chromium 和离线录制。真实 DeepSeek、Google、Tabelog、TableCheck、Cloudflare 请求均为 0。线上端到端耗时及门店实时库存等待独立验收。
