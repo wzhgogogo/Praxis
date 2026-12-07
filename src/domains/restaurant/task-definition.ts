@@ -24,7 +24,7 @@ import type {
   RestaurantTaskState,
 } from "./contracts.js";
 import { restaurantAvailabilityRequestFingerprint, restaurantSearchIntentFingerprint } from "./contracts.js";
-import { applyRestaurantIntentPatch } from "./intent-state.js";
+import { applyRestaurantIntentPatch, completeRestaurantIntent, completeRestaurantSearchIntent } from "./intent-state.js";
 import { restaurantIntentPatchHasChanges } from "./semantic-compiler.js";
 import { assessRestaurantRead, restaurantCurrentFactEvidence, restaurantPresentableCandidateIds, restaurantPresentationEvidenceIds } from "./read-assessment.js";
 import { defaultBatchDeliveryCandidateIds, validateRestaurantAction } from "./action-validator.js";
@@ -67,6 +67,8 @@ function resetForSemanticUpdate(
     semanticConflict: _semanticConflict,
     failure: _failure,
     refreshRequestedCandidateIds: _refreshRequestedCandidateIds,
+    slotRefreshCandidateId: _slotRefreshCandidateId,
+    reusingVisitCandidates: _reusingVisitCandidates,
     factRefreshRequestedCandidateIds: _factRefreshRequestedCandidateIds,
     pendingResultBatchTarget: _pendingResultBatchTarget,
     defaultBatchDeliveryWindow: _defaultBatchDeliveryWindow,
@@ -96,6 +98,55 @@ function resetForSemanticUpdate(
         ...(state.selectionSession.feedback?.length ? { feedback: [...state.selectionSession.feedback] } : {}),
       },
     } : {}),
+  };
+}
+
+function reuseVisitCandidates(
+  state: Readonly<RestaurantTaskState>,
+  draft: NonNullable<RestaurantTaskState["intentDraft"]>,
+  reset: RestaurantTaskState,
+): RestaurantTaskState {
+  const previous = state.intentDraft;
+  const intent = completeRestaurantSearchIntent(draft);
+  if (!previous || !intent || !state.intent || !state.candidates.length
+    || (intent.target?.goal === "AVAILABILITY" && !completeRestaurantIntent(draft))) return reset;
+  const requirements = (input: typeof draft) => ({
+    target: input.target ? {...input.target,goal:undefined} : undefined,
+    area:input.area, criteria:input.criteria, budgetPerPerson:input.budgetPerPerson,
+  });
+  const visit = (input: typeof draft) => ({
+    date:input.date,timeWindow:input.timeWindow,permittedAlternativeTimeWindow:input.permittedAlternativeTimeWindow,partySize:input.partySize,
+  });
+  const previousGoal=previous.target?.goal;
+  const nextGoal=draft.target?.goal;
+  const compatibleGoal=previousGoal===nextGoal || previousGoal==="RECOMMENDATION"&&nextGoal==="AVAILABILITY";
+  if (!compatibleGoal || !isDeepStrictEqual(requirements(previous),requirements(draft))
+    || isDeepStrictEqual(visit(previous),visit(draft))) return reset;
+
+  const staticClaim = new Set(["areaQuery","areaMatch","locationBasis","areaMatchBasis","evaluationLocationLabel",
+    "distanceMeters","placeId","outletName","observedOutletName","address","primaryType","restaurantTypeFacts",
+    "verifiedHardCriteria","verifiedNegativeCriteria","violatedNegativeCriteria","negativeCriterionJudgments",
+    "namedOutletStatus","requestedOutletName","namedOutletCandidateCount","namedOutletSearchComplete","namedOutletLocalities",
+    "selectedIdentity:googlePlaces","selectedIdentity:tabelog","selectedIdentity:tablecheck",
+    "availabilityPath","observationKind","types","sourceCategories","discoveryScopeStatus",
+    "candidateLatitude","candidateLongitude","websiteUri","discoverySourceId","nativeDiscoverySource"]);
+  const currentFactIds = new Set(state.candidates.flatMap(candidate=>restaurantCurrentFactEvidence(state,candidate.restaurant.id)
+    .map(item=>item.evidenceId)));
+  const readEvidence = state.readEvidence.flatMap(item=>{
+    if (item.kind==="AVAILABILITY" || item.provider==="MODEL_JUDGMENT"
+      || item.kind==="RESTAURANT_FACT"&&!currentFactIds.has(item.evidenceId)) return [];
+    const {priceFacts:_price,sourceFieldQuotes,supersedesEvidenceIds:_supersedes,...record}=item;
+    const quotes=sourceFieldQuotes?.filter(quote=>quote.field==="CATEGORY"||quote.field==="NAME"||quote.field==="GOOGLE_TYPE");
+    const claims=Object.fromEntries(Object.entries(item.claims).filter(([key])=>staticClaim.has(key) &&
+      (item.provider==="GOOGLE_PLACES"||!["verifiedHardCriteria","verifiedNegativeCriteria","violatedNegativeCriteria","negativeCriterionJudgments"].includes(key))));
+    if (item.kind==="RESTAURANT_FACT"&&!Object.keys(claims).length&&!quotes?.length) return [];
+    return [{...structuredClone(record),claims:structuredClone(claims),...(quotes?.length?{sourceFieldQuotes:structuredClone(quotes)}:{})}];
+  });
+  const pendingResultBatchTarget=requestedResultBatchTarget(intent);
+  return {
+    ...reset,phase:"SEARCHING",intent,reusingVisitCandidates:true,
+    candidates:state.candidates.map(candidate=>({...structuredClone(candidate),matchReasons:[]})),
+    readEvidence,...(pendingResultBatchTarget!==undefined?{pendingResultBatchTarget}:{}),
   };
 }
 
@@ -292,7 +343,8 @@ function transition(
         // current inventory, never answers or terms from the previous run.
         return { state: { ...structuredClone(state), investigationRevision: (state.investigationRevision ?? 0) + 1 }, commands: [] };
       }
-      return { state: resetForSemanticUpdate(state, intentDraft), commands: [] };
+      const reset=resetForSemanticUpdate(state,intentDraft);
+      return { state:event.allowVisitReuse?reuseVisitCandidates(state,intentDraft,reset):reset,commands:[] };
     }
     case "EVALUATION_LOCATION_BOUND": {
       requirePhase(state, ["UNDERSTANDING", "NEEDS_INPUT"], event.type);
@@ -384,6 +436,10 @@ function transition(
       }
     case "AGENT_EXECUTION_FAILED":
       requirePhase(state, ["UNDERSTANDING", "NEEDS_INPUT", "SEARCHING", "SELECTION_REQUIRED"], event.type);
+      if (state.slotRefreshCandidateId) {
+        const {slotRefreshCandidateId: _target,refreshRequestedCandidateIds: _pending,readEndWindow: _reserve,...remaining}=state;
+        return {state:{...remaining,phase:"PRESENT_RESULTS",failure:{code:event.code,message:event.reason}},commands:[]};
+      }
       {
         const { pendingUserQuestion: _pendingUserQuestion, ...remaining } = state;
       return {
@@ -397,6 +453,10 @@ function transition(
       }
     case "AGENT_LOOP_TERMINATED":
       requirePhase(state, ["UNDERSTANDING", "NEEDS_INPUT", "SEARCHING", "SELECTION_REQUIRED"], event.type);
+      if (state.slotRefreshCandidateId) {
+        const {slotRefreshCandidateId: _target,refreshRequestedCandidateIds: _pending,readEndWindow: _reserve,...remaining}=state;
+        return {state:{...remaining,phase:"PRESENT_RESULTS"},commands:[]};
+      }
       {
         const { pendingUserQuestion: _pendingUserQuestion, ...remaining } = state;
         if (!restaurantReadStopIsSystem(event.termination, state.failure?.code)) {
@@ -446,6 +506,7 @@ function transition(
           selectedCandidateId: _selectedCandidateId,
           selectedOfferId: _selectedOfferId,
           presentedResults: _presentedResults,
+          reusingVisitCandidates: _reusedVisit,
           pendingUserQuestion: _pendingUserQuestion,
           failure: _failure,
           ...remaining
@@ -577,7 +638,16 @@ function transition(
       if (!event.candidateIds.every((candidateId) => allowedIds.includes(candidateId))) {
         throw new Error("Availability refresh is limited to previously presented candidates");
       }
-      const { presentedResults: _presentedResults, failure: _failure, readEndWindow: _readEndWindow, noVerifiedResult: _noResult, ...remaining } = state;
+      const { presentedResults, failure: _failure, readEndWindow: _readEndWindow, noVerifiedResult: _noResult, ...remaining } = state;
+      if (event.targeted) {
+        if (state.phase!=="PRESENT_RESULTS" || !presentedResults || event.candidateIds.length!==1)
+          throw new Error("A booking-card refresh requires one currently presented candidate");
+        const id=event.candidateIds[0]!;
+        const {[id]:_offers,...availability}=state.availability;
+        const {[id]:_check,...availabilityChecks}=state.availabilityChecks;
+        return {state:{...remaining,phase:"SEARCHING",availability,availabilityChecks,presentedResults,
+          slotRefreshCandidateId:id,refreshRequestedCandidateIds:[id]},commands:[]};
+      }
       return {
         state: { ...remaining, phase: "SEARCHING", refreshRequestedCandidateIds: [...event.candidateIds] },
         commands: [],
@@ -606,6 +676,7 @@ function transition(
           .map((offer) => structuredClone(offer));
         availabilityChecks[candidateId] = {
           ...structuredClone(event.availabilityChecks[candidateId]!),
+          ...(candidateId===state.slotRefreshCandidateId ? {slotRefresh:true} : {}),
           sourceProvider: event.availabilityChecks[candidateId]!.sourceProvider ?? event.metadata.provider,
           ...(event.availabilityChecks[candidateId]!.sourceAttempts
             ? {}
@@ -632,22 +703,32 @@ function transition(
         candidate.matchReasons = [...new Set([...candidate.matchReasons, ...update.matchReasons])];
       }
       {
-        const { failure: _failure, refreshRequestedCandidateIds: priorRefreshRequestedCandidateIds, ...remaining } = state;
+        const { failure: _failure, refreshRequestedCandidateIds: priorRefreshRequestedCandidateIds, slotRefreshCandidateId, ...remaining } = state;
         const refreshed = new Set(event.request.candidateIds);
         const remainingRefresh = priorRefreshRequestedCandidateIds?.filter((candidateId) => !refreshed.has(candidateId)) ?? [];
+        const superseded = new Set(event.request.recheck?.previousEvidenceIds);
         const evidence = event.evidence.map((item) => item.candidateId && event.request.recheck
-          ? { ...item, supersedesEvidenceIds: [...event.request.recheck.previousEvidenceIds] }
+          ? {...item,supersedesEvidenceIds:event.metadata.candidateTimings
+            ? state.readEvidence.filter(prior=>prior.candidateId===item.candidateId&&superseded.has(prior.evidenceId)).map(prior=>prior.evidenceId)
+            : [...event.request.recheck.previousEvidenceIds]}
           : structuredClone(item));
+        const updated: RestaurantTaskState = {...remaining,phase:"SEARCHING",availability,availabilityChecks,candidates,
+          readEvidence:[...state.readEvidence,...evidence],
+          ...(remainingRefresh.length ? { refreshRequestedCandidateIds: remainingRefresh } : {})};
+        if (slotRefreshCandidateId) {
+          if (event.request.candidateIds.length!==1 || !refreshed.has(slotRefreshCandidateId) || !state.presentedResults)
+            throw new Error("Availability refresh result must describe the targeted card");
+          const presentation = state.presentedResults;
+          const targetEvidenceIds = new Set(state.readEvidence.filter(item=>item.candidateId===slotRefreshCandidateId).map(item=>item.evidenceId));
+          const required = restaurantPresentationEvidenceIds(updated,slotRefreshCandidateId,context.now);
+          return {state:{...updated,phase:"PRESENT_RESULTS",presentedResults:{...presentation,
+            evidenceIds:[...new Set([...presentation.evidenceIds.filter(id=>!targetEvidenceIds.has(id)),...(required??[])])],
+            conditionStates:{...presentation.conditionStates,
+              [slotRefreshCandidateId]:assessRestaurantConditions(state.intentDraft!,restaurantCurrentFactEvidence(updated,slotRefreshCandidateId),context.now,required)},
+          }},commands:[]};
+        }
         return {
-          state: {
-            ...remaining,
-            phase: "SEARCHING",
-            availability,
-            availabilityChecks,
-            candidates,
-            readEvidence: [...state.readEvidence, ...evidence],
-            ...(remainingRefresh.length ? { refreshRequestedCandidateIds: remainingRefresh } : {}),
-          },
+          state: updated,
           commands: [],
         };
       }

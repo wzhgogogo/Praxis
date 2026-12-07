@@ -1,3 +1,4 @@
+import { currentBrowserDecisionSnapshot } from "../../../../infrastructure/browser/browser-task-executor.js";
 import {parseReviewedReads} from "../diagnostic-evaluator-network.js";
 import {runLiveSourceHealth} from "../live-source-health.js";
 import { preflightSourceIds, runSourceDataPreflight } from "../source-data-preflight.js";
@@ -121,9 +122,9 @@ export function createHybridDecisionCapture(resultPath: string, recording?: Brow
   let sequence = 0;
   let rowsWritten = 0;
   let snapshotSequence = 0;
-  // The read composition executes browser work serially. Match the current
-  // model observation before linking; Recording increments even for omitted DOMs.
-  let latestSnapshot: { url: string; title: string; visibleText: string; recordingSnapshot: number } | undefined;
+  const recordedSnapshots = new WeakMap<BrowserSnapshot, number>();
+  // Discovery retrieval can inspect a browser observation before any candidate checks.
+  let latestSnapshot: BrowserSnapshot | undefined;
   const pending = new Map<number, { record: Record<string, unknown>; startedAtMs: number }>();
   let finished = false;
   const sink = recording?.snapshotSink();
@@ -132,9 +133,8 @@ export function createHybridDecisionCapture(resultPath: string, recording?: Brow
     record: () => undefined,
     recordSnapshot(snapshot: BrowserSnapshot, sanitized: unknown) {
       if (finished) return;
-      snapshotSequence += 1;
-      latestSnapshot = { url: snapshot.url, title: snapshot.title,
-        visibleText: snapshot.text.replace(/\s+/g, " ").trim().slice(0, 4_000), recordingSnapshot: snapshotSequence };
+      recordedSnapshots.set(snapshot, ++snapshotSequence);
+      latestSnapshot = snapshot;
       sink?.recordSnapshot?.(snapshot, sanitized);
     },
   };
@@ -164,11 +164,12 @@ export function createHybridDecisionCapture(resultPath: string, recording?: Brow
         };
         if (request.purpose === "browser_read_decide" || request.purpose === "restaurant_discovery_retrieval" && JSON.parse(request.messages.find(message=>message.role==="user")!.content).observation) {
           const { observation } = JSON.parse(request.messages.find(message => message.role === "user")!.content);
-          const matches = latestSnapshot?.url === observation.url && latestSnapshot?.title === observation.title
-            && latestSnapshot?.visibleText === observation.visibleText;
-          record.browser = { observationRevision: observation.revision, url: observation.url,
-            recordingSnapshot: recording && matches ? latestSnapshot!.recordingSnapshot : null };
-          if (recording && !matches) report("SNAPSHOT_LINK", Object.assign(new Error(), { code: "DECISION_SNAPSHOT_MISMATCH" }));
+          const snapshot = currentBrowserDecisionSnapshot() ?? latestSnapshot;
+          const matches = snapshot?.url === observation.url && snapshot?.title === observation.title
+            && snapshot?.text.replace(/\s+/g, " ").trim().slice(0, 4_000) === observation.visibleText;
+          const recordingSnapshot = recording && matches && snapshot ? recordedSnapshots.get(snapshot) ?? null : null;
+          record.browser = { observationRevision: observation.revision, url: observation.url, recordingSnapshot };
+          if (recording && recordingSnapshot === null) report("SNAPSHOT_LINK", Object.assign(new Error(), { code: "DECISION_SNAPSHOT_MISMATCH" }));
         }
         if (!finished) pending.set(index, { record, startedAtMs });
       } catch (error) { report("CAPTURE_INPUT", error); }

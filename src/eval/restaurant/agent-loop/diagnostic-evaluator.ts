@@ -470,8 +470,16 @@ interface RawTableCheckAssessment {
 function tableCheckTraceGroups(root: RunRecord): TraceRecord[][] {
   return [(root.diagnostics)?.browserTrace, (root.sourceTrace)?.browserTrace]
     .map(asArray)
-    .map(items => items.filter((item) => Boolean(item)))
-    .filter(items => items.length > 0);
+    .flatMap(items=>{
+      const groups=new Map<string|undefined,TraceRecord[]>();
+      for (const item of items.filter(Boolean)) {
+        const sessionRef=item.detail?.sessionRef;
+        const group=groups.get(sessionRef)??[];
+        group.push(item);
+        groups.set(sessionRef,group);
+      }
+      return [...groups.values()];
+    });
 }
 function traceSequence(entry: TraceRecord): number | undefined { const value = asNumber(entry.sequence); return value !== undefined && Number.isInteger(value) && value > 0 ? value : undefined; }
 function traceControlsForSnapshot(trace: TraceRecord[], sequence: number): ControlRecord[] | undefined {

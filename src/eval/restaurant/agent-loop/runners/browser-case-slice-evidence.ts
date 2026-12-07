@@ -1,6 +1,7 @@
+import { browserTraceSessionRef } from "../../../../infrastructure/browser/browser-task-executor.js";
 import { browserTransportError } from "../../../../infrastructure/browser/browser-runtime-errors.js";
 import { captureRawPriceRegions } from "../diagnostic-evaluator-prices.js";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {withRequestTimeline} from './browser-request-timeline.js';
 
 import type { BrowserReadActionTarget } from "../../../../infrastructure/browser/browser-action-decision.js";
@@ -265,16 +266,33 @@ export function traceBrowserSession(
   record: (kind: string, detail: unknown) => number,
   recording?: BrowserTraceRecordingSink,
 ): BrowserSession {
+  const sessionId=session.metadata.sessionId??"trace:"+randomUUID();
+  const metadata={...session.metadata,sessionId};
+  const sessionRef = browserTraceSessionRef(sessionId);
   const trace = (kind: string, detail: unknown): number => {
-    const sequence = record(kind, detail);
-    recording?.record(kind, detail);
+    const scoped={...(detail as Record<string,unknown>),sessionRef};
+    const sequence = record(kind, scoped);
+    recording?.record(kind, scoped);
     return sequence;
   };
   let recordedEntryEvents=0;
   let lastSnapshotUrl: string | undefined;
   let lastSnapshotSequence: number | undefined;
-  trace("SESSION_OPENED", session.metadata);
+  trace("SESSION_OPENED", metadata);
   return new Proxy(session, { get(target, property) {
+    if (property === "metadata") return metadata;
+    if (property === "snapshotAndControls" && target.snapshotAndControls) return async (
+      ...args: Parameters<NonNullable<typeof target.snapshotAndControls>>
+    )=>{
+      const result=await target.snapshotAndControls!(...args);
+      const sanitized=snapshotRecord(result.snapshot);
+      lastSnapshotUrl=result.snapshot.url;
+      lastSnapshotSequence=trace("SNAPSHOT",sanitized);
+      recording?.recordSnapshot?.(result.snapshot,sanitized);
+      trace("CONTROLS",{snapshotSequence:lastSnapshotSequence,url:safeUrl(lastSnapshotUrl),
+        totalObserved:result.controls.length,scope:"ALL_OBSERVED_REDACTED",controls:safeObservedControls(result.controls)});
+      return result;
+    };
     if (property === "snapshot") return async () => {
       try {
         const snapshot = await target.snapshot();

@@ -164,6 +164,7 @@ export interface RestaurantCaseView {
     /** Server projection of the authoritative investigation; never accepted from a client. */
     sourceReadContext?: { runId: string; startedAt: string; handleId?: string };
     presentedCandidateIds?: string[];
+    slotRefreshCandidateId?: string;
     conditionStates?: Record<string, import("../domains/restaurant/condition-states.js").RestaurantConditionState[]>;
     viewedCandidateIds?: string[];
     shortlistCandidateIds?: string[];

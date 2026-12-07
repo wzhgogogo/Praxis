@@ -41,7 +41,7 @@ export interface RestaurantAvailabilityPort {
   beginReadRun?(): void;
   endReadRun?(): void | Promise<void>;
   withReadRun?<T>(read: () => Promise<T>, scopeId?: string): Promise<T>;
-  check(request: RestaurantAvailabilityRequest, signal: AbortSignal, readRunId?: string): Promise<RestaurantAvailabilityRead>;
+  check(request: RestaurantAvailabilityRequest, signal: AbortSignal, readRunId?: string, isolateCandidate?: true): Promise<RestaurantAvailabilityRead>;
 }
 
 export interface RestaurantCandidateFactPort {
@@ -63,7 +63,7 @@ function googleUsageMetadata(
 }
 
 export interface RestaurantExecutionRouterOptions {
-  modelReadReserve?: { runRead<T>(remaining: () => number | undefined, qualified: () => boolean, work: () => Promise<T>): Promise<T> };
+  modelReadReserve?: { runRead<T>(remaining: () => number | undefined, qualified: () => boolean, work: () => Promise<T>, onReserve?: (reason: Error) => void): Promise<T> };
   structuredReadTimeoutMs: number;
   /** `null` is eval-only: an explicit human browser pause owns its own wait. */
   browserReadTimeoutMs: number | null;
@@ -74,6 +74,7 @@ export interface RestaurantActionExecution {
   event?: RestaurantEvent;
   observation?: RestaurantReadObservation;
   executionMetadata?: RestaurantReadExecutionMetadata;
+  availabilityStop?: "CANCELLED" | "BUDGET";
   failure?: { source: "PROVIDER"; code: RestaurantFailureCode; reason: string; scope: "CANDIDATE" | "PROVIDER" | "BATCH" | "TASK"; terminal?: boolean };
 }
 
@@ -124,13 +125,75 @@ function mergedFacts(completed: Array<{candidateId:string;read:RestaurantCandida
   return {evidence:reads.flatMap(x=>x.evidence),factChecks,metadata,...(reads.some(x=>x.sourceDocuments)?{sourceDocuments:reads.flatMap(x=>x.sourceDocuments??[])}:{})};
 }
 
+function availabilityTaskFailure(error: unknown): boolean {
+  const code = stableFailureCode(error, "AGENT_EXECUTION_FAILED");
+  return code === "BUDGET_RESERVED_FOR_DELIVERY" || code === "MODEL_CALL_BUDGET_EXHAUSTED"
+    || code === "BROWSER_GLOBAL_MODEL_BUDGET_EXCEEDED" || code === "BROWSER_RUNTIME_UNAVAILABLE"
+    || code === "READ_CANCELLATION_UNSETTLED";
+}
+
+async function checkAvailabilityBatch(
+  request: RestaurantAvailabilityRequest,
+  signal: AbortSignal,
+  check: (request: RestaurantAvailabilityRequest, signal: AbortSignal, stop: (error: Error) => void) => Promise<RestaurantAvailabilityRead>,
+  completed: Array<{candidateId:string;read:RestaurantAvailabilityRead}>,
+  fallback: RestaurantReadExecutionMetadata,
+  now: string,
+): Promise<void> {
+  const stop = new AbortController();
+  const batch = AbortSignal.any([signal, stop.signal]);
+  let next = 0;
+  const worker = async () => {
+    while (!batch.aborted && next < request.candidates.length) {
+      const candidate = request.candidates[next++]!;
+      const candidateId = candidate.restaurant.id;
+      const began = performance.now();
+      const scoped = { ...request, candidateIds: [candidateId], candidates: [candidate],
+        ...(request.verifiedOutletPages ? { verifiedOutletPages:request.verifiedOutletPages.filter(page=>page.candidateId===candidateId) } : {}) };
+      let read: RestaurantAvailabilityRead;
+      try {
+        read = await check(scoped, batch, error=>stop.abort(error));
+      } catch (error) {
+        if (batch.aborted) return;
+        if (availabilityTaskFailure(error)) {
+          stop.abort(error);
+          return;
+        }
+        const failureCode = stableFailureCode(error, "BROWSER_RUNTIME_FAILED");
+        read = { offers: [], evidence: [], availabilityChecks: {
+          [candidateId]: { status:"UNKNOWN", checkedAt:now, evidenceIds:[], reasonCode:failureCode },
+        }, metadata: { ...fallback, failureCode, failureScope:"CANDIDATE" } };
+      }
+      if (!batch.aborted) completed.push({ candidateId, read: {
+        ...read, metadata: { ...read.metadata, latencyMs: Math.round(performance.now() - began) },
+      } });
+    }
+  };
+  await Promise.all(Array.from({length:Math.min(2,request.candidates.length)},worker));
+  if (batch.aborted) throw batch.reason;
+}
+
 function mergedAvailability(completed: Array<{candidateId:string;read:RestaurantAvailabilityRead}>, request: RestaurantAvailabilityRequest, fallback: RestaurantReadExecutionMetadata, now: string, reserve?: "MODEL_CALL"|"DELIVERY_TIME"): RestaurantAvailabilityRead {
-  const reads=completed.map(x=>x.read),metadata=checkpointMetadata(reads,fallback);
+  const checkpointById = new Map(completed.map(entry=>[entry.candidateId, entry.read]));
+  const reads = request.candidateIds.flatMap(id=>checkpointById.get(id) ? [checkpointById.get(id)!] : []);
+  const metadata = { ...checkpointMetadata(reads,fallback), latencyMs:fallback.latencyMs,
+    candidateTimings:request.candidateIds.flatMap(id=>{
+      const read = checkpointById.get(id);
+      return read ? [{candidateId:id,latencyMs:read.metadata.latencyMs,
+        ...(read.metadata.modelUsage?{modelUsage:read.metadata.modelUsage}:{})}] : [];
+    }),
+  };
+  if (reads.some(read=>!read.metadata.failureCode)) delete metadata.failureCode;
+  if (reads.some(read=>read.metadata.failureScope!=="CANDIDATE")) delete metadata.failureScope;
+  const google = reads.flatMap(read=>read.metadata.googleRequests ? [read.metadata.googleRequests] : []).sort((a,b)=>b.total-a.total)[0];
+  if (google) metadata.googleRequests = google;
+  const skipped=reads.flatMap(read=>read.metadata.skippedSources??[]);
+  if (skipped.length) metadata.skippedSources=skipped;
   const availabilityChecks: RestaurantAvailabilityRead["availabilityChecks"]=Object.fromEntries(reads.flatMap(read=>Object.entries(read.availabilityChecks).map(([id,check])=>[id,{...check,sourceProvider:check.sourceProvider??read.metadata.provider}])));
   if(reserve){
     for(const id of request.candidateIds) if(!completed.some(x=>x.candidateId===id)) availabilityChecks[id]={status:"UNKNOWN",checkedAt:now,evidenceIds:[],reasonCode:"RESERVE_REACHED"};
     metadata.failureCode=reserve==="MODEL_CALL"?"BUDGET_RESERVED_FOR_DELIVERY":"DELIVERY_RESERVE_REACHED";
-    metadata.reserveReached={reason:reserve,completedCandidateIds:completed.map(x=>x.candidateId)};
+    metadata.reserveReached={reason:reserve,completedCandidateIds:request.candidateIds.filter(id=>checkpointById.has(id))};
   }
   return {offers:reads.flatMap(x=>x.offers),evidence:reads.flatMap(x=>x.evidence),availabilityChecks,metadata,...(reads.some(x=>x.candidateFactUpdates)?{candidateFactUpdates:reads.flatMap(x=>x.candidateFactUpdates??[])}:{})};
 }
@@ -257,8 +320,9 @@ export class RestaurantExecutionRouter {
     /** Runtime-event-derived user identity; omitted from persisted search request. */
     userSelectedOutlet?:NamedOutletReference,
   ): Promise<RestaurantActionExecution> {
-    const withModelReserve = <T>(work: () => Promise<T>): Promise<T> => deliveryReserve && this.options.modelReadReserve
-      ? this.options.modelReadReserve.runRead(deliveryReserve.remaining, deliveryReserve.qualified, work) : work();
+    const withModelReserve = <T>(work: () => Promise<T>, stop?: (reason: Error) => void): Promise<T> =>
+      deliveryReserve && this.options.modelReadReserve
+        ? this.options.modelReadReserve.runRead(deliveryReserve.remaining, deliveryReserve.qualified, work, stop) : work();
     switch (action.type) {
       case "ANSWER_PAGE_QUESTION": {
         const q = state.pageQuestion;
@@ -430,93 +494,58 @@ export class RestaurantExecutionRouter {
           };
         }
         const completed: Array<{candidateId:string;read:RestaurantAvailabilityRead}> = [];
-        const fallback = {provider:"AVAILABILITY_SOURCE_RESOLVER" as const,route:this.availability.executionRoute,latencyMs:0,freshnessPolicyVersion:RESTAURANT_AVAILABILITY_DISPLAY_FRESHNESS.version};
+        const began = performance.now();
+        const fallback: RestaurantReadExecutionMetadata = {
+          provider:this.availability.executionRoute==="GENERIC_BROWSER"?"AVAILABILITY_SOURCE_RESOLVER":"FIXTURE",
+          route:this.availability.executionRoute, latencyMs:0,
+          freshnessPolicyVersion:RESTAURANT_AVAILABILITY_DISPLAY_FRESHNESS.version,
+          ...(request.recheck ? { recheckReason:request.recheck.reason } : {}),
+        };
+        const result = (scope: RestaurantAvailabilityRequest, reserve?: "MODEL_CALL"|"DELIVERY_TIME", failure?: RestaurantActionExecution["failure"]): RestaurantActionExecution => {
+          const read = mergedAvailability(completed,scope,{...fallback,latencyMs:Math.round(performance.now()-began)},now,reserve);
+          const metadata = { ...read.metadata, ...(failure ? {failureCode:failure.code,failureScope:failure.scope} : {}) };
+          const offers = scope.immediateAvailability ? [...read.offers].sort((a,b)=>Date.parse(a.dateTime)-Date.parse(b.dateTime)) : read.offers;
+          return { route:this.availability.executionRoute, event:{type:"AVAILABILITY_CHECKED",request:scope,...read,offers,metadata},
+            observation:{type:reserve||failure?"AVAILABILITY_UNKNOWN":"AVAILABILITY",
+              detail:reserve?metadata.failureCode!:failure?.reason??offers.length+" offers observed",candidateIds:scope.candidateIds,
+              evidenceIds:read.evidence.map(item=>item.evidenceId)},executionMetadata:metadata,...(failure?{failure}:{}) };
+        };
         try {
-          const read = await this.withProviderReadDeadline(
-            "Restaurant availability",
-            this.availability.executionRoute === "GENERIC_BROWSER"
-              ? this.browserReadTimeoutMs
-              : this.structuredReadTimeoutMs,
-            async signal => {
-              await candidateCheckpoints(request, signal, single => withModelReserve(() => this.availability.check(single, signal, readRunId)), completed);
-              return mergedAvailability(completed,request,fallback,now);
-            },
-            this.availability.executionRoute === "GENERIC_BROWSER",
-            parentSignal,
-          );
-          const metadata: RestaurantReadExecutionMetadata = {
-            ...read.metadata,
-            freshnessPolicyVersion: RESTAURANT_AVAILABILITY_DISPLAY_FRESHNESS.version,
-            ...(request.recheck ? { recheckReason: request.recheck.reason } : {}),
-          };
-          return {
-            route: this.availability.executionRoute,
-            event: { type: "AVAILABILITY_CHECKED", request, ...read,
-              ...(request.immediateAvailability ? { offers: [...read.offers].sort((a, b) => Date.parse(a.dateTime) - Date.parse(b.dateTime)) } : {}), metadata },
-            observation: { type: "AVAILABILITY", detail: `${read.offers.length} offers observed`, candidateIds: request.candidateIds, evidenceIds: read.evidence.map((evidence) => evidence.evidenceId) },
-            executionMetadata: metadata,
-          };
-        } catch (error) {
-          if (stableFailureCode(error,"AGENT_EXECUTION_FAILED")==="READ_CANCELLATION_UNSETTLED") throw error;
-          const reserve=reserveCause(error,parentSignal);
-          if(reserve){
-            const read=mergedAvailability(completed,request,fallback,now,reserve);
-            return {route:this.availability.executionRoute,event:{type:"AVAILABILITY_CHECKED",request,...read},observation:{type:"AVAILABILITY_UNKNOWN",detail:read.metadata.failureCode!,candidateIds:request.candidateIds,evidenceIds:read.evidence.map(x=>x.evidenceId)},executionMetadata:read.metadata};
+          await this.withProviderReadDeadline("Restaurant availability",
+            this.availability.executionRoute==="GENERIC_BROWSER"?this.browserReadTimeoutMs:this.structuredReadTimeoutMs,
+            signal=>checkAvailabilityBatch(request,signal,(single,child,stop)=>withModelReserve(
+              ()=>this.availability.check(single,child,readRunId,request.candidates.length>1?true:undefined),stop),completed,fallback,now),
+            this.availability.executionRoute==="GENERIC_BROWSER",parentSignal);
+          const failed = completed.find(entry=>entry.read.metadata.failureScope==="CANDIDATE");
+          if (failed && completed.every(entry=>entry.read.metadata.failureScope==="CANDIDATE")) {
+            const code = failed.read.metadata.failureCode ?? "BROWSER_RUNTIME_FAILED";
+            return result(request,undefined,{source:"PROVIDER",code,reason:code,scope:"BATCH"});
           }
-          // The coordinator's outer cancellation/deadline and the shared
-          // browser-model ceiling are task facts. They must stop this run,
-          // rather than being converted into a local no-result outcome.
-          if (parentSignal?.aborted || (error && typeof error === "object" && "code" in error && (error.code === "BROWSER_GLOBAL_MODEL_BUDGET_EXCEEDED" || error.code === "BROWSER_RUNTIME_UNAVAILABLE" || error.code === "MODEL_CALL_BUDGET_EXHAUSTED"))) throw error;
-          const reason = error instanceof Error ? error.message : "Unknown Restaurant availability failure";
-          const code = stableFailureCode(
-            error,
-            this.availability.executionRoute === "GENERIC_BROWSER" && /timed out/i.test(reason)
-              ? "BROWSER_TIMEOUT"
-              : "BROWSER_RUNTIME_FAILED",
-          );
-          const checkedAt = now;
-          const availabilityChecks: Record<string, RestaurantAvailabilityCheck> = Object.fromEntries(
-            request.candidateIds.map((candidateId) => [candidateId, {
-              status: "UNKNOWN",
-              checkedAt,
-              evidenceIds: [],
-              reasonCode: code,
-            }]),
-          );
-          return {
-            route: this.availability.executionRoute,
-            event: {
-              type: "AVAILABILITY_CHECKED",
-              request,
-              offers: [],
-              availabilityChecks,
-              evidence: [],
-              metadata: {
-                provider: this.availability.executionRoute === "GENERIC_BROWSER" ? "AVAILABILITY_SOURCE_RESOLVER" : "FIXTURE",
-                route: this.availability.executionRoute,
-                latencyMs: 0,
-                failureCode: code,
-                failureScope: "BATCH",
-                freshnessPolicyVersion: RESTAURANT_AVAILABILITY_DISPLAY_FRESHNESS.version,
-                ...(request.recheck ? { recheckReason: request.recheck.reason } : {}),
-              },
-            },
-            observation: { type: "AVAILABILITY_UNKNOWN", detail: reason, candidateIds: request.candidateIds },
-            executionMetadata: {
-              provider: this.availability.executionRoute === "GENERIC_BROWSER" ? "AVAILABILITY_SOURCE_RESOLVER" : "FIXTURE",
-              route: this.availability.executionRoute,
-              latencyMs: 0,
-              failureCode: code,
-              failureScope: "BATCH",
-              freshnessPolicyVersion: RESTAURANT_AVAILABILITY_DISPLAY_FRESHNESS.version,
-              ...(request.recheck ? { recheckReason: request.recheck.reason } : {}),
-            },
-            // A source/batch browser failure is candidate-scoped evidence, not
-            // proof that the whole task cannot continue with another outlet,
-            // cursor page, or source. The coordinator owns task-global budget
-            // and deadline termination.
-            failure: { source: "PROVIDER", code, reason, scope: "BATCH" },
-          };
+          return result(request);
+        } catch (error) {
+          const code = stableFailureCode(error, "AGENT_EXECUTION_FAILED");
+          if (code==="READ_CANCELLATION_UNSETTLED") throw error;
+          const reserve = reserveCause(error,parentSignal);
+          if (reserve) return result(request,reserve);
+
+          const budget = code==="BROWSER_GLOBAL_MODEL_BUDGET_EXCEEDED" || code==="MODEL_CALL_BUDGET_EXHAUSTED";
+          const reason = error instanceof Error ? error.message : "Restaurant availability failed";
+          if (parentSignal?.aborted || budget) {
+            if (!completed.length) throw error;
+            const done = new Set(completed.map(entry=>entry.candidateId));
+            return { ...result({...request,candidateIds:request.candidateIds.filter(id=>done.has(id)),
+                candidates:request.candidates.filter(item=>done.has(item.restaurant.id))},undefined,
+                {source:"PROVIDER",code:parentSignal?.aborted?"AGENT_LOOP_CANCELLED":code,reason,scope:"TASK"}),
+              availabilityStop:parentSignal?.aborted?"CANCELLED":"BUDGET" };
+          }
+          if (availabilityTaskFailure(error)) throw error;
+
+          const failureCode=stableFailureCode(error,/timed out/i.test(reason)?"BROWSER_TIMEOUT":"BROWSER_RUNTIME_FAILED");
+          const done=new Set(completed.map(entry=>entry.candidateId));
+          for (const id of request.candidateIds) if (!done.has(id)) completed.push({candidateId:id,read:{
+            offers:[],evidence:[],availabilityChecks:{[id]:{status:"UNKNOWN",checkedAt:now,evidenceIds:[],reasonCode:failureCode}},metadata:fallback,
+          }});
+          return result(request,undefined,{source:"PROVIDER",code:failureCode,reason,scope:"BATCH"});
         }
       }
       case "PRESENT_RESULTS": {

@@ -69,6 +69,7 @@
 | [0056](0056-pilot-identity-and-read-quota.md) | Accepted for 3d slice | 受邀身份、Postgres 读取配额与内测数据生命周期 |
 | [0057](0057-bounded-first-batch-and-explicit-read-retry.md) | Accepted for 3e-1 | 默认首批两卡止损、工作区显式失败重试 |
 | [0058](0058-japan-restaurant-scope-boundary.md) | Accepted for 3e-2 | 日本餐厅语义范围、区域证据及 Tabelog 公开目录边界 |
+| [0059](0059-parallel-availability-and-visit-revisions.md) | Accepted for 3e-3a implementation | 两路查位、定向刷新、访次修订与候选复用 |
 
 ## 规则
 

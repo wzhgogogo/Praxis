@@ -54,6 +54,8 @@ export class LiveBrowserAvailability {
   }>();
   private readonly legacyRun: NonNullable<ReturnType<typeof this.readRuns.getStore>>;
   private readonly networkPolicy: BrowserReadNetworkPolicy | undefined;
+  private readonly checkUsage = new AsyncLocalStorage<{calls:number;inputTokens:number;outputTokens:number;totalTokens:number}>();
+  private readonly trackedModel: ModelGateway;
   private get run() { return this.readRuns.getStore() ?? this.legacyRun; }
   private get browserBudget() { return this.run.browserBudget; }
   private get tableCheckEntryLedger() { return this.run.tableCheckEntryLedger; }
@@ -64,12 +66,23 @@ export class LiveBrowserAvailability {
 
   constructor(
     private readonly runtime: BrowserRuntime,
-    private readonly model: ModelGateway,
+    model: ModelGateway,
     private readonly options: LiveBrowserAvailabilityOptions,
   ) {
+    this.trackedModel = { complete:async (request,opts)=>{
+      const usage = this.checkUsage.getStore();
+      if (usage) usage.calls++;
+      const result = await model.complete(request,opts);
+      if (usage) {
+        usage.inputTokens += result.usage?.inputTokens ?? 0;
+        usage.outputTokens += result.usage?.outputTokens ?? 0;
+        usage.totalTokens += result.usage?.totalTokens ?? 0;
+      }
+      return result;
+    } };
     const browserBudget = options.browserBudget ?? { totalModelCalls: 0 };
     this.legacyRun = { browserBudget, tableCheckEntryLedger: new TableCheckEntryLedger(),
-      namedQueries: new ModelNamedSourceQuery(model, browserBudget), readExecutor: undefined };
+      namedQueries: new ModelNamedSourceQuery(this.trackedModel, browserBudget), readExecutor: undefined };
     this.networkPolicy = options.networkPolicy
       ?? (runtime.readNetworkBoundaryCapability === "ISOLATED_CONTEXT" ? restaurantPublicReadNetworkPolicy : undefined);
     if (options.maxModelCallsTotal !== undefined) this.browserBudget.maxModelCalls = options.maxModelCallsTotal;
@@ -81,7 +94,7 @@ export class LiveBrowserAvailability {
     if (active && (scopeId === undefined || active.scopeId === scopeId) && (!sharedBudget || active.browserBudget === sharedBudget)) return read();
     const browserBudget = sharedBudget ?? { totalModelCalls: 0, maxModelCalls: this.options.maxModelCallsTotal };
     return this.readRuns.run({ browserBudget, ...(scopeId !== undefined ? { scopeId } : {}), tableCheckEntryLedger: new TableCheckEntryLedger(),
-      namedQueries: new ModelNamedSourceQuery(this.model, browserBudget), readExecutor: undefined }, async () => {
+      namedQueries: new ModelNamedSourceQuery(this.trackedModel, browserBudget), readExecutor: undefined }, async () => {
       this.beginReadRun();
       try { return await read(); } finally { await this.endReadRun(); }
     });
@@ -109,8 +122,10 @@ export class LiveBrowserAvailability {
     await executor?.closeAll();
   }
 
-  async check(request: RestaurantAvailabilityRequest, signal: AbortSignal, readRunId?: string): Promise<RestaurantAvailabilityRead> {
-    return this.read(request,signal,readRunId,false);
+  async check(request: RestaurantAvailabilityRequest, signal: AbortSignal, readRunId?: string, isolateCandidate?: true): Promise<RestaurantAvailabilityRead> {
+    const usage = { calls:0, inputTokens:0, outputTokens:0, totalTokens:0 };
+    const read = await this.checkUsage.run(usage,()=>this.read(request,signal,readRunId,false,undefined,isolateCandidate));
+    return usage.calls ? {...read,metadata:{...read.metadata,modelUsage:usage}} : read;
   }
 
   /** Existing source search/match, stopped before any inventory controls. */
@@ -130,7 +145,7 @@ export class LiveBrowserAvailability {
       maxModelCallsPerCandidate: this.options.maxModelCallsPerCandidate,
       maxModelCallsTotal: this.options.maxModelCallsTotal,
       maxOperationsPerCandidate: this.options.maxOperationsPerCandidate,
-      modelDecision: this.options.modelDecision ?? new ModelBrowserReadActionDecision(this.model),
+      modelDecision: this.options.modelDecision ?? new ModelBrowserReadActionDecision(this.trackedModel),
       ...(this.options.maxElapsedMsPerCandidate !== undefined ? { maxElapsedMsPerCandidate: this.options.maxElapsedMsPerCandidate } : {}),
       ...(this.options.maxElapsedMsPerProvider !== undefined ? { maxElapsedMsPerProvider: this.options.maxElapsedMsPerProvider } : {}),
       ...(this.options.maxAutomaticElapsedMs !== undefined ? { maxAutomaticElapsedMs: this.options.maxAutomaticElapsedMs } : {}),
@@ -139,19 +154,24 @@ export class LiveBrowserAvailability {
     });
   }
 
-  private async read(request:RestaurantAvailabilityRequest,signal:AbortSignal,readRunId:string|undefined,identityOnly:boolean,targetQuery?:string):Promise<RestaurantAvailabilityRead>{
-    const executor=this.readExecutor??this.createExecutor(true);
+  private async read(request:RestaurantAvailabilityRequest,signal:AbortSignal,readRunId:string|undefined,identityOnly:boolean,targetQuery?:string, isolateCandidate?:true):Promise<RestaurantAvailabilityRead>{
+    // Concurrent availability checkpoints own their sessions, candidate
+    // windows and captured pages. The existing run still owns model limits
+    // and source-wide cooldowns.
+    const executor = isolateCandidate ? this.createExecutor(true) : this.readExecutor??this.createExecutor(true);
+    const ledger = isolateCandidate ? new TableCheckEntryLedger() : this.tableCheckEntryLedger;
+    const namedQueries = isolateCandidate ? new ModelNamedSourceQuery(this.trackedModel,this.browserBudget) : this.namedQueries;
     if(identityOnly&&targetQuery)request={...request,selectionScope:"SPECIFIC_OUTLET"};
     const providerContext = {
       executor,
       ...(identityOnly?{identityOnly:true}:{}),
       ...(targetQuery?{targetQuery}:{}),
-      sourceFactsModel: this.model,
+      sourceFactsModel: this.trackedModel,
       ...(this.options.now ? { now: this.options.now } : {}),
       ...(this.options.maxAvailabilitySourceBrowserSessions !== undefined ? { maxBrowserSessions: this.options.maxAvailabilitySourceBrowserSessions } : {}),
       ...(this.options.maxAvailabilitySourceCandidateMatches !== undefined ? { maxCandidateMatches: this.options.maxAvailabilitySourceCandidateMatches } : {}),
-      tableCheckEntryLedger: this.tableCheckEntryLedger,
-      alternativeSearch: this.options.alternativeSearch ?? this.namedQueries.alternative,
+      tableCheckEntryLedger: ledger,
+      alternativeSearch: this.options.alternativeSearch ?? namedQueries.alternative,
       ...(this.options.japaneseName ? {japaneseName: (candidate: RestaurantAvailabilityRequest["candidates"][number], nameSignal: AbortSignal) =>
         this.options.japaneseName!(candidate.restaurant.sourceIds.googlePlaces!, readRunId, nameSignal)} : {}),
       ...(this.options.onTableCheckIdentityDiagnostic ? { onTableCheckIdentityDiagnostic: this.options.onTableCheckIdentityDiagnostic } : {}),

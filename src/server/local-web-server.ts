@@ -606,7 +606,9 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
       const refreshMatch = /^\/api\/cases\/([^/]+)\/refresh$/.exec(url.pathname);
       if (method === "POST" && refreshMatch) {
         const body = await readJson(request);
+        if (Object.keys(body).some(key=>!["candidateId","requestId","taskVersion"].includes(key))) throw new Error("Refresh request has unexpected fields");
         const view = await options.application.refreshAvailability({
+          ...(Object.hasOwn(body,"candidateId") ? {candidateId:requireString(body,"candidateId")} : {}),
           userId: user.id,
           caseId: decodeURIComponent(refreshMatch[1]!),
           requestId: requireString(body, "requestId"),

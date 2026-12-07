@@ -117,7 +117,7 @@ const executorFields = { source: text, stage: text, event: text, candidateId: te
 const browserExecution = object(executorFields);
 const nativeForm = object({ observationPoint:text,documentOrigin:text,actionOrigin:text,actionPathname:text,method:text,matches:number,
   fields:array(object({key:text,valueSha256:text})),typed:array(object({key:text,valueSha256:text,sensitiveFormat:boolean})) });
-const traceDetail = object({ nativeForm, urlSha256:text, pageId:text, nativeReason:text, snapshotSequence: number, controls: array(control), stage: text, candidateId: text,
+const traceDetail = object({ nativeForm, urlSha256:text, pageId:text, sessionRef:text, nativeReason:text, snapshotSequence: number, controls: array(control), stage: text, candidateId: text,
   source: text, event: text, elapsedMs: number, effectiveLimits, lifecycle,
   readNetworkBoundary: text, networkRequests: array(networkRequest),
   url: text, htmlSha256: text, method: text, args: array(raw), responses: array(object({ url: text, status: number, observedAt: text, body: tabelogBody })),

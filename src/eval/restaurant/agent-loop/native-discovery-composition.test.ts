@@ -1,3 +1,6 @@
+import type { RestaurantCaseView } from "../../../application/agent-workspace.js";
+import type { RestaurantCandidate } from "../../../domains/restaurant/contracts.js";
+import { restaurantBookingTaskDefinition } from "../../../domains/restaurant/task-definition.js";
 import { fixtureGoalBasis } from "../../../harness/restaurant-read-test-fixtures.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { runDiscoveryProbe } from "./discovery-probe.js";
@@ -290,9 +293,9 @@ async function runScenario(scenario: SourceScenario, options: { postAvailability
   let postAvailabilityDiscovery: unknown;
   let callsBeforeDiscovery = 0;
   const originalCheck = availability.check.bind(availability);
-  availability.check = async (request, signal) => {
-    const result = await originalCheck(request, signal);
-    if (options.postAvailabilityDiscovery && browserBudget.totalModelCalls > 12 && !postAvailabilityDiscovery) {
+  availability.check = async (request, signal, ...context) => {
+    const result = await originalCheck(request, signal, ...context);
+    if (options.postAvailabilityDiscovery && browserBudget.totalModelCalls > 12 && callsBeforeDiscovery===0) {
       callsBeforeDiscovery = browserBudget.totalModelCalls;
       // Exercise the same composition and shared budget after actual source
       // actions; never seed or mutate the budget counter in this regression.
@@ -888,23 +891,32 @@ test("one production assembly isolates concurrent Case sessions and budgets thro
   const owners = new AsyncLocalStorage<"A" | "B">();
   const models = { A: new H001NativeModel("TABELOG_DELIVERS"), B: new H001NativeModel("TABELOG_DELIVERS") };
   const opened = { A: [] as number[], B: [] as number[] }, closed = { A: [] as number[], B: [] as number[] };
+  const checking = new AsyncLocalStorage<boolean>();
+  const deferred = () => { let resolve!:()=>void; const promise=new Promise<void>(r=>{resolve=r;});return {promise,resolve}; };
+  const paused={A:deferred(),B:deferred()},resume={A:deferred(),B:deferred()},seen=new Set<string>();
+  const probes:Partial<Record<"A"|"B",{count:()=>number;atPause:number;live:number[]}>>={};
   const browsers = Object.fromEntries((["A", "B"] as const).map(id => [id,
     sourcePages("TABELOG_DELIVERS", [], opened[id], [], closed[id], {guardedReadBoundary:true})])) as Record<"A" | "B", ReturnType<typeof sourcePages>>;
   const assembly = createLiveReadAssembly({...LIVE_READ_DEBUG_INVESTIGATION_BUDGET,packs:[tabelogDiscoveryPack]}, {
     model:{complete:request=>models[owners.getStore()!].complete(request)},
-    browser:{readNetworkBoundaryCapability:"ISOLATED_CONTEXT",openSession:input=>browsers[owners.getStore()!].openSession(input)},
+    browser:{readNetworkBoundaryCapability:"ISOLATED_CONTEXT",async openSession(input){
+      const id=owners.getStore()!;
+      const session=await browsers[id].openSession(input);
+      if(checking.getStore()&&!seen.has(id)){
+        seen.add(id);
+        const restore=AsyncLocalStorage.snapshot();
+        probes[id]={count:()=>restore(()=>assembly.browserBudget.totalModelCalls),
+          atPause:assembly.browserBudget.totalModelCalls,live:opened[id].filter(n=>!closed[id].includes(n))};
+        paused[id].resolve();
+        await resume[id].promise;
+      }
+      return session;
+    }},
     google:new GooglePlacesClient({apiKey:"FIXTURE",fetchImplementation:async()=>new Response(JSON.stringify({places:[{id:"shibuya",displayName:{text:"Shibuya"},formattedAddress:"Shibuya, Tokyo",location:center,types:["locality","political"],addressComponents:[{longText:"Shibuya",types:["locality"]}]}]}),{status:200})}),
     clock:{now:()=>reference},currentTaskId:()=>owners.getStore(),
   });
-  const deferred = () => { let resolve!:()=>void; const promise=new Promise<void>(r=>{resolve=r;});return {promise,resolve}; };
-  const paused={A:deferred(),B:deferred()},resume={A:deferred(),B:deferred()},seen=new Set<string>();
-  const probes:Partial<Record<"A"|"B",{count:()=>number;atPause:number;live:number[]}>>={};
   const check=assembly.availability.check.bind(assembly.availability);
-  assembly.availability.check=async(...args)=>{
-    const result=await check(...args),id=owners.getStore()!;
-    if(!seen.has(id)){seen.add(id);const restore=AsyncLocalStorage.snapshot();probes[id]={count:()=>restore(()=>assembly.browserBudget.totalModelCalls),atPause:assembly.browserBudget.totalModelCalls,live:opened[id].filter(n=>!closed[id].includes(n))};paused[id].resolve();await resume[id].promise;}
-    return result;
-  };
+  assembly.availability.check=(...args)=>checking.run(true,()=>check(...args));
   const run=(id:"A"|"B")=>owners.run(id,async()=>{
     const composition=createHybridReadComposition({taskId:id,runId:"run:"+id,clock:{now:()=>reference},model:models[id],...assembly});
     await composition.interpretAndDispatch({taskId:id,message:"Find omakase near Shibuya tonight for2",referenceTime:reference.toISOString(),timezone:"Asia/Tokyo"});
@@ -919,7 +931,7 @@ test("one production assembly isolates concurrent Case sessions and budgets thro
     await paused.A.promise;assert.ok(probes.A!.atPause>0);assert.ok(probes.A!.live.length>0,"A retains its source session");
     b=run("B");void b.catch(()=>{});await paused.B.promise;assert.ok(probes.B!.atPause>0);assert.ok(probes.B!.live.length>0);
     resume.A.resolve();const aState=await a;assert.equal(aState.phase,"PRESENT_RESULTS");
-    assert.equal(probes.B!.count(),probes.B!.atPause,"ending A must not clear B's consumed browser budget");
+    assert.ok(probes.B!.count()>=probes.B!.atPause,"ending A must not clear B's consumed browser budget");
     assert.ok(probes.B!.live.every(n=>!closed.B.includes(n)),"ending A cannot close B's source sessions");
     resume.B.resolve();assert.equal((await b).phase,"PRESENT_RESULTS");
   }finally{resume.A.resolve();resume.B.resolve();await Promise.allSettled([a,...(b?[b]:[])]);}
@@ -1217,4 +1229,84 @@ test("3e-dev-09 regional discovery and same-outlet check use the real Google and
     assert.deepEqual(read.candidates.map(item=>item.restaurant.id),[id]);
     assert.equal(read.evidence[0]?.claims.observationKind,"USER_SELECTION_REFERENCE");
   });
+});
+
+test("3e-3a concurrent Tabelog and TableCheck checks bind combined page evidence and booking links to their own outlets", {timeout: 10_000}, async () => {
+  const candidateScope = new AsyncLocalStorage<"tab" | "tc">();
+  const taskId = "parallel-b1";
+  const opened = { tab: [] as number[], tc: [] as number[] };
+  const closed = { tab: [] as number[], tc: [] as number[] };
+  const navigation = { tab: [] as string[], tc: [] as string[] };
+  const sources = {
+    tab: sourcePages("TABELOG_DELIVERS", navigation.tab, opened.tab, [], closed.tab, {guardedReadBoundary:true}),
+    tc: sourcePages("TABLECHECK_RECOVERS", navigation.tc, opened.tc, [], closed.tc, {guardedReadBoundary:true}),
+  };
+  const model = new H001NativeModel("TABLECHECK_RECOVERS");
+  let releaseBoth!: () => void;
+  let rejectBoth!: (error: unknown) => void;
+  const bothOpened = new Promise<void>((resolve, reject) => { releaseBoth=resolve; rejectBoth=reject; });
+  const assembly = createLiveReadAssembly(LIVE_READ_DEBUG_INVESTIGATION_BUDGET, {
+    model,
+    currentTaskId:()=>taskId,
+    google:new GooglePlacesClient({apiKey:"FIXTURE",fetchImplementation:async()=>{throw new Error("No external requests");}}),
+    clock:{now:()=>reference},
+    browser:{
+      readNetworkBoundaryCapability:"ISOLATED_CONTEXT",
+      async openSession(input) {
+        const id=candidateScope.getStore()!;
+        const session=await sources[id].openSession(input);
+        if(opened.tab.length && opened.tc.length) releaseBoth();
+        const abort = () => rejectBoth(input.signal.reason);
+        input.signal.addEventListener("abort",abort,{once:true});
+        try { await bothOpened; } finally { input.signal.removeEventListener("abort",abort); }
+        return new Proxy(session,{get(target,key){
+          if(key==="snapshotAndControls")return async()=>({snapshot:await target.snapshot(),controls:await target.observeControls!()});
+          const value=Reflect.get(target,key,target);
+          return typeof value==="function"?value.bind(target):value;
+        }});
+      },
+    },
+  });
+  const availability = {...assembly.availability, check: (...args: Parameters<typeof assembly.availability.check>) =>
+    candidateScope.run(args[0].candidateIds[0] as "tab" | "tc", () => assembly.availability.check(...args))};
+  const router = new RestaurantExecutionRouter(assembly.search, availability, {...assembly.router,browserReadTimeoutMs:3000});
+  const candidates: RestaurantCandidate[] = [
+    {restaurant:{id:"tab",outletName:"Native Tabelog 100",address:"Shibuya 100, Tokyo",provenance:{},
+      sourceIds:{tabelog:"tokyo/A1304/A130401/100",tabelogNativeDetailUri:"https://tabelog.com/tokyo/A1304/A130401/100/"}},matchReasons:[],warnings:[],executionConfidence:"HIGH"},
+    {restaurant:{id:"tc",outletName:"Native TableCheck 1",address:"Shibuya 1, Tokyo",provenance:{},
+      sourceIds:{tablecheck:"native-omakase-1",tablecheckNativeGuideUri:"https://www.tablecheck.com/en/native-omakase-1"}},matchReasons:[],warnings:[],executionConfidence:"HIGH"},
+  ];
+  const now = reference.toISOString();
+  const context = {taskId, runId:taskId, now, createId:(prefix:string)=>prefix};
+  const state = restaurantBookingTaskDefinition.create({}, context);
+  state.phase = "SEARCHING";
+  state.candidates = candidates;
+  state.intentDraft = {schemaVersion:"3",timezone:"Asia/Tokyo",target:{goal:"AVAILABILITY",query:"dinner",selectionScope:"OPEN_ENDED"},
+    date,timeWindow:{earliest:"19:00",latest:"19:00"},partySize:2,criteria:[],area:{query:"Shibuya"}};
+  const result = await router.withReadRun(()=>router.execute({type:"CHECK_AVAILABILITY",candidateIds:["tab","tc"]},
+    state,now,taskId),taskId);
+  const event = result.event;
+  assert.equal(event?.type,"AVAILABILITY_CHECKED");
+  assert.deepEqual(Object.values(event.availabilityChecks).map(check=>check.status),["AVAILABLE","AVAILABLE"],
+    JSON.stringify({checks:event.availabilityChecks,navigation}));
+  assert.deepEqual(event.evidence.filter(item=>item.kind==="ENTITY_MATCH").map(item=>[item.candidateId,item.claims.observedOutletName]),[
+    ["tab","Native Tabelog 100"],["tc","Native TableCheck 1"],
+  ]);
+  assert.deepEqual(closed,opened);
+  assert.equal(opened.tab.length,1);
+  assert.equal(opened.tc.length,1);
+  const checked = restaurantBookingTaskDefinition.transition(state,event,context).state;
+  const view: RestaurantCaseView = {
+    mode:"FIXTURE",
+    case:{rootTaskId:taskId,caseId:taskId,conversationId:taskId,title:"Fixture",status:"ACTIVE",phase:checked.phase,taskVersion:1,updatedAt:now},
+    conversation:{id:taskId,messages:[]},artifacts:[],activities:[],note:"",
+    restaurant:{...checked,progress:{active:false,stopped:false},missingRequiredFields:[],readyCandidateIds:["tab","tc"],
+      currentFactEvidence:[],requirementRevision:1,questionHistory:[],savedCandidates:[],
+      readStatus:{kind:"RESULTS",partialSourceFailure:false,canContinue:false,canRetry:false}},
+  };
+  const links = assembly.bookingHandoffs.readPrepared(view).map(entry=>entry.source);
+  assert.deepEqual(links.map(link=>[link.candidateId,link.provider]),[["tab","TABELOG"],["tc","TABLECHECK"]]);
+  assert.equal(new URL(links[0]!.url).searchParams.get("rcd"),"100");
+  assert.match(links[1]!.url,/\/native-omakase-1\/reserve\?/);
+  assert.ok([...navigation.tab,...navigation.tc].every(url=>!url.includes("/reserve")&&!url.includes("form_course")));
 });

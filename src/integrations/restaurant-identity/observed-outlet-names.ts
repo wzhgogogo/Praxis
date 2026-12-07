@@ -16,6 +16,10 @@ export class ObservedOutletNames {
       const session=await runtime.openSession(input);
       return new Proxy(session,{get:(target,key)=>{
         if(key==="snapshot")return async()=>{const page=await target.snapshot();this.pages.getStore()?.set(page.url,page);return page;};
+        if(key==="snapshotAndControls"&&target.snapshotAndControls)return async()=>{
+          const observation=await target.snapshotAndControls!();this.pages.getStore()?.set(observation.snapshot.url,observation.snapshot);
+          return observation;
+        };
         const value=Reflect.get(target,key,target) as unknown;return typeof value==="function"?value.bind(target):value;
       }});
     }};

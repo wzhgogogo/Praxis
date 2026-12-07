@@ -876,7 +876,7 @@ for (const entry of ["About", "Handoff Back", "other tab", "renewal"] as const) 
         await page.locator("#choose").click();
         await expire(page, host, before, id);
         assert.equal(await page.locator("#departure-title").innerText(), "Check availability again");
-        host.hold();
+        host.hold(id);
       } else { await expire(tab, host, before, id); await tab.locator("#details-button").click(); }
       options.multiSlot = retains;
       options.offerRevision = "reissued";
@@ -1445,17 +1445,17 @@ test(`Round20 UI: mobile stopped About supports preparation Stop, execution Stop
 });
 test(`Round20 UI: mobile semantic and discovery barriers project real progress through reconnect and Stop`,{timeout:35_000},async()=>{
  const semantic=latch(),semRelease=latch(),search=latch();let holdSearch=false;
- await fixture({beforeSemantic:async text=>{if(text==='Change 2 guests to 3'){semantic.release();await semRelease.ready;}},beforeSearch:async signal=>{if(holdSearch){search.release();await new Promise<void>((_resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));}},semanticFailureMessage:'Fail progress'},async(page,host)=>{
+ await fixture({beforeSemantic:async text=>{if(text==='Change Tokyo to Shibuya'){semantic.release();await semRelease.ready;}},beforeSearch:async signal=>{if(holdSearch){search.release();await new Promise<void>((_resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));}},semanticFailureMessage:'Fail progress'},async(page,host)=>{
   try{
    await signin(page);const {view}=await createPlan(page,'Dinner in Tokyo');holdSearch=true;
-   const updating=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/messages'),{timeout:25000});void updating.catch(()=>{});await page.locator('#message').fill('Change 2 guests to 3');await page.locator('#send').click();await round20Barrier(semantic.ready,'semantic');
-   await page.locator('#stages').getByText('Understanding your request',{exact:true}).waitFor();assert.equal((await host.application.getCase(userId,view.case.caseId)).restaurant.progress.stage,'UNDERSTANDING');
+   const updating=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/messages'),{timeout:25000});void updating.catch(()=>{});await page.locator('#message').fill('Change Tokyo to Shibuya');await page.locator('#send').click();await round20Barrier(semantic.ready,'semantic');
+   await page.locator('#stages').getByText('Updating your request',{exact:true}).waitFor();assert.equal((await host.application.getCase(userId,view.case.caseId)).restaurant.progress.stage,'UNDERSTANDING');
    await screenshot(page,`round20-mobile-semantic-progress`);semRelease.release();assert.equal((await updating).status(),200);await round20Barrier(search.ready,'search');
    await page.locator('#stages').getByText('Finding places',{exact:true}).waitFor();await page.locator('#stages .done').getByText('Request understood',{exact:true}).waitFor();
    assert.equal((await host.application.getCase(userId,view.case.caseId)).restaurant.progress.stage,'FINDING');
    await page.reload();await page.locator('#stages').getByText('Finding places',{exact:true}).waitFor();await screenshot(page,`round20-mobile-finding-reconnected`);
    const stop=page.waitForResponse(r=>r.request().method()==='DELETE'&&r.url().endsWith('/run'));await page.locator('#stop').click();assert.equal((await stop).status(),200);await page.locator('#progress').waitFor({state:'hidden'});holdSearch=false;
-   await updateRequirement(page,'Change Tokyo to nearby');await page.locator('#use-location').waitFor();assert.equal(await page.locator('#progress').isVisible(),false);
+   await updateRequirement(page,'Change Shibuya to nearby');await page.locator('#use-location').waitFor();assert.equal(await page.locator('#progress').isVisible(),false);
    await updateRequirement(page,'Fail progress');await page.locator('#understanding-error').waitFor();assert.equal(await page.locator('#progress').isVisible(),false);
   }finally{semRelease.release();}
  },true);
@@ -1622,4 +1622,61 @@ test('Desktop search transport retains unedited clauses after inline edits',{tim
    assert.ok(query?.includes("渋谷"));assert.ok(!query!.includes("銀座の"));
   }
  });
+});
+
+
+test("3e-3a Let's book refreshes one outlet and a reopened no-slot card stays in results", {timeout:30_000}, async()=>{
+  const options:Options={multiSlot:true,sourceValidityMs:60_000,refreshOutcome:"empty"};
+  await fixture(options,async(page,host)=>{
+    await signin(page);
+    const {view:created}=await createPlan(page,"Dinner in Tokyo");
+    const before=await host.application.getCase(userId,created.case.caseId);
+    const presented=before.restaurant.presentedCandidateIds!;
+    const target=presented[0]!;
+    const callCount=host.providerCalls.length;
+    await expire(page,host,before,target);
+    const response=page.waitForResponse(item=>item.request().method()==="POST"&&item.url().endsWith("/refresh"));
+    await page.locator("#choose").click();
+    const sent=await response;
+    assert.equal(sent.status(),200);
+    assert.equal(sent.request().postDataJSON().candidateId,target);
+    await page.getByText("Availability couldn't be confirmed. Try again.",{exact:true}).waitFor();
+    assert.equal(await page.locator("#handoff").isVisible(),false);
+    const after=await host.application.getCase(userId,created.case.caseId);
+    assert.deepEqual(after.restaurant.presentedCandidateIds,presented);
+    assert.deepEqual(after.restaurant.availability[target],[]);
+    assert.deepEqual(host.providerCalls.slice(callCount).map(call=>call.candidateId),[target]);
+    for (const id of presented.slice(1)) assert.deepEqual(after.restaurant.availabilityChecks[id],before.restaurant.availabilityChecks[id]);
+    await page.locator("#next").click();
+    assert.equal(await page.locator("#candidate-card").getAttribute("data-candidate-id"),presented[1]);
+    const second=await page.context().newPage();
+    await second.clock.install({time:host.clock.now()});
+    await second.goto("/");
+    await ready(second);
+    await second.locator("#choose").click();
+    assert.equal(await second.locator("#handoff").isVisible(),false);
+    assert.equal(await second.locator("#candidate-card").isVisible(),true);
+    await second.close();
+  });
+});
+
+test("3e-3a an uncommitted edit shows updating and keeps the draft on model failure", {timeout:30_000}, async()=>{
+  const message="Change 2 guests to 5";
+  const semantic=latch();
+  await fixture({semanticFailureMessage:message,beforeSemantic:async text=>{if(text===message)await semantic.ready;}},async page=>{
+    await signin(page);
+    await createPlan(page,"Dinner in Tokyo");
+    const composer=page.locator("#message"),send=page.locator("#send");
+    await composer.fill(message);
+    const reply=page.waitForResponse(item=>item.request().method()==="POST"&&item.url().endsWith("/messages"));
+    try{
+      await send.click();
+      await page.getByText("Updating your request",{exact:true}).waitFor();
+      assert.equal(await send.getAttribute("aria-busy"),"true");
+      assert.equal(await composer.inputValue(),message);
+    }finally{semantic.release();}
+    assert.equal((await reply).status(),200);
+    await page.locator("#understanding-error").waitFor();
+    assert.equal(await composer.inputValue(),message);
+  });
 });

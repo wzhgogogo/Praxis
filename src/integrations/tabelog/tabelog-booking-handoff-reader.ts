@@ -3,7 +3,7 @@ import type { RestaurantCaseView } from "../../application/agent-workspace.js";
 import {completeRestaurantIntent} from "../../domains/restaurant/intent-state.js";
 import { prepareBookingHandoff, type PreparedBookingHandoff } from "../../domains/restaurant/booking-handoff.js";
 import { restaurantAvailabilityRequestFingerprint, type RestaurantAvailabilityRead, type RestaurantAvailabilityRequest } from "../../domains/restaurant/contracts.js";
-import type { BrowserRuntime } from "../../infrastructure/browser/browser-runtime.js";
+import type { BrowserRuntime, BrowserSnapshot } from "../../infrastructure/browser/browser-runtime.js";
 import { inspectTabelogVacancyResponse, type TabelogVacancyObservation } from "./tabelog-vacancy-response.js";
 
 type Observed = Extract<TabelogVacancyObservation, { status: "OBSERVED" }>;
@@ -25,11 +25,19 @@ export class TabelogBookingHandoffReader {
       openSession: async input => {
         const session = await runtime.openSession(input);
         return new Proxy(session, { get: (target, key) => {
-          if (key === "snapshot") return async () => {
-            const page = await target.snapshot();
+          const observe = (page: BrowserSnapshot) => {
             const scope = this.reads.getStore();
             if (scope) scope.pages.set(page.url, inspectTabelogVacancyResponse(page, scope.request.date, scope.request.partySize));
+          };
+          if (key === "snapshot") return async () => {
+            const page = await target.snapshot();
+            observe(page);
             return page;
+          };
+          if (key === "snapshotAndControls" && target.snapshotAndControls) return async () => {
+            const observation = await target.snapshotAndControls!();
+            observe(observation.snapshot);
+            return observation;
           };
           const value = Reflect.get(target, key, target) as unknown;
           return typeof value === "function" ? value.bind(target) : value;

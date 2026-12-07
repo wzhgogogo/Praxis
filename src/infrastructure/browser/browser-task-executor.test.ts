@@ -1517,3 +1517,34 @@ test("closed browser session: ordinary operations classify an observed 429 befor
     assert.ok(failure >= 0 && retired > failure);
   } finally { await executor.closeAll(); }
 });
+
+
+test("parallel BrowserTaskExecutors claim one shared model call after both observe",async()=>{
+  const budget={totalModelCalls:0,maxModelCalls:1};
+  let calls=0,waiting=0;
+  const sessions=Array.from({length:2},()=>new FixtureSession([
+    {url:"https://www.tablecheck.com/en/japan/search",title:"search",text:"No response yet",html:"<main>No response yet</main>"},
+  ]));
+  const executors=sessions.map(session=>new BrowserTaskExecutor({openSession:async()=>session},{
+    maxAutomaticElapsedMs:300_000,maxModelCallsPerCandidate:6,maxOperationsPerCandidate:24,maxModelCallsTotal:2,budget,
+    modelDecision:{async decide(){calls++;return {type:"REQUEST_HUMAN_HELP",reason:"fixture stop"};}},
+  }));
+  try {
+    const results=await Promise.allSettled(executors.map(async executor=>{
+      const session=await executor.acquire(new AbortController().signal,"TABLECHECK","DISCOVERY");
+      let assessments=0;
+      return executor.runSkill({...input(session),completion:()=>{
+        if(++assessments===2)waiting++;
+        return {complete:false,reason:"Continue"};
+      }});
+    }));
+    assert.equal(waiting,2);
+    assert.equal(calls,1);
+    assert.equal(budget.totalModelCalls,1);
+    assert.deepEqual(results.flatMap(result=>result.status==="rejected"?[result.reason.code]:[]),
+      ["BROWSER_GLOBAL_MODEL_BUDGET_EXCEEDED"]);
+  } finally {
+    await Promise.all(executors.map(executor=>executor.closeAll()));
+  }
+  assert.ok(sessions.every(session=>session.closed===1));
+});

@@ -3,11 +3,11 @@ import type { ModelCallOptions, ModelGateway, ModelRequest, ModelResponse } from
 
 /** One shared transport for Agent decisions and their bounded provider reads. */
 export class DeliveryReservedModelGateway implements ModelGateway {
-  private readonly reads = new AsyncLocalStorage<{ remaining: () => number | undefined; qualified: () => boolean; reached: boolean }>();
+  private readonly reads = new AsyncLocalStorage<{ remaining: () => number | undefined; qualified: () => boolean; reached: boolean; onReserve?: (reason: Error) => void }>();
   constructor(private readonly delegate: ModelGateway) {}
 
-  runRead<T>(remaining: () => number | undefined, qualified: () => boolean, work: () => Promise<T>): Promise<T> {
-    const scope = { remaining, qualified, reached: false };
+  runRead<T>(remaining: () => number | undefined, qualified: () => boolean, work: () => Promise<T>, onReserve?: (reason: Error) => void): Promise<T> {
+    const scope = { remaining, qualified, reached: false, ...(onReserve ? {onReserve} : {}) };
     return this.reads.run(scope, async () => {
       try {
         return await work();
@@ -28,7 +28,9 @@ export class DeliveryReservedModelGateway implements ModelGateway {
     };
     if (scope && reserved()) {
       scope.reached = true;
-      return Promise.reject(this.reserveError());
+      const error = this.reserveError();
+      scope.onReserve?.(error);
+      return Promise.reject(error);
     }
     return this.delegate.complete(request, scope && options?.retryReadNetwork
       ? { ...options, canRetry: () => !reserved() && options.canRetry?.() !== false }

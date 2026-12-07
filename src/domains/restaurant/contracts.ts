@@ -178,6 +178,8 @@ export const RESTAURANT_RECEPTION_MODES = [
 export type RestaurantReceptionMode = (typeof RESTAURANT_RECEPTION_MODES)[number];
 
 export interface RestaurantAvailabilityCheck {
+  /** User refreshed a previously displayed booking card. */
+  slotRefresh?: true;
   status: RestaurantAvailabilityCheckStatus;
   /** Never infer walk-in support merely because a booking entry was absent. */
   receptionMode?: RestaurantReceptionMode;
@@ -520,6 +522,8 @@ export interface RestaurantReadExecutionMetadata {
   provider: "GOOGLE_PLACES" | "RESTAURANT_WEBSITE" | "TABLECHECK" | "TABELOG" | "AVAILABILITY_SOURCE_RESOLVER" | "FIXTURE";
   route: RestaurantExecutionRoute;
   latencyMs: number;
+  /** Completed candidate checkpoints within the measured batch wall clock. */
+  candidateTimings?: Array<{candidateId:string;latencyMs:number;modelUsage?:RestaurantReadExecutionMetadata["modelUsage"]}>;
   failureCode?: RestaurantFailureCode;
   /** Router-checkpointed results completed before a bounded reserve stop. */
   reserveReached?: { reason: "MODEL_CALL" | "DELIVERY_TIME"; completedCandidateIds: string[] };
@@ -810,6 +814,10 @@ export interface RestaurantTaskState {
   noVerifiedResult?: { termination: RestaurantReadTermination; endedAt: string; investigatedCandidateIds: string[]; unresolvedCandidateIds: string[]; remainingGaps: string[] };
   /** An explicit user refresh only rechecks previously displayed candidates. */
   refreshRequestedCandidateIds?: string[];
+  /** A booking-card refresh keeps its original presentation while checking one outlet. */
+  slotRefreshCandidateId?: string;
+  /** Prior discoveries are rebound to the edit intent until the first new discovery response. */
+  reusingVisitCandidates?: true;
   /** An explicit recommendation refresh only re-reads facts for displayed candidates. */
   factRefreshRequestedCandidateIds?: string[];
   pendingUserQuestion?: { question: string; relatedFields?: string[] };
@@ -873,6 +881,8 @@ export type RestaurantEvent =
   | (DomainEvent & {
       type: "SEMANTIC_PROPOSAL_COMPILED";
       patch: RestaurantIntentPatch;
+      /** Current semantic edits may rebind a code-validated static candidate pool. */
+      allowVisitReuse?: true;
       /** Code-admitted user choice request; never raw semantic goalBasis or booking authority. */
       userBookingSelection?: { candidateId?: string };
       /** Links party-size diagnostic provenance to the persisted user message, never to provider evidence. */
@@ -915,7 +925,7 @@ export type RestaurantEvent =
   | (DomainEvent & { type: "SELECTION_FEEDBACK_RECORDED"; feedback: string })
   | (DomainEvent & { type: "READ_END_WINDOW_OPENED"; deadlineAt: string; reason: "MODEL_CALL" | "DELIVERY_TIME" })
   | (DomainEvent & { type: "READ_ENDED_NO_VERIFIED_RESULT"; investigatedCandidateIds: string[]; unresolvedCandidateIds: string[]; remainingGaps: string[] })
-  | (DomainEvent & { type: "AVAILABILITY_REFRESH_REQUESTED"; candidateIds: string[] })
+  | (DomainEvent & { type: "AVAILABILITY_REFRESH_REQUESTED"; candidateIds: string[]; targeted?: true })
   | (DomainEvent & { type: "CANDIDATE_FACTS_REFRESH_REQUESTED"; candidateIds: string[] })
   | (DomainEvent & { type: "SEARCH_FAILED"; reason: string; code?: RestaurantFailureCode })
   | (DomainEvent & { type: "AVAILABILITY_FAILED"; reason: string })

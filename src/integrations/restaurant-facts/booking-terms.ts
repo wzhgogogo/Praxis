@@ -117,18 +117,19 @@ export class RestaurantBookingTerms implements RestaurantBookingTermsRead {
     return terms?prepareBookingHandoff({...prepared.source,terms},context)??prepared:prepared;
   });
 
-  async readBookingTerms(view:RestaurantCaseView,deadlineAt:string,parent:AbortSignal):Promise<void>{
-    const selected=view.restaurant.selectedCandidateId,context=view.restaurant.sourceReadContext;
+  async readBookingTerms(view:RestaurantCaseView,deadlineAt:string,parent:AbortSignal,candidateId?:string):Promise<void>{
+    const selected=candidateId??view.restaurant.selectedCandidateId,context=view.restaurant.sourceReadContext;
     if(!selected)return this.record(view,"NOT_SELECTED");
     if(!context)return this.record(view,"NO_CONTEXT");
     if(view.case.phase!=="PRESENT_RESULTS")return this.record(view,"PHASE");
     if(!bookingHandoffCandidateIds(view.case.phase,view.restaurant.presentedCandidateIds,view.restaurant.readyCandidateIds).includes(selected))return this.record(view,"NOT_ELIGIBLE");
     if(!namedOutletCandidateResolved(view.restaurant,selected))return this.record(view,"NAME_UNRESOLVED");
-    if(view.restaurant.intentDraft?.target?.selectionScope!=="SPECIFIC_OUTLET")return this.record(view,"NOT_SPECIFIC");
+    if(candidateId===undefined&&view.restaurant.intentDraft?.target?.selectionScope!=="SPECIFIC_OUTLET")return this.record(view,"NOT_SPECIFIC");
     const prepared=this.readLinks(view).find(item=>item.source.candidateId===selected);
     if(!prepared)return this.record(view,"NO_HANDOFF");
     const source=prepared.source,entry=this.entry(view,source);this.acceptQuestion(view,source,entry);
-    if(entry.attempted)return this.record(view,"ALREADY_ATTEMPTED");
+    if(entry.attempted&&candidateId===undefined)return this.record(view,"ALREADY_ATTEMPTED");
+    if(candidateId!==undefined)Object.assign(entry,{blocked:false,cancellation:undefined,conflict:undefined,card:undefined});
     entry.attempted=true;
     const readDeadline=Date.parse(deadlineAt)-RESTAURANT_READ_CONCLUSION_RESERVE_MS;
     const unavailable=():RestaurantBookingTermsDiagnostic["reason"]|undefined=>

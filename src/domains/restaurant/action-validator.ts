@@ -172,6 +172,8 @@ export function validateRestaurantAction(
   }
   if (action.type === "ANSWER_PAGE_QUESTION") return rejected("CANDIDATE_UNKNOWN", "No explicit displayed-outlet question is pending");
   if (isTerminal(state)) return rejected("TASK_TERMINAL", `Task is terminal in ${state.phase}`);
+  if (state.slotRefreshCandidateId && action.type!=="CHECK_AVAILABILITY")
+    return rejected("REFRESH_TARGET_REQUIRED","Only the displayed restaurant can be refreshed");
   if (restaurantReadClosing(state,now) && !['END_READ','PRESENT_RESULTS'].includes(action.type)) return rejected('READ_TIME_RESERVED','The remaining read budget is reserved for an honest conclusion or qualified presentation');
   if (!restaurantReadActionFits(action.type,budget.remainingAutomaticMs)) return rejected('READ_TIME_RESERVED','The remaining time cannot fit this action median plus the twenty-second conclusion reserve');
   if (action.type === "ASK_USER") return defaultBatchDeliveryWindowActive(state,now) ? rejected('PRESENTATION_READY','Present existing qualified results in the closing window') : { status: "ALLOWED" };
@@ -201,6 +203,14 @@ export function validateRestaurantAction(
     return rejected(action.type === "CHECK_AVAILABILITY" ? "AVAILABILITY_ALREADY_CHECKED" : "FACTS_ALREADY_CHECKED", "Empty-result continuation cannot reinvestigate an already investigated outlet");
 
   if (action.type === "SEARCH_RESTAURANTS") {
+    if (state.reusingVisitCandidates) {
+      const assessment=assessRestaurantRead(state,now);
+      const eligible=distinctDiscoveryResultCandidateIds(state,assessment.presentation.filter(item=>item.eligible).map(item=>item.candidateId));
+      if (eligible.length>=(state.pendingResultBatchTarget??1) || assessment.checkableCandidateIds.length>0
+        && state.intentDraft?.target?.goal==="AVAILABILITY") {
+        return rejected("DISCOVERY_UNAVAILABLE","Check the existing candidates for the updated visit before replenishing");
+      }
+    }
     if (state.factRefreshRequestedCandidateIds?.length) return rejected("REFRESH_TARGET_REQUIRED", "Complete the pending fact refresh for the displayed restaurants first");
     if (defaultBatchDeliveryWindowActive(state, now)) return rejected("PRESENTATION_READY", "The default batch delivery window is open; present the currently eligible results before the read deadline");
     const nativeBlock = discoveryPlanSearchBlockReason(state, now);

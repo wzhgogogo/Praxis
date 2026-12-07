@@ -28,8 +28,8 @@ export interface WorkspaceView {
  progress:{stage?:'UNDERSTANDING'|'FINDING'|'CHECKING';active:boolean;stopped:boolean;discoveredCount?:number;checkedCount?:number};
  scopeNotice?:{message:string};
  readStatus:{kind:'PENDING'|'OUT_OF_SCOPE'|'RESULTS'|'NO_QUALIFIED_RESULTS'|'ALL_SOURCES_FAILED'|'MODEL_FAILURE'|'OTHER_FAILURE';partialSourceFailure:boolean;canContinue:boolean;canRetry:boolean};
- readyCandidateIds:string[];presentedCandidateIds?:string[];candidates:Candidate[];
- availability:Record<string,Offer[]>;availabilityChecks:Record<string,{status:string;displayExpiresAt?:string;evidenceIds:string[]}>;
+ readyCandidateIds:string[];presentedCandidateIds?:string[];slotRefreshCandidateId?:string;candidates:Candidate[];
+ availability:Record<string,Offer[]>;availabilityChecks:Record<string,{status:string;displayExpiresAt?:string;evidenceIds:string[];slotRefresh?:true}>;
  readEvidence:Evidence[];currentFactEvidence:Evidence[];conditionStates?:Record<string,Condition[]>;
  savedCandidates:{candidateId:string;outletName:string;current:boolean;reasonCode?:string}[];
  revisionDiff?:{removed:{candidateId:string;outletName:string;reasonCode:string;sourceUrl?:string}[];added:{candidateId:string;outletName:string}[]};

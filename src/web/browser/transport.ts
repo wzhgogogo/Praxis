@@ -138,7 +138,7 @@ export function flushDeferredView(){
 }
 export function resumeCase(nav:number,caseId:string|undefined){
   if(!currentCase(nav,caseId))return;
-  state.blocked=false;state.researching=false;
+  state.blocked=false;state.researching=false;state.updating=false;
   if(!flushDeferredView())actions.render();
   if(caseId&&pendingStreamRecovery?.nav===nav&&pendingStreamRecovery.caseId===caseId)recoverCaseStream(nav,caseId,true);
 }
@@ -194,7 +194,7 @@ export function accept(view:WorkspaceView){
 }
 export function resetCaseRequests(){
   clearEntryTransition();cancelPreparation();actions.closeAnswer();closeStream();
-  state.researching=false;state.sending=false;state.asking=false;state.askingId=null;state.locating=null;
+  state.researching=false;state.sending=false;state.updating=false;state.asking=false;state.askingId=null;state.locating=null;
   state.blocked=false;state.pendingQuestion=null;
   show('reconnecting',false);clearError();
 }

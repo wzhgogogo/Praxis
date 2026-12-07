@@ -925,7 +925,7 @@ test("selection-session replenishes an inadequate same-condition pool through it
   });
 });
 
-test("selection-session condition revision preserves shortlist memory but performs a fresh authoritative read", async () => {
+test("selection-session visit revision preserves shortlist and qualifies the reusable candidates again", async () => {
   await withDatabase(async ({ database, clock }) => {
     const calls = { model: 0, search: 0, facts: 0, availability: 0 };
     const quota = new PilotReadQuota(new PostgresPilotStore(database),()=>clock.now());
@@ -945,8 +945,8 @@ test("selection-session condition revision preserves shortlist memory but perfor
       assert.equal(view.restaurant.intentDraft?.date, "2026-09-19");
       assert.deepEqual(view.restaurant.shortlistCandidateIds, ["a"]);
       assert.deepEqual(view.restaurant.presentedCandidateIds, ["a", "b", "c"]);
-      assert.equal(view.activities.filter((activity) => activity.type === "SEARCH_COMPLETED").length, 2);
-      assert.deepEqual(calls, { model: 6, search: 2, facts: 0, availability: 0 });
+      assert.equal(view.activities.filter((activity) => activity.type === "SEARCH_COMPLETED").length, 1);
+      assert.deepEqual(calls, { model: 6, search: 1, facts: 3, availability: 0 });
       assert.equal((await database.query<{count:number}>("SELECT count FROM pilot_daily_quota WHERE uid='user-a'")).rows[0]?.count,2);
     } finally { await running.close(); }
   });
@@ -3068,7 +3068,7 @@ test("3B anonymous archive removes original inputs and still permits reads on th
         method:"POST",body:JSON.stringify({requestId:"after-partial-archive",taskVersion:view.case.taskVersion,message:"Make it four on 2026-09-19."}),
       });
       assert.equal(revised.response.status,200);
-      assert.equal(calls.search,2);
+      assert.equal(calls.search,1,"a visit-only revision reuses discovery even after trajectory archiving");
       const steps = await running.application.listAgentTrajectory("user-a",view.case.caseId);
       const priorMax = rest.at(-1)!.stepNumber;
       assert.ok(steps.some(step=>step.stepNumber===priorMax+1),"a new reading appends after the last persisted step");

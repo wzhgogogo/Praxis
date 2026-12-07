@@ -8,7 +8,7 @@ import { bindPhotoGestures, closePhotos, movePhoto, observePhotoCredits, openPho
 import { accept, api, casePath, currentCase, openStream, receiveCase, recoverCaseStream, refreshCaseLinks, reportCaseError, resetCaseRequests, resumeCase, scheduleCaseListSync, updateCases } from "./transport.js";
 import { $, clearError, desktopLayout, element, report, requestId, requireView, show, state, text } from "./runtime.js";
 import { render, renderAnswer, renderConditions, syncCaseTitle } from "./views.js";
-import { availabilityExpired, clearSlotSelection, currentHandoff, forgetSlotSelection, needsSlotReselection, offerFor, selectSlot } from "./selected-slot.js";
+import { availabilityExpired, clearSlotSelection, currentHandoff, forgetSlotSelection, freshOffers, needsSlotReselection, offerFor, selectSlot } from "./selected-slot.js";
 import { closePlans, loadCase, moveCard, newPlan, setView, syncBrand, syncSidebar } from "./navigation.js";
 import { canAskCurrentPlace, canRefresh, canShortlist, candidate, ids } from "./queries.js";
 import { key, savePosition } from "./position.js";
@@ -123,7 +123,7 @@ export async function submitRequirement(message:string,preserveComposer=false){
  if(!message||state.blocked||state.asking)return false;
  $('message').removeAttribute('placeholder');
  const nav=state.nav,old=state.view,caseId=old?.case.caseId,context=viewContext(),draft=$('message').value,startedAt=performance.now();
- clearEntryTransition();state.blocked=true;state.researching=!!old;state.sending=!preserveComposer;clearError();
+ clearEntryTransition();state.blocked=true;state.researching=!!old;state.sending=true;state.updating=!!old;clearError();
  if(!old){state.pendingCase={title:message};if(!preserveComposer)setMessage('');}
  render();
  try{
@@ -138,7 +138,7 @@ export async function submitRequirement(message:string,preserveComposer=false){
   }
   if(!currentCase(nav,caseId)){updateCases(p.view.case);return false;}
   if(caseId)recoverCaseStream(nav,caseId);
-  state.pendingCase=null;state.blocked=false;state.sending=false;
+  state.pendingCase=null;state.blocked=false;state.sending=false;state.updating=false;
   if(!modelFailed&&old&&context.view==='CANDIDATES'&&p.view.restaurant.requirementRevision!==old.restaurant.requirementRevision)forgetSlotSelection();
   if(!old||!modelFailed&&!scopeRejected)state.ui={view:'CANDIDATES',candidateId:null,reselectSlot:false};
   state.detailKey='';state.handoffKey='';
@@ -152,7 +152,7 @@ export async function submitRequirement(message:string,preserveComposer=false){
  }catch(error){
   if(currentCase(nav,caseId)){
     if(!old)clearEntryTransition();
-    state.sending=false;
+    state.sending=false;state.updating=false;
     if(!$('message').value)setMessage(draft);
     await reportCaseError(error,nav,caseId);
   }
@@ -188,12 +188,12 @@ $('bookmark').onclick=async()=>{
 };
 $('previous').onclick=()=>moveCard(-1);$('next').onclick=()=>moveCard(1);
 $('details-button').onclick=()=>setView('DETAILS');$('details-back').onclick=()=>setView('CANDIDATES');$('saved').onclick=()=>setView('SAVED');$('saved-back').onclick=()=>setView('CANDIDATES');$('choose').onclick=prepareBooking;$('handoff-back').onclick=()=>setView('CANDIDATES');
-export async function refreshCase(){
+export async function refreshCase(candidateId?: string){
  if(state.blocked||!state.view)return false;
  const nav=state.nav,caseId=requireView().case.caseId;
  state.blocked=true;state.researching=true;render();
  try{
-  const p=await api<{view:WorkspaceView}>(casePath(caseId)+'/refresh',{method:'POST',body:JSON.stringify({taskVersion:requireView().case.taskVersion,requestId:requestId()})});
+  const p=await api<{view:WorkspaceView}>(casePath(caseId)+'/refresh',{method:'POST',body:JSON.stringify({taskVersion:requireView().case.taskVersion,requestId:requestId(),...(candidateId?{candidateId}:{})})});
   const accepted=receiveCase(p.view,nav,caseId);
   recoverCaseStream(nav,caseId);
   return accepted;
@@ -206,14 +206,17 @@ export function finishPreparation(){
  const pending=state.preparing;if(!pending)return;
  if(!currentCase(pending.nav,pending.caseId)||state.ui.candidateId!==pending.id
   ||!['CANDIDATES','HANDOFF'].includes(state.ui.view)||requireView().restaurant.requirementRevision!==pending.revision){cancelPreparation();return;}
- if(requireView().restaurant.progress.active)return;
+ if(requireView().restaurant.progress.active||requireView().case.taskVersion<=pending.version)return;
  cancelPreparation();
- const matched=offerFor(pending.id);
+ const fresh=freshOffers(pending.id);
+ const matched=fresh.find(offer=>offer.partySize===pending.partySize
+   &&Date.parse(offer.dateTime)===Date.parse(pending.dateTime));
  if(ids().includes(pending.id)&&requireView().restaurant.readyCandidateIds.includes(pending.id)&&matched){
    selectSlot(matched);closeAnswer();state.ui.view='HANDOFF';savePosition();clearError();
  }else{
    if(state.ui.view==='HANDOFF'){state.ui.view='CANDIDATES';state.handoffKey='';}
-   savePosition();report(new Error("Availability couldn't be confirmed. Try again."));
+   savePosition();
+   report(new Error("Availability couldn't be confirmed. Try again."));
  }
 }
 export async function refreshSelectedSlot(){
@@ -221,20 +224,29 @@ export async function refreshSelectedSlot(){
  const id=state.ui.candidateId;if(!id)return;
  const nav=state.nav,caseId=requireView().case.caseId,revision=requireView().restaurant.requirementRevision;
  const old=(requireView().restaurant.availability[id]||[])[0];
+ const selection=state.ui.selectedSlot??old;
+ if(!selection)return;
  if(old&&!state.ui.selectedSlot)selectSlot(old);
- const pending={id,nav,caseId,revision};
+ const pending={id,nav,caseId,revision,version:requireView().case.taskVersion,dateTime:selection.dateTime,partySize:selection.partySize};
  state.preparing=pending;clearError();
- const refreshed=await refreshCase();
+ const refreshed=await refreshCase(id);
  if(!refreshed&&state.preparing===pending){cancelPreparation();if(currentCase(nav,caseId))render();}
 }
 export async function prepareBooking(){
  if(state.blocked||state.preparing||!candidate()||!ids().includes(state.ui.candidateId??''))return;
  const id=state.ui.candidateId;
  if(state.ui.reconfirmSlot||needsSlotReselection(id))return;
- if(!availabilityExpired(id)){const viewed=offerFor(id);if(state.ui.selectedSlot&&!viewed)return;if(viewed)selectSlot(viewed);setView('HANDOFF');return;}
+ if(!availabilityExpired(id)){
+   const r=requireView().restaurant,viewed=offerFor(id);
+   if(!viewed&&(state.ui.selectedSlot||r.intentDraft?.target?.goal==='AVAILABILITY'||id&&r.availabilityChecks[id]?.slotRefresh)){
+     if(!state.ui.selectedSlot)report(new Error("Availability couldn't be confirmed. Try again."));
+     return;
+   }
+   if(viewed)selectSlot(viewed);setView('HANDOFF');return;
+ }
  await refreshSelectedSlot();
 }
-$('refresh').onclick=refreshCase;
+$('refresh').onclick=()=>refreshCase();
 $('answer-close').onclick=closeAnswer;$('answer-backdrop').onclick=closeAnswer;$('answer-dismiss').onclick=closeAnswer;
 let answerDragY:number|null=null;$('answer-dismiss').onpointerdown=event=>{answerDragY=event.clientY;$('answer-dismiss').setPointerCapture(event.pointerId);};
 $('answer-dismiss').onpointerup=event=>{if(answerDragY!==null&&event.clientY-answerDragY>40)closeAnswer();answerDragY=null;};
@@ -251,7 +263,7 @@ export async function findMore(){
   }catch(error){await reportCaseError(error,nav,caseId);}
   finally{resumeCase(nav,caseId);}
 }
-$('find-more').onclick=findMore;$('empty-more').onclick=findMore;$('empty-retry').onclick=refreshCase;$('empty-adjust').onclick=focusAdjustment;
+$('find-more').onclick=findMore;$('empty-more').onclick=findMore;$('empty-retry').onclick=()=>refreshCase();$('empty-adjust').onclick=focusAdjustment;
 export async function depart(event:MouseEvent){
  event.preventDefault();
  if(!state.view||state.blocked||state.preparing||state.ui.reconfirmSlot)return;

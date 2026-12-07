@@ -54,6 +54,7 @@ export interface RestaurantAgentLoopOptions {
   remainingModelCalls?: (taskId: string) => number | undefined;
   /** Observes persisted transitions for a user-visible owner; it cannot change Agent state. */
   onStateUpdated?: (taskId: string) => Promise<void> | void;
+  onReadStage?: (taskId: string, stage: "FINDING" | "CHECKING") => Promise<void> | void;
 }
 
 export type RestaurantAgentLoopResult =
@@ -153,6 +154,7 @@ export class RestaurantAgentLoopCoordinator {
   private readonly createId: IdFactory;
   private readonly onStateUpdated: ((taskId: string) => Promise<void> | void) | undefined;
   private readonly remainingModelCalls: RestaurantAgentLoopOptions["remainingModelCalls"];
+  private readonly onReadStage: RestaurantAgentLoopOptions["onReadStage"];
 
   constructor(
     private readonly runtime: RestaurantAgentLoopRuntime,
@@ -168,6 +170,7 @@ export class RestaurantAgentLoopCoordinator {
     this.timeoutMs = options.timeoutMs;
     this.createId = createId;
     this.onStateUpdated = options.onStateUpdated;
+    this.onReadStage = options.onReadStage;
     this.remainingModelCalls = options.remainingModelCalls;
   }
 
@@ -323,7 +326,15 @@ export class RestaurantAgentLoopCoordinator {
         snapshot = after.snapshot;
       }
       const context = projectRestaurantAgentContext(snapshot.domainState, this.clock.now().toISOString(),{ remainingAutomaticMs: Math.max(0, deadlineAt.valueOf() - this.clock.now().valueOf()) });
-      const decision = await this.boundedDecision({
+      const slotRefreshCandidateId = snapshot.domainState.slotRefreshCandidateId;
+      const reused = snapshot.domainState.reusingVisitCandidates && snapshot.domainState.intentDraft?.target?.goal==="AVAILABILITY"
+        && !Object.keys(snapshot.domainState.availabilityChecks).length
+        ? assessRestaurantRead(snapshot.domainState,this.clock.now().toISOString()).checkableCandidateIds.slice(0,2) : [];
+      const checkIds = slotRefreshCandidateId ? [slotRefreshCandidateId] : reused;
+      const decision = checkIds.length
+        ? {status:"PROPOSED" as const,action:{type:"CHECK_AVAILABILITY" as const,candidateIds:checkIds},
+            decisionSummary:slotRefreshCandidateId?"User refreshed this displayed restaurant.":"Recheck known candidates against the updated visit.",modelAttempt:undefined}
+        : await this.boundedDecision({
         taskId,
         context,
         recentExecutionHistory,
@@ -347,7 +358,7 @@ export class RestaurantAgentLoopCoordinator {
             ? {
                 agentAction: decision.action,
                 ...(decision.decisionSummary ? { decisionSummary: decision.decisionSummary } : {}),
-                modelAttempt: decision.modelAttempt,
+                ...(decision.modelAttempt ? {modelAttempt:decision.modelAttempt} : {}),
               }
             : decision.status === "INVALID_MODEL_OUTPUT" && decision.modelAttempt
               ? { modelAttempt: decision.modelAttempt }
@@ -392,7 +403,7 @@ export class RestaurantAgentLoopCoordinator {
       if (verdict.status === "REJECTED") {
         if (verdict.code === "READ_TIME_RESERVED" && snapshot.domainState.readEndWindow) {
           const done = await this.terminate(snapshot, deadlineAt, base, "NO_PROGRESS", verdict.reason, {
-            agentAction: decision.action, modelAttempt: decision.modelAttempt, actionValidation: verdict,
+            agentAction: decision.action, ...(decision.modelAttempt ? {modelAttempt:decision.modelAttempt} : {}), actionValidation: verdict,
           });
           return { status: done ? "TERMINAL" : "NO_PROGRESS", steps: step + 1 };
         }
@@ -404,7 +415,7 @@ export class RestaurantAgentLoopCoordinator {
           ...base,
           agentAction: decision.action,
           ...(decision.decisionSummary ? { decisionSummary: decision.decisionSummary } : {}),
-          modelAttempt: decision.modelAttempt,
+          ...(decision.modelAttempt ? {modelAttempt:decision.modelAttempt} : {}),
           actionValidation: verdict,
           stateVersionAfter: snapshot.version,
           stateHashAfter: stateHash(snapshot.domainState),
@@ -445,12 +456,16 @@ export class RestaurantAgentLoopCoordinator {
         const detail = "DELIVERY_RESERVE_REACHED: source read stopped before the reserved result-delivery window";
         const observationType = decision.action.type === "CHECK_AVAILABILITY" ? "AVAILABILITY_UNKNOWN"
           : decision.action.type === "INVESTIGATE_CANDIDATE_FACTS" ? "CANDIDATE_FACTS_UNKNOWN" : "DISCOVERY_FAILED";
-        if (persistStep) await this.trajectories.append({ ...base, agentAction: decision.action, modelAttempt: decision.modelAttempt,
+        if (persistStep) await this.trajectories.append({ ...base, agentAction: decision.action, ...(decision.modelAttempt ? {modelAttempt:decision.modelAttempt} : {}),
           actionValidation: verdict, observation: { type: observationType, detail },
           stateVersionAfter: snapshot.version, stateHashAfter: stateHash(snapshot.domainState), stepOutcome: "EXECUTION_FAILURE" });
         recentExecutionHistory.push({ type: "DELIVERY_RESERVE_REACHED", detail });
       };
       try {
+        if (readAction) {
+          try { await this.onReadStage?.(taskId,decision.action.type==="SEARCH_RESTAURANTS"?"FINDING":"CHECKING"); }
+          catch { /* Progress observers do not change an authorized action. */ }
+        }
         execution = await this.router.execute(
           decision.action,
           snapshot.domainState,
@@ -478,7 +493,7 @@ export class RestaurantAgentLoopCoordinator {
         const code = error && typeof error === "object" && "code" in error && typeof error.code === "string"
           ? restaurantFailureCode(error.code, "AGENT_EXECUTION_FAILED") : "AGENT_EXECUTION_FAILED";
         if (code === "MODEL_CALL_BUDGET_EXHAUSTED" || code === "BROWSER_GLOBAL_MODEL_BUDGET_EXCEEDED") {
-          const completed = await this.terminate(snapshot, deadlineAt, base, "STEP_LIMIT", `${code}: ${reason}`, { agentAction: decision.action, modelAttempt: decision.modelAttempt, actionValidation: verdict });
+          const completed = await this.terminate(snapshot, deadlineAt, base, "STEP_LIMIT", `${code}: ${reason}`, { agentAction: decision.action, ...(decision.modelAttempt ? {modelAttempt:decision.modelAttempt} : {}), actionValidation: verdict });
           return { status: completed ? "TERMINAL" : "STEP_LIMIT", steps: step + 1 };
         }
         const after = await this.dispatch(snapshot, { type: "AGENT_EXECUTION_FAILED", code, reason }, "SYSTEM");
@@ -486,7 +501,7 @@ export class RestaurantAgentLoopCoordinator {
           ...base,
           agentAction: decision.action,
           ...(decision.decisionSummary ? { decisionSummary: decision.decisionSummary } : {}),
-          modelAttempt: decision.modelAttempt,
+          ...(decision.modelAttempt ? {modelAttempt:decision.modelAttempt} : {}),
           actionValidation: verdict,
           causalRefs: mergeCausalRefs(base.causalRefs, after.causalRefs),
           stateVersionAfter: after.snapshot.version,
@@ -507,8 +522,15 @@ export class RestaurantAgentLoopCoordinator {
           execution.observation.detail = `DELIVERY_RESERVE_REACHED: ${execution.observation.detail}`;
         }
       }
-      // A returned Router event contains checkpointed completed outlets even if the reserve fired.
-      if (signal?.aborted) return this.abort(snapshot, taskId, step + 1, base, signal, deadlineAt);
+      // Admit completed checkpoints only against the snapshot that owned
+      // the source action. A concurrent edit must never receive old evidence.
+      if (signal?.aborted) {
+        if (execution.availabilityStop === "CANCELLED" && execution.event?.type === "AVAILABILITY_CHECKED") {
+          try { snapshot = (await this.dispatch(snapshot,execution.event,"ADAPTER")).snapshot; }
+          catch (error) { if (!(error instanceof StaleTaskVersionError)) throw error; }
+        }
+        return this.abort(snapshot, taskId, step + 1, base, signal, deadlineAt);
+      }
 
       const after = execution.event
         ? await this.dispatch(snapshot, execution.event, execution.route === "STRUCTURED_ADAPTER" || execution.route === "GENERIC_BROWSER" ? "ADAPTER" : "SYSTEM", undefined,
@@ -525,7 +547,7 @@ export class RestaurantAgentLoopCoordinator {
         ...base,
         agentAction: decision.action,
         ...(decision.decisionSummary ? { decisionSummary: decision.decisionSummary } : {}),
-        modelAttempt: decision.modelAttempt,
+        ...(decision.modelAttempt ? {modelAttempt:decision.modelAttempt} : {}),
         actionValidation: verdict,
         ...(execution.route ? { executionRoute: execution.route } : {}),
         ...(execution.executionMetadata ? { executionMetadata: execution.executionMetadata } : {}),
@@ -545,6 +567,12 @@ export class RestaurantAgentLoopCoordinator {
       }
       if (outcome === "TERMINAL") return { status: "TERMINAL", steps: step + 1 };
       if (outcome === "WAITING_USER") return { status: "WAITING_USER", steps: step + 1 };
+      if (execution.availabilityStop === "BUDGET") {
+        stepNumber += 1;
+        const completed=await this.terminate(after.snapshot,deadlineAt,this.base(taskId,stepNumber,after.snapshot),
+          "STEP_LIMIT",execution.failure?.reason ?? "Availability model budget exhausted");
+        return {status:completed?"TERMINAL":"STEP_LIMIT",steps:step+1};
+      }
       if (execution.failure?.terminal) {
         stepNumber += 1;
         await this.terminate(

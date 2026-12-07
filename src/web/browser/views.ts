@@ -43,18 +43,23 @@ function renderCaseTitle(value: string, plan?: typeof titlePlan) {
 export function renderProgress(){
  const view=state.deferredView?.view??state.view;
  const pending=state.pendingCase,preview=state.preview,r=view?.restaurant,p=r?.progress??{active:false,stopped:false};
+ const updating=!!state.updating&&(!p.active||p.stage==='UNDERSTANDING');
  const understanding=p.stage==='UNDERSTANDING'||!p.stage&&view?.case.phase==='UNDERSTANDING';
- const active=!!pending||!!preview||understanding||!!(p.active&&!p.stopped&&!['MODEL_FAILURE','NO_QUALIFIED_RESULTS','ALL_SOURCES_FAILED','OTHER_FAILURE'].includes(r?.readStatus.kind??'PENDING'));
+ const active=updating||!!pending||!!preview||understanding||!!(p.active&&!p.stopped&&!['MODEL_FAILURE','NO_QUALIFIED_RESULTS','ALL_SOURCES_FAILED','OTHER_FAILURE'].includes(r?.readStatus.kind??'PENDING'));
  const hasCard=p.stage!=='FINDING'&&!understanding&&!pending&&state.ui.view==='CANDIDATES'&&(!preview||preview.phase==='card')&&!!candidate();
  show('progress',active);$('progress').classList.toggle('has-card',hasCard);$('brand').classList.toggle('working',active);show('stop',!pending&&!preview&&!!p.active&&active);$('stop').disabled=state.blocked;
  text('stop',hasCard?'Stop searching':'Stop');
  if(!active)return;
  let rows:Array<[string,string,boolean,number?]>;
- if(hasCard)rows=[['check','Looking for more options',false,preview?Math.min(1,p.checkedCount||0):p.checkedCount]];
+ if(updating)rows=[['request','Updating your request',false]];
+ else if(hasCard)rows=[['check',r?.slotRefreshCandidateId?'Checking availability':'Looking for more options',false,preview?Math.min(1,p.checkedCount||0):p.checkedCount]];
  else if(pending||understanding||preview&&preview.phase==='understanding')rows=[['request','Understanding your request',false]];
  else if(preview)rows=[['request','Request understood',true],['search',preview.phase==='finding'?'Finding places':'Places found',preview.phase!=='finding']];
- else rows=[['request','Request understood',true],['search',(p.discoveredCount??0)>0?'Places found':'Finding places',(p.discoveredCount??0)>0]];
- if(!hasCard&&!pending&&!understanding&&(!preview&&(p.discoveredCount??0)>0||preview&&['checking','card'].includes(preview.phase))){
+ else {
+  rows=[['request','Request understood',true]];
+  if(p.stage!=='CHECKING'||p.discoveredCount)rows.push(['search',p.stage==='FINDING'||!p.discoveredCount?'Finding places':'Places found',p.stage!=='FINDING'&&!!p.discoveredCount]);
+ }
+ if(!updating&&!hasCard&&!pending&&!understanding&&(!preview&&(p.stage==='CHECKING'||(p.discoveredCount??0)>0)||preview&&['checking','card'].includes(preview.phase))){
   const label=r?.intentDraft?.target?.goal==='RECOMMENDATION'?'Checking details':'Checking availability';
   rows.push(['check',label,false,preview?(preview.phase==='checking'?0:Math.min(1,p.checkedCount||0)):p.checkedCount]);
  }

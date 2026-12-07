@@ -374,6 +374,7 @@ interface ActiveRead {
   readonly questionRequestId?: string;
   readRunId: string;
   startedVersion: number;
+  sourceStage?: "FINDING" | "CHECKING";
   controller: AbortController;
   completion: Promise<void>;
   record: ConversationRecord;
@@ -524,6 +525,13 @@ export class PersistentRestaurantAgentApplication {
         ...(options.modelRunBudget?.remainingCalls ? {
           remainingModelCalls: (taskId: string) => options.modelRunBudget!.remainingCalls!(taskId),
         } : {}),
+        onReadStage: async (taskId,stage)=>{
+          const handle = this.currentRead(taskId,true);
+          if (!handle || handle.controller.signal.aborted) return;
+          handle.sourceStage=stage;
+          this.readQuota?.phase(taskId,stage);
+          await this.notifyCaseUpdate(handle.record);
+        },
         onStateUpdated: async (taskId) => {
           await suppliedStateObserver?.(taskId);
           const active = this.activeReads.get(taskId);
@@ -959,6 +967,7 @@ export class PersistentRestaurantAgentApplication {
     caseId: string;
     requestId: string;
     expectedVersion: number;
+    candidateId?: string;
   }): Promise<RestaurantCaseView> {
     const record = await this.requireCase(input.userId, input.caseId);
     const priorActive = this.currentRead(record.rootTaskId, true);
@@ -967,13 +976,15 @@ export class PersistentRestaurantAgentApplication {
     if ((await this.runtime.listEvents(record.rootTaskId)).some(event => event.id === eventId)) return this.project(record);
     if (snapshot.domainState.pageQuestion && !snapshot.domainState.pageQuestion.result) throw new Error("Finish or cancel the current restaurant question first");
     if (snapshot.version !== input.expectedVersion) throw new StaleTaskVersionError(input.expectedVersion, snapshot.version);
-    if (!priorActive && canRetryFailedRestaurantRead(snapshot.domainState)) {
+    if (!input.candidateId && !priorActive && canRetryFailedRestaurantRead(snapshot.domainState)) {
       return this.retryFailedRead(record, input, snapshot, "Try again");
     }
     const target = (state: RestaurantTaskState) => {
-      const retry = failedSourceRetryCandidateIds(state, this.clock.now().toISOString());
       const presented = state.phase === "PRESENT_RESULTS" ? state.presentedResults?.candidateIds : undefined;
-      return { retry, presented };
+      if (input.candidateId !== undefined) {
+        return {retry:[], presented:presented?.filter(id=>id===input.candidateId)};
+      }
+      return {retry:failedSourceRetryCandidateIds(state,this.clock.now().toISOString()),presented};
     };
     const originalTarget = target(snapshot.domainState);
     const { retry, presented } = originalTarget;
@@ -991,10 +1002,11 @@ export class PersistentRestaurantAgentApplication {
       // live slot is an inventory claim and must be refreshed as inventory.
       // Other shown recommendation candidates retain their ordinary bounded fact
       // refresh rather than forcing an availability read without visit inputs.
-      const refreshSlots = retry.length > 0 || candidateIdsWithDisplayedSlots.length > 0 || validated.domainState.intentDraft?.target?.goal === "AVAILABILITY";
+      const refreshSlots = input.candidateId !== undefined || retry.length > 0 || candidateIdsWithDisplayedSlots.length > 0 || validated.domainState.intentDraft?.target?.goal === "AVAILABILITY";
       const result = await this.runtime.dispatch(
         this.userEvent(validated, input.requestId, refreshSlots
-          ? { type: "AVAILABILITY_REFRESH_REQUESTED", candidateIds: retry.length ? retry : candidateIdsWithDisplayedSlots.length ? candidateIdsWithDisplayedSlots : candidateIds }
+          ? { type: "AVAILABILITY_REFRESH_REQUESTED", candidateIds: retry.length ? retry : candidateIdsWithDisplayedSlots.length ? candidateIdsWithDisplayedSlots : candidateIds,
+              ...(input.candidateId !== undefined ? {targeted:true} : {}) }
           : { type: "CANDIDATE_FACTS_REFRESH_REQUESTED", candidateIds: [...candidateIds] }),
         validated.version,
       );
@@ -1411,7 +1423,7 @@ export class PersistentRestaurantAgentApplication {
 
   private publishCommittedRead(handle: ActiveRead, snapshot: TaskSnapshot<RestaurantTaskState, RestaurantOutcome>): void {
     const readRunId = restaurantInvestigationReadRunId(snapshot.domainState, snapshot.runId);
-    if (snapshot.domainState.phase === "UNDERSTANDING" && handle.readRunId !== readRunId) {
+    if ((snapshot.domainState.phase === "UNDERSTANDING" || snapshot.domainState.reusingVisitCandidates) && handle.readRunId !== readRunId) {
       this.readQuota?.bindEditInvestigation(snapshot.id, readRunId);
     }
     handle.committed = true;
@@ -1436,7 +1448,7 @@ export class PersistentRestaurantAgentApplication {
     if (this.workspaceMode === "FIXTURE") {
       const read = async () => {
         const result = await this.agentLoop.run(record.rootTaskId, runDeadlineSignal, readDeadline, userSelection);
-        if(!questionDeadline)await this.bookingTerms?.readBookingTerms?.(await this.project(record), readDeadline.toISOString(), runDeadlineSignal ?? new AbortController().signal);
+        if(!questionDeadline)await this.bookingTerms?.readBookingTerms?.(await this.project(record), readDeadline.toISOString(), runDeadlineSignal ?? new AbortController().signal, started.domainState.slotRefreshCandidateId);
         return result;
       };
       const finishQuota = this.readQuota?.retain();
@@ -1476,7 +1488,7 @@ export class PersistentRestaurantAgentApplication {
           const result = await this.agentLoop.run(record.rootTaskId, signal, readDeadline, userSelection);
           if (result.status !== "TERMINAL" && result.status !== "WAITING_USER") failureCode = "READ_" + result.status;
           // Keep B1 enrichment in the same browser budget/session ownership as the loop.
-          if(!questionDeadline)await this.bookingTerms?.readBookingTerms?.(await this.project(record), readDeadline.toISOString(), signal);
+          if(!questionDeadline)await this.bookingTerms?.readBookingTerms?.(await this.project(record), readDeadline.toISOString(), signal, started.domainState.slotRefreshCandidateId);
         };
         await (questionDeadline ? read() : this.agentLoop.withReadRun(read, record.rootTaskId));
       } catch (error) {
@@ -1689,11 +1701,11 @@ export class PersistentRestaurantAgentApplication {
     const pendingQuestion=!!state.pageQuestion&&!state.pageQuestion.result;
     const reading=!!readHandle&&!readHandle.controller.signal.aborted&&(semanticPending||state.phase!=="NEEDS_INPUT"&&(this.activeReads.has(record.rootTaskId)||pendingQuestion||["UNDERSTANDING","SEARCHING","SELECTION_REQUIRED"].includes(state.phase)));
     const finding = requestEvents[0]?.event.type === "FAILED_READ_RETRY_REQUESTED"
-      || semanticStart >= 0 && events[semanticStart]?.event.type === "SEMANTIC_PROPOSAL_COMPILED";
+      || !state.reusingVisitCandidates && semanticStart >= 0 && events[semanticStart]?.event.type === "SEMANTIC_PROPOSAL_COMPILED";
     const stage:RestaurantCaseView['restaurant']['progress']['stage']=!reading?undefined:semanticPending?'UNDERSTANDING'
-      :finding && !requestEvents.some(e => e.event.type === "SEARCH_COMPLETED") ? "FINDING" : "CHECKING";
+      :readHandle?.sourceStage ?? (finding && !requestEvents.some(e => e.event.type === "SEARCH_COMPLETED") ? "FINDING" : "CHECKING");
     const workspaceRead = projectWorkspaceRead({ state, events, qualifiedCandidateIds, readyCandidateIds,
-      openableCandidateIds: state.phase === "PRESENT_RESULTS" ? presentedCandidateIds ?? [] : readyCandidateIds,
+      openableCandidateIds: state.phase === "PRESENT_RESULTS" || state.slotRefreshCandidateId ? presentedCandidateIds ?? [] : readyCandidateIds,
       active: reading, now: this.clock.now().toISOString() });
     const canDisplayCandidates = state.phase !== "FAILED" || state.failure?.code !== "SEMANTIC_INTERPRETATION_FAILED";
     const draft = state.intentDraft;
@@ -1772,6 +1784,7 @@ export class PersistentRestaurantAgentApplication {
         missingRequiredFields: missingBlockingFields(state.intentDraft ?? {}),
         searchRevision: state.searchRevision,
         readyCandidateIds: canDisplayCandidates ? readyCandidateIds : [],
+        ...(state.slotRefreshCandidateId ? {slotRefreshCandidateId:state.slotRefreshCandidateId} : {}),
         progress: {active:reading,...(stage?{stage}:{}), stopped:!pendingQuestion&&requestEvents.some(item => item.event.type === "AGENT_LOOP_TERMINATED" && item.event.termination === "CANCELLED"),
           ...(requestEvents.some(item => item.event.type === "SEARCH_COMPLETED") ? {discoveredCount:state.candidates.length} : {}),
           ...(checked.size ? {checkedCount:checked.size} : {})},

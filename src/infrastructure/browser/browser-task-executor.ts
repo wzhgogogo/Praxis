@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   acquireSourceRead, assertSourceNotCooling, isRateLimitedSource, isSourceResponse,
   MAX_RATE_LIMIT_RETRY_MS, recordSourceRateLimit, sourceCooldownRemaining, type RateLimitedSource,
@@ -33,6 +34,7 @@ type BrowserOperationTiming = { name: BrowserTimedOperation; durationMs: number 
 
 export interface BrowserExecutionDiagnostic {
   candidateId?: string;
+  sessionRef?: string;
   source: string;
   stage: "DISCOVERY" | "IDENTITY" | "AVAILABILITY" | "FACTS";
   event: "CANDIDATE_STARTED" | "CANDIDATE_FINISHED" | "PROVIDER_STARTED" | "PROVIDER_FINISHED"
@@ -350,6 +352,18 @@ function toObservedTargets(controls: BrowserPageControl[], revision: number, exp
  * A bounded, reusable browser session for one Restaurant availability read.
  * It deliberately has no Restaurant evidence or State knowledge.
  */
+const browserDecisionSnapshot = new AsyncLocalStorage<BrowserSnapshot>();
+
+/** The observation supplied to the current model call, for offline recording. */
+export function currentBrowserDecisionSnapshot(): BrowserSnapshot | undefined {
+  return browserDecisionSnapshot.getStore();
+}
+
+/** Trace-only join key. The runtime session identifier stays private. */
+export function browserTraceSessionRef(sessionId: string): string {
+  return createHash("sha256").update(sessionId).digest("hex").slice(0, 24);
+}
+
 export class BrowserTaskExecutor {
   private sessionSource: BrowserExecutionDiagnostic["source"] | undefined;
   private readonly parkedSessions = new Map<BrowserExecutionDiagnostic["source"], {session:BrowserSession;signal:AbortSignal|undefined;cleanup:(()=>void)|undefined;unsettled:boolean; responseScope?: object | undefined}>();
@@ -890,11 +904,13 @@ export class BrowserTaskExecutor {
         this.options.maxModelCallsTotal,
         this.budget.maxModelCalls ?? Number.POSITIVE_INFINITY,
       );
-      if (this.budget.totalModelCalls >= runModelCeiling) {
+      const assertSharedModelSlot = () => {
+        if (this.budget.totalModelCalls < runModelCeiling) return;
         const error = new BrowserRuntimeError("BROWSER_GLOBAL_MODEL_BUDGET_EXCEEDED", "Shared browser-model budget exhausted for this read run");
         this.recordLifecycleFailure(input.source, input.stage, "BUDGET_EXHAUSTED", error);
         throw error;
-      }
+      };
+      assertSharedModelSlot();
       if (this.modelCalls >= (this.options.maxModelCallsPerCandidate)) {
         this.recordBudgetExhausted(input, "MODEL_BUDGET_EXHAUSTED");
         return { status: "BUDGET_EXCEEDED", snapshot, controls: [] };
@@ -955,11 +971,16 @@ export class BrowserTaskExecutor {
       if (pendingParty) progress = "PARTY_SIZE_NOT_CONFIRMED: no unique selected value in the clicked control group confirms the requested guest count. Read the current selected values; unrelated page changes are not confirmation.";
       let action: BrowserReadAction;
       const month = displayedCalendarMonth(observation.controls);
+      // Another candidate can consume the shared slot during observation.
+      // Recheck and charge synchronously before any model invocation.
+      this.assertActive(input.signal);
+      assertSharedModelSlot();
       try {
         this.modelCalls += 1;
         this.budget.totalModelCalls += 1;
         this.record({ source: input.source, stage: input.stage, event: "MODEL_DECISION_STARTED", detail: "MODEL_DECISION" });
-        action = await this.bounded(input, "MODEL_DECISION", modelSignal => this.options.modelDecision!.decide({
+        action = await this.bounded(input, "MODEL_DECISION", modelSignal => browserDecisionSnapshot.run(
+          observation.snapshot, () => this.options.modelDecision!.decide({
           taskId: input.taskId,
           history: structuredClone(history),
           source: input.source,
@@ -993,7 +1014,7 @@ export class BrowserTaskExecutor {
             this.budget.totalModelCalls += 1;
             return true;
           },
-        }));
+        })));
         const wire = this.options.modelDecision!.takeLastWireRecord?.();
         if (wire) this.record({ source: input.source, stage: input.stage, event: "MODEL_WIRE", url: snapshot.url, detail: this.replayWireDetail(wire, actionTargets) });
         this.record({ source: input.source, stage: input.stage, event: "MODEL_DECISION_FINISHED", detail: "MODEL_DECISION" });
@@ -2088,6 +2109,7 @@ export class BrowserTaskExecutor {
         ...input,
         effectiveLimits: { maxAutomaticElapsedMs: this.options.maxAutomaticElapsedMs, maxModelCallsPerCandidate: this.options.maxModelCallsPerCandidate, maxModelCallsTotal: Math.min(this.options.maxModelCallsTotal, this.budget.maxModelCalls ?? Infinity), maxOperationsPerCandidate: this.options.maxOperationsPerCandidate, maxAdvanceStepsPerAction:this.options.maxAdvanceStepsPerAction??this.options.maxOperationsPerCandidate },
         ...(this.candidateId ? { candidateId: this.candidateId } : {}),
+        ...(this.session?.metadata.sessionId ? {sessionRef:browserTraceSessionRef(this.session.metadata.sessionId)} : {}),
         elapsedMs: now - this.startedAt,
         lifecycle: {
           outcome: input.lifecycle?.outcome ?? defaultOutcome,

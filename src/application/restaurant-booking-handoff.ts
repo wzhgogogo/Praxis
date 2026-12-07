@@ -12,7 +12,7 @@ export interface RestaurantBookingTermsDiagnostic {
   topic?:"cancellation"|"card";answerReason?:string;pageCount?:number;boundPageCount?:number;
 }
 export interface RestaurantBookingTermsRead {
-  readBookingTerms(view: RestaurantCaseView, deadlineAt: string, signal: AbortSignal): Promise<void>;
+  readBookingTerms(view: RestaurantCaseView, deadlineAt: string, signal: AbortSignal, candidateId?: string): Promise<void>;
   readBookingTermsDiagnostics?(rootTaskId:string):RestaurantBookingTermsDiagnostic[];
 }
 

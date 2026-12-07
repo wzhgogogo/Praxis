@@ -541,8 +541,8 @@ test("Router partial-port contract: default delivery keeps a produced source-bac
   const availability = { executionRoute: "GENERIC_BROWSER" as const,
     async check(request: import("../domains/restaurant/contracts.js").RestaurantAvailabilityRequest, actionSignal: AbortSignal) {
       calls += 1;
-      if (calls === 2) {
-        signalSecond();
+      if (calls >= 2) {
+        if (calls === 3) signalSecond();
         await new Promise<void>((resolve) => {
           if (actionSignal.aborted) resolve();
           else actionSignal.addEventListener("abort", () => resolve(), { once: true });
@@ -587,7 +587,7 @@ test("Router partial-port contract: default delivery keeps a produced source-bac
   assert.equal(result.status, "TERMINAL", JSON.stringify({ actions, calls, phase: final.phase }));
   assert.equal(final.phase, "PRESENT_RESULTS");
   assert.deepEqual(final.selectionSession?.resultBatchTarget, { candidateCount: 3, met: false });
-  assert.equal(calls, mode === "slow-read" ? 2 : 1, "the read must not consume the delivery reserve");
+  assert.equal(calls, mode === "slow-read" ? 3 : 1, "both admitted candidates stop at the shared delivery reserve");
   assert.equal(currentTime, started + (mode === "slow-read" ? 280_000 : 256_000));
   assert.equal(composition.trajectories.steps.some((item) => item.observation?.detail.startsWith("DELIVERY_RESERVE_REACHED")), mode === "slow-read");
   });
@@ -849,15 +849,23 @@ test("Router partial-port contract: reserve checkpoints retain completed outlets
     const budget=new RunBoundedModelGateway(delegate,mode==="empty-call"?8:mode.endsWith("-time")?50:12,500_000);
     const reserved=new DeliveryReservedModelGateway(budget);
     const sourceCalls=async(signal:AbortSignal)=>{
-      inspected++;
+      const ordinal=++inspected;
       if(mode.endsWith("-time")){
-        if(inspected===1)instant=started+205_000;
-        if(inspected===3)await new Promise<never>((_,reject)=>{
-          signalThird();
+        if(ordinal===1)instant=started+205_000;
+        if(ordinal>=3)await new Promise<never>((_,reject)=>{
+          if(ordinal===(mode==="availability-time"?4:3))signalThird();
           const abort=()=>{instant=started+280_000;reject(signal.reason)};
           if(signal.aborted)abort();else signal.addEventListener("abort",abort,{once:true});
         });
-      }else if(inspected===(mode==="empty-call"?1:2))for(let n=0;n<15;n++)await reserved.complete({taskId,purpose:"checkpoint-read",promptVersion:"fixture",messages:[],responseFormat:"JSON_OBJECT",outputSchema:{name:"fixture",version:"1"},timeoutMs:1000,fallback:"FAIL_CLOSED"});
+      }else{
+        if(mode==="availability-call"&&ordinal===3)await new Promise<never>((_,reject)=>{
+          if(signal.aborted)reject(signal.reason);else signal.addEventListener("abort",()=>reject(signal.reason),{once:true});
+        });
+        if(ordinal===(mode==="empty-call"?1:2)){
+          if(mode==="availability-call")await new Promise<void>(resolve=>setImmediate(resolve));
+          for(let n=0;n<15;n++)await reserved.complete({taskId,purpose:"checkpoint-read",promptVersion:"fixture",messages:[],responseFormat:"JSON_OBJECT",outputSchema:{name:"fixture",version:"1"},timeoutMs:1000,fallback:"FAIL_CLOSED"});
+        }
+      }
     };
     const availability={executionRoute:"GENERIC_BROWSER" as const,async check(request:import("../domains/restaurant/contracts.js").RestaurantAvailabilityRequest,signal:AbortSignal){
       const outputs:Array<ReturnType<typeof groundTableCheckAvailability>>=[];

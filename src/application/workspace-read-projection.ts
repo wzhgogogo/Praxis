@@ -122,7 +122,7 @@ export function projectWorkspaceRead(input: {
     ...Object.values(state.factChecks ?? {}).flatMap(check => check.sourceAttempts ?? [])];
   const unchecked = attempts.some(attempt => ["FAILED", "UNKNOWN", "SOURCE_UNSUPPORTED"].includes(attempt.outcome));
   // Displayed cards can remain browsable after their inventory expires.
-  const hasResults = !semanticFailed && (state.phase === "PRESENT_RESULTS" ? openable.size > 0
+  const hasResults = !semanticFailed && (state.phase === "PRESENT_RESULTS" || state.slotRefreshCandidateId ? openable.size > 0
     : state.phase !== "NO_VERIFIED_RESULT" && ready.size > 0);
   const scopeEvent = group.events.findLast(event => event.type === "OUT_OF_SCOPE_REQUEST_REJECTED"
     || event.type === "SEMANTIC_PROPOSAL_COMPILED" && restaurantIntentPatchHasChanges(event.patch)
