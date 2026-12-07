@@ -230,7 +230,12 @@ export async function refreshSelectedSlot(){
  const pending={id,nav,caseId,revision,version:requireView().case.taskVersion,dateTime:selection.dateTime,partySize:selection.partySize};
  state.preparing=pending;clearError();
  const refreshed=await refreshCase(id);
- if(!refreshed&&state.preparing===pending){cancelPreparation();if(currentCase(nav,caseId))render();}
+ if(state.preparing!==pending)return;
+ if(!refreshed){cancelPreparation();if(currentCase(nav,caseId))render();return;}
+ const view=requireView();
+ if(view.case.taskVersion<=pending.version&&!view.restaurant.progress.active){
+   cancelPreparation();report(new Error("Availability couldn't be confirmed. Try again."));render();
+ }
 }
 export async function prepareBooking(){
  if(state.blocked||state.preparing||!candidate()||!ids().includes(state.ui.candidateId??''))return;

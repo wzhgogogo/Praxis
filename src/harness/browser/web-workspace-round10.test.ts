@@ -481,15 +481,16 @@ for (const bufferSse of [true, false]) {
 }
 
 test("Round11/14 UI: qualified prior outlets return in Find more, then exhaustion hides archived additions", { timeout: 30_000 }, async () => {
-  await fixture({ extraCandidates: true, checkWholePool: true, laterBatchFirstOnRevision: true }, async (page, host) => {
+  await fixture({ extraCandidates: true, checkWholePool: true, laterBatchFirstOnRevision: true, revisionCuisine: true }, async (page, host) => {
     await signin(page);
     const { view } = await createPlan(page, "Dinner in Tokyo");
     const before = await host.application.getCase(userId, view.case.caseId);
     const prior = before.restaurant.presentedCandidateIds!;
     assert.equal(prior.length, 3);
-    await updateRequirement(page, "Make it three people");
+    await updateRequirement(page, "Make it three people and look for tempura");
     await page.getByRole("button", { name: "3 guests", exact: true }).waitFor();
     await ready(page);
+    assert.equal(host.searches.at(-1)?.intent.criteria.some(criterion=>criterion.text==="tempura"),true);
     await page.getByText("3 new places", { exact: true }).waitFor();
     const revised = await host.application.getCase(userId, view.case.caseId);
     assert.ok(prior.every(id => revised.restaurant.readyCandidateIds.includes(id)));

@@ -526,12 +526,12 @@ test('Workspace booking refresh '+desktopViewport.name+': stale browsing stays a
   await page.locator('#choose').click();await page.getByText('Sources unavailable',{exact:true}).waitFor();assert.equal(await page.locator('#handoff').isVisible(),false);assert.equal(refreshes,1);await page.unroute('**/refresh');
   await page.route('**/refresh',r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({view:initial})}));
   await page.locator('#choose').click();await page.getByText("Availability couldn't be confirmed. Try again.",{exact:true}).waitFor();assert.equal(await page.locator('#handoff').isVisible(),false);assert.equal(refreshes,2);await page.unroute('**/refresh');
-  host.hold();await page.locator('#choose').evaluate(b=>{(b as HTMLButtonElement).click();(b as HTMLButtonElement).click();});await host.waitForCheck();
+  host.hold(initial.restaurant.presentedCandidateIds[0]);await page.locator('#choose').evaluate(b=>{(b as HTMLButtonElement).click();(b as HTMLButtonElement).click();});await host.waitForCheck();
   assert.equal(await page.locator('#choose').isDisabled(),true,await page.evaluate(async()=>{const {state}=await import(String("/assets/workspace/runtime.js"));return JSON.stringify({blocked:state.blocked,preparing:state.preparing,mode:state.ui.view});}));assert.equal(await page.locator('#choose').getAttribute('aria-busy'),'true');assert.equal(await page.locator('#handoff').isVisible(),false);host.release();
   await page.locator('#handoff').waitFor({state:'visible'});assert.equal(refreshes,3);assert.match((await page.locator('#departure').getAttribute('href'))!,/start_time=19%3A30/);assert.equal(departures,0);assert.equal(await page.locator('#message').inputValue(),'Keep draft');assert.equal(await page.locator('#handoff-name').innerText(),initial.restaurant.candidates[0].restaurant.outletName);await capture(page,desktopViewport.name+'-booking-refreshed');
   const current=(await(await page.request.get(path)).json()).view;assert.equal(current.restaurant.selectedCandidateId,initial.restaurant.selectedCandidateId);
   // A newer visit must not be pulled back into preparation by a late refresh.
-  await page.locator('#handoff-back').click();host.clock.advance(61_000);await page.clock.fastForward(61_000);host.hold();
+  await page.locator('#handoff-back').click();host.clock.advance(61_000);await page.clock.fastForward(61_000);host.hold(initial.restaurant.presentedCandidateIds[0]);
   await page.locator('#choose').click();await host.waitForCheck();await page.locator('#new-case').click();host.release();
   await page.locator('#home').waitFor({state:'visible'});await eventually(()=>host.providerCalls.every(call=>call.completed||call.aborted));
   assert.equal(await page.locator('#handoff').isVisible(),false);assert.equal(await page.locator('#home').isVisible(),true);assert.equal(refreshes,4);assert.equal(departures,0);
@@ -631,8 +631,12 @@ for(const size of sizes)test('Workspace inline Save end to end '+size.name+': ar
    if(step.field==='time'||step.field==='party')assert.deepEqual(draft.timeWindow,{earliest:'20:00',latest:'20:30'});
    if(step.field==='party')assert.equal(draft.partySize,3);
    assert.equal(sent.at(-1),step.message);assert.equal(after.restaurant.requirementRevision,before.restaurant.requirementRevision+1);
-   assert.ok(host.searches.length>searches,'actual changed requirements restart discovery');assert.equal(host.providerCalls.length-reads,3,'all three results were checked under the new intent');
-   const request=host.searches.at(-1)!.intent;assert.equal(request.area?.query,draft.area?.query);assert.equal(request.date,draft.date);assert.deepEqual(request.timeWindow,draft.timeWindow);assert.equal(request.partySize,draft.partySize);
+   assert.equal(host.searches.length-searches,step.field==='area'?1:0,'a new area searches, while visit edits reuse discovered candidates');
+   assert.equal(host.providerCalls.length-reads,3,'all three results were checked under the new intent');
+   if(step.field==='area') {
+    const request=host.searches.at(-1)!.intent;
+    assert.equal(request.area?.query,draft.area?.query);assert.equal(request.date,draft.date);assert.deepEqual(request.timeWindow,draft.timeWindow);assert.equal(request.partySize,draft.partySize);
+   }
    for(const read of host.providerCalls.slice(reads))assert.deepEqual({date:read.date,timeWindow:read.timeWindow,partySize:read.partySize},{date:draft.date,timeWindow:draft.timeWindow,partySize:draft.partySize});
    assert.deepEqual([after.restaurant.revisionDiff?.removed.length,after.restaurant.revisionDiff?.added.length],[0,0]);
    assert.equal(await page.getByRole('button',{name:step.chip,exact:true}).count(),1);assert.equal(await page.locator('#revision-changes').isVisible(),false);
