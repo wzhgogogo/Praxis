@@ -640,3 +640,19 @@ G6 子入口墙钟 40.444s → 39.874s。完整浏览器包含 G2。网页定向
 | `git diff --check` | 通过 |
 
 全部退出码为 0。离线测试零失败、零取消、零跳过。
+
+<a id="japan-dining-guide-20261208"></a>
+
+## 2026-12-08 · 公开攻略发布验收
+
+发布源码 `96a02315606b947cb51b7fefc7ecbf1038eaa703`，Cloudflare Worker 版本 `7aaf40b0-c6d2-4423-959c-c08e2bc75e8b`。
+
+| 验证 | 结果 |
+| --- | --- |
+| 本地匿名 HTTP 和 PILOT 登录 | 70/70。基线攻略为 401，修复后为 200。邮箱验证码和 Google 登录使用离线传输夹具 |
+| 默认离线门禁 | 2043/2043 |
+| Chromium 与 G6 | Chromium 578/578（含 G2 5/5），G6 160/160。1440×900 和 390×844 禁用 JavaScript 后可从匿名首页打开完整文章 |
+| 工作树、类型、架构、构建及 diff | 全通过 |
+| 线上匿名访问 | 攻略、sitemap、robots.txt、首页、登录和隐私政策均 HTTP 200。`/api/session` 仍为 401，`/healthz` 和 `/readyz` 均为 200 |
+
+线上正文和内联样式与构建结果逐字一致，SEO 元数据、三条 sitemap 地址和 robots 声明均已核对。发布初期协调容器短暂返回旧版 401，版本切换后复验通过。日志与截图存于 `.eval-artifacts/local/japan-dining-guide/96a023156/`。

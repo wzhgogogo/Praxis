@@ -1,7 +1,7 @@
 # Praxis 当前状态
 
 - Status: Accepted
-- Last updated: 2026-12-07
+- Last updated: 2026-12-08
 - 当前基线：Phase 3d 收尾完成，检查点 `checkpoint/phase3d-closeout-20261201`，代码验收基线 `877f2f84e`。
 - 阅读入口：[文档索引](INDEX.md) · [路线图](roadmap.md) · [用户流程](product/USER-FLOWS.md)
 
@@ -18,6 +18,8 @@
 本地 `main` 合入 3d 分支后执行六项门禁。`check:worktree`（`sparse: true`）、`typecheck`、`arch:check`（禁止依赖 0）和 `build` 通过，`npm test` 2,035/2,035，`test:browser:fixture` Chromium 638/638（G2 5/5，其余 633/633）及 G6 160/160。六项退出码均为 0，测试零失败、零跳过、零取消。 [全量门禁](history/TEST-LOG.md#phase-3d-closeout-20261201)
 
 ### Live Cloud 部署与手工实测
+
+日本餐厅预约攻略已上线。匿名首页底部链接到攻略，sitemap 包含首页、隐私政策和攻略，robots.txt 公布 sitemap。发布源码 `96a023156`。[公开攻略](https://keenway.app/guides/book-restaurants-in-japan) · [验收记录](history/TEST-LOG.md#japan-dining-guide-20261208)
 
 2026-12-01 用户在 Keenway 线上确认 Google OAuth 和邮箱验证码 + Turnstile 登录通过，端到端只读搜索可交付卡片，桌面滚动与距离标签显示符合预期。[Keenway](https://keenway.app)
 
