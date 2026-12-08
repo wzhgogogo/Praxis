@@ -140,3 +140,45 @@ test("B1 stays in the selected Case read scope after the Agent loop returns",asy
     assert.equal(questions(f).length,2);
   }finally{await f.close();}
 });
+
+test("B1 targeted refresh reads only inventory for an open request", async () => {
+  const f = await bookingTermsComposition();
+  try {
+    const initial = await f.initial();
+    const original = initial.restaurant.bookingHandoffs?.[0];
+    assert.ok(original);
+    f.clock.advance(1000);
+    const before = f.sourceCalls.length;
+    const after = await f.refresh();
+    assert.equal(after.restaurant.bookingHandoffs?.[0]?.candidateId, original.candidateId);
+    assert.deepEqual(after.restaurant.bookingHandoffs?.[0]?.terms, []);
+    assert.equal(questions(f).length, 0);
+    assert.ok(f.sourceCalls.slice(before).some(call => call.kind === "BROWSER_NAVIGATE"), "inventory is actually checked");
+    assert.ok(f.timeline.every(item => item.turn !== "REFRESH" || !["TERMS_BEGIN", "FACTS_SESSION_BEGIN"].includes(item.event)));
+  } finally { await f.close(); }
+});
+
+test("B1 targeted refresh reuses fresh same-outlet terms and reacquires expired ones", async () => {
+  const f = await bookingTermsComposition();
+  try {
+    await f.initial();
+    const selected = await f.select();
+    const original = selected.restaurant.bookingHandoffs?.[0];
+    assert.ok(original);
+    assert.equal(original.terms.length, 2);
+    const before = questions(f).length;
+    f.clock.advance(1000);
+    const fresh = await f.refresh();
+    assert.deepEqual(fresh.restaurant.bookingHandoffs?.[0]?.terms, original.terms);
+    assert.equal(questions(f).length, before);
+    assert.ok(!f.timeline.some(item => item.turn === "REFRESH" && item.event === "FACTS_SESSION_BEGIN"));
+
+    f.clock.advance(601_000);
+    const expired = await f.refresh();
+    const refreshed = expired.restaurant.bookingHandoffs?.[0]?.terms;
+    assert.equal(refreshed?.length, 2);
+    assert.equal(questions(f).length, before + 2);
+    assert.ok(f.timeline.some(item => item.turn === "REFRESH" && item.event === "FACTS_SESSION_BEGIN"));
+    assert.ok(refreshed.every(term => term.citations.every(cite => cite.readAt === f.clock.now().toISOString())));
+  } finally { await f.close(); }
+});

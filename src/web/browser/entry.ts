@@ -8,7 +8,7 @@ import { bindPhotoGestures, closePhotos, movePhoto, observePhotoCredits, openPho
 import { accept, api, casePath, currentCase, openStream, receiveCase, recoverCaseStream, refreshCaseLinks, reportCaseError, resetCaseRequests, resumeCase, scheduleCaseListSync, updateCases } from "./transport.js";
 import { $, clearError, desktopLayout, element, report, requestId, requireView, show, state, text } from "./runtime.js";
 import { render, renderAnswer, renderConditions, syncCaseTitle } from "./views.js";
-import { availabilityExpired, clearSlotSelection, currentHandoff, forgetSlotSelection, freshOffers, needsSlotReselection, offerFor, selectSlot } from "./selected-slot.js";
+import { bookingNeedsRefresh, bookingUnavailable, clearSlotSelection, currentHandoff, forgetSlotSelection, freshOffers, needsSlotReselection, offerFor, selectSlot } from "./selected-slot.js";
 import { closePlans, loadCase, moveCard, newPlan, setView, syncBrand, syncSidebar } from "./navigation.js";
 import { canAskCurrentPlace, canRefresh, canShortlist, candidate, ids } from "./queries.js";
 import { key, savePosition } from "./position.js";
@@ -208,15 +208,15 @@ export function finishPreparation(){
   ||!['CANDIDATES','HANDOFF'].includes(state.ui.view)||requireView().restaurant.requirementRevision!==pending.revision){cancelPreparation();return;}
  if(requireView().restaurant.progress.active||requireView().case.taskVersion<=pending.version)return;
  cancelPreparation();
- const fresh=freshOffers(pending.id);
- const matched=fresh.find(offer=>offer.partySize===pending.partySize
-   &&Date.parse(offer.dateTime)===Date.parse(pending.dateTime));
+ const fresh=freshOffers(pending.id),selection=pending.selection;
+ const matched=selection&&fresh.find(offer=>offer.partySize===selection.partySize
+   &&Date.parse(offer.dateTime)===Date.parse(selection.dateTime));
  if(ids().includes(pending.id)&&requireView().restaurant.readyCandidateIds.includes(pending.id)&&matched){
    selectSlot(matched);closeAnswer();state.ui.view='HANDOFF';savePosition();clearError();
  }else{
    if(state.ui.view==='HANDOFF'){state.ui.view='CANDIDATES';state.handoffKey='';}
    savePosition();
-   report(new Error("Availability couldn't be confirmed. Try again."));
+   if(!bookingUnavailable(pending.id)&&(selection||!fresh.length))report(new Error("Availability couldn't be confirmed. Try again."));
  }
 }
 export async function refreshSelectedSlot(){
@@ -225,9 +225,8 @@ export async function refreshSelectedSlot(){
  const nav=state.nav,caseId=requireView().case.caseId,revision=requireView().restaurant.requirementRevision;
  const old=(requireView().restaurant.availability[id]||[])[0];
  const selection=state.ui.selectedSlot??old;
- if(!selection)return;
  if(old&&!state.ui.selectedSlot)selectSlot(old);
- const pending={id,nav,caseId,revision,version:requireView().case.taskVersion,dateTime:selection.dateTime,partySize:selection.partySize};
+ const pending={id,nav,caseId,revision,version:requireView().case.taskVersion,...(selection?{selection}:{})};
  state.preparing=pending;clearError();
  const refreshed=await refreshCase(id);
  if(state.preparing!==pending)return;
@@ -240,16 +239,15 @@ export async function refreshSelectedSlot(){
 export async function prepareBooking(){
  if(state.blocked||state.preparing||!candidate()||!ids().includes(state.ui.candidateId??''))return;
  const id=state.ui.candidateId;
- if(state.ui.reconfirmSlot||needsSlotReselection(id))return;
- if(!availabilityExpired(id)){
-   const r=requireView().restaurant,viewed=offerFor(id);
-   if(!viewed&&(state.ui.selectedSlot||r.intentDraft?.target?.goal==='AVAILABILITY'||id&&r.availabilityChecks[id]?.slotRefresh)){
-     if(!state.ui.selectedSlot)report(new Error("Availability couldn't be confirmed. Try again."));
-     return;
-   }
-   if(viewed)selectSlot(viewed);setView('HANDOFF');return;
+ if(state.ui.reconfirmSlot||needsSlotReselection(id)||bookingUnavailable(id))return;
+ if(bookingNeedsRefresh(id)){await refreshSelectedSlot();return;}
+ const r=requireView().restaurant,viewed=offerFor(id);
+ if(!viewed&&(state.ui.selectedSlot||r.intentDraft?.target?.goal==='AVAILABILITY'||id&&r.availabilityChecks[id]?.slotRefresh)){
+   report(new Error("Availability couldn't be confirmed. Try again."));
+   return;
  }
- await refreshSelectedSlot();
+ if(viewed)selectSlot(viewed);
+ setView('HANDOFF');
 }
 $('refresh').onclick=()=>refreshCase();
 $('answer-close').onclick=closeAnswer;$('answer-backdrop').onclick=closeAnswer;$('answer-dismiss').onclick=closeAnswer;

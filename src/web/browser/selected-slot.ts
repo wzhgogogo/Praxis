@@ -8,9 +8,19 @@ export function availabilityExpired(id:string|null){
  const r=requireView().restaurant,expiry=r.availabilityChecks[id]?.displayExpiresAt;
  return !freshOffers(id).length&&(!!(expiry&&Date.parse(expiry)<=Date.now())||!!r.availability[id]?.length);
 }
+export function bookingUnavailable(id:string|null){
+ return !!id&&requireView().restaurant.availabilityChecks[id]?.status==='UNAVAILABLE';
+}
+export function bookingNeedsRefresh(id:string|null){
+ if(!id||bookingUnavailable(id))return false;
+ if(availabilityExpired(id))return true;
+ const r=requireView().restaurant,check=r.availabilityChecks[id];
+ return !freshOffers(id).length&&(!check||check.status==='UNKNOWN')
+  &&(!!check?.slotRefresh||r.intentDraft?.target?.goal==='AVAILABILITY');
+}
 export function offerFor(id:string|null){
  const fresh=freshOffers(id);
- return state.ui.selectedSlot||state.ui.reconfirmSlot?fresh.find(o=>o.id===state.ui.offerId):fresh[0];
+ return state.ui.selectedSlot||state.ui.reconfirmSlot||needsSlotReselection(id)?fresh.find(o=>o.id===state.ui.offerId):fresh[0];
 }
 export function clearSlotSelection(){state.ui.offerId=null;state.ui.reselectSlot=false;state.ui.reconfirmSlot=false;delete state.ui.selectedSlot;}
 export function caseScope(){return {userId:requireUser().id,caseId:requireView().case.caseId};}
@@ -36,7 +46,9 @@ export function reconcileSlot(){
  if(!state.ui.candidateId)return;
  state.ui.selectedSlot=selected?.kind==='SELECTED'?{dateTime:selected.dateTime,partySize:selected.partySize}:undefined;
  if(requireView().restaurant.progress.active&&!state.ui.reconfirmSlot)return;
- const choice=projectSelection(selected,freshOffers(state.ui.candidateId));
+ const id=state.ui.candidateId,fresh=freshOffers(id);
+ const chooseRefreshedTime=!selected&&fresh.length>0&&requireView().restaurant.availabilityChecks[id]?.slotRefresh===true;
+ const choice=chooseRefreshedTime?{offerId:undefined,reselect:true}:projectSelection(selected,fresh);
  state.ui.offerId=choice.offerId??null;
  state.ui.reselectSlot=choice.reselect;
  if(choice.reselect&&state.ui.view==='HANDOFF'){

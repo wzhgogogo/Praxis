@@ -644,7 +644,8 @@ function transition(
           throw new Error("A booking-card refresh requires one currently presented candidate");
         const id=event.candidateIds[0]!;
         const {[id]:_offers,...availability}=state.availability;
-        const {[id]:_check,...availabilityChecks}=state.availabilityChecks;
+        const availabilityChecks = {...state.availabilityChecks,
+          [id]: {status:"UNKNOWN" as const,checkedAt:context.now,evidenceIds:[],slotRefresh:true as const}};
         return {state:{...remaining,phase:"SEARCHING",availability,availabilityChecks,presentedResults,
           slotRefreshCandidateId:id,refreshRequestedCandidateIds:[id]},commands:[]};
       }

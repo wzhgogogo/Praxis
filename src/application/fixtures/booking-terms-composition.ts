@@ -319,10 +319,10 @@ if(options.namedWithoutArea){
   const assembly=createLiveReadAssembly({...limits,...(!options.namedWithoutArea&&!continuity&&!d3&&!d2?{packs:[googlePlacesDiscoveryPack]}:{})},{model,google,browser,clock,
     currentTaskId:()=>counted.currentTaskId(),remainingModelCalls:id=>counted.remainingCalls(id),onBrowserDiagnostic:d=>{browserDiagnostics.push(d);stage=d.stage;if(d.candidateId)activeCandidate=d.candidateId;}});
   const readTerms=assembly.questions.readBookingTerms.bind(assembly.questions);
-  assembly.questions.readBookingTerms=async(view,deadlineAt,signal)=>{
+  assembly.questions.readBookingTerms=async(view,deadlineAt,signal,candidateId)=>{
     if(view.restaurant.selectedCandidateId&&view.restaurant.intentDraft?.target?.selectionScope==="SPECIFIC_OUTLET")options.beforeTerms?.(deadlineAt);
     mark("TERMS_BEGIN",{deadlineAt,remainingMs:Date.parse(deadlineAt)-clock.now().valueOf()});
-    try{await readTerms(view,deadlineAt,signal);}finally{mark("TERMS_END",{remainingMs:Date.parse(deadlineAt)-clock.now().valueOf()});}
+    try{await readTerms(view,deadlineAt,signal,candidateId);}finally{mark("TERMS_END",{remainingMs:Date.parse(deadlineAt)-clock.now().valueOf()});}
   };
   const app=new PersistentRestaurantAgentApplication({database,clock,semanticInterpreter:new RestaurantSemanticInterpreter(model),agentDecision:new RestaurantAgentDecision(model),restaurantSearch:assembly.search,restaurantAvailability:assembly.availability,restaurantFacts:assembly.facts,restaurantQuestions:assembly.questions,executionRouterOptions:assembly.router,agentLoopOptions:assembly.loop,modelRunBudget:counted,workspaceMode:"LIVE_READ"});
   const appendMessage=app.store.appendMessage.bind(app.store);
@@ -341,6 +341,8 @@ if(options.namedWithoutArea){
     async party(){if(continuity)clock.advance(1000);turn="ADD_PARTY";await finished(()=>app.submitMessage({userId:"terms-user",conversationId,requestId:"party:"+version,expectedVersion:version,message:continuity?continuity.messages[2]:source.partyReply}));return project();},
     async others(){assert.ok(continuity);clock.advance(1000);turn="OTHERS";await project();await finished(()=>app.submitMessage({userId:"terms-user",conversationId,requestId:"others:"+version,expectedVersion:version,message:"Please show me two other nearby restaurants for the same date and guests."}));return project();},
     async question(){turn="USER_QUESTION";const v=await project();await finished(()=>app.askRestaurantQuestion({userId:"terms-user",caseId,candidateId:v.restaurant.presentedCandidateIds![0]!,requestId:"question:"+version,expectedVersion:version,question:"What is this restaurant's same-day cancellation policy?"}));return project();},
+    async refresh(){turn="REFRESH";const view=await project();await finished(()=>app.refreshAvailability({userId:"terms-user",
+      caseId,candidateId:view.restaurant.presentedCandidateIds![0]!,requestId:"refresh:"+version,expectedVersion:version}));return project();},
     project,omitTerms(){omit=true;},async cancel(){const view=await project();return app.cancelCase("terms-user",caseId,{readRunId:view.restaurant.sourceReadContext!.runId,expectedVersion:view.case.taskVersion});},
     async close(){await app.stopActiveReads();await db.close();if(folder)await rm(folder,{recursive:true,force:true});},
     artifact:async()=>{const raw=await app.getCase("terms-user",caseId),prepared=assembly.bookingHandoffs.readPrepared(raw);return {requests,sourceCalls,sourcePages,googleWires,browserDiagnostics,

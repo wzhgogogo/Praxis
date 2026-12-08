@@ -1445,10 +1445,16 @@ export class PersistentRestaurantAgentApplication {
     const usage = this.modelRunBudget?.usage(record.rootTaskId);
     const clockNow = this.clock.now();
     const readDeadline = questionDeadline ?? new Date(clockNow.valueOf() + (usage ? Math.max(0,usage.deadlineAt-usage.startedAt-usage.elapsedMs) : this.readTimeoutMs));
+    const targetedRefresh = started.domainState.slotRefreshCandidateId;
+    const readBookingTerms = async (signal: AbortSignal) => {
+      if (questionDeadline || signal.aborted || !this.bookingTerms?.readBookingTerms) return;
+      if (targetedRefresh && started.domainState.intentDraft?.target?.selectionScope !== "SPECIFIC_OUTLET") return;
+      await this.bookingTerms.readBookingTerms(await this.project(record), readDeadline.toISOString(), signal, targetedRefresh);
+    };
     if (this.workspaceMode === "FIXTURE") {
       const read = async () => {
         const result = await this.agentLoop.run(record.rootTaskId, runDeadlineSignal, readDeadline, userSelection);
-        if(!questionDeadline)await this.bookingTerms?.readBookingTerms?.(await this.project(record), readDeadline.toISOString(), runDeadlineSignal ?? new AbortController().signal, started.domainState.slotRefreshCandidateId);
+        await readBookingTerms(runDeadlineSignal ?? handle.controller.signal);
         return result;
       };
       const finishQuota = this.readQuota?.retain();
@@ -1488,7 +1494,7 @@ export class PersistentRestaurantAgentApplication {
           const result = await this.agentLoop.run(record.rootTaskId, signal, readDeadline, userSelection);
           if (result.status !== "TERMINAL" && result.status !== "WAITING_USER") failureCode = "READ_" + result.status;
           // Keep B1 enrichment in the same browser budget/session ownership as the loop.
-          if(!questionDeadline)await this.bookingTerms?.readBookingTerms?.(await this.project(record), readDeadline.toISOString(), signal, started.domainState.slotRefreshCandidateId);
+          await readBookingTerms(signal);
         };
         await (questionDeadline ? read() : this.agentLoop.withReadRun(read, record.rootTaskId));
       } catch (error) {

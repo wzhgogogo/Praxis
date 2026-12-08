@@ -41,7 +41,8 @@ export interface RestaurantAvailabilityPort {
   beginReadRun?(): void;
   endReadRun?(): void | Promise<void>;
   withReadRun?<T>(read: () => Promise<T>, scopeId?: string): Promise<T>;
-  check(request: RestaurantAvailabilityRequest, signal: AbortSignal, readRunId?: string, isolateCandidate?: true): Promise<RestaurantAvailabilityRead>;
+  withReadWorker?<T>(read: () => Promise<T>): Promise<T>;
+  check(request: RestaurantAvailabilityRequest, signal: AbortSignal, readRunId?: string): Promise<RestaurantAvailabilityRead>;
 }
 
 export interface RestaurantCandidateFactPort {
@@ -139,6 +140,7 @@ async function checkAvailabilityBatch(
   completed: Array<{candidateId:string;read:RestaurantAvailabilityRead}>,
   fallback: RestaurantReadExecutionMetadata,
   now: string,
+  withReadWorker?: RestaurantAvailabilityPort["withReadWorker"],
 ): Promise<void> {
   const stop = new AbortController();
   const batch = AbortSignal.any([signal, stop.signal]);
@@ -169,7 +171,17 @@ async function checkAvailabilityBatch(
       } });
     }
   };
-  await Promise.all(Array.from({length:Math.min(2,request.candidates.length)},worker));
+  if (request.candidates.length <= 1) {
+    await worker();
+  } else {
+    await Promise.all(Array.from({ length: 2 }, async () => {
+      try {
+        await (withReadWorker ? withReadWorker(worker) : worker());
+      } catch (error) {
+        stop.abort(error);
+      }
+    }));
+  }
   if (batch.aborted) throw batch.reason;
 }
 
@@ -514,7 +526,7 @@ export class RestaurantExecutionRouter {
           await this.withProviderReadDeadline("Restaurant availability",
             this.availability.executionRoute==="GENERIC_BROWSER"?this.browserReadTimeoutMs:this.structuredReadTimeoutMs,
             signal=>checkAvailabilityBatch(request,signal,(single,child,stop)=>withModelReserve(
-              ()=>this.availability.check(single,child,readRunId,request.candidates.length>1?true:undefined),stop),completed,fallback,now),
+              ()=>this.availability.check(single,child,readRunId),stop),completed,fallback,now,this.availability.withReadWorker?.bind(this.availability)),
             this.availability.executionRoute==="GENERIC_BROWSER",parentSignal);
           const failed = completed.find(entry=>entry.read.metadata.failureScope==="CANDIDATE");
           if (failed && completed.every(entry=>entry.read.metadata.failureScope==="CANDIDATE")) {

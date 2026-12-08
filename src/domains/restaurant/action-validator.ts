@@ -151,6 +151,18 @@ export function restaurantReadBudgetExhausted(state: Readonly<RestaurantTaskStat
     || state.failure?.code === "BROWSER_GLOBAL_MODEL_BUDGET_EXCEEDED" || state.failure?.code === "MODEL_CALL_BUDGET_EXHAUSTED";
 }
 
+export function visitReuseBlocksSearch(
+  state: Readonly<RestaurantTaskState>,
+  now: string,
+  assessment?: ReturnType<typeof assessRestaurantRead>,
+): boolean {
+  if (!state.reusingVisitCandidates) return false;
+  const readiness = assessment ?? assessRestaurantRead(state, now);
+  const eligible = distinctDiscoveryResultCandidateIds(state, readiness.presentation.filter(item => item.eligible).map(item => item.candidateId));
+  return eligible.length >= (state.pendingResultBatchTarget ?? 1)
+    || state.intentDraft?.target?.goal === "AVAILABILITY" && readiness.checkableCandidateIds.length > 0;
+}
+
 /** Domain-owned invariant guard. It never chooses an action and never invokes a provider. */
 export function validateRestaurantAction(
   state: Readonly<RestaurantTaskState>,
@@ -203,14 +215,8 @@ export function validateRestaurantAction(
     return rejected(action.type === "CHECK_AVAILABILITY" ? "AVAILABILITY_ALREADY_CHECKED" : "FACTS_ALREADY_CHECKED", "Empty-result continuation cannot reinvestigate an already investigated outlet");
 
   if (action.type === "SEARCH_RESTAURANTS") {
-    if (state.reusingVisitCandidates) {
-      const assessment=assessRestaurantRead(state,now);
-      const eligible=distinctDiscoveryResultCandidateIds(state,assessment.presentation.filter(item=>item.eligible).map(item=>item.candidateId));
-      if (eligible.length>=(state.pendingResultBatchTarget??1) || assessment.checkableCandidateIds.length>0
-        && state.intentDraft?.target?.goal==="AVAILABILITY") {
-        return rejected("DISCOVERY_UNAVAILABLE","Check the existing candidates for the updated visit before replenishing");
-      }
-    }
+    if (visitReuseBlocksSearch(state, now))
+      return rejected("DISCOVERY_UNAVAILABLE", "Check the existing candidates for the updated visit before replenishing");
     if (state.factRefreshRequestedCandidateIds?.length) return rejected("REFRESH_TARGET_REQUIRED", "Complete the pending fact refresh for the displayed restaurants first");
     if (defaultBatchDeliveryWindowActive(state, now)) return rejected("PRESENTATION_READY", "The default batch delivery window is open; present the currently eligible results before the read deadline");
     const nativeBlock = discoveryPlanSearchBlockReason(state, now);

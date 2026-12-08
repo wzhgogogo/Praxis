@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Document revision: 2.0
-- Last updated: 2026-12-07
+- Last updated: 2026-12-08
 - Source of truth for: 现役平台能力、用途和边界
 - Related ADRs: [ADR-0046](../decisions/0046-observed-actions-and-source-quoted-answers.md) · [ADR-0048](../decisions/0048-tabelog-calendar-response-evidence.md) · [ADR-0049](../decisions/0049-source-bound-b1-booking-handoff.md) · [ADR-0051](../decisions/0051-observed-actions-and-get-form-provenance.md)
 - Related documents: [Restaurant Domain](../domains/RESTAURANT-BOOKING.md) · [部署](../architecture/CLOUDFLARE-DEPLOYMENT.md) · [内测账号](../architecture/PILOT-ACCOUNTS.md)
@@ -31,7 +31,7 @@
 - 固定操作序列、私有 CSS/testid 或模板拼接 URL 不得替代当前观察。空白会话可使用已配置的来源入口。来源提供的确切网址可直接打开，例如 Places `websiteUri`、绑定的 native detail URI 或本次读取实际观察到的 `href`。仍经过 Guard、同店与请求范围核验。规则见 [ADR-0051](../decisions/0051-observed-actions-and-get-form-provenance.md)。
 - 每次动作与重定向仍受来源协议和网络 Guard 约束。公开 GET 表单核验原生表单归属及值来源。仅运行已准入的只读网络语法，审核过的公开库存请求不能扩张到通用 POST 或副作用执行。
 - 同店身份、搜索范围、请求参数、绑定时段和证据新鲜度分别验证。已审核响应格式发生变化时发出 `SOURCE_STRUCTURE_CHANGED`，缺少相应可信证据时保持未知。
-- 每个查位批次最多两家同时读取。Tabelog 响应、TableCheck 可见链接和源站店名分别绑定到对应店铺的观察。两家共用本次调查的来源冷却和预算。过期卡定向刷新时只读取所选店及适用条款。[ADR-0059](../decisions/0059-parallel-availability-and-visit-revisions.md)
+- 每个查位批次最多两家同时读取。每一路复用同一来源的健康会话，Tabelog 响应、TableCheck 可见链接和源站店名仍分别绑定到对应店铺。两路共用本次调查的来源冷却和预算。过期卡定向刷新只读取所选店的库存，指定店铺的条款缺失或过期时才补读。[ADR-0059](../decisions/0059-parallel-availability-and-visit-revisions.md)
 - G1 只回答已绑定的当前门店。依据来源原文和阅读时间校验引文，保存敏感问答边界与未核实状态。详细合同见 [ADR-0046](../decisions/0046-observed-actions-and-source-quoted-answers.md)。
 
 ## 公开读取与用户外跳

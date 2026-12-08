@@ -11,7 +11,7 @@ import type {
 import { missingBlockingFields, missingSearchFields } from "./intent-state.js";
 import { assessRestaurantRead, restaurantPresentableCandidateIds, discoveryShortBatchDeliveryReady, discoveryPlanSearchBlockReason, restaurantCurrentFactEvidence, immediateRequestWindowExpired } from "./read-assessment.js";
 import { observedCandidateAvailabilityPath, observedCandidateDistance, type CandidateDistanceObservation } from "./candidate-read-observations.js";
-import { defaultBatchDeliveryWindowActive, type RestaurantReadBudgetStatus } from "./action-validator.js";
+import { defaultBatchDeliveryWindowActive, visitReuseBlocksSearch, type RestaurantReadBudgetStatus } from "./action-validator.js";
 
 export const RESTAURANT_AGENT_CONTEXT_SCHEMA = {
   name: "restaurant_agent_context",
@@ -131,6 +131,7 @@ export function projectRestaurantAgentContext(
   const deliveryWindow = defaultBatchDeliveryWindowActive(state, now);
   const nativeBatchDeliveryReady = discoveryShortBatchDeliveryReady(state, now);
   const presentation = assessment.presentation;
+  const checkExistingCandidates = visitReuseBlocksSearch(state, now, assessment);
   const candidateSummary = (candidateId: string) => {
     const facts = restaurantCurrentFactEvidence(state, candidateId);
     const claimed = (key: string) => facts.flatMap((evidence) => {
@@ -229,7 +230,7 @@ export function projectRestaurantAgentContext(
       ]),
     ),
     presentation,
-    searchAvailability: factRefreshPending ? { available: false, reason: "REFRESH_TARGET_REQUIRED" } : !restaurantReadActionFits("SEARCH_RESTAURANTS",budget.remainingAutomaticMs) ? {available:false,reason:"READ_TIME_RESERVED"} : /^(MODEL_CALL_RESERVE|READ_TIME_RESERVE|IMMEDIATE_SOURCES_CLOSED)/.test(assessment.endReadReason ?? "")
+    searchAvailability: checkExistingCandidates ? { available: false, reason: "CHECK_EXISTING_CANDIDATES" } : factRefreshPending ? { available: false, reason: "REFRESH_TARGET_REQUIRED" } : !restaurantReadActionFits("SEARCH_RESTAURANTS",budget.remainingAutomaticMs) ? {available:false,reason:"READ_TIME_RESERVED"} : /^(MODEL_CALL_RESERVE|READ_TIME_RESERVE|IMMEDIATE_SOURCES_CLOSED)/.test(assessment.endReadReason ?? "")
       ? { available: false, reason: assessment.endReadReason!.split(":", 1)[0]! }
       : immediateRequestWindowExpired(state, now)
       ? { available: false, reason: "IMMEDIATE_REQUEST_EXPIRED" }
@@ -252,7 +253,7 @@ export function projectRestaurantAgentContext(
     },
     legalActions: {
       answerPageQuestion: !!state.pageQuestion && !state.pageQuestion.result,
-      search: !factRefreshPending && restaurantReadActionFits("SEARCH_RESTAURANTS",budget.remainingAutomaticMs) && !/^(MODEL_CALL_RESERVE|READ_TIME_RESERVE|IMMEDIATE_SOURCES_CLOSED)/.test(assessment.endReadReason ?? "") && !immediateRequestWindowExpired(state, now) && !deliveryWindow && !nativeBatchDeliveryReady && !discoveryPlanSearchBlockReason(state, now) && state.sourceReadState?.googlePlacesSearchBudget !== "EXHAUSTED" && state.searchContinuation?.exhausted !== true && missingSearchFields(state.intentDraft ?? {}).length === 0,
+      search: !checkExistingCandidates && !factRefreshPending && restaurantReadActionFits("SEARCH_RESTAURANTS",budget.remainingAutomaticMs) && !/^(MODEL_CALL_RESERVE|READ_TIME_RESERVE|IMMEDIATE_SOURCES_CLOSED)/.test(assessment.endReadReason ?? "") && !immediateRequestWindowExpired(state, now) && !deliveryWindow && !nativeBatchDeliveryReady && !discoveryPlanSearchBlockReason(state, now) && state.sourceReadState?.googlePlacesSearchBudget !== "EXHAUSTED" && state.searchContinuation?.exhausted !== true && missingSearchFields(state.intentDraft ?? {}).length === 0,
       investigateCandidateFacts: deliveryWindow || !restaurantReadActionFits("INVESTIGATE_CANDIDATE_FACTS",budget.remainingAutomaticMs) ? [] : [...assessment.factInvestigableCandidateIds].sort((a,b)=>restaurantCandidateReadPriority(state,a)-restaurantCandidateReadPriority(state,b)),
       checkAvailability: deliveryWindow || !restaurantReadActionFits("CHECK_AVAILABILITY",budget.remainingAutomaticMs) ? [] : [...assessment.checkableCandidateIds].sort((a,b)=>restaurantCandidateReadPriority(state,a)-restaurantCandidateReadPriority(state,b)),
       presentResults: restaurantPresentableCandidateIds(state, now, presentation),

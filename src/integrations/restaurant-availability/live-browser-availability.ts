@@ -54,6 +54,7 @@ export class LiveBrowserAvailability {
   }>();
   private readonly legacyRun: NonNullable<ReturnType<typeof this.readRuns.getStore>>;
   private readonly networkPolicy: BrowserReadNetworkPolicy | undefined;
+  private readonly workerExecutor = new AsyncLocalStorage<BrowserTaskExecutor>();
   private readonly checkUsage = new AsyncLocalStorage<{calls:number;inputTokens:number;outputTokens:number;totalTokens:number}>();
   private readonly trackedModel: ModelGateway;
   private get run() { return this.readRuns.getStore() ?? this.legacyRun; }
@@ -122,9 +123,19 @@ export class LiveBrowserAvailability {
     await executor?.closeAll();
   }
 
-  async check(request: RestaurantAvailabilityRequest, signal: AbortSignal, readRunId?: string, isolateCandidate?: true): Promise<RestaurantAvailabilityRead> {
+  /** A worker retains healthy source sessions for its next candidate. */
+  async withReadWorker<T>(read: () => Promise<T>): Promise<T> {
+    const executor = this.createExecutor(true);
+    try {
+      return await this.workerExecutor.run(executor, read);
+    } finally {
+      await executor.closeAll();
+    }
+  }
+
+  async check(request: RestaurantAvailabilityRequest, signal: AbortSignal, readRunId?: string): Promise<RestaurantAvailabilityRead> {
     const usage = { calls:0, inputTokens:0, outputTokens:0, totalTokens:0 };
-    const read = await this.checkUsage.run(usage,()=>this.read(request,signal,readRunId,false,undefined,isolateCandidate));
+    const read = await this.checkUsage.run(usage,()=>this.read(request,signal,readRunId,false));
     return usage.calls ? {...read,metadata:{...read.metadata,modelUsage:usage}} : read;
   }
 
@@ -154,13 +165,12 @@ export class LiveBrowserAvailability {
     });
   }
 
-  private async read(request:RestaurantAvailabilityRequest,signal:AbortSignal,readRunId:string|undefined,identityOnly:boolean,targetQuery?:string, isolateCandidate?:true):Promise<RestaurantAvailabilityRead>{
-    // Concurrent availability checkpoints own their sessions, candidate
-    // windows and captured pages. The existing run still owns model limits
-    // and source-wide cooldowns.
-    const executor = isolateCandidate ? this.createExecutor(true) : this.readExecutor??this.createExecutor(true);
-    const ledger = isolateCandidate ? new TableCheckEntryLedger() : this.tableCheckEntryLedger;
-    const namedQueries = isolateCandidate ? new ModelNamedSourceQuery(this.trackedModel,this.browserBudget) : this.namedQueries;
+  private async read(request:RestaurantAvailabilityRequest,signal:AbortSignal,readRunId:string|undefined,identityOnly:boolean,targetQuery?:string):Promise<RestaurantAvailabilityRead>{
+    const worker = this.workerExecutor.getStore();
+    const owner = worker ?? this.readExecutor;
+    const executor = owner ?? this.createExecutor(true);
+    const ledger = worker ? new TableCheckEntryLedger() : this.tableCheckEntryLedger;
+    const namedQueries = worker ? new ModelNamedSourceQuery(this.trackedModel,this.browserBudget) : this.namedQueries;
     if(identityOnly&&targetQuery)request={...request,selectionScope:"SPECIFIC_OUTLET"};
     const providerContext = {
       executor,
@@ -182,7 +192,7 @@ export class LiveBrowserAvailability {
     const bindings = (this.options.packs ?? restaurantDiscoveryPacks)
       .flatMap((pack) => pack.availability ? [{ pack, provider: pack.availability.createProvider(providerContext) }] : []);
     return new AvailabilitySourceResolver(bindings, { afterRead: async () => {
-      if (this.readExecutor === executor) executor.endReadScope();
+      if (owner) executor.endReadScope();
       else await executor.closeAll();
     },...(identityOnly?{identityOnly:true}:{}) }).check(request, signal);
   }

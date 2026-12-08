@@ -1626,40 +1626,78 @@ test('Desktop search transport retains unedited clauses after inline edits',{tim
 });
 
 
-test("3e-3a Let's book refreshes one outlet and a reopened no-slot card stays in results", {timeout:30_000}, async()=>{
-  const options:Options={multiSlot:true,sourceValidityMs:60_000,refreshOutcome:"empty"};
-  await fixture(options,async(page,host)=>{
-    await signin(page);
-    const {view:created}=await createPlan(page,"Dinner in Tokyo");
-    const before=await host.application.getCase(userId,created.case.caseId);
-    const presented=before.restaurant.presentedCandidateIds!;
-    const target=presented[0]!;
-    const callCount=host.providerCalls.length;
-    await expire(page,host,before,target);
-    const response=page.waitForResponse(item=>item.request().method()==="POST"&&item.url().endsWith("/refresh"));
-    await page.locator("#choose").click();
-    const sent=await response;
-    assert.equal(sent.status(),200);
-    assert.equal(sent.request().postDataJSON().candidateId,target);
-    await page.getByText("Availability couldn't be confirmed. Try again.",{exact:true}).waitFor();
-    assert.equal(await page.locator("#handoff").isVisible(),false);
-    const after=await host.application.getCase(userId,created.case.caseId);
-    assert.deepEqual(after.restaurant.presentedCandidateIds,presented);
-    assert.deepEqual(after.restaurant.availability[target],[]);
-    assert.deepEqual(host.providerCalls.slice(callCount).map(call=>call.candidateId),[target]);
-    for (const id of presented.slice(1)) assert.deepEqual(after.restaurant.availabilityChecks[id],before.restaurant.availabilityChecks[id]);
-    await page.locator("#next").click();
-    assert.equal(await page.locator("#candidate-card").getAttribute("data-candidate-id"),presented[1]);
-    const second=await page.context().newPage();
-    await second.clock.install({time:host.clock.now()});
-    await second.goto("/");
-    await ready(second);
-    await second.locator("#choose").click();
-    assert.equal(await second.locator("#handoff").isVisible(),false);
-    assert.equal(await second.locator("#candidate-card").isVisible(),true);
-    await second.close();
+for (const outcome of ["failed", "cancelled", "empty"] as const) {
+  test("3e-3a Let's book after targeted refresh " + outcome, {timeout:30_000}, async()=>{
+    const options:Options={multiSlot:true,sourceValidityMs:60_000,
+      ...(outcome==="cancelled"?{}:{refreshOutcome:outcome})};
+    await fixture(options,async(page,host)=>{
+      await signin(page);
+      const {view:created}=await createPlan(page,"Dinner in Tokyo");
+      const before=await host.application.getCase(userId,created.case.caseId);
+      const presented=before.restaurant.presentedCandidateIds!;
+      const target=presented[0]!;
+      const callCount=host.providerCalls.length;
+      await expire(page,host,before,target);
+      if(outcome==="cancelled")host.hold(target);
+      try {
+        const response=page.waitForResponse(item=>item.request().method()==="POST"&&item.url().endsWith("/refresh"));
+        await page.locator("#choose").click();
+        const sent=await response;
+        assert.equal(sent.status(),200);
+        assert.equal(sent.request().postDataJSON().candidateId,target);
+        if(outcome==="cancelled") {
+          await host.waitForCheck();
+          const stopped=page.waitForResponse(item=>item.request().method()==="DELETE"&&item.url().endsWith("/run"));
+          await page.locator("#stop").click();
+          assert.equal((await stopped).status(),200);
+          host.release();
+        }
+        await page.locator("#progress").waitFor({state:"hidden"});
+        assert.equal(await page.locator("#handoff").isVisible(),false);
+        const after=await host.application.getCase(userId,created.case.caseId);
+        assert.deepEqual(after.restaurant.presentedCandidateIds,presented);
+        assert.equal(after.restaurant.availability[target]?.length??0,0);
+        assert.equal(after.restaurant.availabilityChecks[target]?.status,outcome==="empty"?"UNAVAILABLE":"UNKNOWN");
+        assert.deepEqual(host.providerCalls.slice(callCount).map(call=>call.candidateId),[target]);
+        for (const id of presented.slice(1)) assert.deepEqual(after.restaurant.availabilityChecks[id],before.restaurant.availabilityChecks[id]);
+        assert.equal(await page.locator("#choose").isEnabled(),outcome!=="empty");
+        if(outcome==="empty")assert.equal(await page.locator("#availability-status").innerText(),"No availability");
+        if(outcome==="failed") {
+          const sameTab=page.waitForResponse(item=>item.request().method()==="POST"&&item.url().endsWith("/refresh"));
+          await page.locator("#choose").click();
+          assert.equal((await sameTab).request().postDataJSON().candidateId,target);
+          await page.getByText("Availability couldn't be confirmed. Try again.",{exact:true}).waitFor();
+          assert.equal(await page.locator("#choose").isEnabled(),true);
+        }
+
+        const second=await page.context().newPage();
+        try {
+          await second.clock.install({time:host.clock.now()});
+          await second.goto("/");
+          await ready(second);
+          assert.equal(await second.locator("#candidate-card").getAttribute("data-candidate-id"),target);
+          assert.equal(await second.locator("#choose").isEnabled(),outcome!=="empty");
+          if(outcome!=="empty") {
+            delete options.refreshOutcome;
+            const retry=second.waitForResponse(item=>item.request().method()==="POST"&&item.url().endsWith("/refresh"),{timeout:2500});
+            await second.locator("#choose").click();
+            const sent=await retry;
+            assert.equal(sent.status(),200);
+            assert.equal(sent.request().postDataJSON().candidateId,target);
+            await second.getByText("Choose a new time to continue.",{exact:true}).waitFor();
+            assert.equal(await second.locator("#handoff").isVisible(),false);
+            assert.equal(await second.locator("#choose").isEnabled(),false);
+            assert.deepEqual(host.providerCalls.slice(callCount).map(call=>call.candidateId),
+              outcome==="failed"?[target,target,target]:[target,target]);
+            await second.locator(".slot-time").first().click();
+            await second.locator("#choose").click();
+            await second.locator("#handoff").waitFor();
+          }
+        } finally { await second.close(); }
+      } finally { host.release(); }
+    });
   });
-});
+}
 
 test("3e-3a an uncommitted edit shows updating and keeps the draft on model failure", {timeout:30_000}, async()=>{
   const message="Change 2 guests to 5";

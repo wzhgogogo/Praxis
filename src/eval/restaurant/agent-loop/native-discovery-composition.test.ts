@@ -1231,8 +1231,8 @@ test("3e-dev-09 regional discovery and same-outlet check use the real Google and
   });
 });
 
-test("3e-3a concurrent Tabelog and TableCheck checks bind combined page evidence and booking links to their own outlets", {timeout: 10_000}, async () => {
-  const candidateScope = new AsyncLocalStorage<"tab" | "tc">();
+test("3e-3a three concurrent checks open only two sessions and bind combined page evidence and booking links to their outlets", {timeout: 10_000}, async () => {
+  const candidateScope = new AsyncLocalStorage<"tab" | "tc" | "tab-c">();
   const taskId = "parallel-b1";
   const opened = { tab: [] as number[], tc: [] as number[] };
   const closed = { tab: [] as number[], tc: [] as number[] };
@@ -1245,6 +1245,8 @@ test("3e-3a concurrent Tabelog and TableCheck checks bind combined page evidence
   let releaseBoth!: () => void;
   let rejectBoth!: (error: unknown) => void;
   const bothOpened = new Promise<void>((resolve, reject) => { releaseBoth=resolve; rejectBoth=reject; });
+  let releaseTableCheck!: () => void;
+  const thirdNavigation = new Promise<void>(resolve => { releaseTableCheck = resolve; });
   const assembly = createLiveReadAssembly(LIVE_READ_DEBUG_INVESTIGATION_BUDGET, {
     model,
     currentTaskId:()=>taskId,
@@ -1253,7 +1255,7 @@ test("3e-3a concurrent Tabelog and TableCheck checks bind combined page evidence
     browser:{
       readNetworkBoundaryCapability:"ISOLATED_CONTEXT",
       async openSession(input) {
-        const id=candidateScope.getStore()!;
+        const id=candidateScope.getStore()==="tc" ? "tc" : "tab";
         const session=await sources[id].openSession(input);
         if(opened.tab.length && opened.tc.length) releaseBoth();
         const abort = () => rejectBoth(input.signal.reason);
@@ -1261,6 +1263,11 @@ test("3e-3a concurrent Tabelog and TableCheck checks bind combined page evidence
         try { await bothOpened; } finally { input.signal.removeEventListener("abort",abort); }
         return new Proxy(session,{get(target,key){
           if(key==="snapshotAndControls")return async()=>({snapshot:await target.snapshot(),controls:await target.observeControls!()});
+          if(key==="navigate")return async(...args:Parameters<typeof target.navigate>)=>{
+            if(args[0].endsWith("/101/"))releaseTableCheck();
+            if(id==="tc")await thirdNavigation;
+            await target.navigate(...args);
+          };
           const value=Reflect.get(target,key,target);
           return typeof value==="function"?value.bind(target):value;
         }});
@@ -1268,13 +1275,15 @@ test("3e-3a concurrent Tabelog and TableCheck checks bind combined page evidence
     },
   });
   const availability = {...assembly.availability, check: (...args: Parameters<typeof assembly.availability.check>) =>
-    candidateScope.run(args[0].candidateIds[0] as "tab" | "tc", () => assembly.availability.check(...args))};
+    candidateScope.run(args[0].candidateIds[0] as "tab" | "tc" | "tab-c", () => assembly.availability.check(...args))};
   const router = new RestaurantExecutionRouter(assembly.search, availability, {...assembly.router,browserReadTimeoutMs:3000});
   const candidates: RestaurantCandidate[] = [
     {restaurant:{id:"tab",outletName:"Native Tabelog 100",address:"Shibuya 100, Tokyo",provenance:{},
       sourceIds:{tabelog:"tokyo/A1304/A130401/100",tabelogNativeDetailUri:"https://tabelog.com/tokyo/A1304/A130401/100/"}},matchReasons:[],warnings:[],executionConfidence:"HIGH"},
     {restaurant:{id:"tc",outletName:"Native TableCheck 1",address:"Shibuya 1, Tokyo",provenance:{},
       sourceIds:{tablecheck:"native-omakase-1",tablecheckNativeGuideUri:"https://www.tablecheck.com/en/native-omakase-1"}},matchReasons:[],warnings:[],executionConfidence:"HIGH"},
+    {restaurant:{id:"tab-c",outletName:"Native Tabelog 101",address:"Shibuya 101, Tokyo",provenance:{},
+      sourceIds:{tabelog:"tokyo/A1304/A130401/101",tabelogNativeDetailUri:"https://tabelog.com/tokyo/A1304/A130401/101/"}},matchReasons:[],warnings:[],executionConfidence:"HIGH"},
   ];
   const now = reference.toISOString();
   const context = {taskId, runId:taskId, now, createId:(prefix:string)=>prefix};
@@ -1283,14 +1292,14 @@ test("3e-3a concurrent Tabelog and TableCheck checks bind combined page evidence
   state.candidates = candidates;
   state.intentDraft = {schemaVersion:"3",timezone:"Asia/Tokyo",target:{goal:"AVAILABILITY",query:"dinner",selectionScope:"OPEN_ENDED"},
     date,timeWindow:{earliest:"19:00",latest:"19:00"},partySize:2,criteria:[],area:{query:"Shibuya"}};
-  const result = await router.withReadRun(()=>router.execute({type:"CHECK_AVAILABILITY",candidateIds:["tab","tc"]},
+  const result = await router.withReadRun(()=>router.execute({type:"CHECK_AVAILABILITY",candidateIds:["tab","tc","tab-c"]},
     state,now,taskId),taskId);
   const event = result.event;
   assert.equal(event?.type,"AVAILABILITY_CHECKED");
-  assert.deepEqual(Object.values(event.availabilityChecks).map(check=>check.status),["AVAILABLE","AVAILABLE"],
+  assert.deepEqual(Object.values(event.availabilityChecks).map(check=>check.status),["AVAILABLE","AVAILABLE","AVAILABLE"],
     JSON.stringify({checks:event.availabilityChecks,navigation}));
   assert.deepEqual(event.evidence.filter(item=>item.kind==="ENTITY_MATCH").map(item=>[item.candidateId,item.claims.observedOutletName]),[
-    ["tab","Native Tabelog 100"],["tc","Native TableCheck 1"],
+    ["tab","Native Tabelog 100"],["tc","Native TableCheck 1"],["tab-c","Native Tabelog 101"],
   ]);
   assert.deepEqual(closed,opened);
   assert.equal(opened.tab.length,1);
@@ -1300,13 +1309,16 @@ test("3e-3a concurrent Tabelog and TableCheck checks bind combined page evidence
     mode:"FIXTURE",
     case:{rootTaskId:taskId,caseId:taskId,conversationId:taskId,title:"Fixture",status:"ACTIVE",phase:checked.phase,taskVersion:1,updatedAt:now},
     conversation:{id:taskId,messages:[]},artifacts:[],activities:[],note:"",
-    restaurant:{...checked,progress:{active:false,stopped:false},missingRequiredFields:[],readyCandidateIds:["tab","tc"],
+    restaurant:{...checked,progress:{active:false,stopped:false},missingRequiredFields:[],readyCandidateIds:["tab","tc","tab-c"],
       currentFactEvidence:[],requirementRevision:1,questionHistory:[],savedCandidates:[],
       readStatus:{kind:"RESULTS",partialSourceFailure:false,canContinue:false,canRetry:false}},
   };
   const links = assembly.bookingHandoffs.readPrepared(view).map(entry=>entry.source);
-  assert.deepEqual(links.map(link=>[link.candidateId,link.provider]),[["tab","TABELOG"],["tc","TABLECHECK"]]);
-  assert.equal(new URL(links[0]!.url).searchParams.get("rcd"),"100");
-  assert.match(links[1]!.url,/\/native-omakase-1\/reserve\?/);
+  const linkByCandidate = new Map(links.map(link => [link.candidateId, link]));
+  assert.equal(linkByCandidate.size, 3);
+  assert.equal(new URL(linkByCandidate.get("tab")!.url).searchParams.get("rcd"),"100");
+  assert.equal(new URL(linkByCandidate.get("tab-c")!.url).searchParams.get("rcd"),"101");
+  assert.match(linkByCandidate.get("tc")!.url,/\/native-omakase-1\/reserve\?/);
+  for(const [id,link] of linkByCandidate)assert.equal(event.evidence.find(item=>item.evidenceId===link.availabilityEvidenceId)?.candidateId,id);
   assert.ok([...navigation.tab,...navigation.tc].every(url=>!url.includes("/reserve")&&!url.includes("form_course")));
 });

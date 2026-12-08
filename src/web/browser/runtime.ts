@@ -10,7 +10,7 @@ export interface WorkspaceState {
  feedbackPrompts:Map<string,FeedbackPrompt>;detailKey:string;questionKey:string;handoffKey:string;
  pendingQuestion:{requestId:string;caseId:string;candidateId:string}|null;asking:boolean;askingId:string|null;locating:string|null;
  claiming:Set<string>;diffKey:string;pendingCase:{title:string}|null;preview:EntryPreview|null;entryPace:number|null;
- sending?:boolean;updating?:boolean;preparing:{id:string;nav:number;caseId:string;revision:number;version:number;dateTime:string;partySize:number}|null;
+ sending?:boolean;updating?:boolean;preparing:{id:string;nav:number;caseId:string;revision:number;version:number;selection?:Slot}|null;
  conditionEditor:{form:HTMLFormElement;anchor:HTMLSpanElement;caseId:string;readonly busy:boolean;cancel():void;position():void}|null;
 }
 interface WorkspaceElements {

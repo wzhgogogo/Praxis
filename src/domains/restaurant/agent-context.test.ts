@@ -5,6 +5,7 @@ import { fixtureCandidates, fixtureIntent, fixtureOffers } from "../../harness/r
 import type { RestaurantTaskState } from "./contracts.js";
 import { observedCandidateAvailabilityPath } from "./candidate-read-observations.js";
 import { projectRestaurantAgentContext } from "./agent-context.js";
+import { validateRestaurantAction } from "./action-validator.js";
 
 test("Restaurant Agent context retains bounded observations and action scope while excluding execution authority and raw provider artifacts", () => {
   const state: RestaurantTaskState = {
@@ -256,4 +257,28 @@ test("approved price tolerance compares meals, keeps unknown and distinguishes s
   const under = { ...request, criteria: [{ ...request.criteria[0]!, text: "no more than 3,000 yen per person" }] };
   assert.equal(assessRestaurantConditions(under, [make(3000)])[0]?.status, "MET");
   assert.equal(assessRestaurantConditions(under, [make(3001)])[0]?.status, "NOT_MET");
+});
+
+test("visit reuse advertises replenishment only when the validator can accept it", () => {
+  const now = "2026-08-05T09:00:00.000Z";
+  const id = fixtureCandidates[0]!.restaurant.id;
+  const state: RestaurantTaskState = {
+    schemaVersion: "25", phase: "SEARCHING", searchRevision: 1, reusingVisitCandidates: true,
+    intentDraft: { ...fixtureIntent, schemaVersion: "3", target: { goal: "AVAILABILITY", query: "dinner", selectionScope: "OPEN_ENDED" } },
+    intent: fixtureIntent, candidates: [fixtureCandidates[0]!], availability: {}, availabilityChecks: {},
+    readEvidence: [{ candidateId: id, evidenceId: "discovered", kind: "DISCOVERY", provider: "GOOGLE_PLACES",
+      observedAt: now, requestFingerprint: "search", claims: { areaMatch: true } }],
+  };
+  const search = { type: "SEARCH_RESTAURANTS" as const };
+  const pending = projectRestaurantAgentContext(state, now);
+  assert.deepEqual(pending.legalActions.checkAvailability, [id]);
+  assert.equal(validateRestaurantAction(state, search, now).status, "REJECTED");
+  assert.equal(pending.searchAvailability.available, false);
+  assert.equal(pending.legalActions.search, false);
+
+  state.availabilityChecks[id] = { status: "UNAVAILABLE", checkedAt: now, evidenceIds: [] };
+  const checked = projectRestaurantAgentContext(state, now);
+  assert.equal(validateRestaurantAction(state, search, now).status, "ALLOWED");
+  assert.deepEqual(checked.searchAvailability, { available: true });
+  assert.equal(checked.legalActions.search, true);
 });

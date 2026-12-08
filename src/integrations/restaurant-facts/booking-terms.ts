@@ -63,7 +63,9 @@ export class RestaurantBookingTerms implements RestaurantBookingTermsRead {
   }
   private pages(view:RestaurantCaseView,source:BookingHandoffSource):RestaurantFactPageObservation[] {
     const context=view.restaurant.sourceReadContext;
-    return context?this.questions.currentBookingPages(context,source.candidateId).filter(page=>bookingHandoffPageMatches(source,page.snapshot.url)):[];
+    const cutoff = Date.parse(this.now()) - this.retentionMs;
+    return context ? this.questions.currentBookingPages(context, source.candidateId)
+      .filter(page => Date.parse(page.observedAt) > cutoff && bookingHandoffPageMatches(source, page.snapshot.url)) : [];
   }
   private current(value:Answer|undefined,view:RestaurantCaseView,source:BookingHandoffSource):value is Answer {
     if(!value)return false;
@@ -124,12 +126,17 @@ export class RestaurantBookingTerms implements RestaurantBookingTermsRead {
     if(view.case.phase!=="PRESENT_RESULTS")return this.record(view,"PHASE");
     if(!bookingHandoffCandidateIds(view.case.phase,view.restaurant.presentedCandidateIds,view.restaurant.readyCandidateIds).includes(selected))return this.record(view,"NOT_ELIGIBLE");
     if(!namedOutletCandidateResolved(view.restaurant,selected))return this.record(view,"NAME_UNRESOLVED");
-    if(candidateId===undefined&&view.restaurant.intentDraft?.target?.selectionScope!=="SPECIFIC_OUTLET")return this.record(view,"NOT_SPECIFIC");
+    if(view.restaurant.intentDraft?.target?.selectionScope!=="SPECIFIC_OUTLET")return this.record(view,"NOT_SPECIFIC");
     const prepared=this.readLinks(view).find(item=>item.source.candidateId===selected);
     if(!prepared)return this.record(view,"NO_HANDOFF");
     const source=prepared.source,entry=this.entry(view,source);this.acceptQuestion(view,source,entry);
     if(entry.attempted&&candidateId===undefined)return this.record(view,"ALREADY_ATTEMPTED");
-    if(candidateId!==undefined)Object.assign(entry,{blocked:false,cancellation:undefined,conflict:undefined,card:undefined});
+    const needsAnswer = (answer: Answer | undefined) =>
+      !this.current(answer,view,source) || answer.answer.status==="UNVERIFIED";
+    const needsCancellation = needsAnswer(entry.cancellation);
+    const needsCard = needsAnswer(entry.card);
+    if(!needsCancellation && !needsCard && !entry.blocked)return this.record(view,"ALREADY_ATTEMPTED");
+    if(candidateId!==undefined)entry.blocked=false;
     entry.attempted=true;
     const readDeadline=Date.parse(deadlineAt)-RESTAURANT_READ_CONCLUSION_RESERVE_MS;
     const unavailable=():RestaurantBookingTermsDiagnostic["reason"]|undefined=>
@@ -166,9 +173,13 @@ export class RestaurantBookingTerms implements RestaurantBookingTermsRead {
           {topic:question===cardQuestion?"card":"cancellation",...(answer.status==="UNVERIFIED"?{answerReason:answer.reason}:{}),pageCount:documents.length,boundPageCount:documents.length});
         return {answer,pages:structuredClone(documents)};
       };
-      if(!this.current(entry.cancellation,view,source))entry.cancellation=await ask(cancellationQuestion);
-      const cancel=entry.cancellation.answer;
-      if(cancel.status==="ANSWERED"&&cancel.confirmationRequired&&cancel.sensitiveCategory==="NONE"){
+      if(needsCancellation){
+        delete entry.conflict;
+        entry.cancellation=await ask(cancellationQuestion);
+      }
+      const cancel=entry.cancellation?.answer;
+      if(cancel?.status==="ANSWERED"&&cancel.confirmationRequired&&cancel.sensitiveCategory==="NONE"
+        && !(this.current(entry.conflict?.japanese,view,source)&&this.current(entry.conflict?.english,view,source))){
         const cited=pages.filter(page=>cancel.citations.some(c=>c.url===page.snapshot.url&&c.readAt===page.observedAt));
         const japanese=cited.filter(p=>language(p)==="japanese"),english=cited.filter(p=>language(p)==="english");
         if(japanese.length&&english.length){
@@ -176,7 +187,7 @@ export class RestaurantBookingTerms implements RestaurantBookingTermsRead {
           if(ja.answer.status==="ANSWERED"&&en.answer.status==="ANSWERED")entry.conflict={japanese:ja,english:en};
         }
       }
-      if(!this.current(entry.card,view,source))entry.card=await ask(cardQuestion);
+      if(needsCard)entry.card=await ask(cardQuestion);
       signal.throwIfAborted();
       if(Date.parse(this.now())>=readDeadline)throw Object.assign(new Error("B1 terms reached the conclusion reserve"),{termsReason:"RESERVE"});
       this.record(view,"COMPLETED",{pageCount:pages.length,boundPageCount:pages.length});
