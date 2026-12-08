@@ -244,7 +244,7 @@ function authoritativeAvailabilityRequest(
   const previousEvidenceIds = [...new Set(state.readEvidence
     .filter((evidence) => evidence.kind === "AVAILABILITY" && candidateIds.includes(evidence.candidateId ?? ""))
     .map((evidence) => evidence.evidenceId))];
-  const verifiedOutletPages=verifiedOutletPagesForAvailability(state,candidateIds);
+  const verifiedOutletPages=verifiedOutletPagesForAvailability(state,candidateIds,now);
   return {
     candidateIds: [...candidateIds],
     ...(intent.target?.selectionScope?{selectionScope:intent.target.selectionScope}:{}),

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { type Page, type Route } from "playwright-core";
 import type { RestaurantCaseView } from "../../application/agent-workspace.js";
+import { LIVE_READ_DEBUG_INVESTIGATION_BUDGET } from "../../application/live-read-investigation-budget.js";
 import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixture-server.js";
 import { createFixtureBrowser, captureWorkspaceScreenshot, collectWorkspacePageErrors, postWorkspaceCase, submitWorkspaceAccessToken, createOriginWorkspaceContext } from "./workspace-browser-fixture.js";
 
@@ -343,15 +344,15 @@ async function nextBatch(page: Page) {
   await ready(page);
 }
 
-test("Round10 UI: a saved later-batch outlet still qualified under the new party size has no mismatch label", { timeout: 30_000 }, async () => {
+test("Round10 UI: a saved outlet reserved for a later batch after EDIT has no mismatch label", { timeout: 30_000 }, async () => {
   await fixture({ extraCandidates: true, checkWholePool: true }, async (page, host) => {
     await signin(page);
     const { view } = await createPlan(page, "Dinner in Tokyo");
-    await nextBatch(page);
     const before = await host.application.getCase(userId, view.case.caseId);
     const savedId = before.restaurant.presentedCandidateIds![0]!;
     await page.locator("#bookmark").click();
     await page.getByRole("button", { name: "Saved 1", exact: true }).waitFor();
+    await nextBatch(page);
     await updateRequirement(page, "Make it three people");
     await ready(page);
     const revised = await host.application.getCase(userId, view.case.caseId);
@@ -1775,6 +1776,7 @@ test("3e-3a.1 EDIT delivers the previous verified result while the old slow outl
     const [a,b,c]=before.restaurant.candidates.map(item=>item.restaurant.id);
     assert.deepEqual(before.restaurant.presentedCandidateIds,[c]);
     assert.equal(before.restaurant.availabilityChecks[a!]?.status,"UNKNOWN");
+    assert.equal(before.restaurant.availabilityChecks[a!]?.reasonCode,"BROWSER_TIMEOUT");
     assert.equal(before.restaurant.availabilityChecks[b!],undefined);
     host.hold(a);
     await updateRequirement(page,"Change 2 guests to 5");
@@ -1858,4 +1860,37 @@ test("3e-3a.1 Handoff labels the reservation and balances the existing fee parag
     await fee.waitFor();
     assert.equal(await fee.evaluate(el=>getComputedStyle(el).getPropertyValue("text-wrap-style")),"pretty");
   },true);
+});
+
+test("3e-3a.1 EDIT first checks only the displayed next batch after A and B were delivered", {timeout:25_000}, async()=>{
+  await fixture({visitPriority:"history"},async(page,host)=>{
+    await signin(page);
+    const {view}=await createPlan(page,"Dinner in Tokyo",false);
+    await page.waitForFunction(()=>document.querySelector("#card-counter")?.textContent==="1 of 2"
+      && document.querySelector<HTMLElement>("#progress")?.hidden);
+    const first=await host.application.getCase(userId,view.case.caseId);
+    const [a,b,c]=first.restaurant.candidates.map(item=>item.restaurant.id);
+    assert.deepEqual(first.restaurant.presentedCandidateIds,[a,b]);
+    await page.locator("#next").click();
+    await page.locator("#next").click();
+    host.hold(c);
+    const next=page.waitForResponse(r=>r.request().method()==="POST"&&r.url().endsWith("/another-batch"));
+    try {
+      await page.locator("#find-more").click();
+      assert.equal((await next).status(),200);
+      await round20Barrier(host.waitForCheck(),"next batch availability");
+      // Leave the conclusion reserve so the real policy can deliver a short next batch.
+      host.clock.advance(LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxAutomaticBrowserMs-19_000);
+    } finally { host.release(); }
+    await page.waitForFunction(()=>document.querySelector("#card-counter")?.textContent==="1 of 1"
+      && document.querySelector<HTMLElement>("#progress")?.hidden);
+    const second=await host.application.getCase(userId,view.case.caseId);
+    assert.deepEqual(second.restaurant.presentedCandidateIds,[c]);
+    host.hold(c);
+    await updateRequirement(page,"Change 2 guests to 5");
+    try {
+      await round20Barrier(host.waitForCheck(),"current batch alone");
+      assert.deepEqual(host.providerCalls.filter(call=>call.partySize===5).map(call=>call.candidateId),[c]);
+    } finally { host.release(); }
+  });
 });

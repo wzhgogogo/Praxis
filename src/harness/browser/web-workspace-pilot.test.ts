@@ -35,6 +35,10 @@ for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
     const context = await browser.newContext({baseURL:host.baseUrl,viewport,hasTouch:mobile,isMobile:mobile,reducedMotion:"reduce"});
     await routeWorkspaceOrigin(context, host.baseUrl);
     await context.route("https://accounts.google.com/**",route => route.fulfill({contentType:"text/plain",body:"Offline Google redirect"}));
+    await context.route("https://challenges.cloudflare.com/turnstile/v0/api.js",route => route.fulfill({
+      contentType:"application/javascript",
+      body:'const widget = document.querySelector(".cf-turnstile"); widget.dataset.callbacksReady = String(typeof window[widget.dataset.callback] === "function");',
+    }));
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
     const output = process.env.KEENWAY_WORKSPACE_VISUAL_OUTPUT;
@@ -46,7 +50,27 @@ for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
     try {
       await page.clock.install({time:host.clock.now()});
       await page.goto("/");
-      assert.equal(await page.locator("form .cf-turnstile").getAttribute("data-sitekey"),"fixture-site-key");
+      const widget = page.locator("form .cf-turnstile");
+      assert.equal(await widget.getAttribute("data-sitekey"),"fixture-site-key");
+      const email = page.getByLabel("Email",{exact:true});
+      const googleSubmit = page.getByRole("button",{name:"Continue with Google",exact:true});
+      const emailSubmit = page.getByRole("button",{name:"Continue with email",exact:true});
+      const securityStatus = page.locator('[aria-live="polite"]').filter({hasText:/security check/i});
+      assert.equal(await googleSubmit.isEnabled(),true);
+      assert.equal(await email.isEnabled(),true);
+      assert.equal(await emailSubmit.isDisabled(),true);
+      assert.equal(await securityStatus.innerText(),"Completing security check…");
+      await page.waitForFunction(()=>document.querySelector(".cf-turnstile")?.getAttribute("data-callbacks-ready")==="true");
+      const authPosts:string[]=[];
+      page.on("request",request=>{
+        const path=new URL(request.url()).pathname;
+        if(request.method()==="POST"&&["/api/auth/email/start","/api/auth/google/start"].includes(path))authPosts.push(path);
+      });
+      await email.fill("pending-check@example.test");
+      await email.press("Enter");
+      assert.equal(await email.inputValue(),"pending-check@example.test");
+      assert.deepEqual(authPosts,[]);
+      assert.equal(new URL(page.url()).pathname,"/");
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
       for (const action of ["Continue with Google","Continue with email"]) {
         const hittable = await page.getByRole("button",{name:action,exact:true}).evaluate(button => {
@@ -66,15 +90,37 @@ for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
 
       await page.goto("/login");
       const name = "keenway-member-with-a-long-sidebar-name-".repeat(2).slice(0,60);
-      await page.getByLabel("Email",{exact:true}).fill(name+"@example.test");
-      await page.locator('form[action="/api/auth/email/start"]').evaluate((form,value) => {
-        const response = document.createElement("input");
-        response.type = "hidden";
-        response.name = "cf-turnstile-response";
-        response.value = value;
-        form.append(response);
-      },token);
-      await page.getByLabel("Email",{exact:true}).press("Enter");
+      await email.fill(name+"@example.test");
+      const turnstile = (state:"passed"|"expired"|"error") => widget.evaluate((element,input)=>{
+        const form=element.closest("form")!;
+        if(input.state==="passed"){
+          const response=form.querySelector<HTMLInputElement>('[name="cf-turnstile-response"]')??document.createElement("input");
+          response.type="hidden";
+          response.name="cf-turnstile-response";
+          response.value=input.token;
+          form.append(response);
+        }
+        const attribute=input.state==="passed"?"data-callback":"data-"+input.state+"-callback";
+        // Expiry and error deliberately leave the old value in place.
+        Reflect.get(window,element.getAttribute(attribute)!)(input.state==="passed"?input.token:undefined);
+      },{state,token});
+      await turnstile("passed");
+      assert.equal(await emailSubmit.isEnabled(),true);
+      assert.equal(await securityStatus.isVisible(),false);
+      await turnstile("expired");
+      assert.equal(await emailSubmit.isDisabled(),true);
+      assert.equal(await securityStatus.innerText(),"Security check expired. Complete it again.");
+      await email.press("Enter");
+      await turnstile("error");
+      assert.equal(await emailSubmit.isDisabled(),true);
+      assert.equal(await securityStatus.innerText(),"Security check couldn't load. Refresh or continue with Google.");
+      await email.press("Enter");
+      assert.deepEqual(authPosts,["/api/auth/google/start"]);
+      assert.equal(await email.inputValue(),name+"@example.test");
+      await capture("check-error");
+      await turnstile("passed");
+      assert.equal(await emailSubmit.isEnabled(),true);
+      await emailSubmit.click();
       await page.waitForURL("**/login?step=code");
       assert.equal(await page.locator(".cf-turnstile").count(),0);
       await page.getByLabel("Email code").fill(host.pilotCode()!);
@@ -191,6 +237,7 @@ test("PILOT workspace redirects on an initial 401, then an email session opens a
     assert.equal(loginInvariants.submitBg,"rgb(61, 90, 254)");
     assert.equal(loginInvariants.submitRadius,"999px");
     const loginUrl = page.url();
+    assert.equal(await page.locator(".email-submit").isEnabled(),true);
     await page.locator(".email-submit").click();
     assert.equal(page.url(),loginUrl);
     assert.equal(await page.locator("#email.shake").count(),1);
@@ -507,4 +554,35 @@ test("PILOT mobile invite login retries a wrong code and retains the draft at th
     await context.close();
     await host.close();
   }
+});
+
+test("PILOT handles a Turnstile asset error and detects a response already present at startup", {timeout:20_000}, async()=>{
+  const host=await startWorkspaceFixture({pilot:{turnstile:{siteKey:"fixture-site-key",verify:async()=>({ok:true})}}});
+  const browser=await isolatedNetworkBrowser();
+  const context=await browser.newContext({baseURL:host.baseUrl});
+  await routeWorkspaceOrigin(context,host.baseUrl);
+  let sdkAvailable=false;
+  await context.route("https://challenges.cloudflare.com/turnstile/v0/api.js",route=>sdkAvailable
+    ? route.fulfill({contentType:"application/javascript",body:"void 0;"})
+    : route.abort("failed"));
+  const page=await context.newPage();
+  try{
+    await page.goto("/login");
+    await page.getByText("Security check couldn't load. Refresh or continue with Google.",{exact:true}).waitFor();
+    assert.equal(await page.locator(".email-submit").isDisabled(),true);
+    assert.equal(await page.locator("#email").isEnabled(),true);
+    assert.equal(await page.getByRole("button",{name:"Continue with Google"}).isEnabled(),true);
+    sdkAvailable=true;
+    await page.route("**/login?prefilled=1",async route=>{
+      const response=await route.fetch();
+      const body=(await response.text()).replace(
+        '<button type="submit" hidden></button>',
+        '<button type="submit" hidden></button><input type="hidden" name="cf-turnstile-response" value="prefilled fixture token">',
+      );
+      await route.fulfill({response,body});
+    });
+    await page.goto("/login?prefilled=1");
+    assert.equal(await page.locator(".email-submit").isEnabled(),true);
+    assert.equal(await page.locator(".turnstile-status").isVisible(),false);
+  }finally{await context.close();await host.close();}
 });

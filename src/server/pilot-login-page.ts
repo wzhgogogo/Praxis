@@ -132,11 +132,12 @@ button {
   cursor: pointer;
   transition: transform 80ms ease-out, background-color 120ms ease-out;
 }
-button:hover { background: #3450ed; }
-button:active { transform: translateY(1px); }
+button:not(:disabled):hover { background: #3450ed; }
+button:not(:disabled):active { transform: translateY(1px); }
+button:disabled { opacity: .48; cursor: not-allowed; }
 @media (prefers-reduced-motion: reduce) {
   button { transition: none; }
-  button:active { transform: none; }
+  button:not(:disabled):active { transform: none; }
   input::placeholder { transition: none; }
   input.shake { animation: none; }
 }
@@ -148,7 +149,8 @@ button.secondary {
   background: var(--fill);
   color: var(--ink);
 }
-button.secondary:hover { background: #E9ECF2; }
+button.secondary:not(:disabled):hover { background: #E9ECF2; }
+.turnstile-status { margin-top: .5rem; text-align: center; font-size: .75rem; }
 .google-icon {
   flex: none;
 }
@@ -206,17 +208,19 @@ function escape(value: string): string {
   return value.replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]!));
 }
 
-function page(title: string, description: string, content: string, bodyClass?: "auth-landing"): string {
+function page(title: string, description: string, content: string, bodyClass?: "auth-landing", loadTurnstile = false): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="${escape(description)}"><title>${title}</title><style>${styles}</style></head>
 <body${bodyClass ? ` class="${bodyClass}"` : ""}>
 <header class="site-header"><a class="brand" href="/" aria-label="Keenway home">Keenway<span class="cursor" aria-hidden="true"></span></a></header>
 <main>${content}</main>
-${bodyClass === "auth-landing" ? '<script src="/assets/pilot-login.js" defer></script>' : ""}</body></html>`;
+${bodyClass === "auth-landing" ? '<script src="/assets/pilot-login.js" defer></script>' : ""}
+${loadTurnstile ? `<script id="turnstile-api" src="${TURNSTILE_ORIGIN}/turnstile/v0/api.js" defer></script>` : ""}</body></html>`;
 }
 
 export function pilotLoginPage(input: {code: boolean; mode: SignupMode; invite?: string | null; failure?: string; webView?: boolean; turnstileSiteKey?: string}): string {
   const invite = input.invite && /^[A-Za-z0-9_-]{1,128}$/.test(input.invite) ? input.invite : "";
+  const siteKey = input.code ? undefined : input.turnstileSiteKey;
   return page("Keenway · Japan dining plans", "Ask Keenway for restaurant options across Japan and verified booking details.", `
 <div class="intro">
   <h1>Just ask — skip juggling restaurant booking sites in Japan.</h1>
@@ -239,9 +243,10 @@ ${input.code ? `
   <div class="divider">OR</div>
   <label class="sr-only" for="email">Email</label>
   <input id="email" name="email" type="email" autocomplete="email" placeholder="Enter your email" maxlength="254" required>
-  ${input.turnstileSiteKey ? `<div class="turnstile-check"><div class="cf-turnstile" data-sitekey="${escape(input.turnstileSiteKey)}" data-theme="light"></div></div>
-  <script src="${TURNSTILE_ORIGIN}/turnstile/v0/api.js" async defer></script>` : ""}
-  <button class="email-submit">Continue with email</button>
+  ${siteKey ? `<div class="turnstile-check"><div class="cf-turnstile" data-sitekey="${escape(siteKey)}" data-theme="light"
+    data-callback="keenwayTurnstilePassed" data-expired-callback="keenwayTurnstileExpired" data-error-callback="keenwayTurnstileError"></div></div>` : ""}
+  <button class="email-submit"${siteKey ? " disabled" : ""}>Continue with email</button>
+  ${siteKey ? '<p class="turnstile-status" aria-live="polite">Completing security check…</p>' : ""}
   ${input.mode === "INVITE_ONLY" ? `
   <details${invite ? " open" : ""}>
     <summary>Have an invite code?</summary>
@@ -250,7 +255,7 @@ ${input.code ? `
   </details>` : ""}
 </form>`}
 ${consent}
-</div>`, "auth-landing");
+</div>`, "auth-landing", Boolean(siteKey));
 }
 
 export function pilotPrivacyPage(contact: string | undefined): string {

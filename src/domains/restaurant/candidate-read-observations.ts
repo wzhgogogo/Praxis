@@ -1,4 +1,5 @@
 import type { RestaurantReadEvidence } from "./contracts.js";
+import { uniqueVerifiedAvailabilityOutletPages } from "./named-outlet-resolution.js";
 
 export interface CandidateDistanceObservation {
   meters: number;
@@ -6,8 +7,9 @@ export interface CandidateDistanceObservation {
   source: string;
 }
 
-/** Only source-derived advisory claims; absence grants no supported path. */
+/** Reuse the route's verified outlet proof before considering discovery hints. */
 export function observedCandidateAvailabilityPath(evidence: readonly RestaurantReadEvidence[], candidateId: string, now: string): "DIRECT_SOURCE_PAGE" | "NAME_RESOLUTION" | "NONE" {
+  if (uniqueVerifiedAvailabilityOutletPages(evidence,candidateId,now).length) return "DIRECT_SOURCE_PAGE";
   const latest = evidence.filter(item => item.kind === "DISCOVERY" && item.candidateId === candidateId && Date.parse(item.observedAt) <= Date.parse(now))
     .sort((a,b) => Date.parse(b.observedAt)-Date.parse(a.observedAt))[0]?.claims.availabilityPath;
   return latest === "DIRECT_SOURCE_PAGE" || latest === "NAME_RESOLUTION" ? latest : "NONE";

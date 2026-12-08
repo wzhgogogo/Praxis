@@ -2451,8 +2451,11 @@ test("3d Turnstile guards email sends and quota while logging only fixed failure
       assert.match(csp,/script-src 'self' https:\/\/challenges\.cloudflare\.com;/);
       assert.match(csp,/frame-src https:\/\/challenges\.cloudflare\.com;/);
       const html = await response.text();
-      assert.match(html,/<div class="cf-turnstile" data-sitekey="turnstile-fixture-site" data-theme="light">/);
-      assert.match(html,/turnstile\/v0\/api\.js" async defer/);
+      assert.match(html,/<div class="cf-turnstile" data-sitekey="turnstile-fixture-site" data-theme="light"[^>]*data-callback="keenwayTurnstilePassed"[^>]*data-expired-callback="keenwayTurnstileExpired"[^>]*data-error-callback="keenwayTurnstileError"/);
+      assert.match(html,/<button type="submit" hidden><\/button>/);
+      assert.match(html,/<button class="email-submit" disabled>/);
+      assert.match(html,/<p[^>]*aria-live="polite"[^>]*>Completing security check…<\/p>/);
+      assert.match(html,/<script src="\/assets\/pilot-login\.js" defer><\/script>\s*<script id="turnstile-api" src="https:\/\/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js" defer>/);
       assert.ok(!html.includes(secretKey));
       return html;
     }

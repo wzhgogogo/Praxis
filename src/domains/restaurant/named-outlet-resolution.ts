@@ -158,25 +158,28 @@ export function namedOutletCandidateResolved(state:NamedState,candidateId:string
   return namedOutletContainment(target.query,sole.outletName,sole.address,Array.isArray(localities)?localities:[],boundNameSupport(state,candidateId),boundNameSupport(state,candidateId,false));
 }
 
-/** Project existing authoritative identity evidence, never an Agent URL or a guessed route. */
-export function verifiedOutletPagesForAvailability(state:NamedState,candidateIds:readonly string[]) {
-  return candidateIds.flatMap(candidateId=>{
-    if(!namedOutletCandidateResolved(state,candidateId))return [];
-    const evidence=state.readEvidence.filter(e=>e.candidateId===candidateId&&e.kind==="ENTITY_MATCH"
-      &&e.entityMatch?.confidence==="HIGH"&&e.sourceEntityId&&e.sourceUrl);
-    return [...new Set(evidence.map(e=>e.provider))].flatMap(provider=>{
-      const rows=evidence.filter(e=>e.provider===provider);
-      if(new Set(rows.map(e=>JSON.stringify([e.sourceEntityId,e.sourceUrl]))).size!==1)return [];
-      const latest=rows.at(-1)!;
-      return [{candidateId,provider,sourceEntityId:latest.sourceEntityId!,sourceUrl:latest.sourceUrl!}];
-    });
+/** For each availability provider, admit one unambiguous outlet observed by this time. */
+export function uniqueVerifiedAvailabilityOutletPages(evidence:readonly RestaurantReadEvidence[],candidateId:string,now:string) {
+  const at = Date.parse(now);
+  return (["TABELOG","TABLECHECK"] as const).flatMap(provider=>{
+    const rows = evidence.filter(item=>item.candidateId===candidateId && item.provider===provider && item.kind==="ENTITY_MATCH"
+      && item.entityMatch?.confidence==="HIGH" && item.sourceEntityId && item.sourceUrl && Date.parse(item.observedAt)<=at);
+    const first = rows[0];
+    if (!first || rows.some(item=>item.sourceEntityId!==first.sourceEntityId||item.sourceUrl!==first.sourceUrl)) return [];
+    return [{candidateId,provider,sourceEntityId:first.sourceEntityId!,sourceUrl:first.sourceUrl!}];
   });
 }
 
+/** Project existing authoritative identity evidence for a resolved candidate. */
+export function verifiedOutletPagesForAvailability(state:NamedState,candidateIds:readonly string[],now:string) {
+  return candidateIds.flatMap(candidateId=>namedOutletCandidateResolved(state,candidateId)
+    ? uniqueVerifiedAvailabilityOutletPages(state.readEvidence,candidateId,now) : []);
+}
+
 /** Verified or native entrances that can be rechecked without a name search. */
-export function knownAvailabilityOutletCandidateIds(state:NamedState): Set<string> {
-  const direct = new Set(verifiedOutletPagesForAvailability(state,state.candidates.map(candidate=>candidate.restaurant.id))
-    .filter(page=>page.provider==="TABELOG"||page.provider==="TABLECHECK").map(page=>page.candidateId));
+export function knownAvailabilityOutletCandidateIds(state:NamedState,now:string): Set<string> {
+  const direct = new Set(verifiedOutletPagesForAvailability(state,state.candidates.map(candidate=>candidate.restaurant.id),now)
+    .map(page=>page.candidateId));
   for (const { restaurant } of state.candidates) {
     if (restaurant.sourceIds.tabelogNativeDetailUri || restaurant.sourceIds.tablecheckNativeGuideUri) direct.add(restaurant.id);
   }

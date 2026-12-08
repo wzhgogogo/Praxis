@@ -344,3 +344,24 @@ test("3e-3a supports recommendation-to-availability reuse only, with legacy edit
     assert.equal(next.candidates.length,reuse?3:0);
   }
 });
+
+test("3e-3a.1 EDIT preserves display order, prioritizes streamed cards, and clears priority on a new search",()=>{
+  const original=routerState();
+  const [a,b,c]=original.candidates;
+  const draft={...original.intentDraft!,target:{goal:"AVAILABILITY" as const,query:"dinner",selectionScope:"OPEN_ENDED" as const}};
+  const before:RestaurantTaskState={...original,phase:"PRESENT_RESULTS",intentDraft:draft,intent:completeRestaurantSearchIntent(draft)!,
+    candidates:[a!,b!,c!],selectionSession:{deliveredCandidateIds:["A","B"],viewedCandidateIds:[],shortlistCandidateIds:[]},
+    availabilityChecks:{A:{status:"UNKNOWN",checkedAt:now,evidenceIds:[]},C:{status:"AVAILABLE",checkedAt:now,evidenceIds:[]}}};
+  const context={taskId:"edit-priority",runId:"edit-priority",now,createId:(prefix:string)=>prefix};
+  const edit=(state:RestaurantTaskState)=>restaurantBookingTaskDefinition.transition(state,
+    {type:"SEMANTIC_PROPOSAL_COMPILED",allowVisitReuse:true,patch:{schemaVersion:"3",partySize:5}},context).state;
+  const streamed=edit(before);
+  assert.deepEqual(streamed.reusingVisitPriorityCandidateIds,["C"]);
+  assert.deepEqual(streamed.candidates.map(candidate=>candidate.restaurant.id),["C","B","A"]);
+  const shown=edit({...before,presentedResults:{candidateIds:["C","B"],presentedAt:now,evidenceIds:[],conditionStates:{}}});
+  assert.deepEqual(shown.reusingVisitPriorityCandidateIds,["C","B"]);
+  assert.deepEqual(shown.candidates.map(candidate=>candidate.restaurant.id),["C","B","A"]);
+  const reset=restaurantBookingTaskDefinition.transition(shown,{type:"SEMANTIC_PROPOSAL_COMPILED",allowVisitReuse:true,
+    patch:{schemaVersion:"3",area:{query:"Ginza"}}},context).state;
+  assert.equal(reset.reusingVisitPriorityCandidateIds,undefined);
+});

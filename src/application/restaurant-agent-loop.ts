@@ -21,8 +21,6 @@ import {
 import { defaultBatchDeliveryCandidateIds, defaultBatchHasOnlyNameResolutionRemaining, validateRestaurantAction } from "../domains/restaurant/action-validator.js";
 import { assessRestaurantRead, canSettlePageQuestion, restaurantInvestigationReadRunId, restaurantPresentableCandidateIds } from "../domains/restaurant/read-assessment.js";
 import { restaurantReadStopIsSystem } from "../domains/restaurant/read-loop-termination.js";
-import { knownAvailabilityOutletCandidateIds } from "../domains/restaurant/named-outlet-resolution.js";
-import { observedCandidateAvailabilityPath } from "../domains/restaurant/candidate-read-observations.js";
 import type {
   RestaurantAgentLoopTermination,
   RestaurantCommand,
@@ -41,14 +39,9 @@ import { userBookingCandidate, type UserBookingSelectionRequest } from "./restau
 
 function firstVisitRecheckCandidateIds(state: RestaurantTaskState, now: string): string[] {
   if (!state.reusingVisitCandidates || state.intentDraft?.target?.goal !== "AVAILABILITY" || Object.keys(state.availabilityChecks).length) return [];
-  const first = assessRestaurantRead(state, now).checkableCandidateIds.slice(0, 2);
-  const knownOutlets = knownAvailabilityOutletCandidateIds(state);
-  const prefix: string[] = [];
-  for (const id of first) {
-    if (!knownOutlets.has(id) && observedCandidateAvailabilityPath(state.readEvidence, id, now) !== "DIRECT_SOURCE_PAGE") break;
-    prefix.push(id);
-  }
-  return prefix.length ? prefix : first;
+  const checkable = assessRestaurantRead(state, now).checkableCandidateIds;
+  const priority = state.reusingVisitPriorityCandidateIds?.filter(id=>checkable.includes(id)) ?? [];
+  return (priority.length ? priority : checkable).slice(0, 2);
 }
 
 export interface RestaurantAgentLoopRuntime {
