@@ -719,3 +719,20 @@ G6 子入口墙钟 40.444s → 39.874s。完整浏览器包含 G2。网页定向
 | `git diff --check` | 通过 |
 
 最终全量零失败、零跳过、零取消。真实供应商调用为 0。
+
+<a id="phase-3e-3a-1-mobile-line-wrap-20261208"></a>
+
+## 2026-12-08 · 移动登录页两行断句复验
+
+基线 `9a6c5d70e`，验收源码 `79c9e1398a9488161c6669c500552996952eb7cc`。日志与截图存于 `.eval-artifacts/local/phase-3e-3a-1-mobile-line-wrap/79c9e1398/`。
+
+390 像素基线的标题两行约为 222／319 像素，同意提示约为 172／244 像素。修复后 Chromium 在 320×844、375×812 和 390×844 均实测标题与同意提示上宽下窄、各两行且无横向溢出。两个主要手机视口的同意提示约为 276／141 像素，320×844 为 252／165 像素。Privacy Policy 链接完整位于第一行。1440×900 标题仍为单行，文案和桌面样式沿用既有版本。
+
+| 门禁 | 结果 |
+| --- | --- |
+| `npm run check:worktree`、`npm run typecheck`、`npm run arch:check`、`npm run build`、`git diff --check` | 全部通过 |
+| `npm test` | 2054/2054 |
+| `npm run test:browser:fixture` | Chromium 585/585，G6 160/160 |
+| Privacy Policy 第一行补充断言 | 全量生产源码验收后补入，定向 Chromium 2/2 |
+
+真实供应商调用为 0。
