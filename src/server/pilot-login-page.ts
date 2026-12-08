@@ -183,9 +183,12 @@ summary { cursor: pointer; }
 .consent, .alternate { margin-top: 1rem; text-align: center; }
 .consent { font-size: .75rem; }
 @media (width < 820px) {
-  .intro h1 { font-size: clamp(1.125rem, 5.3vw, 1.625rem); line-height: 1.18; }
-  .consent { line-height: 1.45; text-wrap: balance; }
+  .intro h1 { font-size: clamp(1.125rem, 5.3vw, 1.625rem); line-height: 1.18; text-wrap: wrap; }
+  .consent { line-height: 1.45; text-wrap: wrap; }
   .consent a { white-space: nowrap; }
+}
+@media (width < 340px) {
+  .consent { margin-inline: -.25rem; }
 }
 .alternate { font-size: .875rem; }
 a { color: inherit; text-underline-offset: .15em; }

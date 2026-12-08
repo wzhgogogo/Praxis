@@ -85,19 +85,33 @@ for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
           await document.fonts.ready;
           const heading=document.querySelector<HTMLElement>(".intro h1")!;
           const consent=document.querySelector<HTMLElement>(".consent")!;
-          const [headingLines,consentLines]=[heading,consent].map(element=>
-            Math.round(element.getBoundingClientRect().height/parseFloat(getComputedStyle(element).lineHeight)));
+          const [headingRows,consentRows]=[heading,consent].map(element=>{
+            const text=document.createRange();
+            text.selectNodeContents(element);
+            const rows=new Map<number,{left:number;right:number}>();
+            for(const rect of text.getClientRects()){
+              const row=rows.get(rect.top);
+              rows.set(rect.top,{left:Math.min(row?.left??rect.left,rect.left),right:Math.max(row?.right??rect.right,rect.right)});
+            }
+            return Array.from(rows,([top,row])=>({top,width:row.right-row.left}));
+          });
+          const privacy=consent.querySelector("a")!.getClientRects();
           return {
-            heading:headingLines, consent:consentLines,
-            privacy:consent.querySelector("a")!.getClientRects().length,
+            headingWidths:headingRows!.map(row=>row.width),
+            consentWidths:consentRows!.map(row=>row.width),
+            privacyOnFirstLine:privacy.length===1 && privacy[0]!.top===consentRows![0]!.top,
             fits:document.documentElement.scrollWidth<=innerWidth && heading.scrollWidth<=heading.clientWidth,
           };
         });
-        assert.equal(layout.heading,width<820?2:1,`heading at ${width}px`);
+        assert.equal(layout.headingWidths.length,width<820?2:1,`heading at ${width}px`);
         assert.equal(layout.fits,true,`viewport fit at ${width}px`);
         if(width<820){
-          assert.equal(layout.consent,2,`consent at ${width}px`);
-          assert.equal(layout.privacy,1,`privacy link at ${width}px`);
+          const [first,second]=layout.headingWidths;
+          assert.ok(first!>=second!,"First title line must be at least as wide as the second at "+width+"px: "+layout.headingWidths.join(", "));
+          assert.equal(layout.consentWidths.length,2,`consent at ${width}px`);
+          const [consentFirst,consentSecond]=layout.consentWidths;
+          assert.ok(consentFirst!>consentSecond!,"First consent line must be wider than the second at "+width+"px: "+layout.consentWidths.join(", "));
+          assert.equal(layout.privacyOnFirstLine,true,`privacy link at ${width}px`);
         }
       };
       await assertLoginLines(viewport.width);
@@ -110,6 +124,9 @@ for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
         await page.setViewportSize({width:375,height:812});
         await assertLoginLines(375);
         await capture("login-375");
+        await page.setViewportSize({width:320,height:844});
+        await assertLoginLines(320);
+        await capture("login-320");
         await page.setViewportSize(viewport);
       }
 
