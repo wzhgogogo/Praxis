@@ -192,3 +192,24 @@ test('Round24 U3 removed links require matching provider and nonempty entity IDs
  const missingHigh={...high},missingFact={...fact};delete missingHigh.sourceEntityId;delete missingFact.sourceEntityId;assert.equal(project([missingHigh,missingFact]),url,'bothMissingSourceEntityId');
  assert.equal(project([high,{...fact,provider:'TABLECHECK'}]),url,'provider isolation');assert.equal(project([high,{...fact,sourceEntityId:''}]),url,'empty entity ID');
 });
+
+test("Only known unsupported booking mechanisms omit the partial-source note", () => {
+  const cases = [
+    ["SOURCE_UNSUPPORTED", "ONLINE_AVAILABILITY_UNSUPPORTED", false],
+    ["SOURCE_UNSUPPORTED", "EXTERNAL_BOOKING_PROVIDER_REQUIRED", false],
+    ["SOURCE_UNSUPPORTED", "TABLECHECK_PAGE_UNAVAILABLE", true],
+    ["SOURCE_UNSUPPORTED", undefined, true],
+    ["FAILED", "ONLINE_AVAILABILITY_UNSUPPORTED", true],
+    ["UNKNOWN", "EXTERNAL_BOOKING_PROVIDER_REQUIRED", true],
+  ] as const;
+  for (const [outcome, reasonCode, expected] of cases) {
+    const other: RestaurantAvailabilityCheck = {
+      ...check("UNKNOWN"), sourceAttempts: [{source:"TABLECHECK", outcome, ...(reasonCode ? {reasonCode} : {})}],
+    };
+    const projection = projectWorkspaceRead({
+      state: {...state({a:other,b:check("AVAILABLE")}),phase:"PRESENT_RESULTS"},
+      events:[],readyCandidateIds:["b"],openableCandidateIds:["b"],active:false,now,
+    });
+    assert.equal(projection.readStatus.partialSourceFailure, expected, [outcome, reasonCode].join(" "));
+  }
+});

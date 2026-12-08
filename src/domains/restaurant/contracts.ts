@@ -818,6 +818,7 @@ export interface RestaurantTaskState {
   slotRefreshCandidateId?: string;
   /** Prior discoveries are rebound to the edit intent until the first new discovery response. */
   reusingVisitCandidates?: true;
+  reusingVisitPriorityCandidateIds?: string[];
   /** An explicit recommendation refresh only re-reads facts for displayed candidates. */
   factRefreshRequestedCandidateIds?: string[];
   pendingUserQuestion?: { question: string; relatedFields?: string[] };

@@ -135,11 +135,12 @@ button, .guide-cta {
   cursor: pointer;
   transition: transform 80ms ease-out, background-color 120ms ease-out;
 }
-button:hover, .guide-cta:hover { background: #3450ed; }
-button:active, .guide-cta:active { transform: translateY(1px); }
+button:not(:disabled):hover, .guide-cta:hover { background: #3450ed; }
+button:not(:disabled):active, .guide-cta:active { transform: translateY(1px); }
+button:disabled { opacity: .48; cursor: not-allowed; }
 @media (prefers-reduced-motion: reduce) {
   button, .guide-cta { transition: none; }
-  button:active, .guide-cta:active { transform: none; }
+  button:not(:disabled):active, .guide-cta:active { transform: none; }
   input::placeholder { transition: none; }
   input.shake { animation: none; }
 }
@@ -151,7 +152,8 @@ button.secondary {
   background: var(--fill);
   color: var(--ink);
 }
-button.secondary:hover { background: #E9ECF2; }
+button.secondary:not(:disabled):hover { background: #E9ECF2; }
+.turnstile-status { margin-top: .5rem; text-align: center; font-size: .75rem; }
 .google-icon {
   flex: none;
 }
@@ -183,6 +185,14 @@ summary { cursor: pointer; }
 .card-note { margin-bottom: 1.125rem; text-align: center; }
 .consent, .alternate { margin-top: 1rem; text-align: center; }
 .consent { font-size: .75rem; }
+@media (width < 820px) {
+  .intro h1 { font-size: clamp(1.125rem, 5.3vw, 1.625rem); line-height: 1.18; text-wrap: wrap; }
+  .consent { line-height: 1.45; text-wrap: wrap; }
+  .consent a { white-space: nowrap; }
+}
+@media (width < 340px) {
+  .consent { margin-inline: -.25rem; }
+}
 .alternate { font-size: .875rem; }
 a { color: inherit; text-underline-offset: .15em; }
 a:focus-visible, button:focus-visible, summary:focus-visible {
@@ -227,14 +237,14 @@ const googleIcon = `<svg class="google-icon" aria-hidden="true" focusable="false
   <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.91-5.8l-7.73-6c-2.15 1.45-4.92 2.3-8.18 2.3-6.26 0-11.57-4.22-13.46-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48Z"/>
 </svg>`;
 
-const consent = `<p class="consent">By continuing, you acknowledge Keenway’s <a href="/privacy">Privacy Policy</a> and agree to get occasional promotional emails and notifications.</p>`;
+const consent = `<p class="consent">By continuing, you agree to our <a href="/privacy">Privacy Policy</a> and occasional promo emails.</p>`;
 
 function escape(value: string): string {
   return value.replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]!));
 }
 
-function page(title: string, description: string, content: string, options: { landing?: boolean; articleUrl?: string } = {}): string {
-  const { landing, articleUrl } = options;
+function page(title: string, description: string, content: string, options: { landing?: boolean; articleUrl?: string; loadTurnstile?: boolean } = {}): string {
+  const { landing, articleUrl, loadTurnstile } = options;
   const articleMeta = articleUrl ? `
 <link rel="canonical" href="${escape(articleUrl)}">
 <meta property="og:title" content="${escape(title)}">
@@ -251,11 +261,13 @@ function page(title: string, description: string, content: string, options: { la
 <body${landing ? ' class="auth-landing"' : ""}>
 <header class="site-header"><a class="brand" href="/" aria-label="Keenway home">Keenway<span class="cursor" aria-hidden="true"></span></a></header>
 <main>${content}</main>${footer}
-${landing ? '<script src="/assets/pilot-login.js" defer></script>' : ""}</body></html>`;
+${landing ? '<script src="/assets/pilot-login.js" defer></script>' : ""}
+${loadTurnstile ? `<script id="turnstile-api" src="${TURNSTILE_ORIGIN}/turnstile/v0/api.js" defer></script>` : ""}</body></html>`;
 }
 
 export function pilotLoginPage(input: {code: boolean; mode: SignupMode; invite?: string | null; failure?: string; webView?: boolean; turnstileSiteKey?: string}): string {
   const invite = input.invite && /^[A-Za-z0-9_-]{1,128}$/.test(input.invite) ? input.invite : "";
+  const siteKey = input.code ? undefined : input.turnstileSiteKey;
   return page("Keenway · Japan dining plans", "Ask Keenway for restaurant options across Japan and verified booking details.", `
 <div class="intro">
   <h1>Just ask — skip juggling restaurant booking sites in Japan.</h1>
@@ -278,9 +290,10 @@ ${input.code ? `
   <div class="divider">OR</div>
   <label class="sr-only" for="email">Email</label>
   <input id="email" name="email" type="email" autocomplete="email" placeholder="Enter your email" maxlength="254" required>
-  ${input.turnstileSiteKey ? `<div class="turnstile-check"><div class="cf-turnstile" data-sitekey="${escape(input.turnstileSiteKey)}" data-theme="light"></div></div>
-  <script src="${TURNSTILE_ORIGIN}/turnstile/v0/api.js" async defer></script>` : ""}
-  <button class="email-submit">Continue with email</button>
+  ${siteKey ? `<div class="turnstile-check"><div class="cf-turnstile" data-sitekey="${escape(siteKey)}" data-theme="light"
+    data-callback="keenwayTurnstilePassed" data-expired-callback="keenwayTurnstileExpired" data-error-callback="keenwayTurnstileError"></div></div>` : ""}
+  <button class="email-submit"${siteKey ? " disabled" : ""}>Continue with email</button>
+  ${siteKey ? '<p class="turnstile-status" aria-live="polite">Completing security check…</p>' : ""}
   ${input.mode === "INVITE_ONLY" ? `
   <details${invite ? " open" : ""}>
     <summary>Have an invite code?</summary>
@@ -289,7 +302,7 @@ ${input.code ? `
   </details>` : ""}
 </form>`}
 ${consent}
-</div>`, { landing: true });
+</div>`, { landing: true, loadTurnstile: Boolean(siteKey) });
 }
 
 export function pilotPrivacyPage(contact: string | undefined): string {

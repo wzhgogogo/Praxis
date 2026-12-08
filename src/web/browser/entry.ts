@@ -257,7 +257,7 @@ $('batch-back').onclick=()=>moveCard(-1);$('end-adjust').onclick=focusAdjustment
 export async function findMore(){
   if(state.blocked||!state.view)return;
   const nav=state.nav,caseId=requireView().case.caseId;
-  state.blocked=true;state.researching=true;render();
+  state.blocked=true;state.researching=true;state.updating=true;render();
   try{
     const p=await api<{view:WorkspaceView}>(casePath(caseId)+'/another-batch',{method:'POST',body:JSON.stringify({taskVersion:requireView().case.taskVersion,requestId:requestId()})});
     if(currentCase(nav,caseId)){state.ui.atEnd=false;state.ui.candidateId=null;clearSlotSelection();}

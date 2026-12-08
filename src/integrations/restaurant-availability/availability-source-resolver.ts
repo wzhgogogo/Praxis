@@ -16,6 +16,10 @@ export interface AvailabilitySourceBinding {
   provider: RestaurantAvailabilityProvider;
 }
 
+function hasVerifiedPage(request: RestaurantAvailabilityRequest, candidateId: string, provider: RestaurantAvailabilityProvider["provider"]): boolean {
+  return request.verifiedOutletPages?.filter(page=>page.candidateId===candidateId && page.provider===provider).length===1;
+}
+
 function hintedProviderOrder(
   request: RestaurantAvailabilityRequest,
   bindings: readonly AvailabilitySourceBinding[],
@@ -29,7 +33,10 @@ function hintedProviderOrder(
   const applicable = ranked.filter((item) => item.affinity !== "INAPPLICABLE");
   const byPackPriority = (left: typeof applicable[number], right: typeof applicable[number]) =>
     (right.binding.pack.availability?.availabilityPriority ?? 0) - (left.binding.pack.availability?.availabilityPriority ?? 0);
-  return [...applicable.filter((item) => item.affinity === "PREFERRED").sort(byPackPriority), ...applicable.filter((item) => item.affinity === "NEUTRAL").sort(byPackPriority)]
+  const originalOrder = [...applicable.filter((item) => item.affinity === "PREFERRED").sort(byPackPriority),
+    ...applicable.filter((item) => item.affinity === "NEUTRAL").sort(byPackPriority)];
+  const verified = ({binding}: typeof applicable[number])=>hasVerifiedPage(request,candidate.id,binding.provider.provider);
+  return originalOrder.sort((left,right)=>Number(verified(right))-Number(verified(left)))
     .map((item) => item.binding.provider);
 }
 
@@ -73,6 +80,7 @@ export class AvailabilitySourceResolver {
     const attempts: NonNullable<RestaurantReadExecutionMetadata["providerAttempts"]> = [];
     const skippedSources:NonNullable<RestaurantReadExecutionMetadata['skippedSources']>=[];
     const providersUsed = new Set<RestaurantAvailabilityProvider["provider"]>();
+    const expectedSourceCounts = new Map<string,number>();
     let lastBrowser: RestaurantReadExecutionMetadata["browser"];
 
     try {
@@ -82,9 +90,14 @@ export class AvailabilitySourceResolver {
         let lastCheck: RestaurantAvailabilityCheck | undefined;
         const candidateEvidence: RestaurantReadEvidence[] = [];
         const accumulatedCandidateFactUpdates: RestaurantCandidateFactUpdate[] = [];
-        const skipped=this.bindings.filter(binding=>binding.pack.availability?.areaEvidenceRequired&&candidateRequest.selectionScope!=="SPECIFIC_OUTLET"&&binding.pack.availability?.candidatePath(candidateRequest.candidates[0]!.restaurant)==='NAME_RESOLUTION');
+        const skipped=this.bindings.filter(binding=>binding.pack.availability?.areaEvidenceRequired
+          && candidateRequest.selectionScope!=="SPECIFIC_OUTLET"
+          && binding.pack.availability.candidatePath(candidateRequest.candidates[0]!.restaurant)==="NAME_RESOLUTION"
+          && (this.options.identityOnly || !hasVerifiedPage(candidateRequest,candidateId,binding.provider.provider)));
         for(const binding of skipped)skippedSources.push({candidateId,provider:binding.provider.provider,reason:binding.pack.availability!.areaEvidenceRequired!.notEvidencedReason});
-        for (const provider of hintedProviderOrder(candidateRequest, this.bindings.filter(binding=>!skipped.includes(binding)))) {
+        const providers=hintedProviderOrder(candidateRequest,this.bindings.filter(binding=>!skipped.includes(binding)));
+        expectedSourceCounts.set(candidateId,providers.length);
+        for (const provider of providers) {
           try {
             const read = await provider.check(candidateRequest, signal);
             const check = read.availabilityChecks[candidateId];
@@ -160,8 +173,7 @@ export class AvailabilitySourceResolver {
       }
       const allFailed = request.candidateIds.every((candidateId) => {
         const check = availabilityChecks[candidateId];
-        const one=singleCandidateRequest(request,candidateId);
-        const expectedSources = hintedProviderOrder(one, this.bindings.filter(b=>!b.pack.availability?.areaEvidenceRequired||one.selectionScope==='SPECIFIC_OUTLET'||b.pack.availability.candidatePath(one.candidates[0]!.restaurant)!=='NAME_RESOLUTION')).length;
+        const expectedSources=expectedSourceCounts.get(candidateId) ?? 0;
         return expectedSources > 0 && check?.status === "UNKNOWN" && (check.sourceAttempts?.length ?? 0) >= expectedSources &&
           check?.sourceAttempts?.every((attempt) => attempt.outcome === "FAILED");
       });

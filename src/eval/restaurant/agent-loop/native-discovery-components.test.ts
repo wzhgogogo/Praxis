@@ -30,12 +30,12 @@ test("native source session acquisition consumes the remaining source window and
   };
   const result = await native.search({ intent, continuation: {
     intentFingerprint: restaurantSearchIntentFingerprint(intent), usedPageTokens: [], pagesRead: 0, exhausted: false,
-    sourceProgress: { sourceId: "tabelog", inspectedSourceIds: [], detailAttempts: 0, pagesRead: 0, elapsedMs: 34_999,
+    sourceProgress: { sourceId: "tabelog", inspectedSourceIds: [], detailAttempts: 0, pagesRead: 0, elapsedMs: 59_999,
       pendingSourceIds: ["tokyo/A1304/A130401/100"], pendingSourceEntries: [{ sourceEntityId: "tokyo/A1304/A130401/100", sourceUrl: "https://tabelog.com/tokyo/A1304/A130401/100/", observedAt: reference.toISOString() }] },
   } }, new AbortController().signal);
   assert.equal(navigations.length, 0, "a session that misses the remaining source window cannot begin detail navigation");
   assert.equal(result.metadata.nativeDiscoveryFunnel?.sourceTimeLimitReached, true);
-  assert.equal(result.metadata.nativeDiscoveryFunnel?.sourceElapsedCapMs, 35_000);
+  assert.equal(result.metadata.nativeDiscoveryFunnel?.sourceElapsedCapMs, 60_000);
   assert.deepEqual(result.continuation?.sourceProgress?.pendingSourceIds, ["tokyo/A1304/A130401/100"]);
 });
 

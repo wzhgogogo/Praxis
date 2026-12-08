@@ -1322,3 +1322,74 @@ test("3e-3a three concurrent checks open only two sessions and bind combined pag
   for(const [id,link] of linkByCandidate)assert.equal(event.evidence.find(item=>item.evidenceId===link.availabilityEvidenceId)?.candidateId,id);
   assert.ok([...navigation.tab,...navigation.tc].every(url=>!url.includes("/reserve")&&!url.includes("form_course")));
 });
+
+test("3e-3a.1 verified Tabelog detail takes priority and confirms the same outlet before issuing B1", async t => {
+  const sourceUrl = "https://tabelog.com/tokyo/A1304/A130401/100/";
+  const sourceEntityId = "tokyo/A1304/A130401/100";
+  for (const scenario of ["SPECIFIC_OUTLET", "OPEN_ENDED", "redirect"] as const) {
+    await t.test(scenario, async () => {
+      const candidateId = "google-only";
+      const navigation: string[] = [];
+      const tab = sourcePages("TABELOG_DELIVERS", navigation, [], [], [], {guardedReadBoundary:true});
+      const assembly = createLiveReadAssembly({...LIVE_READ_DEBUG_INVESTIGATION_BUDGET,
+        ...(scenario==="redirect" ? {packs:[tabelogDiscoveryPack]} : {}),
+      }, {
+        model:new H001NativeModel("TABELOG_DELIVERS"), currentTaskId:()=>candidateId, clock:{now:()=>reference},
+        google:new GooglePlacesClient({apiKey:"FIXTURE",fetchImplementation:async()=>{throw new Error("No external requests");}}),
+        browser:{readNetworkBoundaryCapability:"ISOLATED_CONTEXT",async openSession(input){
+          const session=await tab.openSession(input);
+          return new Proxy(session,{get(target,key){
+            if(key==="snapshot")return async()=>{
+              const snapshot=await target.snapshot();
+              if(snapshot.url!==sourceUrl)return snapshot;
+              if(scenario==="redirect")return {...snapshot,url:sourceUrl.replace("/100/","/101/"),title:"Availability",
+                html:"<main><button>19:00</button></main>",text:"19:00"};
+              return {...snapshot,html:snapshot.html.replaceAll("Shibuya 100, Tokyo","東京都渋谷区渋谷1-2-3")};
+            };
+            const member=Reflect.get(target,key,target);
+            return typeof member==="function"?member.bind(target):member;
+          }});
+        }},
+      });
+      const now=reference.toISOString(),context={taskId:candidateId,runId:candidateId,now,createId:(prefix:string)=>prefix};
+      const state=restaurantBookingTaskDefinition.create({},context);
+      state.phase="SEARCHING";
+      state.candidates=[{restaurant:{id:candidateId,outletName:"Native Tabelog 100",address:"東京都渋谷区渋谷1-2-3",provenance:{},
+        sourceIds:{googlePlaces:"fixture-place",googleWebsiteUri:"https://www.tablecheck.com/en/native-omakase-1"}},
+        matchReasons:[],warnings:[],executionConfidence:"HIGH"}];
+      const selectionScope=scenario==="SPECIFIC_OUTLET"?"SPECIFIC_OUTLET":"OPEN_ENDED";
+      state.intentDraft={schemaVersion:"3",timezone:"Asia/Tokyo",target:{goal:"AVAILABILITY",selectionScope,
+        query:selectionScope==="SPECIFIC_OUTLET"?"Native Tabelog 100":"dinner"},
+        date,timeWindow:{earliest:"19:00",latest:"19:00"},partySize:2,criteria:[],area:{query:"Shibuya"}};
+      state.readEvidence=[{evidenceId:"previous-identity",kind:"ENTITY_MATCH",provider:"TABELOG",candidateId,
+        sourceUrl,sourceEntityId,observedAt:now,requestFingerprint:"prior",claims:{outletName:"Native Tabelog 100"},
+        entityMatch:{confidence:"HIGH",matchedBy:["NAME_AND_ADDRESS"]}}];
+      const router=new RestaurantExecutionRouter(assembly.search,assembly.availability,assembly.router);
+      const {event}=await router.withReadRun(()=>router.execute({type:"CHECK_AVAILABILITY",candidateIds:[candidateId]},state,now,candidateId),candidateId);
+      assert.equal(event?.type,"AVAILABILITY_CHECKED");
+      assert.equal(event.availabilityChecks[candidateId]?.sourceAttempts?.[0]?.source,"TABELOG");
+      assert.deepEqual(navigation,[sourceUrl],"verified route must avoid a name search");
+      const check=event.availabilityChecks[candidateId]!;
+      const checked=restaurantBookingTaskDefinition.transition(state,event,context).state;
+      const view: RestaurantCaseView = {
+        mode:"FIXTURE",
+        case:{rootTaskId:candidateId,caseId:candidateId,conversationId:candidateId,title:"Fixture",status:"ACTIVE",phase:checked.phase,taskVersion:1,updatedAt:now},
+        conversation:{id:candidateId,messages:[]},artifacts:[],activities:[],note:"",
+        restaurant:{...checked,progress:{active:false,stopped:false},missingRequiredFields:[],readyCandidateIds:[candidateId],
+          currentFactEvidence:[],requirementRevision:1,questionHistory:[],savedCandidates:[],
+          readStatus:{kind:"RESULTS",partialSourceFailure:false,canContinue:false,canRetry:false}},
+      };
+      const links=assembly.bookingHandoffs.readPrepared(view).map(entry=>entry.source);
+      if(scenario==="redirect"){
+        assert.equal(check.reasonCode,"ENTITY_MATCH_UNCERTAIN");
+        assert.ok(!event.evidence.some(item=>item.entityMatch?.confidence==="HIGH"));
+        assert.deepEqual(links,[]);
+      }else{
+        assert.equal(check.status,"AVAILABLE",JSON.stringify(check));
+        assert.equal(links.length,1);
+        assert.equal(links[0]!.candidateId,candidateId);
+        assert.equal(new URL(links[0]!.url).searchParams.get("rcd"),"100");
+      }
+    });
+  }
+});

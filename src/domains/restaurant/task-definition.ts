@@ -30,6 +30,7 @@ import { assessRestaurantRead, restaurantCurrentFactEvidence, restaurantPresenta
 import { defaultBatchDeliveryCandidateIds, validateRestaurantAction } from "./action-validator.js";
 import { restaurantReadStopIsSystem, restaurantUnverifiedReadSummary } from "./read-loop-termination.js";
 import { canContinueRestaurantRead, canRetryFailedRestaurantRead, failedSourceRetryCandidateIds } from "./read-continuation.js";
+import { knownAvailabilityOutletCandidateIds } from "./named-outlet-resolution.js";
 
 function requirePhase(state: Readonly<RestaurantTaskState>, allowed: RestaurantPhase[], eventType: string) {
   if (!allowed.includes(state.phase)) {
@@ -69,6 +70,7 @@ function resetForSemanticUpdate(
     refreshRequestedCandidateIds: _refreshRequestedCandidateIds,
     slotRefreshCandidateId: _slotRefreshCandidateId,
     reusingVisitCandidates: _reusingVisitCandidates,
+    reusingVisitPriorityCandidateIds: _reusingVisitPriorityCandidateIds,
     factRefreshRequestedCandidateIds: _factRefreshRequestedCandidateIds,
     pendingResultBatchTarget: _pendingResultBatchTarget,
     defaultBatchDeliveryWindow: _defaultBatchDeliveryWindow,
@@ -105,6 +107,7 @@ function reuseVisitCandidates(
   state: Readonly<RestaurantTaskState>,
   draft: NonNullable<RestaurantTaskState["intentDraft"]>,
   reset: RestaurantTaskState,
+  now: string,
 ): RestaurantTaskState {
   const previous = state.intentDraft;
   const intent = completeRestaurantSearchIntent(draft);
@@ -142,10 +145,26 @@ function reuseVisitCandidates(
     if (item.kind==="RESTAURANT_FACT"&&!Object.keys(claims).length&&!quotes?.length) return [];
     return [{...structuredClone(record),claims:structuredClone(claims),...(quotes?.length?{sourceFieldQuotes:structuredClone(quotes)}:{})}];
   });
+  const presented = state.presentedResults?.candidateIds;
+  const currentShown = presented?.length ? presented : state.candidates.map(candidate=>candidate.restaurant.id)
+    .filter(id=>state.availabilityChecks[id]?.status==="AVAILABLE");
+  const shownPosition = new Map(currentShown.map((id,index)=>[id,index]));
+  const delivered = new Set(state.selectionSession?.deliveredCandidateIds);
+  const direct = knownAvailabilityOutletCandidateIds(state,now);
+  const rank = (id: string) => {
+    const position = shownPosition.get(id);
+    if (position !== undefined) return position;
+    const status = state.availabilityChecks[id]?.status;
+    if (status === "UNKNOWN" || status === "SOURCE_UNSUPPORTED") return currentShown.length + 3;
+    if (delivered.has(id)) return currentShown.length;
+    return currentShown.length + (direct.has(id) ? 1 : 2);
+  };
+  const candidates = [...state.candidates].sort((left,right)=>rank(left.restaurant.id)-rank(right.restaurant.id));
   const pendingResultBatchTarget=requestedResultBatchTarget(intent);
   return {
     ...reset,phase:"SEARCHING",intent,reusingVisitCandidates:true,
-    candidates:state.candidates.map(candidate=>({...structuredClone(candidate),matchReasons:[]})),
+    ...(currentShown.length ? {reusingVisitPriorityCandidateIds:[...currentShown]} : {}),
+    candidates:candidates.map(candidate=>({...structuredClone(candidate),matchReasons:[]})),
     readEvidence,...(pendingResultBatchTarget!==undefined?{pendingResultBatchTarget}:{}),
   };
 }
@@ -344,7 +363,7 @@ function transition(
         return { state: { ...structuredClone(state), investigationRevision: (state.investigationRevision ?? 0) + 1 }, commands: [] };
       }
       const reset=resetForSemanticUpdate(state,intentDraft);
-      return { state:event.allowVisitReuse?reuseVisitCandidates(state,intentDraft,reset):reset,commands:[] };
+      return { state:event.allowVisitReuse?reuseVisitCandidates(state,intentDraft,reset,context.now):reset,commands:[] };
     }
     case "EVALUATION_LOCATION_BOUND": {
       requirePhase(state, ["UNDERSTANDING", "NEEDS_INPUT"], event.type);
@@ -507,6 +526,7 @@ function transition(
           selectedOfferId: _selectedOfferId,
           presentedResults: _presentedResults,
           reusingVisitCandidates: _reusedVisit,
+          reusingVisitPriorityCandidateIds: _reusedVisitPriority,
           pendingUserQuestion: _pendingUserQuestion,
           failure: _failure,
           ...remaining

@@ -9,7 +9,7 @@ import type { TaskSnapshot } from "../core/task-runtime/contracts.js";
 import { restaurantSearchIntentFingerprint, type RestaurantAgentLoopTermination, type RestaurantOutcome, type RestaurantTaskState, type RestaurantEvent } from "../domains/restaurant/contracts.js";
 import { ScriptedRestaurantAgentDecisionPort, type RestaurantAgentDecisionPort } from "../domains/restaurant/agent-decision.js";
 import type { RestaurantAgentAction } from "../domains/restaurant/agent-action.js";
-import { defaultBatchDeliveryCandidateIds, validateRestaurantAction } from "../domains/restaurant/action-validator.js";
+import { defaultBatchDeliveryCandidateIds, defaultBatchHasOnlyNameResolutionRemaining, validateRestaurantAction } from "../domains/restaurant/action-validator.js";
 import { assessRestaurantRead, discoveryShortBatchDeliveryReady } from "../domains/restaurant/read-assessment.js";
 import { projectRestaurantAgentContext } from "../domains/restaurant/agent-context.js";
 import { completeRestaurantSearchIntent } from "../domains/restaurant/intent-state.js";
@@ -492,7 +492,9 @@ function nameResolutionTailFixture() {
   return { fixture, thirdFact };
 }
 
-test("Phase 3e: two qualified availability cards end a name-resolution-only tail before the source read", async () => {
+for (const verified of [false,true]) test(verified
+  ? "Phase 3e: two ready cards keep checking a third Google candidate with a verified Tabelog outlet"
+  : "Phase 3e: two qualified availability cards end a name-resolution-only tail before the source read", async () => {
   const { fixture } = nameResolutionTailFixture();
   const visit = { date: "2026-11-20", timeWindow: { earliest: "19:00", latest: "19:00" }, partySize: 2 };
   Object.assign(fixture.state.intentDraft!, visit);
@@ -515,6 +517,36 @@ test("Phase 3e: two qualified availability cards end a name-resolution-only tail
   assert.ok(assessRestaurantRead(fixture.state, fixture.now).checkableCandidateIds.includes("3"));
   const decisions = [{ type: "CHECK_AVAILABILITY" as const, candidateIds: ["3"] },
     { type: "PRESENT_RESULTS" as const, candidateIds: ["1", "2"] }];
+  if (verified) {
+    const sourceEntityId = "tokyo/A1304/A130401/100";
+    const sourceUrl = "https://tabelog.com/" + sourceEntityId + "/";
+    for (const candidate of fixture.state.candidates) {
+      const id = candidate.restaurant.id;
+      candidate.restaurant.sourceIds = {googlePlaces:"google-"+id};
+    }
+    fixture.state.readEvidence.push({
+      evidenceId:"verified-3",candidateId:"3",provider:"TABELOG",kind:"ENTITY_MATCH",
+      sourceEntityId,sourceUrl,observedAt:fixture.now,requestFingerprint:"previous-read",claims:{},
+      entityMatch:{confidence:"HIGH",matchedBy:["NAME_AND_ADDRESS"]},
+    });
+    let checks = 0;
+    const router = new RestaurantExecutionRouter(
+      {executionRoute:"STRUCTURED_ADAPTER",async search(){throw Error("Unexpected search");}},
+      {executionRoute:"STRUCTURED_ADAPTER",async check(request){
+        checks++;
+        assert.deepEqual(request.candidateIds,["3"]);
+        assert.deepEqual(request.verifiedOutletPages,[{candidateId:"3",provider:"TABELOG",sourceEntityId,sourceUrl}]);
+        return {offers:[],evidence:[],availabilityChecks:{"3":{status:"UNAVAILABLE",checkedAt:fixture.now,evidenceIds:[]}},
+          metadata:{provider:"FIXTURE",route:"STRUCTURED_ADAPTER",latencyMs:0}};
+      }},
+      {structuredReadTimeoutMs:8_000,browserReadTimeoutMs:20_000},
+    );
+    assert.equal(defaultBatchHasOnlyNameResolutionRemaining(fixture.state,fixture.now),false);
+    const result=await stop(fixture,"NO_PROGRESS",undefined,{now:()=>new Date(fixture.now),decisions,router});
+    assert.equal(checks,1);
+    assert.equal(result.events[0],"AVAILABILITY_CHECKED","the first action must actually check C before presenting A and B");
+    return;
+  }
   const result = await stop(fixture, "NO_PROGRESS", undefined, { now: () => new Date(fixture.now), decisions });
   assert.deepEqual(result.events.slice(0, 2), ["DEFAULT_BATCH_DELIVERY_WINDOW_OPENED", "RESULTS_PRESENTED"]);
   assert.deepEqual(result.current.domainState.presentedResults?.candidateIds, ["1", "2"]);

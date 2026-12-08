@@ -174,9 +174,13 @@ test("group-window: one unsupported source does not erase another source's UNKNO
  assert.deepEqual(calls,["TABLECHECK","TABELOG"]);assert.equal(result.availabilityChecks[candidate.restaurant.id]!.status,"UNKNOWN");assert.equal(result.offers.length,0);
 });
 
-for(const mode of ['NONE','DIRECT','NAMED','SEARCH'] as const)test(`TableCheck path-cost skip is not a failed attempt: ${mode}`,async()=>{
+for(const mode of ['NONE','DIRECT','NAMED','SEARCH','VERIFIED','AMBIGUOUS','OTHER_CANDIDATE'] as const)test(`TableCheck path-cost skip is not a failed attempt: ${mode}`,async()=>{
  const calls:string[]=[],copy=structuredClone(candidate);copy.restaurant.sourceIds=mode==='DIRECT'?{googleWebsiteUri:'https://www.tablecheck.com/en/observed-venue'}:mode==='SEARCH'?{googleWebsiteUri:'https://www.tablecheck.com/en/japan/search'}:{};
- const result=await resolver(provider('TABLECHECK',{status:'AVAILABLE'},calls),provider('TABELOG',{status:'AVAILABLE'},calls)).check({...request,candidates:[copy],selectionScope:mode==='NAMED'?'SPECIFIC_OUTLET':'OPEN_ENDED'},new AbortController().signal);
- const skip=mode!=='DIRECT'&&mode!=='NAMED';assert.deepEqual(calls,[skip?'TABELOG':'TABLECHECK']);assert.equal(result.metadata.providerAttempts!.length,1);assert.equal(result.metadata.skippedSources!.length,skip?1:0);
+ const verified={candidateId:mode==='OTHER_CANDIDATE'?'other':copy.restaurant.id,provider:'TABLECHECK' as const,
+  sourceEntityId:'observed-venue',sourceUrl:'https://www.tablecheck.com/en/observed-venue'};
+ const verifiedOutletPages=mode==='AMBIGUOUS'?[verified,{...verified,sourceEntityId:'other-branch'}]
+  :mode==='VERIFIED'||mode==='OTHER_CANDIDATE'?[verified]:[];
+ const result=await resolver(provider('TABLECHECK',{status:'AVAILABLE'},calls),provider('TABELOG',{status:'AVAILABLE'},calls)).check({...request,candidates:[copy],selectionScope:mode==='NAMED'?'SPECIFIC_OUTLET':'OPEN_ENDED',verifiedOutletPages},new AbortController().signal);
+ const skip=mode!=='DIRECT'&&mode!=='NAMED'&&mode!=='VERIFIED';assert.deepEqual(calls,[skip?'TABELOG':'TABLECHECK']);assert.equal(result.metadata.providerAttempts!.length,1);assert.equal(result.metadata.skippedSources!.length,skip?1:0);
  assert.ok(!result.metadata.providerAttempts?.some(a=>a.outcome==='PROVIDER_FAILURE'));assert.equal(result.metadata.failureCode,undefined);
 });

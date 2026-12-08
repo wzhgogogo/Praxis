@@ -641,6 +641,33 @@ G6 子入口墙钟 40.444s → 39.874s。完整浏览器包含 G2。网页定向
 
 全部退出码为 0。离线测试零失败、零取消、零跳过。
 
+<a id="phase-3e-3a-1-20261208"></a>
+
+## 2026-12-08 · Phase 3e-3a.1 离线验收
+
+基线 `203c915969d3983e01b4a66096b635287cbb538e`。实现与默认测试源码 `72c40f1b383df8db1718d2b525b77c06e34f079d`。完整 Chromium 和 G6 覆盖同一生产源码及测试收口 `e410f8950039e594743fcaee6b18f5ce4a2f7cd7`。日志和 PILOT 截图存于 `.eval-artifacts/local/phase-3e-3a-1/e410f8950/`。
+
+| 行为 | 修复前 | 修复后 |
+| --- | --- | --- |
+| Tabelog 直达与交接 | 两种查询范围先进入 TableCheck，跳转用例未走核实页 | `SPECIFIC_OUTLET` 与 `OPEN_ENDED` 首选 Tabelog、零店名搜索，B1 绑定门店 100。到达 101 且页面没有 canonical 或身份字段时返回 `ENTITY_MATCH_UNCERTAIN`，零 HIGH 和 B1 |
+| 原生发现单源计时 | 35,000 毫秒 | 60,000 毫秒。会话启动耗尽剩余窗口后不开始详情导航 |
+| EDIT 首批 | A 挂起阻塞 C，双店批次包含旧慢店 | C 的 5 人新卡在释放 A 前出现，双优先店同时在途，无重复发现 |
+| 提交反馈与失败恢复 | 语义未返回时旧卡或批次面板仍可见 | 从卡片、澄清和批末提交立即进入更新态。HTTP 503 后恢复原卡、澄清和草稿 |
+| 部分来源提示 | 两类业务不支持也显示故障提示 | 仅这两类不提示。403、其他不支持及失败或未知仍提示 |
+| Handoff | 标签为 Time | Reservation。原费用文案保留，1440×900 与 390×844 下末尾 restaurant cancels. 在同一行 |
+
+| 离线门禁 | 结果 |
+| --- | --- |
+| `npm run check:worktree` | 通过 |
+| `npm run typecheck` | 通过 |
+| `npm run arch:check` | 通过，禁止依赖 0 |
+| `npm run build` | 通过 |
+| `npm test` | 2048/2048 |
+| `npm run test:browser:fixture` | Chromium 583/583，含 G2 5/5。G6 160/160 |
+| `git diff --check` | 通过 |
+
+首次默认门禁出现一条 429 冷却时序失败，单独复跑和完整重跑均通过。首轮 Chromium 的旧断言要求提交时保留禁用卡片，已校准为立即隐藏并继续验证失败后的恢复。最后两套全量测试均零失败、零取消、零跳过。真实供应商调用为 0，30 秒为上线后云端快测目标。
+
 <a id="japan-dining-guide-20261208"></a>
 
 ## 2026-12-08 · 公开攻略发布验收
@@ -656,3 +683,72 @@ G6 子入口墙钟 40.444s → 39.874s。完整浏览器包含 G2。网页定向
 | 线上匿名访问 | 攻略、sitemap、robots.txt、首页、登录和隐私政策均 HTTP 200。`/api/session` 仍为 401，`/healthz` 和 `/readyz` 均为 200 |
 
 线上正文和内联样式与构建结果逐字一致，SEO 元数据、三条 sitemap 地址和 robots 声明均已核对。发布初期协调容器短暂返回旧版 401，版本切换后复验通过。日志与截图存于 `.eval-artifacts/local/japan-dining-guide/96a023156/`。
+
+<a id="phase-3e-3a-1-review-20261208"></a>
+
+## 2026-12-08 · Phase 3e-3a.1 当前批、来源与登录页复审验收
+
+基线 `86abcfba1`，验证源码 `264f9b268b4620521a6015980cf67a1a3c0f4ea1`。原始日志和桌面、移动端截图存于 `.eval-artifacts/local/phase-3e-3a-1-review/264f9b268/`。
+
+| 回归 | 修复前 | 修复后 |
+| --- | --- | --- |
+| EDIT 当前批 | 第一批交付 A、B 后，编辑当前 C 时首轮未开始查 C。缺少流式已出卡的优先名单 | 第一批 A、B → 再找一批 C → 修改 5 人的首轮查位为 `[C]`。仅出 C 时，A 上轮超时且本轮挂起也不拖住 C 的 5 人卡。两张当前卡仍同时在途。无正式展示批时按 AVAILABLE 推导优先名单 |
+| 共享来源路径 | 已就绪两卡后将有核实页的 C 当作仅余名称搜索。开放搜索跳过已有核实页的 TableCheck | 路径投影和请求复用相同的当前时刻、唯一身份页判断。Loop 实际查 C，开放搜索可直达核实页。未来记录、同来源冲突、无关候选、Google 和商户官网不作为这条直达依据 |
+| Turnstile | SDK 未通过时邮箱按钮可点 | 两种视口中，Google 和输入可用，未通过或旧 token 失效时回车零提交并保留输入。成功可提交，过期、失败和 SDK 加载失败显示对应提示。启动时已有响应可解锁，提交仍经服务端核验。无 Turnstile 和验证码页沿用原行为 |
+
+定向单测及集成 155/155，最后的 Turnstile 与 EDIT 定向 Chromium 7/7，收藏场景与 EDIT 三项复跑 4/4。首轮全量 Chromium 发现一条收藏旧场景依赖历史候选排在当前批之前。改为收藏历史批、编辑当前批，仍验证资格、无误标及后续批次可打开，完整复跑通过。
+
+| 离线门禁 | 结果 |
+| --- | --- |
+| `npm run check:worktree` | 通过 |
+| `npm run typecheck` | 通过 |
+| `npm run arch:check` | 通过，禁止依赖 0 |
+| `npm run build` | 通过 |
+| `npm test` | 2054/2054 |
+| `npm run test:browser:fixture` | Chromium 585/585，含 G2 5/5。G6 160/160 |
+| `git diff --check` | 通过 |
+
+最终全量零失败、零跳过、零取消。Turnstile、OAuth、餐厅来源和模型均使用离线夹具，真实供应商调用为 0。
+
+<a id="phase-3e-3a-1-mobile-login-20261208"></a>
+
+## 2026-12-08 · Phase 3e-3a.1 移动登录页收尾
+
+基线 `ee6dfff95`，验收源码 `0384ca8cdfce22267e9e3921c35916d52a3414ea`。日志及三个视口的实际 PILOT 截图存于 `.eval-artifacts/local/phase-3e-3a-1-mobile-login/0384ca8cd/`。
+
+| Chromium 视口 | 主标题 | 同意提示 | Privacy Policy 链接 | 横向溢出 |
+| --- | --- | --- | --- | --- |
+| 390×844 | 2 行 | 2 行 | 单行 | 无 |
+| 375×812 | 2 行 | 2 行 | 单行 | 无 |
+| 1440×900 | 1 行 | 采用同一短句 | 链接指向 `/privacy` | 无 |
+
+基线 390×844 主标题为三行。回归核对主副标题文案原样保留，桌面标题规则不变。Turnstile 夹具模拟脚本未抛出可观测错误、也未注册 SDK 全局对象。基线卡在等待提示，修复后第 10 秒显示失败提示，已放行的预填响应仍可提交。定向 Chromium 3/3。
+
+| 离线门禁 | 结果 |
+| --- | --- |
+| `npm run check:worktree` | 通过 |
+| `npm run typecheck` | 通过 |
+| `npm run arch:check` | 通过，禁止依赖 0 |
+| `npm run build` | 通过 |
+| `npm test` | 2054/2054 |
+| `npm run test:browser:fixture` | Chromium 585/585，含 G2 5/5。G6 160/160 |
+| `git diff --check` | 通过 |
+
+最终全量零失败、零跳过、零取消。真实供应商调用为 0。
+
+<a id="phase-3e-3a-1-mobile-line-wrap-20261208"></a>
+
+## 2026-12-08 · 移动登录页两行断句复验
+
+基线 `9a6c5d70e`，验收源码 `79c9e1398a9488161c6669c500552996952eb7cc`。日志与截图存于 `.eval-artifacts/local/phase-3e-3a-1-mobile-line-wrap/79c9e1398/`。
+
+390 像素基线的标题两行约为 222／319 像素，同意提示约为 172／244 像素。修复后 Chromium 在 320×844、375×812 和 390×844 均实测标题与同意提示上宽下窄、各两行且无横向溢出。两个主要手机视口的同意提示约为 276／141 像素，320×844 为 252／165 像素。Privacy Policy 链接完整位于第一行。1440×900 标题仍为单行，文案和桌面样式沿用既有版本。
+
+| 门禁 | 结果 |
+| --- | --- |
+| `npm run check:worktree`、`npm run typecheck`、`npm run arch:check`、`npm run build`、`git diff --check` | 全部通过 |
+| `npm test` | 2054/2054 |
+| `npm run test:browser:fixture` | Chromium 585/585，G6 160/160 |
+| Privacy Policy 第一行补充断言 | 全量生产源码验收后补入，定向 Chromium 2/2 |
+
+真实供应商调用为 0。

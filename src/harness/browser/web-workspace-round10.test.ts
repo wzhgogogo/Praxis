@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { type Page, type Route } from "playwright-core";
 import type { RestaurantCaseView } from "../../application/agent-workspace.js";
+import { LIVE_READ_DEBUG_INVESTIGATION_BUDGET } from "../../application/live-read-investigation-budget.js";
 import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixture-server.js";
 import { createFixtureBrowser, captureWorkspaceScreenshot, collectWorkspacePageErrors, postWorkspaceCase, submitWorkspaceAccessToken, createOriginWorkspaceContext } from "./workspace-browser-fixture.js";
 
@@ -343,15 +344,15 @@ async function nextBatch(page: Page) {
   await ready(page);
 }
 
-test("Round10 UI: a saved later-batch outlet still qualified under the new party size has no mismatch label", { timeout: 30_000 }, async () => {
+test("Round10 UI: a saved outlet reserved for a later batch after EDIT has no mismatch label", { timeout: 30_000 }, async () => {
   await fixture({ extraCandidates: true, checkWholePool: true }, async (page, host) => {
     await signin(page);
     const { view } = await createPlan(page, "Dinner in Tokyo");
-    await nextBatch(page);
     const before = await host.application.getCase(userId, view.case.caseId);
     const savedId = before.restaurant.presentedCandidateIds![0]!;
     await page.locator("#bookmark").click();
     await page.getByRole("button", { name: "Saved 1", exact: true }).waitFor();
+    await nextBatch(page);
     await updateRequirement(page, "Make it three people");
     await ready(page);
     const revised = await host.application.getCase(userId, view.case.caseId);
@@ -430,6 +431,7 @@ for (const bufferSse of [true, false]) {
         const draft = "Make it three people";
         await page.locator("#message").fill(draft);
         const rejected = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/messages"));
+        void rejected.catch(()=>{});
         await page.locator("#send").click();
         await entered.ready;
         const pendingVersion=await page.evaluate(async()=>(await import(String("/assets/workspace/runtime.js"))).state.view.case.taskVersion);
@@ -447,7 +449,8 @@ for (const bufferSse of [true, false]) {
         if (bufferSse) await page.waitForFunction(() => document.querySelector(".case-link.active small")?.textContent === "Ready");
         else assert.ok(!deliveredVersions.includes(latest.case.taskVersion));
         assert.equal(await page.evaluate(async()=>(await import(String("/assets/workspace/runtime.js"))).state.view.case.taskVersion),pendingVersion,"the pending edit keeps the main Case projection frozen");
-        assert.equal(await page.locator("#progress.has-card").isVisible(),!bufferSse,"progress reflects the authoritative deferred SSE while the Case stays frozen");
+        assert.equal(await page.locator("#progress").isVisible(),!bufferSse,"progress reflects the authoritative deferred SSE while the Case stays frozen");
+        assert.equal(await page.locator("#candidate-panel").isVisible(),false,"the frozen Case must not show the previous result during the edit");
         deliver.release();
         const response = await rejected;
         assert.equal(response.status(), 409);
@@ -1760,5 +1763,134 @@ test("3e-3a an uncommitted edit shows updating and keeps the draft on model fail
     assert.equal((await reply).status(),200);
     await page.locator("#understanding-error").waitFor();
     assert.equal(await composer.inputValue(),message);
+  });
+});
+
+test("3e-3a.1 EDIT delivers the previous verified result while the old slow outlet is held", {timeout:25_000}, async()=>{
+  await fixture({visitPriority:"single"},async(page,host)=>{
+    await signin(page);
+    const {view}=await createPlan(page,"Dinner in Tokyo",false);
+    await page.waitForFunction(()=>document.querySelector("#card-counter")?.textContent==="1 of 1"
+      && document.querySelector<HTMLElement>("#progress")?.hidden);
+    const before=await host.application.getCase(userId,view.case.caseId);
+    const [a,b,c]=before.restaurant.candidates.map(item=>item.restaurant.id);
+    assert.deepEqual(before.restaurant.presentedCandidateIds,[c]);
+    assert.equal(before.restaurant.availabilityChecks[a!]?.status,"UNKNOWN");
+    assert.equal(before.restaurant.availabilityChecks[a!]?.reasonCode,"BROWSER_TIMEOUT");
+    assert.equal(before.restaurant.availabilityChecks[b!],undefined);
+    host.hold(a);
+    await updateRequirement(page,"Change 2 guests to 5");
+    await page.waitForFunction(() => {
+      const card=document.querySelector<HTMLElement>("#candidate-panel");
+      return !card?.hidden && document.querySelector("#card-counter")?.textContent==="1 of 1"
+        && document.querySelector("#request-conditions")?.textContent?.includes("5");
+    },undefined,{timeout:5000});
+    const after=await host.application.getCase(userId,view.case.caseId);
+    assert.deepEqual(after.restaurant.candidates.map(item=>item.restaurant.id),[c,b,a]);
+    assert.deepEqual(after.restaurant.presentedCandidateIds,[c]);
+    assert.equal(after.restaurant.availability[c!]?.[0]?.partySize,5);
+    assert.deepEqual(host.providerCalls.filter(call=>call.partySize===5).map(call=>call.candidateId),[c]);
+    assert.equal(host.searches.length,1);
+  });
+});
+
+test("3e-3a.1 EDIT runs two prior verified results concurrently", {timeout:25_000}, async()=>{
+  await fixture({visitPriority:"pair"},async(page,host)=>{
+    await signin(page);
+    const {view}=await createPlan(page,"Dinner in Tokyo",false);
+    await page.waitForFunction(()=>document.querySelector("#card-counter")?.textContent==="1 of 2"
+      && document.querySelector<HTMLElement>("#progress")?.hidden);
+    const before=await host.application.getCase(userId,view.case.caseId);
+    const [a,b,c]=before.restaurant.candidates.map(item=>item.restaurant.id);
+    assert.deepEqual(new Set(before.restaurant.presentedCandidateIds),new Set([b,c]));
+    host.hold(b);
+    await updateRequirement(page,"Change 2 guests to 5");
+    await round20Barrier(host.waitForCheck(),"first prior result");
+    assert.deepEqual(host.providerCalls.filter(call=>call.partySize===5).map(call=>call.candidateId).sort(),[b,c].sort());
+    assert.equal(host.providerCalls.find(call=>call.partySize===5&&call.candidateId===b)?.completed,false);
+    assert.ok(!host.providerCalls.some(call=>call.partySize===5&&call.candidateId===a));
+    host.release();
+    await page.waitForFunction(()=>document.querySelector("#request-conditions")?.textContent?.includes("5")
+      && document.querySelector("#card-counter")?.textContent==="1 of 2");
+    assert.equal(host.searches.length,1);
+  });
+});
+
+for (const from of ["card","clarification","batch end"] as const) test("3e-3a.1 hides the previous "+from+" before semantic interpretation returns", {timeout:25_000}, async()=>{
+  const entered=latch(),resume=latch();
+  const clarification=from==="clarification";
+  const firstMessage=clarification?"Find me a restaurant that serves beer":"Dinner in Tokyo";
+  const reply=clarification?"Ginza":"Change 2 guests to 5";
+  await fixture({outcome:"partial",...(clarification?{beerDiscoveryQuery:firstMessage}:{}),beforeSemantic:async message=>{
+    if(message===reply){entered.release();await resume.ready;}
+  }},async(page)=>{
+    try{
+      await signin(page);await createPlan(page,firstMessage,false);
+      if(clarification){
+        await page.locator("#messages").getByText("Which area works for you?").waitFor();
+      }else{
+        await page.waitForFunction(()=>document.querySelector("#card-counter")?.textContent==="1 of 2");
+        if(from==="batch end"){
+          await page.locator("#next").click();await page.locator("#next").click();
+          await page.locator("#batch-end").waitFor();
+          await page.locator("#partial-source-note").waitFor();
+        }else{
+          await page.locator("#candidate-panel").waitFor();
+        }
+      }
+      await page.locator("#message").fill(reply);
+      await page.locator("#send").click();
+      await round20Barrier(entered.ready,"held semantic interpretation");
+      await page.locator("#stages").getByText("Updating your request",{exact:true}).waitFor();
+      for(const id of ["candidate-panel","batch-end","partial-source-note","messages"]){
+        assert.equal(await page.locator("#"+id).isVisible(),false,id);
+      }
+    }finally{resume.release();}
+  },true);
+});
+
+test("3e-3a.1 Handoff labels the reservation and balances the existing fee paragraph", {timeout:25_000}, async()=>{
+  await fixture({provider:"TABELOG"},async(page)=>{
+    await signin(page);await createPlan(page,"Dinner in Tokyo");
+    await page.locator("#choose").click();
+    await page.locator("#handoff").waitFor();
+    const label=await page.locator("#handoff-slot-label").evaluate(el=>el.firstChild?.textContent?.trim());
+    assert.equal(label,"Reservation");
+    const fee=page.locator("#handoff-terms p").filter({hasText:"cancels."});
+    await fee.waitFor();
+    assert.equal(await fee.evaluate(el=>getComputedStyle(el).getPropertyValue("text-wrap-style")),"pretty");
+  },true);
+});
+
+test("3e-3a.1 EDIT first checks only the displayed next batch after A and B were delivered", {timeout:25_000}, async()=>{
+  await fixture({visitPriority:"history"},async(page,host)=>{
+    await signin(page);
+    const {view}=await createPlan(page,"Dinner in Tokyo",false);
+    await page.waitForFunction(()=>document.querySelector("#card-counter")?.textContent==="1 of 2"
+      && document.querySelector<HTMLElement>("#progress")?.hidden);
+    const first=await host.application.getCase(userId,view.case.caseId);
+    const [a,b,c]=first.restaurant.candidates.map(item=>item.restaurant.id);
+    assert.deepEqual(first.restaurant.presentedCandidateIds,[a,b]);
+    await page.locator("#next").click();
+    await page.locator("#next").click();
+    host.hold(c);
+    const next=page.waitForResponse(r=>r.request().method()==="POST"&&r.url().endsWith("/another-batch"));
+    try {
+      await page.locator("#find-more").click();
+      assert.equal((await next).status(),200);
+      await round20Barrier(host.waitForCheck(),"next batch availability");
+      // Leave the conclusion reserve so the real policy can deliver a short next batch.
+      host.clock.advance(LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxAutomaticBrowserMs-19_000);
+    } finally { host.release(); }
+    await page.waitForFunction(()=>document.querySelector("#card-counter")?.textContent==="1 of 1"
+      && document.querySelector<HTMLElement>("#progress")?.hidden);
+    const second=await host.application.getCase(userId,view.case.caseId);
+    assert.deepEqual(second.restaurant.presentedCandidateIds,[c]);
+    host.hold(c);
+    await updateRequirement(page,"Change 2 guests to 5");
+    try {
+      await round20Barrier(host.waitForCheck(),"current batch alone");
+      assert.deepEqual(host.providerCalls.filter(call=>call.partySize===5).map(call=>call.candidateId),[c]);
+    } finally { host.release(); }
   });
 });

@@ -31,6 +31,7 @@
 - 固定操作序列、私有 CSS/testid 或模板拼接 URL 不得替代当前观察。空白会话可使用已配置的来源入口。来源提供的确切网址可直接打开，例如 Places `websiteUri`、绑定的 native detail URI 或本次读取实际观察到的 `href`。仍经过 Guard、同店与请求范围核验。规则见 [ADR-0051](../decisions/0051-observed-actions-and-get-form-provenance.md)。
 - 每次动作与重定向仍受来源协议和网络 Guard 约束。公开 GET 表单核验原生表单归属及值来源。仅运行已准入的只读网络语法，审核过的公开库存请求不能扩张到通用 POST 或副作用执行。
 - 同店身份、搜索范围、请求参数、绑定时段和证据新鲜度分别验证。已审核响应格式发生变化时发出 `SOURCE_STRUCTURE_CHANGED`，缺少相应可信证据时保持未知。
+- 查位优先复用本店在当前时刻已有唯一身份依据的 Tabelog 或 TableCheck 门店页，来源独占规则优先。开放搜索可以直达已核实的 TableCheck 门店页。缺少同店路径时，TableCheck 仍按既有区域条件决定是否做名称搜索。Tabelog 以实际到达的门店和本页读取的身份字段复核，只交接通过复核的同店时段。
 - 每个查位批次最多两家同时读取。每一路复用同一来源的健康会话，Tabelog 响应、TableCheck 可见链接和源站店名仍分别绑定到对应店铺。两路共用本次调查的来源冷却和预算。过期卡定向刷新只读取所选店的库存，指定店铺的条款缺失或过期时才补读。[ADR-0059](../decisions/0059-parallel-availability-and-visit-revisions.md)
 - G1 只回答已绑定的当前门店。依据来源原文和阅读时间校验引文，保存敏感问答边界与未核实状态。详细合同见 [ADR-0046](../decisions/0046-observed-actions-and-source-quoted-answers.md)。
 
@@ -54,7 +55,7 @@
 - Cloud 采用 Worker 和单协调容器。Browser Run 连接远端 CDP，生产配置和公开入口探针见 [Cloudflare 部署](../architecture/CLOUDFLARE-DEPLOYMENT.md)。本地 Chromium、远端会话均须有界关闭、隔离用户和读任务。
 - Tabelog 与 TableCheck 各有默认两个同时活跃读取的上限。来源主文档或已准入只读请求的 429 触发各自的进程级冷却，队列中的读取按预算和信号有界退出。来源响应归属的判定独立于准入许可。
 - 冷却接受秒值或 HTTP 日期形式的 `Retry-After`。查位最多一次有界重试，冷却超过 5 秒时本次不等待重试，保留完整上游冷却。已有可信子结果与未查来源分别保存。细节见 [来源限流源码](../../src/infrastructure/browser/source-rate-limit.ts)。
-- 原生发现按实际提供方归因。每个来源的列表和门店身份核验累计最多 35 秒，连续两次身份核验无进展提前收尾。未检查入口维持未知。
+- 原生发现按实际提供方归因。每个来源的列表和门店身份核验累计最多 60 秒，连续两次身份核验无进展提前收尾。未检查入口维持未知。
 - 账号和平台配额与来源冷却各自判定。取消或进程重启释放在途槽位。发码预算、验证码、Google 邮箱证明和态势日志由 [Pilot 账号运维](../architecture/PILOT-ACCOUNTS.md) 管理。
 
 ## 照片、身份与观测边界

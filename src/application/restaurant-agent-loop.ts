@@ -37,6 +37,13 @@ import type {
 import { RestaurantExecutionRouter } from "./restaurant-execution-router.js";
 import { userBookingCandidate, type UserBookingSelectionRequest } from "./restaurant-user-booking-selection.js";
 
+function firstVisitRecheckCandidateIds(state: RestaurantTaskState, now: string): string[] {
+  if (!state.reusingVisitCandidates || state.intentDraft?.target?.goal !== "AVAILABILITY" || Object.keys(state.availabilityChecks).length) return [];
+  const checkable = assessRestaurantRead(state, now).checkableCandidateIds;
+  const priority = state.reusingVisitPriorityCandidateIds?.filter(id=>checkable.includes(id)) ?? [];
+  return (priority.length ? priority : checkable).slice(0, 2);
+}
+
 export interface RestaurantAgentLoopRuntime {
   listEvents(taskId: string): Promise<readonly EventEnvelope<RestaurantEvent>[]>;
   snapshot(taskId: string): Promise<TaskSnapshot<RestaurantTaskState, RestaurantOutcome>>;
@@ -327,9 +334,7 @@ export class RestaurantAgentLoopCoordinator {
       }
       const context = projectRestaurantAgentContext(snapshot.domainState, this.clock.now().toISOString(),{ remainingAutomaticMs: Math.max(0, deadlineAt.valueOf() - this.clock.now().valueOf()) });
       const slotRefreshCandidateId = snapshot.domainState.slotRefreshCandidateId;
-      const reused = snapshot.domainState.reusingVisitCandidates && snapshot.domainState.intentDraft?.target?.goal==="AVAILABILITY"
-        && !Object.keys(snapshot.domainState.availabilityChecks).length
-        ? assessRestaurantRead(snapshot.domainState,this.clock.now().toISOString()).checkableCandidateIds.slice(0,2) : [];
+      const reused = firstVisitRecheckCandidateIds(snapshot.domainState, this.clock.now().toISOString());
       const checkIds = slotRefreshCandidateId ? [slotRefreshCandidateId] : reused;
       const decision = checkIds.length
         ? {status:"PROPOSED" as const,action:{type:"CHECK_AVAILABILITY" as const,candidateIds:checkIds},
