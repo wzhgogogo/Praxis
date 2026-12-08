@@ -693,3 +693,29 @@ G6 子入口墙钟 40.444s → 39.874s。完整浏览器包含 G2。网页定向
 | `git diff --check` | 通过 |
 
 最终全量零失败、零跳过、零取消。Turnstile、OAuth、餐厅来源和模型均使用离线夹具，真实供应商调用为 0。
+
+<a id="phase-3e-3a-1-mobile-login-20261208"></a>
+
+## 2026-12-08 · Phase 3e-3a.1 移动登录页收尾
+
+基线 `ee6dfff95`，验收源码 `0384ca8cdfce22267e9e3921c35916d52a3414ea`。日志及三个视口的实际 PILOT 截图存于 `.eval-artifacts/local/phase-3e-3a-1-mobile-login/0384ca8cd/`。
+
+| Chromium 视口 | 主标题 | 同意提示 | Privacy Policy 链接 | 横向溢出 |
+| --- | --- | --- | --- | --- |
+| 390×844 | 2 行 | 2 行 | 单行 | 无 |
+| 375×812 | 2 行 | 2 行 | 单行 | 无 |
+| 1440×900 | 1 行 | 采用同一短句 | 链接指向 `/privacy` | 无 |
+
+基线 390×844 主标题为三行。回归核对主副标题文案原样保留，桌面标题规则不变。Turnstile 夹具模拟脚本未抛出可观测错误、也未注册 SDK 全局对象。基线卡在等待提示，修复后第 10 秒显示失败提示，已放行的预填响应仍可提交。定向 Chromium 3/3。
+
+| 离线门禁 | 结果 |
+| --- | --- |
+| `npm run check:worktree` | 通过 |
+| `npm run typecheck` | 通过 |
+| `npm run arch:check` | 通过，禁止依赖 0 |
+| `npm run build` | 通过 |
+| `npm test` | 2054/2054 |
+| `npm run test:browser:fixture` | Chromium 585/585，含 G2 5/5。G6 160/160 |
+| `git diff --check` | 通过 |
+
+最终全量零失败、零跳过、零取消。真实供应商调用为 0。
