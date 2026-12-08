@@ -131,7 +131,7 @@ export function defaultBatchHasOnlyNameResolutionRemaining(state: Readonly<Resta
   const remaining = assessment.presentation.filter(item => !item.eligible && pending.has(item.candidateId));
   const instant = Date.parse(now);
   return remaining.length > 0 && remaining.every(({candidateId}) =>
-    observedCandidateAvailabilityPath(state.readEvidence, candidateId, now) === "NAME_RESOLUTION"
+    observedCandidateAvailabilityPath(state.readEvidence, candidateId, now, state.availabilityChecks[candidateId], state.reusingVisitFailedBookingSources?.[candidateId]) === "NAME_RESOLUTION"
     // Fresh inventory can still qualify after a fact read without a name lookup.
     && !state.availability[candidateId]?.some(offer => Date.parse(offer.displayExpiresAt ?? offer.expiresAt) > instant));
 }

@@ -185,7 +185,8 @@ for(const size of sizes){
       const sent=writes.filter(w=>w.path.endsWith("/messages")).at(-1)!;
       assert.deepEqual(sent.body.viewContext,{view:"CANDIDATES",candidateId:viewedId,comparedCandidateIds:[]});
       const interpretation=host.requests.filter(r=>r.purpose==="restaurant_semantic_interpret").at(-1)!;
-      assert.match(interpretation.messages[0]!.content,/"candidate":\{"id":"fixture-restaurant-2","outletName":"Fixture Yakiniku Shinjuku 2"/);
+      assert.doesNotMatch(interpretation.messages[0]!.content,/fixture-restaurant-2/);
+      assert.match(interpretation.messages[1]!.content,/"candidate":\{"id":"fixture-restaurant-2","outletName":"Fixture Yakiniku Shinjuku 2"/);
       const resolved=await current(page,plan.case.caseId);
       assert.equal(resolved.restaurant.intentDraft?.target?.query,"Fixture Yakiniku Shinjuku 2");
       await noSelection(host,plan.case.caseId);

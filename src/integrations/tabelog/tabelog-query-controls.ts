@@ -1,7 +1,7 @@
 import { decodeHTML } from "entities";
 import type { BrowserControlHint, BrowserSnapshot } from "../../infrastructure/browser/browser-runtime.js";
 import { hasSelectedControlState } from "../../infrastructure/browser/control-selected-state.js";
-import { inspectTabelogVacancyResponse, observedTabelogResponseDate } from "./tabelog-vacancy-response.js";
+import { hasBoundEmptyTabelogVacancyResponse, inspectTabelogVacancyResponse, observedTabelogResponseDate } from "./tabelog-vacancy-response.js";
 export { TABELOG_VACANCY_RESPONSES } from "./tabelog-vacancy-response.js";
 
 /** The page may render future calendars in hidden DOM while its current query is restricted. */
@@ -158,7 +158,9 @@ export function hasTabelogSelectedQueryWithSelections(
   if (!/^https:\/\/tabelog\.com\/(?:en\/)?[^/?]+\/A\d+\/A\d+\/\d+\/(?:[?#]|$)/u.test(snapshot.url) || snapshot.settlement === "PENDING") return false;
   const { dates, people } = selections ?? observedTabelogQuerySelections(snapshot);
   if (dates.some(value => value !== date) || people.some(value => value !== partySize)) return false;
-  return dates.length > 0 && people.length > 0 || inspectTabelogVacancyResponse(snapshot,date,partySize).status === "OBSERVED";
+  return dates.length > 0 && people.length > 0
+    || inspectTabelogVacancyResponse(snapshot,date,partySize).status === "OBSERVED"
+    || hasBoundEmptyTabelogVacancyResponse(snapshot,date,partySize);
 }
 
 export interface TabelogQuerySelections {

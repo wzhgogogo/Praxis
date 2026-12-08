@@ -42,7 +42,7 @@ export class IsolatedCloudflareSession implements BrowserSession {
  beginReadScope(){void this.call('beginReadScope',[]).catch(error=>this.fail(error as BrowserRuntimeError));}
  close():Promise<void>{return this.closing??=this.closeWorker();}
  // A Guard-retired context is unusable, but its worker still owns the browser connection.
- private async closeWorker(){if(!this.failure){try{await Promise.race([this.call('close',[]),new Promise<void>(resolve=>{const timer=setTimeout(resolve,2500);timer.unref();})]);}catch{/* damaged worker already retired */}}this.fail(new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser session closed'));await this.worker.terminate();}
+ private async closeWorker(){if(!this.failure){try{await Promise.race([this.call('close',[]),new Promise<void>(resolve=>{const timer=setTimeout(resolve,1500);timer.unref();})]);}catch{/* damaged worker already retired */}}this.fail(new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser session closed'));await this.worker.terminate();}
  navigate(...args:Parameters<Methods['navigate']>){return this.call('navigate',args);}
  prepareNavigation(...args:Parameters<Methods['prepareNavigation']>){return this.call('prepareNavigation',args);}
  prepareObservedNavigation(...args:Parameters<Methods['prepareObservedNavigation']>){return this.call('prepareObservedNavigation',args);}

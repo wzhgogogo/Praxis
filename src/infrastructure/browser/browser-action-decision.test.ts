@@ -216,14 +216,29 @@ test("retired SELECT_REGION_ENTRANCE is unavailable in the current strict browse
 });
 
 
-test("browser prompt 27 keeps parent-region consistency and observed recovery navigation generic", async () => {
+test("browser prompt 28 keeps parent-region consistency and observed recovery navigation generic", async () => {
  let captured: ModelRequest | undefined;
  const decision = new ModelBrowserReadActionDecision({async complete(request){captured=request;return gateway({action:"REQUEST_HUMAN_HELP",targetRef:"",authoritativeField:"NONE",requestedState:"NONE",reason:"No observed safe route"}).complete(request);}});
  await decision.decide(input);
- assert.equal(captured?.promptVersion,"27");
+ assert.equal(captured?.promptVersion,"28");
  const prompt=JSON.stringify(captured?.messages);
  assert.match(prompt,/goal.location.addressComponents/);
  assert.match(prompt,/administrative_area_level_1/);
  assert.match(prompt,/filter-removal/);
  assert.match(prompt,/directory navigation/);
+});
+
+test("Browser decisions share identical skill, source, objective and goal bytes across observations", async () => {
+  const calls: ModelRequest[] = [];
+  const wait = gateway({action:"WAIT",targetRef:"",authoritativeField:"NONE",requestedState:"NONE",reason:"Wait."});
+  const decision = new ModelBrowserReadActionDecision({async complete(request){ calls.push(request); return wait.complete(request); }});
+  await decision.decide(input);
+  await decision.decide({...input, progress:"Results arrived", observation:{...input.observation,revision:2,visibleText:"New list"},
+    history:[{action:"WAIT",outcome:"EXECUTED",reason:"Settled",urlChanged:false}]});
+  const users = calls.map(request => request.messages[1]!.content);
+  assert.notEqual(users[0],users[1]);
+  const prefix = (content: string) => Buffer.from(content.slice(0,content.indexOf(',"history":')));
+  assert.deepEqual(prefix(users[0]!),prefix(users[1]!));
+  assert.ok(users[0]!.startsWith('{"skills":{"generic":'));
+  assert.match(prefix(users[0]!).toString(), /"goal":/);
 });

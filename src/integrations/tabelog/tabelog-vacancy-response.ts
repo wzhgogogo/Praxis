@@ -25,6 +25,7 @@ const type = (value: unknown): string => value === null ? "null" : Array.isArray
 
 type BoundVacancyQuery = Exclude<TabelogVacancyObservation, {status:"OBSERVED"}> | {
   status: "BOUND_QUERY";
+  explicitlyEmpty: boolean;
   value: Omit<Extract<TabelogVacancyObservation, {status:"OBSERVED"}>, "status" | "hasExplicitSlotUi">;
 };
 
@@ -60,7 +61,8 @@ function inspectBoundVacancyQuery(snapshot: BrowserSnapshot, date: string, party
   if (!object(body.selection) && !Array.isArray(body.selection)) return changed("selection", "object or array", body.selection);
   const slots = new Set<string>();
   const formCourseLinks: Array<{ time: string; url: string }> = [];
-  for (const row of Object.values(body.selection as object)) {
+  const selection = Object.values(body.selection as object);
+  for (const row of selection) {
     const value = object(row);
     if (!value) return changed("selection.row", "object", row);
     if (typeof value.url !== "string") return changed("selection.row.url", "string", value.url);
@@ -78,7 +80,9 @@ function inspectBoundVacancyQuery(snapshot: BrowserSnapshot, date: string, party
     slots.add(value.time);
     formCourseLinks.push({ time: value.time, url: value.url });
   }
-  return { status: "BOUND_QUERY", value: { availableSlots: [...slots].sort(),
+  const explicitlyEmpty = selection.length === 0
+    && ["rst_id", "svd", "svps"].every(field => requestUrl.searchParams.has(field));
+  return { status: "BOUND_QUERY", explicitlyEmpty, value: { availableSlots: [...slots].sort(),
     formCourseLinks: formCourseLinks.sort((a, b) => a.time.localeCompare(b.time)),
     sourceResponse: { sequence: response.sequence, url: response.url, observedAt: response.observedAt } } };
 }
@@ -88,6 +92,12 @@ export function inspectTabelogVacancyResponse(snapshot: BrowserSnapshot, date: s
   const query = inspectBoundVacancyQuery(snapshot, date, partySize);
   if (query.status !== "BOUND_QUERY") return query;
   return query.value.availableSlots.length ? {status:"OBSERVED", hasExplicitSlotUi:true, ...query.value} : {status:"UNKNOWN"};
+}
+
+/** An empty selection can end the query loop, but cannot on its own prove no seats. */
+export function hasBoundEmptyTabelogVacancyResponse(snapshot: BrowserSnapshot, date: string, partySize: number): boolean {
+  const query = inspectBoundVacancyQuery(snapshot, date, partySize);
+  return query.status === "BOUND_QUERY" && query.explicitlyEmpty;
 }
 
 function latestVacancyResponse(snapshot: BrowserSnapshot) {

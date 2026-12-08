@@ -36,7 +36,7 @@ async function closeRemoteBrowser(browser: Browser): Promise<void> {
           await cdp.send("Browser.close");
         })().catch(() => undefined),
         new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, 1_500);
+          const timer = setTimeout(resolve, 1_000);
           timer.unref();
         }),
       ]);

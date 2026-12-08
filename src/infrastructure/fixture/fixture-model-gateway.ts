@@ -4,7 +4,7 @@ import type { RestaurantSemanticProposal } from "../../domains/restaurant/semant
 const REFERENCE_DATE = "2026-08-05";
 
 function userMessage(request: ModelRequest, prefix: string): string {
-  const content = request.messages.find((message) => message.role === "user")?.content;
+  const content = request.messages.find((message) => message.role === "user")?.content.split("\n").at(-1);
   if (!content?.startsWith(prefix)) {
     throw new Error("Fixture model gateway received an unexpected restaurant request");
   }

@@ -184,7 +184,7 @@ export class RestaurantAgentLoopCoordinator {
   async run(taskId: string, signal?: AbortSignal, readDeadlineAt?: Date, userSelection?: UserBookingSelectionRequest): Promise<RestaurantAgentLoopResult> {
     const initial = await this.runtime.snapshot(taskId);
     if (initial.domainState.pageQuestion && !initial.domainState.pageQuestion.result) return this.runPageQuestion(initial, signal, readDeadlineAt);
-    return this.withReadRun(() => this.runWithinReadBudget(taskId, signal, readDeadlineAt, userSelection), taskId);
+    return this.withReadRun(() => this.runWithinReadBudget(initial, signal, readDeadlineAt, userSelection), taskId);
   }
 
   withReadRun<T>(read: () => Promise<T>, taskId?: string): Promise<T> { return this.router.withReadRun(read, taskId); }
@@ -197,7 +197,7 @@ export class RestaurantAgentLoopCoordinator {
     const abort = () => controller.abort(parentSignal?.reason);
     if (parentSignal?.aborted) abort(); else parentSignal?.addEventListener("abort", abort, {once:true});
     const timer = setTimeout(() => controller.abort(Object.assign(new Error("Question deadline reached"), {code:"RUN_DEADLINE_EXCEEDED"})), Math.max(0, deadline.valueOf() - this.clock.now().valueOf()));
-    const previous = await this.trajectories.list(initial.id);
+    const previous = await (this.trajectories.listRecentSummaries?.(initial.id, 1) ?? this.trajectories.list(initial.id));
     const context = projectRestaurantAgentContext(initial.domainState, this.clock.now().toISOString());
     const legal = context.legalActions;
     const soleQuestionAction = legal.answerPageQuestion && !legal.search && !legal.endRead
@@ -238,8 +238,9 @@ export class RestaurantAgentLoopCoordinator {
     return {status:controller.signal.aborted?"CANCELLED":"TERMINAL",steps:1};
   }
 
-  private async runWithinReadBudget(taskId: string, signal?: AbortSignal, readDeadlineAt?: Date, userSelection?: UserBookingSelectionRequest): Promise<RestaurantAgentLoopResult> {
-    const priorSteps = await this.trajectories.list(taskId);
+  private async runWithinReadBudget(initial: TaskSnapshot<RestaurantTaskState, RestaurantOutcome>, signal?: AbortSignal, readDeadlineAt?: Date, userSelection?: UserBookingSelectionRequest): Promise<RestaurantAgentLoopResult> {
+    const taskId = initial.id;
+    const priorSteps = await (this.trajectories.listRecentSummaries?.(taskId) ?? this.trajectories.list(taskId));
     let stepNumber = priorSteps.reduce((max,step)=>Math.max(max,step.stepNumber),0);
     let rejectedActions = 0;
     let lastRejection: { code: string; reason: string } | undefined;
@@ -292,7 +293,7 @@ export class RestaurantAgentLoopCoordinator {
     }));
 
     for (let step = 0; step < this.maxSteps; step += 1) {
-      let snapshot = await this.runtime.snapshot(taskId);
+      let snapshot = step === 0 ? initial : await this.runtime.snapshot(taskId);
       if (signal?.aborted) return this.cancel(snapshot, taskId, stepNumber, signal, deadlineAt);
       if (terminal(snapshot.domainState)) return { status: "TERMINAL", steps: step };
       if (waitingForUser(snapshot.domainState)) return { status: "WAITING_USER", steps: step };
@@ -347,7 +348,7 @@ export class RestaurantAgentLoopCoordinator {
         ...(lastRejection ? { lastRejection } : {}),
       }, deadlineAt, signal);
       stepNumber += 1;
-      snapshot = await this.runtime.snapshot(taskId);
+      if (!checkIds.length) snapshot = await this.runtime.snapshot(taskId);
       let base = this.base(taskId, stepNumber, snapshot, context);
 
       if (signal?.aborted) return this.abort(snapshot, taskId, step + 1, base, signal, deadlineAt);

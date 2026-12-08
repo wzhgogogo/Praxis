@@ -217,15 +217,19 @@ a:focus-visible, button:focus-visible, summary:focus-visible {
 main:has(.guide) { align-content: start; }
 .guide { width: min(100%, 40rem); padding-block: clamp(1rem, 4vw, 2.5rem); }
 .guide h1 { font-size: clamp(1.75rem, 5vw, 2.5rem); margin-bottom: 1.5rem; }
+@media (min-width: 820px) {
+  .guide h1 { font-size: 2rem; text-wrap: balance; }
+}
 .guide p { line-height: 1.65; }
 .guide p + p { margin-top: 1rem; }
 .guide p a { color: var(--brand); }
 .guide strong { color: var(--ink); }
 .guide-cta {
-  display: inline-flex;
-  width: auto;
+  display: flex;
+  width: fit-content;
   align-items: center;
-  margin-top: 1.5rem;
+  justify-content: center;
+  margin: 1.5rem auto 0;
   text-decoration: none;
 }
 `;
@@ -331,6 +335,6 @@ export function japanDiningGuidePage(): string {
   <p>Once you finally find a spot, the real friction starts: Japanese phone number walls, strict cancellation policies, hidden course rules, and booking windows that open at odd hours in JST. Add a group or a dietary restriction, and half your trip planning is gone before you even eat.</p>
   <p><strong>That's why we built <a href="${home}">Keenway</a>.</strong></p>
   <p>Instead of clicking through five different booking sites and decoding fine print yourself, just tell <a href="${home}">Keenway</a> what you want in plain English—city, budget, vibe, group size, or dietary needs. You get curated restaurant options across Japan with verified booking details, so you can stop researching and actually enjoy dinner.</p>
-  <a class="guide-cta" href="${home}">Try Keenway →</a>
+  <a class="guide-cta" href="${home}">Try Keenway</a>
 </article>`, { articleUrl: KEENWAY_SITE_ORIGIN + JAPAN_DINING_GUIDE_PATH });
 }

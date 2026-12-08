@@ -93,7 +93,7 @@ class CategoryUnknownHybridModel extends ScriptedExternalModel {
 }
 
 class AddedExclusionModel extends CategoryUnknownHybridModel {
-  readonly semanticSystemPrompts: string[] = [];
+  readonly semanticUserMessages: string[] = [];
 
   constructor(private readonly exclusion: "ramen" | "conveyor-belt sushi") {
     super(1);
@@ -123,15 +123,14 @@ class AddedExclusionModel extends CategoryUnknownHybridModel {
     }
     if (request.purpose !== "restaurant_semantic_interpret") return super.complete(request);
     const userTransport = request.messages.find((item) => item.role === "user")!.content;
-    const encodedMessage = /^User restaurant message as JSON string: (.+)$/s.exec(userTransport)?.[1];
+    const encodedMessage = /^User restaurant message as JSON string: (.+)$/m.exec(userTransport)?.[1];
     const message = encodedMessage ? JSON.parse(encodedMessage) : undefined;
     if (typeof message !== "string") throw new Error("Semantic test transport did not contain a user message");
     if (/no fast food/i.test(message)) return super.complete(request);
     const criterion = /^no (ramen|conveyor-belt sushi)\.$/i.exec(message)?.[1]?.toLocaleLowerCase("en-US");
     if (criterion !== this.exclusion) throw new Error(`Expected the second user message to name ${this.exclusion}, got ${message}`);
-    const system = request.messages.find((item) => item.role === "system")!.content;
-    this.semanticSystemPrompts.push(system);
-    if (!system.includes('"text":"fast food"')) throw new Error("The second semantic interpretation did not receive the current Draft");
+    this.semanticUserMessages.push(userTransport);
+    if (!userTransport.includes('"text":"fast food"')) throw new Error("The second semantic interpretation did not receive the current Draft");
     return response(JSON.stringify({ schemaVersion: "4", facts: [{ field: "CRITERION", operation: "ASSERT", value: { kind: "CRITERION", text: criterion, polarity: "NEGATIVE", strength: "HARD" } }] }), "semantic-added-exclusion");
   }
 }
@@ -803,7 +802,7 @@ test("a second user message adds an exclusion through real source facts and remo
     assert.ok(firstState.intentDraft, "the second semantic turn must receive the authoritative first-turn draft");
 
     await composition.interpretAndDispatch({ taskId, message: control.message, referenceTime: now.toISOString(), timezone: "Asia/Tokyo", currentDraft: firstState.intentDraft });
-    assert.equal(model.semanticSystemPrompts.length, 1, "the second message must be interpreted against the authoritative first-turn Draft");
+    assert.equal(model.semanticUserMessages.length, 1, "the second message must be interpreted against the authoritative first-turn Draft");
     assert.equal((await composition.coordinator.run(taskId)).status, "TERMINAL");
     const finalState = composition.runtime.snapshot(taskId).domainState;
     const candidateId = finalState.candidates.find((candidate) => candidate.restaurant.sourceIds.googlePlaces === control.placeId)?.restaurant.id;

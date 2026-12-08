@@ -96,7 +96,7 @@ export async function g6Fixture(kind:G6FixtureKind="NORMAL") {
   const model:ModelGateway={async complete(input){let body:unknown;
     const data=()=>JSON.parse(input.messages.find(m=>m.role==="user")!.content);
     if(input.purpose==="restaurant_semantic_interpret"){
-      const message=JSON.parse(input.messages.find(m=>m.role==="user")!.content.slice("User restaurant message as JSON string: ".length));
+      const message=JSON.parse(input.messages.find(m=>m.role==="user")!.content.split("\n").at(-1)!.slice("User restaurant message as JSON string: ".length));
       const proposal:RestaurantSemanticProposal={schemaVersion:"5",scope:"IN_SCOPE",scopeReason:null,facts:[
         {field:"TARGET",operation:"ASSERT",value:{kind:"TARGET",goal:"AVAILABILITY",query:"restaurant in Shibuya",selectionScope:"OPEN_ENDED",requestedResultCount:1,goalBasis:{type:"BOOKING_WORDING",reason:"Frozen development source request",quotes:[message]}}},
         {field:"DATE",operation:"ASSERT",value:{kind:"DATE",value:source.date,raw:"November 11, 2026"}},

@@ -38,7 +38,7 @@ import {
   hasTabelogSelectedQuery, hasTabelogSelectedQueryWithSelections, observedTabelogQuerySelections,
   tabelogRequestedDateState, tabelogQueryControlHints, tabelogQueryControlsRestricted, TABELOG_VACANCY_RESPONSES,
 } from "./tabelog-query-controls.js";
-import { inspectTabelogVacancyResponse, observedTabelogResponsePartySizeWithSelections } from "./tabelog-vacancy-response.js";
+import { hasBoundEmptyTabelogVacancyResponse, inspectTabelogVacancyResponse, observedTabelogResponsePartySizeWithSelections } from "./tabelog-vacancy-response.js";
 
 export function tabelogNameSearchCompletion(page: BrowserSnapshot): BrowserCompletionAssessment {
   const outlets = parseTabelogSearchOutlets(page);
@@ -49,6 +49,15 @@ export function tabelogNameSearchCompletion(page: BrowserSnapshot): BrowserCompl
     reason: "Confirm the current source search result, including a page with no outlet cards. Code separately requires a current query binding; no identity or inventory follows from completion." };
 }
 
+function settledTabelogEmptyQuery(
+  page: BrowserSnapshot, request: Pick<RestaurantAvailabilityRequest, "date" | "partySize">,
+  selections?: ReturnType<typeof observedTabelogQuerySelections>,
+): boolean {
+  return !tabelogAvailabilityResultBusy(page)
+    && hasBoundEmptyTabelogVacancyResponse(page, request.date, request.partySize)
+    && hasTabelogSelectedQueryWithSelections(page, request.date, request.partySize, selections);
+}
+
 export function tabelogAvailabilityCompletion(page: BrowserSnapshot, request: Pick<RestaurantAvailabilityRequest, "date" | "partySize" | "timeWindow">): BrowserCompletionAssessment {
   const selections = page.settlement === "PENDING" ? undefined : observedTabelogQuerySelections(page);
   const slots = parseTabelogAvailabilitySlotsWithSelections(page, request, selections);
@@ -56,9 +65,11 @@ export function tabelogAvailabilityCompletion(page: BrowserSnapshot, request: Pi
   const confirmedFields:Array<"DATE"|"PARTY_SIZE">=[];
   if(tabelogRequestedDateState(page,request.date)==="SELECTABLE")confirmedFields.push("DATE");
   if(observedTabelogResponsePartySizeWithSelections(page,request.partySize,selections)==="SELECTABLE")confirmedFields.push("PARTY_SIZE");
-  return { complete: selected && slots.hasExplicitSlotUi,confirmedFields,
-    resultBusy: tabelogAvailabilityResultBusy(page),
-    resultKey: JSON.stringify([page.url, request.date, request.partySize, request.timeWindow, slots]),
+  const resultBusy = tabelogAvailabilityResultBusy(page);
+  const boundEmpty = settledTabelogEmptyQuery(page, request, selections);
+  return { complete: selected && (slots.hasExplicitSlotUi || boundEmpty),confirmedFields,
+    resultBusy,
+    resultKey: JSON.stringify([page.url, request.date, request.partySize, request.timeWindow, slots, boundEmpty]),
     reason: confirmedFields.includes("DATE")&&!confirmedFields.includes("PARTY_SIZE")
       ? `The reviewed source response confirms date ${request.date}; ${request.partySize} guests are not yet confirmed. Keep the confirmed date while using current observed guest controls. A carousel arrow may reveal only one additional value; observe its result before choosing the requested count.`
       : confirmedFields.includes("PARTY_SIZE")&&!confirmedFields.includes("DATE")
@@ -712,31 +723,33 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
         page = await this.retryBusyPage(candidate.restaurant.id, session, signal, page, "AVAILABILITY");
         page = await this.executor.settledSnapshot({ source: "TABELOG", stage: "AVAILABILITY", signal, session }, page);
         if (!followsBoundOutlet(page)) return this.unconfirmedOutlet(candidate, request, observedAt, browser);
-        const visibleQueryControls = await session.observeControls?.(tabelogQueryControlHints(page)) ?? [];
-        if (tabelogQueryControlsRestricted(page, visibleQueryControls, request.partySize)) {
-          return finish({
-            candidate, observedAt: this.now(), ...activeSource(), sourceUrl: page.url, entityMatch: activeIdentity,
-            pageState: "EXTRACTION_FAILED", failureCode: "TABELOG_VISIBLE_QUERY_CONTROLS_RESTRICTED", excerpt: pageExcerpt(page),
+        if (!settledTabelogEmptyQuery(page, request)) {
+          const visibleQueryControls = await session.observeControls?.(tabelogQueryControlHints(page)) ?? [];
+          if (tabelogQueryControlsRestricted(page, visibleQueryControls, request.partySize)) {
+            return finish({
+              candidate, observedAt: this.now(), ...activeSource(), sourceUrl: page.url, entityMatch: activeIdentity,
+              pageState: "EXTRACTION_FAILED", failureCode: "TABELOG_VISIBLE_QUERY_CONTROLS_RESTRICTED", excerpt: pageExcerpt(page),
+            });
+          }
+          const query = await this.executor.runSkill({
+            taskId: `browser-read:${candidate.restaurant.id}`, source: "TABELOG", ...(tabelogDiscoveryPack.skillPath ? { sourceSkillPath: tabelogDiscoveryPack.skillPath } : {}), stage: "AVAILABILITY",
+            session, signal, allowedOrigins: ["https://tabelog.com"], controlHints: tabelogQueryControlHints,
+            initialObservation: { snapshot: page, controls: visibleQueryControls },
+            goal: { outlet: { name: candidate.restaurant.outletName, address: candidate.restaurant.address }, date: request.date, partySize: request.partySize, timeWindow: request.timeWindow, hardCriteria: request.hardCriteria },
+            objective: "Apply the exact requested date and guest count through the current observed controls. Use CLICK_AUTHORITATIVE only for an exact requested value whose availableActions offers it. When the target value is not yet available and an observed control offers ADVANCE_TO_AUTHORITATIVE, use that action to expose the requested value. Do not enter a booking form. Selected time options alone are not verified availability.",
+            completionUsesControls: false,
+            completion: current => tabelogAvailabilityCompletion(current, request),
           });
-        }
-        const query = await this.executor.runSkill({
-          taskId: `browser-read:${candidate.restaurant.id}`, source: "TABELOG", ...(tabelogDiscoveryPack.skillPath ? { sourceSkillPath: tabelogDiscoveryPack.skillPath } : {}), stage: "AVAILABILITY",
-          session, signal, allowedOrigins: ["https://tabelog.com"], controlHints: tabelogQueryControlHints,
-          initialObservation: { snapshot: page, controls: visibleQueryControls },
-          goal: { outlet: { name: candidate.restaurant.outletName, address: candidate.restaurant.address }, date: request.date, partySize: request.partySize, timeWindow: request.timeWindow, hardCriteria: request.hardCriteria },
-          objective: "Apply the exact requested date and guest count through the current observed controls. Use CLICK_AUTHORITATIVE only for an exact requested value whose availableActions offers it. When the target value is not yet available and an observed control offers ADVANCE_TO_AUTHORITATIVE, use that action to expose the requested value. Do not enter a booking form. Selected time options alone are not verified availability.",
-          completionUsesControls: false,
-          completion: current => tabelogAvailabilityCompletion(current, request),
-        });
-        const querySnapshot = await this.retryBusyPage(candidate.restaurant.id, session, signal, query.snapshot, "AVAILABILITY");
-        if (!followsBoundOutlet(querySnapshot)) return this.unconfirmedOutlet(candidate, request, observedAt, browser);
-        const structureChanged = this.vacancyStructureChanged(querySnapshot, request);
-        if (structureChanged || !hasTabelogSelectedQuery(querySnapshot, request.date, request.partySize)) return finish({
-          candidate, observedAt: this.now(), ...activeSource(), sourceUrl: querySnapshot.url, entityMatch: activeIdentity, pageState: "EXTRACTION_FAILED", failureCode: structureChanged ? "SOURCE_STRUCTURE_CHANGED" : query.reasonCode ?? "REQUEST_SELECTION_UNCONFIRMED", excerpt: pageExcerpt(querySnapshot),
-        });
-        page = querySnapshot;
-        if (query.status !== "COMPLETED" || querySnapshot.settlement === "PENDING" || hasBotChallenge(querySnapshot)) {
-          page = await this.retryBusyPage(candidate.restaurant.id, session, signal, await this.executor.snapshot({ source: "TABELOG", stage: "AVAILABILITY", signal, session }), "AVAILABILITY");
+          const querySnapshot = await this.retryBusyPage(candidate.restaurant.id, session, signal, query.snapshot, "AVAILABILITY");
+          if (!followsBoundOutlet(querySnapshot)) return this.unconfirmedOutlet(candidate, request, observedAt, browser);
+          const structureChanged = this.vacancyStructureChanged(querySnapshot, request);
+          if (structureChanged || !hasTabelogSelectedQuery(querySnapshot, request.date, request.partySize)) return finish({
+            candidate, observedAt: this.now(), ...activeSource(), sourceUrl: querySnapshot.url, entityMatch: activeIdentity, pageState: "EXTRACTION_FAILED", failureCode: structureChanged ? "SOURCE_STRUCTURE_CHANGED" : query.reasonCode ?? "REQUEST_SELECTION_UNCONFIRMED", excerpt: pageExcerpt(querySnapshot),
+          });
+          page = querySnapshot;
+          if (query.status !== "COMPLETED" || querySnapshot.settlement === "PENDING" || hasBotChallenge(querySnapshot)) {
+            page = await this.retryBusyPage(candidate.restaurant.id, session, signal, await this.executor.snapshot({ source: "TABELOG", stage: "AVAILABILITY", signal, session }), "AVAILABILITY");
+          }
         }
       }
       page = await this.resumeAfterUserIntervention(candidate, request, session, page, "AVAILABILITY", signal);
@@ -755,7 +768,11 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
       const slotParse = parseTabelogAvailabilitySlots(page, request);
       const slots = slotParse.availableSlots;
       const hasQualifyingSlot = slots.some((slot) => slot >= request.timeWindow.earliest && slot <= request.timeWindow.latest);
-      const immediateSlotNotOffered = request.immediateAvailability !== undefined && !hasQualifyingSlot && slotParse.hasExplicitSlotUi;
+      const explicitEmpty = settledTabelogEmptyQuery(page, request)
+        && (page.text.includes(`No available seats for ${request.partySize} guests.`)
+          || page.text.includes("No availability for the selected conditions."));
+      const explicitSlotResult = slotParse.hasExplicitSlotUi || explicitEmpty;
+      const immediateSlotNotOffered = request.immediateAvailability !== undefined && !hasQualifyingSlot && explicitSlotResult;
       return finish({
         candidate,
         observedAt: this.now(),
@@ -764,7 +781,7 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
         entityMatch: activeIdentity,
         requestedDate: request.date,
         requestedPartySize: request.partySize,
-        pageState: hasQualifyingSlot ? "AVAILABLE" : immediateSlotNotOffered ? "EXTRACTION_FAILED" : slotParse.hasExplicitSlotUi ? "NO_MATCHING_SLOT" : "EXTRACTION_FAILED",
+        pageState: hasQualifyingSlot ? "AVAILABLE" : immediateSlotNotOffered ? "EXTRACTION_FAILED" : explicitSlotResult ? "NO_MATCHING_SLOT" : "EXTRACTION_FAILED",
         ...(immediateSlotNotOffered ? { failureCode: "IMMEDIATE_SLOT_NOT_OFFERED" } : {}),
         visibleSlots: slots,
         sourceFieldQuotes: parseTabelogSourceFieldQuotes(page).filter(q => q.field === "CATEGORY"),

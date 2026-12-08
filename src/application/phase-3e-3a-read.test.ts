@@ -3,6 +3,7 @@ import test from "node:test";
 import { setImmediate, setTimeout as delay } from "node:timers/promises";
 
 import type { RestaurantAvailabilityRead, RestaurantCandidate, RestaurantReadEvidence, RestaurantTaskState } from "../domains/restaurant/contracts.js";
+import { projectRestaurantAgentContext } from "../domains/restaurant/agent-context.js";
 import { observedCandidateAvailabilityPath } from "../domains/restaurant/candidate-read-observations.js";
 import { completeRestaurantSearchIntent } from "../domains/restaurant/intent-state.js";
 import { groundTableCheckAvailability } from "../domains/restaurant/read-grounding.js";
@@ -364,4 +365,73 @@ test("3e-3a.1 EDIT preserves display order, prioritizes streamed cards, and clea
   const reset=restaurantBookingTaskDefinition.transition(shown,{type:"SEMANTIC_PROPOSAL_COMPILED",allowVisitReuse:true,
     patch:{schemaVersion:"3",area:{query:"Ginza"}}},context).state;
   assert.equal(reset.reusingVisitPriorityCandidateIds,undefined);
+});
+
+test("An EDIT demotes only the failed booking entrance and retains independent source identity",()=>{
+  const state=routerState();
+  state.intent=completeRestaurantSearchIntent(state.intentDraft!)!;
+  state.candidates=state.candidates.map(candidate=>({...candidate,restaurant:{...candidate.restaurant,sourceIds:{googlePlaces:candidate.restaurant.id}}}));
+  state.readEvidence=[
+    ...["A","B"].map(id=>({evidenceId:"tabelog-"+id,kind:"ENTITY_MATCH" as const,provider:"TABELOG" as const,candidateId:id,
+      sourceEntityId:id,sourceUrl:"https://tabelog.com/en/tokyo/A1301/A130101/"+id+"/",observedAt:now,
+      requestFingerprint:id,entityMatch:{confidence:"HIGH" as const,matchedBy:["EXACT_NAME_AND_ADDRESS"]},claims:{}})),
+    {evidenceId:"tablecheck-B",kind:"ENTITY_MATCH",provider:"TABLECHECK",candidateId:"B",sourceEntityId:"B",
+      sourceUrl:"https://www.tablecheck.com/en/known-b",observedAt:now,requestFingerprint:"B",
+      entityMatch:{confidence:"HIGH",matchedBy:["EXACT_NAME_AND_ADDRESS"]},claims:{}},
+  ];
+  for (const id of ["A","B"]) state.availabilityChecks[id]={status:"SOURCE_UNSUPPORTED",checkedAt:now,evidenceIds:[],
+    sourceAttempts:[{source:"TABELOG",outcome:"SOURCE_UNSUPPORTED",reasonCode:"ONLINE_AVAILABILITY_UNSUPPORTED"}]};
+  state.readEvidence.push({evidenceId:"a-entry",kind:"DISCOVERY",provider:"TABELOG",candidateId:"A",observedAt:now,
+    requestFingerprint:"A",claims:{availabilityPath:"DIRECT_SOURCE_PAGE"}});
+  assert.equal(observedCandidateAvailabilityPath(state.readEvidence,"A",now,state.availabilityChecks.A),"NAME_RESOLUTION");
+  assert.equal(observedCandidateAvailabilityPath(state.readEvidence,"B",now,state.availabilityChecks.B),"DIRECT_SOURCE_PAGE");
+  const after=restaurantBookingTaskDefinition.transition(state,{type:"SEMANTIC_PROPOSAL_COMPILED",allowVisitReuse:true,patch:{schemaVersion:"3",partySize:5}},
+    {taskId:"edit",runId:"edit",now,createId:prefix=>prefix}).state;
+  assert.deepEqual(after.candidates.map(item=>item.restaurant.id),["B","C","A"]);
+  assert.ok(after.readEvidence.some(row=>row.evidenceId==="tabelog-A"));
+  assert.deepEqual(after.availabilityChecks,{});
+  const context = projectRestaurantAgentContext(after,now);
+  assert.equal(context.candidates.find(candidate=>candidate.id==="A")?.availabilityPath,"NAME_RESOLUTION");
+  assert.equal(context.candidates.find(candidate=>candidate.id==="B")?.availabilityPath,"DIRECT_SOURCE_PAGE");
+});
+
+test("A targeted refresh publishes its terminal view and finishes quota before read cleanup settles", {timeout:20_000}, async () => {
+  const atClose = latch(), releaseClose = latch();
+  let holdCleanup = false;
+  const host = await startWorkspaceFixture({pilot:{dailyReadLimit:10},beforeReadCleanup:async()=>{
+    if(holdCleanup){atClose.release();await releaseClose.wait;}
+  }});
+  try {
+    const initial = await startCase(host);
+    await host.application.stopActiveReads();
+    const candidateId=initial.restaurant.presentedCandidateIds?.[0];
+    assert.ok(candidateId);
+    const {caseId,taskVersion}=initial.case;
+    const views: Array<typeof initial> = [];
+    const unsubscribe=host.application.subscribeCaseUpdates(view=>{if(view.case.caseId===caseId)views.push(view);});
+    holdCleanup=true;
+    await host.application.refreshAvailability({userId,caseId,candidateId,requestId:"held-cleanup-refresh",expectedVersion:taskVersion});
+    const reached=await Promise.race([atClose.wait.then(()=>true),delay(5_000,false,{ref:false})]);
+    assert.equal(reached,true,"refresh reached blocked worker close");
+    unsubscribe();
+    const final=views.at(-1);
+    assert.ok(final&&final.case.taskVersion>taskVersion);
+    assert.equal(final.restaurant.progress.active,false);
+    assert.ok(final.restaurant.availability[candidateId]?.length);
+    assert.ok(final.conversation.messages.length>initial.conversation.messages.length);
+    assert.equal(final.conversation.messages.at(-1)?.role,"ASSISTANT");
+    assert.equal((await host.database.query("SELECT request_key FROM pilot_read_requests WHERE finished_at IS NULL")).rows.length,0);
+    const [finished] = (await host.database.query("SELECT id FROM pilot_analytics_events WHERE event_type='READ_FINISHED' AND stage='REFRESH'")).rows;
+    assert.ok(finished,"the refresh quota was settled");
+    let drained=false;
+    const stop=host.application.stopActiveReads().then(()=>{drained=true;});
+    await setImmediate();
+    assert.equal(drained,false,"shutdown still owns the pending browser close");
+    releaseClose.release();
+    await stop;
+    assert.equal(drained,true);
+  } finally {
+    releaseClose.release();
+    await host.close();
+  }
 });

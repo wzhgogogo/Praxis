@@ -1,4 +1,4 @@
-import type { RestaurantReadEvidence } from "./contracts.js";
+import type { RestaurantAvailabilityCheck, RestaurantReadEvidence } from "./contracts.js";
 import { uniqueVerifiedAvailabilityOutletPages } from "./named-outlet-resolution.js";
 
 export interface CandidateDistanceObservation {
@@ -7,12 +7,35 @@ export interface CandidateDistanceObservation {
   source: string;
 }
 
+type BookingSource = "TABELOG" | "TABLECHECK";
+const failedEntranceReasons = new Set(["ENTITY_MATCH_UNCERTAIN", "ONLINE_AVAILABILITY_UNSUPPORTED", "EXTERNAL_BOOKING_PROVIDER_REQUIRED"]);
+
+export function bookingSourceEntranceFailed(check: RestaurantAvailabilityCheck | undefined, source: BookingSource): boolean {
+  const attempt = check?.sourceAttempts?.findLast(item => item.source === source);
+  const reason = attempt ? attempt.reasonCode : check?.sourceProvider === source ? check.reasonCode : undefined;
+  return reason !== undefined && failedEntranceReasons.has(reason);
+}
+
 /** Reuse the route's verified outlet proof before considering discovery hints. */
-export function observedCandidateAvailabilityPath(evidence: readonly RestaurantReadEvidence[], candidateId: string, now: string): "DIRECT_SOURCE_PAGE" | "NAME_RESOLUTION" | "NONE" {
-  if (uniqueVerifiedAvailabilityOutletPages(evidence,candidateId,now).length) return "DIRECT_SOURCE_PAGE";
+export function observedCandidateAvailabilityPath(evidence: readonly RestaurantReadEvidence[], candidateId: string, now: string, check?: RestaurantAvailabilityCheck, previousFailures: readonly BookingSource[] = []): "DIRECT_SOURCE_PAGE" | "NAME_RESOLUTION" | "NONE" {
+  const failed = (source: BookingSource) => check ? bookingSourceEntranceFailed(check,source) : previousFailures.includes(source);
+  if (uniqueVerifiedAvailabilityOutletPages(evidence,candidateId,now).some(page => !failed(page.provider))) {
+    return "DIRECT_SOURCE_PAGE";
+  }
   const latest = evidence.filter(item => item.kind === "DISCOVERY" && item.candidateId === candidateId && Date.parse(item.observedAt) <= Date.parse(now))
-    .sort((a,b) => Date.parse(b.observedAt)-Date.parse(a.observedAt))[0]?.claims.availabilityPath;
-  return latest === "DIRECT_SOURCE_PAGE" || latest === "NAME_RESOLUTION" ? latest : "NONE";
+    .sort((a,b) => Date.parse(b.observedAt)-Date.parse(a.observedAt))[0];
+  const hint = latest?.claims.availabilityPath;
+  if (hint === "DIRECT_SOURCE_PAGE") {
+    const website = typeof latest?.claims.websiteUri === "string" ? URL.parse(latest.claims.websiteUri)?.hostname : undefined;
+    const source = latest?.provider === "TABELOG" || latest?.provider === "TABLECHECK" ? latest.provider
+      : website === "tabelog.com" ? "TABELOG"
+      : website === "www.tablecheck.com" || website === "tablecheck.com" ? "TABLECHECK" : undefined;
+    if (source ? failed(source) : failed("TABELOG") || failed("TABLECHECK")) {
+      return "NAME_RESOLUTION";
+    }
+    return hint;
+  }
+  return hint === "NAME_RESOLUTION" ? hint : "NONE";
 }
 
 /** Already grounded circle evidence only; advisory projection never changes qualification. */

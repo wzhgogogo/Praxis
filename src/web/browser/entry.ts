@@ -123,8 +123,16 @@ export async function submitRequirement(message:string,preserveComposer=false){
  if(!message||state.blocked||state.asking)return false;
  $('message').removeAttribute('placeholder');
  const nav=state.nav,old=state.view,caseId=old?.case.caseId,context=viewContext(),draft=$('message').value,startedAt=performance.now();
+ const targetKey=caseId||'HOME';
+ const restoreSubmittedDraft=()=>{
+  if(preserveComposer||!draft)return;
+  if(currentCase(nav,caseId)||(caseId&&draftKey()===caseId&&!state.sending)){
+   if(!$('message').value)setMessage(draft);
+  }else if(caseId&&!state.drafts.has(caseId))state.drafts.set(caseId,draft);
+ };
  clearEntryTransition();state.blocked=true;state.researching=!!old;state.sending=true;state.updating=!!old;clearError();
- if(!old){state.pendingCase={title:message};if(!preserveComposer)setMessage('');}
+ if(!old)state.pendingCase={title:message};
+ if(!preserveComposer)setMessage('');
  render();
  try{
   const path=old?'/api/conversations/'+encodeURIComponent(old.conversation.id)+'/messages':'/api/cases';
@@ -132,17 +140,16 @@ export async function submitRequirement(message:string,preserveComposer=false){
   const p=await api<{view:WorkspaceView}>(path,{method:'POST',body:JSON.stringify(body)});
   const modelFailed=p.view.restaurant.readStatus.kind==='MODEL_FAILURE',scopeRejected=!!p.view.restaurant.scopeNotice;
   if(!preserveComposer&&!modelFailed){
-    const targetKey=caseId||'HOME';
     if(state.drafts.get(targetKey)?.trim()===message)state.drafts.delete(targetKey);
     if(draftKey()===targetKey&&$('message').value.trim()===message)setMessage('');
   }
+  if(modelFailed)restoreSubmittedDraft();
   if(!currentCase(nav,caseId)){updateCases(p.view.case);return false;}
   if(caseId)recoverCaseStream(nav,caseId);
   state.pendingCase=null;state.blocked=false;state.sending=false;state.updating=false;
   if(!modelFailed&&old&&context.view==='CANDIDATES'&&p.view.restaurant.requirementRevision!==old.restaurant.requirementRevision)forgetSlotSelection();
   if(!old||!modelFailed&&!scopeRejected)state.ui={view:'CANDIDATES',candidateId:null,reselectSlot:false};
   state.detailKey='';state.handoffKey='';
-  if(!old&&modelFailed&&!$('message').value)setMessage(draft);
   if(!old&&previewPace&&fixturePresentation(p.view))state.entryPace=startedAt;
   if(modelFailed)state.researching=false;
   accept(p.view);
@@ -150,10 +157,10 @@ export async function submitRequirement(message:string,preserveComposer=false){
   if(!old)openStream(p.view.case.caseId,nav);
   savePosition();return !modelFailed;
  }catch(error){
+  restoreSubmittedDraft();
   if(currentCase(nav,caseId)){
     if(!old)clearEntryTransition();
     state.sending=false;state.updating=false;
-    if(!$('message').value)setMessage(draft);
     await reportCaseError(error,nav,caseId);
   }
   return false;

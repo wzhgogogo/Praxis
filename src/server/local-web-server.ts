@@ -810,7 +810,7 @@ async function start(): Promise<void> {
   };
   const readLimit = cap("KEENWAY_GLOBAL_DAILY_READ_LIMIT",100);
   const emailLimit = cap("KEENWAY_GLOBAL_DAILY_EMAIL_LIMIT",80);
-  const database = new NodePostgresDatabase({ connectionString, connectionTimeoutMillis: 5_000 });
+  const database = new NodePostgresDatabase({ connectionString, connectionTimeoutMillis: 5_000, keepAlive: true });
   database.pool.on("error", () => console.error("Idle PostgreSQL connection lost"));
   try {
     startupStage = "DB_MIGRATE";

@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { ModelGateway, ModelRequest, ModelResponse } from "../../core/model/contracts.js";
-import type { RestaurantAvailabilityRequest } from "../../domains/restaurant/contracts.js";
+import { RestaurantExecutionRouter } from "../../application/restaurant-execution-router.js";
+import { tabelogDiscoveryPack } from "../restaurant-search/source-packs.js";
+import type { RestaurantAvailabilityRequest, RestaurantTaskState } from "../../domains/restaurant/contracts.js";
 import { fixtureCandidates, fixtureIntent } from "../../harness/restaurant-fixtures.js";
 import type { BrowserRuntime, BrowserSession, BrowserSnapshot } from "../../infrastructure/browser/browser-runtime.js";
 import type { BrowserExecutionDiagnostic } from "../../infrastructure/browser/browser-task-executor.js";
@@ -173,4 +175,65 @@ test("Live composition clears observed TableCheck entrances when a read run ends
   await availability.endReadRun();
   assert.equal(result.availabilityChecks[hajime.restaurant.id]?.status, "UNKNOWN");
   assert.equal(second.openedPages.includes("https://www.tablecheck.com/en/sushihajime-shibuya"), false);
+});
+
+test("Router reuses just two source sessions across sequential parallel batches and closes them per read", async () => {
+  const candidates = [101,102,103,104].map((id, index) => {
+    const outlet = fixtureCandidates[index % fixtureCandidates.length]!;
+    return {...outlet,restaurant:{...outlet.restaurant,id:String(id),address:`${id} Ginza, Tokyo`,
+      outletName:`Fixture Branch ${id}`,sourceIds:{tabelog:`tokyo/A1301/A130101/${id}`,
+        tabelogNativeDetailUri:`https://tabelog.com/en/tokyo/A1301/A130101/${id}/`}}};
+  });
+  const sessions: Array<{visited:string[];closed:number}> = [];
+  const bind = (url: string): BrowserSnapshot => {
+    const candidate = candidates.find(item => item.restaurant.sourceIds.tabelogNativeDetailUri === url);
+    if (!candidate) return {url,title:"Blank",text:"",html:""};
+    const {id,outletName,address} = candidate.restaurant;
+    const [year,month,day] = fixtureIntent.date.split("-").map(Number);
+    const ymd = fixtureIntent.date.replaceAll("-","");
+    const time = fixtureIntent.timeWindow.earliest;
+    return {url,title:outletName,text:`${outletName} Availability ${fixtureIntent.partySize} guests ${time}`,
+      html:`<script type="application/ld+json">${JSON.stringify({"@type":"Restaurant",name:outletName,address})}</script>
+        <label>Date <input type="date" value="${fixtureIntent.date}"></label><label>Guests <select><option selected>${fixtureIntent.partySize}</option></select></label>`,
+      responses:[{url:`https://tabelog.com/en/booking/calendar/find_vacancy/?rst_id=${id}&svd=${ymd}&svps=${fixtureIntent.partySize}`,
+        status:200,sequence:1,observedAt:fixtureOffersObservedAt,body:{base_date:{year,month,day},members:fixtureIntent.partySize,
+          selection:[{time,url:`/en/booking/form_course/new?rcd=${id}&member=${fixtureIntent.partySize}&visit_date=${ymd}&visit_time=${time.replace(":","")}`}]}}]};
+  };
+  const fixtureOffersObservedAt = "2026-08-05T07:00:00.000Z";
+  const runtime: BrowserRuntime = {readNetworkBoundaryCapability:"ISOLATED_CONTEXT",async openSession(){
+    const tracked={visited:[] as string[],closed:0};
+    sessions.push(tracked);
+    let current="about:blank";
+    return fixtureGetSession({metadata:{runtimeProvider:"LOCAL_PLAYWRIGHT_CHROMIUM",engine:"CHROMIUM",startedAt:fixtureOffersObservedAt,readNetworkBoundary:"INSTALLED"},
+      async navigate(url){current=url;tracked.visited.push(url);},async snapshot(){return bind(current);},
+      async click(){assert.fail("Source data should finish without controls");},async fill(){},async select(){return [];},
+      async waitFor(){},async waitForSettled(){return true;},async screenshot(){return new Uint8Array();},async close(){tracked.closed++;}});
+  }};
+  const availability = new LiveBrowserAvailability(runtime, neverCalledModel, {now:()=>fixtureOffersObservedAt,
+    maxAutomaticElapsedMs:60_000,maxModelCallsPerCandidate:6,maxModelCallsTotal:24,maxOperationsPerCandidate:24,packs:[tabelogDiscoveryPack]});
+  const router = new RestaurantExecutionRouter({executionRoute:"STRUCTURED_ADAPTER",async search(){throw Error("Unexpected discovery");}},
+    availability,{structuredReadTimeoutMs:5_000,browserReadTimeoutMs:30_000});
+  const state: RestaurantTaskState = {schemaVersion:"25",phase:"SEARCHING",intent:fixtureIntent,intentDraft:{...fixtureIntent,schemaVersion:"3"},
+    candidates,availability:{},availabilityChecks:{},readEvidence:[],searchRevision:1};
+  const verifyRun = (key: string) => router.withReadRun(async()=>{
+    for(const batch of [["101","102"],["103","104"]]){
+      const execution=await router.execute({type:"CHECK_AVAILABILITY",candidateIds:batch},state,fixtureOffersObservedAt,key);
+      const event=execution.event;
+      assert.equal(event?.type,"AVAILABILITY_CHECKED");
+      if(event?.type!=="AVAILABILITY_CHECKED")return;
+      assert.deepEqual(event.offers.map(offer=>offer.restaurantId),batch,JSON.stringify({checks:event.availabilityChecks,sessions}));
+      for(const id of batch){
+        assert.ok(event.evidence.some(row=>row.kind==="ENTITY_MATCH"&&row.candidateId===id&&row.sourceEntityId?.endsWith("/"+id)));
+        assert.ok(event.evidence.filter(row=>row.candidateId===id).every(row=>row.sourceUrl?.includes("/"+id+"/")));
+      }
+    }
+    assert.equal(sessions.filter(item=>item.closed===0).length,2);
+    assert.ok(sessions.filter(item=>item.closed===0).every(item=>item.visited.length===2));
+  },key);
+  await verifyRun("first");
+  assert.equal(sessions.length,2);
+  assert.ok(sessions.every(item=>item.closed===1));
+  await verifyRun("second");
+  assert.equal(sessions.length,4);
+  assert.ok(sessions.every(item=>item.closed===1));
 });

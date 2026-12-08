@@ -54,7 +54,7 @@ html{scroll-padding-bottom:var(--composer-clearance,120px)}body:has(#case-worksp
 #recommendation{margin:0 0 16px;line-height:1.55}#recommendation:not(:empty){border-top:.5px solid #E3E5EC;padding-top:14px;margin-top:14px}#source-categories{margin:12px 0 0;display:flex;flex-direction:column;gap:6px}#card-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:14px 0 0}
 #card-actions button,#card-counter{font-size:13px}#details-button{background:transparent;padding:8px 0;font-weight:500}#card-pagination{display:inline-flex;align-items:center;gap:4px}#previous,#next{width:32px;height:32px;padding:0;background:transparent;display:inline-flex;align-items:center;justify-content:center;font-weight:600}#card-counter{color:#5F6275;min-width:44px;text-align:center}#choose{margin-top:16px;margin-bottom:2px}
 .view-back{padding:6px 0;margin-bottom:14px;font-size:13px;color:#5F6275;font-weight:500}#details h2,#handoff h2,#saved-panel h2,#batch-end h2{margin:0 0 18px;font-size:20px;font-weight:600}
-#details-content,#handoff-terms{display:flex;flex-direction:column;gap:16px;font-size:15px;line-height:1.55}#handoff-terms:empty{display:none;margin:0}#handoff-terms p{text-wrap:pretty}
+#details-content,#handoff-terms{display:flex;flex-direction:column;gap:16px;font-size:15px;line-height:1.55}#handoff-terms:empty{display:none;margin:0}#handoff-terms p{text-wrap:balance}
 .fact{display:flex;flex-direction:column;gap:6px}.fact a,.fact blockquote{font-size:13px;color:#5F6275}.fact blockquote{margin:0;white-space:pre-wrap}
 #source-categories a,.fact a,#question-result a,#asked-result a,.asked-answer a{text-decoration:underline;text-underline-offset:3px}
 .fact details,#question-result details,#asked-result details,.asked-answer details{font-size:13px;color:var(--ink-3)}.fact details[open],#question-result details[open],#asked-result details[open],.asked-answer details[open],#details-content details[open]{background:transparent;padding:0}summary{cursor:pointer;list-style:none;-webkit-tap-highlight-color:transparent}summary::-webkit-details-marker{display:none}.fact summary{text-decoration:underline;color:#5F6275}#refresh{display:block;font-size:13px;margin:16px auto 0;padding:8px 14px}
@@ -64,7 +64,7 @@ html{scroll-padding-bottom:var(--composer-clearance,120px)}body:has(#case-worksp
 .handoff-slot-control{position:relative;display:inline-flex;min-width:0;max-width:100%}.handoff-chevron{position:absolute;right:14px;top:calc(50% - 6px);width:12px;height:12px;color:var(--ink-3);pointer-events:none}.handoff-slot-control:has(select:disabled) .handoff-chevron{display:none}
 .handoff-time-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:20px}#handoff-slot-label{margin-bottom:0;min-width:0;max-width:100%}#handoff-price{font-size:13px;color:var(--ink-3)}
 #handoff-provider{font-size:13px;color:#15172B;display:flex;gap:10px;margin-bottom:8px}#handoff-recommended{color:#15172B;font-weight:600}
-#handoff-terms{margin:16px 0 24px}#departure{display:block;text-align:center;min-height:52px}#departure-fields{display:block;font-size:13px;color:var(--ink-3);margin-top:8px;text-align:center;line-height:1.55}.hint{font-size:13px;color:#5F6275;line-height:1.55;margin-top:8px}
+#handoff-terms{margin:16px 0 24px}#departure{display:flex;align-items:center;justify-content:center;text-align:center;min-height:52px}#departure-fields{display:block;font-size:13px;color:var(--ink-3);margin-top:8px;text-align:center;line-height:1.55}.hint{font-size:13px;color:#5F6275;line-height:1.55;margin-top:8px}
 #direct-source{display:block;text-align:center;font-size:13px;margin:18px 0 4px;text-decoration:underline}#handoff-unavailable{line-height:1.55;font-size:13px;color:#5F6275;margin-bottom:18px}
 #messages{margin-top:20px;line-height:1.55;font-size:15px;white-space:pre-wrap}
 #request-conditions{display:flex;flex-wrap:wrap;gap:8px}#request-conditions>button{font-size:13px;font-weight:500;min-height:32px;line-height:1.4;padding:6px 14px;background:#F5F6F9;color:#15172B}
@@ -90,6 +90,9 @@ html{scroll-padding-bottom:var(--composer-clearance,120px)}body:has(#case-worksp
 #messages:not([hidden])+#error{margin-top:8px}
 #composer{display:flex;gap:10px;align-items:flex-end;border-radius:28px;padding:10px 12px 10px 16px;box-shadow:0 6px 20px rgba(21,23,43,.08);background:#fff;width:100%}
 #composer:focus-within{box-shadow:0 8px 24px rgba(21,23,43,.12)}
+#composer[data-busy=true]{background:#F5F6FF;box-shadow:0 0 0 1px #AAB6FD,0 6px 20px rgba(21,23,43,.08)}
+#composer[data-busy=true] #message{cursor:progress}
+#composer[data-busy=true] #message::placeholder{color:var(--ink-3)}
 #message:focus-visible{outline:none}
 #message{resize:none;border:0;background:none;min-height:40px;max-height:140px;width:100%;padding:9px 0;line-height:22px}
 #home #message{height:64px}#home #composer{align-items:center}

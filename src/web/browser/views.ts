@@ -338,7 +338,10 @@ export function render(){
   const parent=has?$('workspace-composer'):$('home-composer');if($('composer').parentElement!==parent)parent.append($('composer'));resizeMessage();updateComposerClearance();
   const asking=real&&state.ui.view==='DETAILS';$('message').setAttribute('aria-label',asking?'Restaurant question':'Plan message');
   const waiting=state.asking||questionPending();
-  $('send').setAttribute('aria-busy',String(Boolean(state.sending||waiting)));
+  const composerBusy=Boolean(state.sending||waiting);
+  $('composer').dataset.busy=String(composerBusy);
+  $('message').readOnly=Boolean(state.sending&&state.updating);
+  $('send').setAttribute('aria-busy',String(composerBusy));
   $('send').disabled=state.blocked||waiting||(asking&&!canAskCurrentPlace());
   if(!has){renderCaseTitle('');pilotView("HOME");renderPilotBookingFeedback(undefined);$('brand').classList.remove('working');show('progress',false);show('feedback',false);renderPhotos();syncComposerPlaceholder();return;}
   if(pending){

@@ -752,3 +752,22 @@ G6 子入口墙钟 40.444s → 39.874s。完整浏览器包含 G2。网页定向
 | Privacy Policy 第一行补充断言 | 全量生产源码验收后补入，定向 Chromium 2/2 |
 
 真实供应商调用为 0。
+
+<a id="phase-3e-3b-1-20261208"></a>
+
+## 2026-12-09 · Phase 3e-3b.1 离线验收
+
+基线 `489c67e7e`，独立分支 `codex/feat-3e-3b-1-latency-kvcache-and-ui`。本次仅用本机 Chromium、PGlite、固定钟、离线 provider 替身和本地回放，真实 DeepSeek、Google、Tabelog、TableCheck 与 Cloudflare Browser Run 调用均为 0。
+
+| 改动 | 回归证据 |
+| --- | --- |
+| 跨批复用 | 实际 Router 和 Live Availability 连跑两个并行批次，验同一调查只开两个会话、每店的空位与身份证据匹配，结束统一关闭，另一个调查另开新会话。 |
+| Tabelog 限时 | 固定钟越过初次列表的 25 秒即停止。总窗口到 40 秒保留已接纳的门店和证据。 |
+| 刷新收尾 | 挂住读作用域清理时仍收到终态投影、助手回复与 READ_FINISHED，停机等到清理释放。PGlite 验证轨迹摘要取最近记录并按原顺序返回。过期刷新在并发换批或替换读时返回 409。 |
+| Tabelog 空库存与 EDIT | 最新精确绑定的空响应有明确无位提示才报告无位，包括所选人数控件禁用的页面。缺绑定或选项冲突仍为 UNKNOWN。真实 EDIT 状态转换后，失败的 Tabelog 入口仍降权，同店可用的 TableCheck 入口及身份保留。 |
+| 缓存前缀 | 语义 v31、浏览器 28、Agent 33 分别验证跨动态值、语义重试或新观察的前缀字节一致。 |
+| 页面 | Chromium 检查 1440/390/375 视口，覆盖 Guide、登录换行、Handoff 按钮对齐与费用折行。EDIT 发送即清空且锁定输入，失败回填，切页后保留新草稿。对应截图已逐项检查。 |
+
+全量门禁通过。 `check:worktree`、`typecheck`、`arch:check`、`build`、`git diff --check` 均为绿，`npm test` 通过 2,062 项，Chromium 通过 589 项，G6 通过 160 项。初轮保留原始失败日志。收尾通知顺序、刷新预检、编辑草稿与模型上下文断言修正后复跑，登录 OAuth 回归以本地表单请求、303 和跳转目标为观察边界。
+
+本机日志与截图在 `.eval-artifacts/local/phase-3e-3b-1-20261208/`。线上耗时及 DeepSeek 缓存命中率待授权后验证。未合入、推送或部署。下次发布时将 `KEENWAY_APP_SHA=$(git rev-parse HEAD)` 注入部署配置。

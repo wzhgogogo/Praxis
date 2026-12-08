@@ -7,7 +7,7 @@ import type { BrowserReadLimits } from "../../infrastructure/browser/browser-tas
 import { DEFAULT_NEARBY_RADIUS_METERS } from "../../core/location/nearby.js";
 import { createHash, randomUUID } from "node:crypto";
 
-import { NATIVE_DISCOVERY_SOURCE_MS } from "../../application/live-read-investigation-budget.js";
+import { NATIVE_DIRECTORY_LISTING_MS, NATIVE_DIRECTORY_SOURCE_MS, NATIVE_DISCOVERY_SOURCE_MS } from "../../application/live-read-investigation-budget.js";
 import type { RestaurantSearchPort } from "../../application/restaurant-execution-router.js";
 import { restaurantSearchIntentFingerprint, type RestaurantCandidate, type RestaurantReadEvidence, type RestaurantSearchRead, type RestaurantSearchRequest } from "../../domains/restaurant/contracts.js";
 import { advanceDiscoveryPlan, currentDiscoveryPlanEntry, planDiscoverySources, type DiscoveryPlan, type DiscoveryQuery } from "../../domains/restaurant/discovery-planner.js";
@@ -302,6 +302,7 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
     funnel: NonNullable<RestaurantSearchRead["metadata"]["nativeDiscoveryFunnel"]>;
   }> {
     const provider = pack.browser!.provider;
+    const sourceLimitMs = source === "DIRECTORY" ? NATIVE_DIRECTORY_SOURCE_MS : NATIVE_DISCOVERY_SOURCE_MS;
     const previous = priorProgress?.sourceId === pack.meta.id ? priorProgress : undefined;
     const startedAt = Date.now(), elapsedBefore = previous?.elapsedMs ?? 0;
     const admitted = new Map<string, { candidate: RestaurantCandidate; evidence: RestaurantReadEvidence }>();
@@ -324,8 +325,9 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
     let stopped = false, noProgress = false;
     let listingStalls = 0, identityStalls = 0;
     const elapsed = () => elapsedBefore + Date.now() - startedAt;
+    const sourceTimeout = () => Object.assign(new Error("Native discovery time ceiling reached"), {code:"BROWSER_BUDGET_EXHAUSTED"});
     const sourceEnded = () => noProgress || stopped && ![...known.values()].some(entry => !inspected.has(entry.sourceEntityId))
-      || elapsed() >= NATIVE_DISCOVERY_SOURCE_MS || (previous?.detailAttempts ?? 0) + detailAttempts >= NATIVE_DETAIL_SOURCE_CAP
+      || elapsed() >= sourceLimitMs || (previous?.detailAttempts ?? 0) + detailAttempts >= NATIVE_DETAIL_SOURCE_CAP
       || (previous?.pagesRead ?? 0) + pages >= NATIVE_LISTING_PAGE_CAP[source];
     const progress = () => ({ sourceId: pack.meta.id, inspectedSourceIds: [...inspected],
       detailAttempts: (previous?.detailAttempts ?? 0) + detailAttempts, pagesRead: (previous?.pagesRead ?? 0) + pages,
@@ -336,7 +338,7 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
       source: pack.browser!.provider, rawSourceLinks: raw, parsedOutlets: parsed, inspectedOutlets: detailAttempts,
       batchCap: NATIVE_DETAIL_BATCH_CAP, sourceDetailCap: NATIVE_DETAIL_SOURCE_CAP,
       sourceDetailAttempts: (previous?.detailAttempts ?? 0) + detailAttempts, sourcePageCap: NATIVE_LISTING_PAGE_CAP[source],
-      sourceElapsedCapMs: NATIVE_DISCOVERY_SOURCE_MS, sourceElapsedMs: elapsed(), sourceTimeLimitReached: elapsed() >= NATIVE_DISCOVERY_SOURCE_MS,
+      sourceElapsedCapMs: sourceLimitMs, sourceElapsedMs: elapsed(), sourceTimeLimitReached: elapsed() >= sourceLimitMs,
       deferredByBatchCap: [...known.values()].filter(entry => !inspected.has(entry.sourceEntityId)).map(entry => ({ sourceUrl: entry.sourceUrl, reasonCode: "DETAIL_BATCH_CAP" })),
       rejected, accepted: admitted.size, pagesRead: pages, batchLimitReached: detailAttempts >= NATIVE_DETAIL_BATCH_CAP,
       // Finishing the retained links ends this bounded route, not the website's coverage.
@@ -346,7 +348,7 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
     let detailNavigation = false, paginationNavigation=false, nextListing = previous?.nextListing;
     const executor = new BrowserTaskExecutor(this.runtime, {
       ...this.discoveryLimits,
-      maxElapsedMsPerCandidate: Math.max(1, Math.min(this.discoveryLimits.maxElapsedMsPerCandidate ?? Infinity, NATIVE_DISCOVERY_SOURCE_MS-elapsedBefore)),
+      maxElapsedMsPerCandidate: Math.max(1, Math.min(this.discoveryLimits.maxElapsedMsPerCandidate ?? Infinity, sourceLimitMs-elapsedBefore)),
       ...(this.discoveryDecision ? {modelDecision:this.discoveryDecision} : {}),
       ...(this.browserBudget ? {budget:this.browserBudget} : {}),
       onDiagnostic: diagnostic => {
@@ -365,36 +367,58 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
     const remainingEntries = () => [...known.values()].filter(entry=>!inspected.has(entry.sourceEntityId)).sort((a,b)=>Number(related(b))-Number(related(a)));
     let session: BrowserSession | undefined;
     try {
-      if(elapsedBefore>=NATIVE_DISCOVERY_SOURCE_MS || (previous?.detailAttempts??0)>=NATIVE_DETAIL_SOURCE_CAP || (previous?.pagesRead??0)>=NATIVE_LISTING_PAGE_CAP[source]) throw Object.assign(Error("Source read ceiling already reached"),{code:"READ_BUDGET_EXCEEDED"});
+      if(elapsedBefore>=sourceLimitMs || (previous?.detailAttempts??0)>=NATIVE_DETAIL_SOURCE_CAP || (previous?.pagesRead??0)>=NATIVE_LISTING_PAGE_CAP[source]) throw Object.assign(Error("Source read ceiling already reached"),{code:"READ_BUDGET_EXCEEDED"});
       while(detailAttempts<NATIVE_DETAIL_BATCH_CAP && (previous?.detailAttempts??0)+detailAttempts<NATIVE_DETAIL_SOURCE_CAP){
         if(!remainingEntries().length){
-          session=await executor.acquire(signal,provider,"DISCOVERY",this.networkPolicy);
-          if(nextListing){paginationNavigation=true;try{await executor.navigate({source:provider,stage:"DISCOVERY",signal,session,allowedOrigins:pack.documentOrigins,url:nextListing.sourceUrl,observed:true});}finally{paginationNavigation=false;}nextListing=undefined;}
-          else if(!visited.length){
-            if(!pack.browser?.startupUrl)throw Object.assign(Error("Source has no configured public start"),{code:"DISCOVERY_SOURCE_INCOMPLETE"});
-            await executor.start({source:provider,stage:"DISCOVERY",signal,session,allowedOrigins:pack.documentOrigins,url:pack.browser.startupUrl});
-          }else{stopped=true;break;}
-          const expression=query.keyword;
-          if(expression&&!request.intent.criteria.some(c=>c.polarity==="POSITIVE"&&c.strength==="HARD"&&c.text.includes(expression)))throw Object.assign(Error("Retrieval lacks a literal authoritative criterion"),{code:"DISCOVERY_SOURCE_INCOMPLETE"});
-          const result=await executor.runSkill({taskId:request.readRunId??`native-discovery:${source}`,source:provider,stage:"DISCOVERY",signal,session,allowedOrigins:pack.documentOrigins,
-            ...(pack.skillPath?{sourceSkillPath:pack.skillPath}:{}),requireModelConfirmation:true,
-            goal:{outlet:{name:request.intent.target?.query??""},location:{...location,name:location.label},...(expression?{retrievalExpression:expression,retrievalSource:"CUISINE" as const}:{}),hardCriteria:request.intent.criteria.filter(c=>c.polarity==="POSITIVE"&&c.strength==="HARD").map(c=>c.text)},
-            objective:"Find the current public restaurant list for the authoritative location and criteria. Choose each page action from the observation; If the page offers a location setting, establish and confirm the authoritative location in visible page state before submitting. Complete only when the current list confirms the location and the retrieval expression has been applied to the whole result scope. A broad parent category or a matching merchant card does not establish that scope. When the current menu lacks the exact retrieval expression and no keyword input is available, follow a relevant observed parent category link to inspect its finer categories; after navigation, reopen the current category menu if it is collapsed and continue drilling down. When an expanded category menu still offers unexplored broader or catch-all category links, prefer following those observed category links to inspect finer choices rather than toggling an unrelated auxiliary filter that closes the menu. If a filter dialog or panel offers no usable filtering control, close it using its own visible close button before interacting with the page behind it. Continue using currently observed query controls or category links until the source query, document title or visible primary heading confirms the requested scope. Do not construct URLs. Source-provided merchant links will be read and independently checked for identity and exact distance.",
-            onQuerySubmitted: owner => { submittedOwners.add(owner); },
-            completion:(page,controls)=>{
-              const document = new URL(page.url); document.hash = "";
-              initialDocument ??= document.href;
-              const receipts = (page.networkRequests ?? []).filter(request => request.outcome === "ADMITTED" && request.method === "GET"
-                && request.resourceType === "document" && request.formSubmission && pack.documentOrigins.includes(request.formSubmission.actionOrigin)).length;
-              initialFormReceipts ??= receipts;
-              queriedThisRead ||= modelActionObserved && document.href !== initialDocument || submittedOwners.size > 0 && receipts > initialFormReceipts;
-              raw=Math.max(raw,rawSourceLinks(page,pack));
-              const current=pack.parseListing(page);
-              if(current.outlets.length)locatedListing=true;
-              const assessment = sourceListingCompletion(pack,page,controls,expression??"",location.areaMatchBasis === "NAMED_PLACE_RADIUS" ? location : undefined);
-              return queriedThisRead ? assessment : { ...assessment, complete: false, reason: "No current guarded form submission or model-driven document departure; homepage cards and suggestions are not search results." };
-            },
-          });
+          if (!nextListing && visited.length) { stopped = true; break; }
+          const listLimit = source === "DIRECTORY" && visited.length === 0 ? NATIVE_DIRECTORY_LISTING_MS : undefined;
+          const listingDeadline = listLimit === undefined ? undefined : new AbortController();
+          const requireListingTime = () => {
+            if (!signal.aborted && listLimit !== undefined && (listingDeadline!.signal.aborted || elapsed() >= listLimit)) throw sourceTimeout();
+          };
+          requireListingTime();
+          const timer = listingDeadline && setTimeout(() => listingDeadline.abort(), listLimit! - elapsed());
+          const listingSignal = listingDeadline ? AbortSignal.any([signal, listingDeadline.signal]) : signal;
+          const result = await (async () => {
+            try {
+              session=await executor.acquire(listingSignal,provider,"DISCOVERY",this.networkPolicy);
+              requireListingTime();
+              if(nextListing){paginationNavigation=true;try{await executor.navigate({source:provider,stage:"DISCOVERY",signal:listingSignal,session,allowedOrigins:pack.documentOrigins,url:nextListing.sourceUrl,observed:true});}finally{paginationNavigation=false;}nextListing=undefined;}
+              else if(!visited.length){
+                if(!pack.browser?.startupUrl)throw Object.assign(Error("Source has no configured public start"),{code:"DISCOVERY_SOURCE_INCOMPLETE"});
+                await executor.start({source:provider,stage:"DISCOVERY",signal:listingSignal,session,allowedOrigins:pack.documentOrigins,url:pack.browser.startupUrl});
+              }
+              requireListingTime();
+              const expression=query.keyword;
+              if(expression&&!request.intent.criteria.some(c=>c.polarity==="POSITIVE"&&c.strength==="HARD"&&c.text.includes(expression)))throw Object.assign(Error("Retrieval lacks a literal authoritative criterion"),{code:"DISCOVERY_SOURCE_INCOMPLETE"});
+              const read=await executor.runSkill({taskId:request.readRunId??`native-discovery:${source}`,source:provider,stage:"DISCOVERY",signal:listingSignal,session,allowedOrigins:pack.documentOrigins,
+                ...(pack.skillPath?{sourceSkillPath:pack.skillPath}:{}),requireModelConfirmation:true,
+                goal:{outlet:{name:request.intent.target?.query??""},location:{...location,name:location.label},...(expression?{retrievalExpression:expression,retrievalSource:"CUISINE" as const}:{}),hardCriteria:request.intent.criteria.filter(c=>c.polarity==="POSITIVE"&&c.strength==="HARD").map(c=>c.text)},
+                objective:"Find the current public restaurant list for the authoritative location and criteria. Choose each page action from the observation; If the page offers a location setting, establish and confirm the authoritative location in visible page state before submitting. Complete only when the current list confirms the location and the retrieval expression has been applied to the whole result scope. A broad parent category or a matching merchant card does not establish that scope. When the current menu lacks the exact retrieval expression and no keyword input is available, follow a relevant observed parent category link to inspect its finer categories; after navigation, reopen the current category menu if it is collapsed and continue drilling down. When an expanded category menu still offers unexplored broader or catch-all category links, prefer following those observed category links to inspect finer choices rather than toggling an unrelated auxiliary filter that closes the menu. If a filter dialog or panel offers no usable filtering control, close it using its own visible close button before interacting with the page behind it. Continue using currently observed query controls or category links until the source query, document title or visible primary heading confirms the requested scope. Do not construct URLs. Source-provided merchant links will be read and independently checked for identity and exact distance.",
+                onQuerySubmitted: owner => { submittedOwners.add(owner); },
+                completion:(page,controls)=>{
+                  const document = new URL(page.url); document.hash = "";
+                  initialDocument ??= document.href;
+                  const receipts = (page.networkRequests ?? []).filter(request => request.outcome === "ADMITTED" && request.method === "GET"
+                    && request.resourceType === "document" && request.formSubmission && pack.documentOrigins.includes(request.formSubmission.actionOrigin)).length;
+                  initialFormReceipts ??= receipts;
+                  queriedThisRead ||= modelActionObserved && document.href !== initialDocument || submittedOwners.size > 0 && receipts > initialFormReceipts;
+                  raw=Math.max(raw,rawSourceLinks(page,pack));
+                  const current=pack.parseListing(page);
+                  if(current.outlets.length)locatedListing=true;
+                  const assessment = sourceListingCompletion(pack,page,controls,expression??"",location.areaMatchBasis === "NAMED_PLACE_RADIUS" ? location : undefined);
+                  return queriedThisRead ? assessment : { ...assessment, complete: false, reason: "No current guarded form submission or model-driven document departure; homepage cards and suggestions are not search results." };
+                },
+              });
+              requireListingTime();
+              return read;
+            } catch (error) {
+              requireListingTime();
+              throw error;
+            } finally {
+              if (timer) clearTimeout(timer);
+            }
+          })();
           if(result.reasonCode === "NO_PROGRESS") { noProgress=true; stopped=true; break; }
           if(result.status!=="COMPLETED"){throw Object.assign(Error("No confirmed current source list"),{code:pack.parseListing(result.snapshot).outlets.length?"DISCOVERY_SOURCE_LOCATION_UNGROUNDED":"DISCOVERY_SOURCE_INCOMPLETE"});}
           const page=result.snapshot,listing=pack.parseListing(page);
@@ -421,6 +445,7 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
             detailNavigation=true;
             try{await executor.navigate({source:provider,stage:"IDENTITY",signal,session,allowedOrigins:pack.documentOrigins,url:entry.sourceUrl,observed:true});}catch(error){await executor.close("RUNTIME_FAILURE");throw error;}finally{detailNavigation=false;}
             const page=await executor.snapshot({source:provider,stage:"IDENTITY",signal,session});
+            if (elapsed() >= sourceLimitMs) throw sourceTimeout();
             if(pack.browser!.hasChallenge(page)||pack.browser!.isPageUnavailable(page))throw Object.assign(Error("Source merchant page unavailable"),{code:"DISCOVERY_SOURCE_INCOMPLETE"});
             const identity=pack.browser!.parseDetailIdentity(page,{...entry,outletName:entry.outletName??entry.sourceEntityId});
             const coordinates=identity&&pageCoordinates(page,identity.outletName);
@@ -436,7 +461,7 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
           }catch(error){
             if(taskLevelFailure(error,signal)||!inspected.has(entry.sourceEntityId))throw error;
             const reasonCode=candidateFailureCode(error,pack.browser!.provider);candidateFailures.push({sourceUrl:entry.sourceUrl,reasonCode});rejected.push({sourceUrl:entry.sourceUrl,reasonCode});
-            if (elapsed() >= NATIVE_DISCOVERY_SOURCE_MS) throw error;
+            if (elapsed() >= sourceLimitMs) throw sourceTimeout();
             if (++identityStalls >= MAX_CONSECUTIVE_IDENTITY_STALLS) { noProgress = true; throw error; }
           }
         }
@@ -499,7 +524,7 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
     if(source){
       const prior=request.continuation?.sourceProgress?.sourceId===entry.sourceId?request.continuation.sourceProgress:undefined;
       request={...request,continuation:{intentFingerprint:restaurantSearchIntentFingerprint(request.intent),usedPageTokens:[],pagesRead:0,exhausted:false,...request.continuation,
-        sourceProgress:{sourceId:entry.sourceId,inspectedSourceIds:[],detailAttempts:0,pagesRead:0,pendingSourceIds:[],...prior,elapsedMs:(prior?.elapsedMs??0)+planningElapsedMs,
+        sourceProgress:{sourceId:entry.sourceId,inspectedSourceIds:[],detailAttempts:0,pagesRead:0,pendingSourceIds:[],...prior,elapsedMs:(prior?.elapsedMs??0)+(source === "DIRECTORY" ? 0 : planningElapsedMs),
           retrieval:prior?.retrieval??{selection:discoveryPlan.textRetrieval!,rewrites:0,regionPages:0,retrievalPages:0,history:[]}}}};
     }
     if (!source) {
@@ -520,7 +545,7 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
         pendingSourceIds: request.continuation?.sourceProgress?.sourceId === entry.sourceId ? [...request.continuation.sourceProgress.pendingSourceIds] : [],
       },
       funnel: { source: pack!.browser!.provider, retrieval:{rewrites:0,regionPages:0,retrievalPages:0,history:[]}, rawSourceLinks: 0, parsedOutlets: 0, inspectedOutlets: 0, batchCap: NATIVE_DETAIL_BATCH_CAP, sourceDetailCap: NATIVE_DETAIL_SOURCE_CAP, sourceDetailAttempts: 0, deferredByBatchCap: [], rejected: [], accepted: 0,
-        sourcePageCap: NATIVE_LISTING_PAGE_CAP[source], sourceElapsedCapMs: NATIVE_DISCOVERY_SOURCE_MS, sourceElapsedMs: 0, sourceTimeLimitReached: false,
+        sourcePageCap: NATIVE_LISTING_PAGE_CAP[source], sourceElapsedCapMs: source === "DIRECTORY" ? NATIVE_DIRECTORY_SOURCE_MS : NATIVE_DISCOVERY_SOURCE_MS, sourceElapsedMs: 0, sourceTimeLimitReached: false,
         pagesRead: 0, batchLimitReached: false, sourceExhausted: "UNKNOWN", batchEnded: true, sourceEnded: true,
         progressionReason: source === "DIRECTORY" ? "FIRST_SOURCE_BATCH" : "FIRST_SOURCE_BATCH_ENDED", listingObservations: [] } };
     let failureCode: RestaurantFailureCode | undefined;

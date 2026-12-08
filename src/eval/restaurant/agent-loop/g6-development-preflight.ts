@@ -65,7 +65,7 @@ export async function runG6DevelopmentPreflight(output: string, path: "P1" | "P2
   const fixtureModel: ModelGateway = {async complete(request) {
     let body: unknown;
     if (request.purpose === "restaurant_semantic_interpret") {
-      const message = JSON.parse(request.messages.find(m=>m.role === "user")!.content.slice("User restaurant message as JSON string: ".length)) as string;
+      const message = JSON.parse(request.messages.find(m=>m.role === "user")!.content.split("\n").at(-1)!.slice("User restaurant message as JSON string: ".length)) as string;
       const recommendation = path === "P2" && turn === "INITIAL";
       const open = turn === "INITIAL" && path !== "P3";
       const target: RestaurantSemanticProposal["facts"][number] = {field:"TARGET",operation:semanticCount++ ? "CORRECT" : "ASSERT",value:{kind:"TARGET",goal:recommendation ? "RECOMMENDATION" : "AVAILABILITY",query:open ? "restaurant in Shibuya" : source.outlet.name,

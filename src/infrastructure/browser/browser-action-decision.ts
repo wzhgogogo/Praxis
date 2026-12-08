@@ -6,7 +6,7 @@ import type { BrowserCalendarMonth } from "./browser-runtime.js";
 
 /** Current observable controls and native public form ownership; no scripted site flow. */
 export const BROWSER_READ_CONTEXT_SCHEMA = { name: "browser_read_context", version: "5" } as const;
-export const BROWSER_READ_DECISION_PROMPT_VERSION = "27";
+export const BROWSER_READ_DECISION_PROMPT_VERSION = "28";
 
 export const BROWSER_ACTION_DECISION_SCHEMA = {
   name: "browser_read_action",
@@ -468,14 +468,14 @@ export class ModelBrowserReadActionDecision implements BrowserReadActionDecision
           {
             role: "user",
             content: JSON.stringify({
+              skills: { generic: input.skills.generic, source: input.skills.source },
               contextSchemaVersion: BROWSER_READ_CONTEXT_SCHEMA.version,
               source: input.source,
               stage: input.stage,
               objective: input.objective,
-              progress: input.progress,
-              history: input.history,
-              skills: input.skills,
               goal: input.goal,
+              history: input.history,
+              progress: input.progress,
               observation: input.observation,
             }),
           },

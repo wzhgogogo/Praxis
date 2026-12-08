@@ -50,7 +50,7 @@ export class LiveBrowserAvailability {
   readonly executionRoute = "GENERIC_BROWSER" as const;
   private readonly readRuns = new AsyncLocalStorage<{
     browserBudget: BrowserExecutionBudget; tableCheckEntryLedger: TableCheckEntryLedger;
-    namedQueries: ModelNamedSourceQuery; readExecutor: BrowserTaskExecutor | undefined; scopeId?: string;
+    namedQueries: ModelNamedSourceQuery; workers: [BrowserTaskExecutor?, BrowserTaskExecutor?]; scopeId?: string;
   }>();
   private readonly legacyRun: NonNullable<ReturnType<typeof this.readRuns.getStore>>;
   private readonly networkPolicy: BrowserReadNetworkPolicy | undefined;
@@ -62,8 +62,7 @@ export class LiveBrowserAvailability {
   private get tableCheckEntryLedger() { return this.run.tableCheckEntryLedger; }
   private set tableCheckEntryLedger(value: TableCheckEntryLedger) { this.run.tableCheckEntryLedger = value; }
   private get namedQueries() { return this.run.namedQueries; }
-  private get readExecutor() { return this.run.readExecutor; }
-  private set readExecutor(value: BrowserTaskExecutor | undefined) { this.run.readExecutor = value; }
+  private get readExecutor() { return this.run.workers[0]; }
 
   constructor(
     private readonly runtime: BrowserRuntime,
@@ -83,7 +82,7 @@ export class LiveBrowserAvailability {
     } };
     const browserBudget = options.browserBudget ?? { totalModelCalls: 0 };
     this.legacyRun = { browserBudget, tableCheckEntryLedger: new TableCheckEntryLedger(),
-      namedQueries: new ModelNamedSourceQuery(this.trackedModel, browserBudget), readExecutor: undefined };
+      namedQueries: new ModelNamedSourceQuery(this.trackedModel, browserBudget), workers: [] };
     this.networkPolicy = options.networkPolicy
       ?? (runtime.readNetworkBoundaryCapability === "ISOLATED_CONTEXT" ? restaurantPublicReadNetworkPolicy : undefined);
     if (options.maxModelCallsTotal !== undefined) this.browserBudget.maxModelCalls = options.maxModelCallsTotal;
@@ -95,7 +94,7 @@ export class LiveBrowserAvailability {
     if (active && (scopeId === undefined || active.scopeId === scopeId) && (!sharedBudget || active.browserBudget === sharedBudget)) return read();
     const browserBudget = sharedBudget ?? { totalModelCalls: 0, maxModelCalls: this.options.maxModelCallsTotal };
     return this.readRuns.run({ browserBudget, ...(scopeId !== undefined ? { scopeId } : {}), tableCheckEntryLedger: new TableCheckEntryLedger(),
-      namedQueries: new ModelNamedSourceQuery(this.trackedModel, browserBudget), readExecutor: undefined }, async () => {
+      namedQueries: new ModelNamedSourceQuery(this.trackedModel, browserBudget), workers: [] }, async () => {
       this.beginReadRun();
       try { return await read(); } finally { await this.endReadRun(); }
     });
@@ -111,25 +110,28 @@ export class LiveBrowserAvailability {
     this.browserBudget.totalModelCalls = 0;
     this.tableCheckEntryLedger = new TableCheckEntryLedger();
     this.namedQueries.clear();
-    this.readExecutor = this.createExecutor(true);
+    this.run.workers[0] = this.createExecutor(true);
   }
 
   /** Session ownership ends at the Agent read boundary, never at a candidate checkpoint. */
   async endReadRun(): Promise<void> {
-    const executor=this.readExecutor;this.readExecutor=undefined;
+    const { workers } = this.run;
+    this.run.workers = [];
     this.browserBudget.totalModelCalls = 0;
     this.tableCheckEntryLedger = new TableCheckEntryLedger();
     this.namedQueries.clear();
-    await executor?.closeAll();
+    await Promise.allSettled(workers.map(executor => executor?.closeAll()));
   }
 
-  /** A worker retains healthy source sessions for its next candidate. */
-  async withReadWorker<T>(read: () => Promise<T>): Promise<T> {
-    const executor = this.createExecutor(true);
+  /** A worker owns separate source contexts until its investigation ends. */
+  async withReadWorker<T>(index: 0 | 1, read: () => Promise<T>): Promise<T> {
+    const scoped = this.readExecutor !== undefined;
+    const executor = scoped ? (this.run.workers[index] ??= this.createExecutor(true)) : this.createExecutor(true);
     try {
       return await this.workerExecutor.run(executor, read);
     } finally {
-      await executor.closeAll();
+      if (scoped) executor.endReadScope();
+      else await executor.closeAll();
     }
   }
 

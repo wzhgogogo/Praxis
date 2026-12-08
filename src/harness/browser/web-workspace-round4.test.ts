@@ -31,7 +31,10 @@ test('Round5 '+mobileViewport.width+': failed existing-Case submit restores card
   await page.locator('#stages').getByText('Updating your request',{exact:true}).waitFor();
   assert.equal(await page.locator('#candidate-panel').isVisible(),false);
   assert.equal(await page.locator('#choose').isVisible(),false);for(const slot of await slots.all())assert.equal(await slot.isVisible(),false);
-  assert.equal(await page.locator('#messages').isVisible(),false);await page.locator('#message').fill('');release();
+  assert.equal(await page.locator('#messages').isVisible(),false);
+  assert.equal(await page.locator('#message').inputValue(),'');
+  assert.equal(await page.locator('#message').isEditable(),false);
+  release();
   await page.locator('#error').waitFor({state:'visible'});assert.match(await page.locator('#error').innerText(),/Controlled submit failure/);
   await page.locator('#candidate-panel').waitFor({state:'visible'});
   assert.equal(await page.locator('#choose').isEnabled(),true);for(const slot of await slots.all())assert.equal(await slot.isEnabled(),true);

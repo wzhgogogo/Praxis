@@ -544,7 +544,7 @@ for (const futureDraft of ["", "Keep a separate unsent follow-up"]) {
         await page.locator("#new-case").click();
         if (futureDraft) {
           await returnToPlan();
-          assert.equal(await composer.inputValue(), sent);
+          assert.equal(await composer.inputValue(), "", "A submitted edit stays clear when returning to the plan");
           await composer.fill(futureDraft);
         }
         deliver.release();
@@ -1745,10 +1745,11 @@ for (const outcome of ["failed", "cancelled", "empty", "unsupported"] as const) 
   });
 }
 
-test("3e-3a an uncommitted edit shows updating and keeps the draft on model failure", {timeout:30_000}, async()=>{
+for(const width of [390,375]) test(`3e-3b.1 mobile ${width}: an uncommitted edit clears and locks the composer, then restores the draft on failure`, {timeout:30_000}, async()=>{
   const message="Change 2 guests to 5";
   const semantic=latch();
   await fixture({semanticFailureMessage:message,beforeSemantic:async text=>{if(text===message)await semantic.ready;}},async page=>{
+    await page.setViewportSize({width,height:width===390?844:812});
     await signin(page);
     await createPlan(page,"Dinner in Tokyo");
     const composer=page.locator("#message"),send=page.locator("#send");
@@ -1758,12 +1759,18 @@ test("3e-3a an uncommitted edit shows updating and keeps the draft on model fail
       await send.click();
       await page.getByText("Updating your request",{exact:true}).waitFor();
       assert.equal(await send.getAttribute("aria-busy"),"true");
-      assert.equal(await composer.inputValue(),message);
+      assert.equal(await composer.inputValue(),"");
+      assert.equal(await composer.isEditable(),false);
+      assert.equal(await composer.getAttribute("placeholder"),"Updating your plan…");
+      assert.equal(await page.locator("#composer").getAttribute("data-busy"),"true");
+      await captureWorkspaceScreenshot(page,process.env.KEENWAY_ROUND8_VISUAL_OUTPUT,`edit-busy-${width}`);
     }finally{semantic.release();}
     assert.equal((await reply).status(),200);
     await page.locator("#understanding-error").waitFor();
     assert.equal(await composer.inputValue(),message);
-  });
+    assert.equal(await composer.isEditable(),true);
+    assert.equal(await page.locator("#composer").getAttribute("data-busy"),"false");
+  },true);
 });
 
 test("3e-3a.1 EDIT delivers the previous verified result while the old slow outlet is held", {timeout:25_000}, async()=>{
@@ -1849,8 +1856,9 @@ for (const from of ["card","clarification","batch end"] as const) test("3e-3a.1 
   },true);
 });
 
-test("3e-3a.1 Handoff labels the reservation and balances the existing fee paragraph", {timeout:25_000}, async()=>{
+for(const width of [1440,390,375]) test(`3e-3b.1 Handoff ${width}: centering, fee wrapping and no horizontal overflow`, {timeout:25_000}, async()=>{
   await fixture({provider:"TABELOG"},async(page)=>{
+    await page.setViewportSize({width,height:width===1440?900:width===390?844:812});
     await signin(page);await createPlan(page,"Dinner in Tokyo");
     await page.locator("#choose").click();
     await page.locator("#handoff").waitFor();
@@ -1858,8 +1866,18 @@ test("3e-3a.1 Handoff labels the reservation and balances the existing fee parag
     assert.equal(label,"Reservation");
     const fee=page.locator("#handoff-terms p").filter({hasText:"cancels."});
     await fee.waitFor();
-    assert.equal(await fee.evaluate(el=>getComputedStyle(el).getPropertyValue("text-wrap-style")),"pretty");
-  },true);
+    assert.equal(await fee.evaluate(el=>getComputedStyle(el).getPropertyValue("text-wrap-style")),"balance");
+    const offset=await page.locator("#departure").evaluate(button=>{
+      const range=document.createRange();
+      range.selectNodeContents(button.querySelector("#departure-title")!);
+      const text=range.getBoundingClientRect(),box=button.getBoundingClientRect();
+      return Math.abs((text.top+text.bottom-box.top-box.bottom)/2);
+    });
+    assert.ok(offset<=1,`Departure text is vertically offset by ${offset}px`);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth
+      && document.querySelector("#handoff")!.scrollWidth<=document.querySelector("#handoff")!.clientWidth),true);
+    await captureWorkspaceScreenshot(page,process.env.KEENWAY_ROUND8_VISUAL_OUTPUT,`handoff-layout-${width}`);
+  },width!==1440);
 });
 
 test("3e-3a.1 EDIT first checks only the displayed next batch after A and B were delivered", {timeout:25_000}, async()=>{

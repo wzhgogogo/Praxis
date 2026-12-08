@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import type { ModelGateway, ModelRequest, ModelResponse } from "../../core/model/contracts.js";
@@ -22,17 +20,30 @@ class QueuedGateway implements ModelGateway {
   }
 }
 
-test("Semantic prompt v30 binds relative-day directives; viewing context instructions stay conditional",()=>{
-  const baseline=JSON.parse(readFileSync(new URL("./fixtures/semantic-prompt-v30-sha.json",import.meta.url),"utf8")) as {rows:Array<{input:Parameters<typeof buildRestaurantSemanticInterpreterSystemPrompt>[0];sha256:string}>};
-  for(const row of baseline.rows){
-    const plain=buildRestaurantSemanticInterpreterSystemPrompt(row.input);
-    assert.equal(createHash("sha256").update(plain).digest("hex"),row.sha256);
-    assert.doesNotMatch(plain,/Viewing context identifies/);
-    assert.match(plain,/relativeOffsetDays 2/);
-    assert.match(plain,/relative-date correction must include DATE/);
-    const viewed=buildRestaurantSemanticInterpreterSystemPrompt({...row.input,viewingContext:{view:"DETAILS",candidate:{id:"outlet",outletName:"Current outlet",address:"Tokyo"},comparedCandidates:[]}});
-    assert.match(viewed,/Viewing context identifies/);assert.match(viewed,/"id":"outlet"/);
-  }
+test("Semantic requests share exact system bytes across drafts, dates, viewing context and retry", async () => {
+  const valid = JSON.stringify({ schemaVersion: "5", scope: "IN_SCOPE", scopeReason: null, facts: [] });
+  const gateway = new QueuedGateway([response(valid), response("{}"), response(valid)]);
+  const interpreter = new RestaurantSemanticInterpreter(gateway);
+  const base = { taskId: "prefix", message: "Same place", timezone: "Asia/Tokyo" } as const;
+  await interpreter.interpret({ ...base, referenceTime: "2026-08-05T09:00:00+09:00" });
+  await interpreter.interpret({
+    ...base, referenceTime: "2026-08-06T12:00:00+09:00",
+    currentDraft: {schemaVersion: "3", timezone: "Asia/Tokyo", criteria: [], partySize: 5},
+    viewingContext: {view: "DETAILS", candidate: {id: "outlet", outletName: "Current outlet", address: "Tokyo"}, comparedCandidates: []},
+  });
+  assert.equal(gateway.calls.length, 3);
+  const requests = gateway.calls.map(request => request.messages);
+  const system = buildRestaurantSemanticInterpreterSystemPrompt();
+  for (const messages of requests) assert.deepEqual(Buffer.from(messages[0]!.content),Buffer.from(system));
+  assert.match(system,/Viewing context identifies/);
+  assert.match(system,/relativeOffsetDays 2/);
+  assert.match(system,/relative-date correction must include DATE/);
+  assert.doesNotMatch(system,/2026-08-06|Current outlet|prior completion was invalid/);
+  assert.notEqual(requests[0]![1]!.content, requests[1]![1]!.content);
+  assert.match(requests[1]![1]!.content, /2026-08-06T12:00:00\+09:00/);
+  assert.match(requests[1]![1]!.content, /"id":"outlet".*"partySize":5/);
+  assert.doesNotMatch(requests[1]![1]!.content, /prior completion was invalid/);
+  assert.match(requests[2]![1]!.content, /prior completion was invalid/);
 });
 
 function response(outputText: string): ModelResponse {
@@ -80,7 +91,7 @@ test("Semantic Interpreter sends the proposal schema and separates user data fro
   assert.equal(gateway.calls.length, 1);
   const request = gateway.calls[0]!;
   assert.equal(request.purpose, "restaurant_semantic_interpret");
-  assert.equal(request.promptVersion, "v30");
+  assert.equal(request.promptVersion, "v31");
   assert.match(request.messages[0]!.content, /even when no visit date or time is given/);
   assert.match(request.messages[0]!.content, /neither a visit date\/time nor booking wording/);
   assert.match(request.messages[0]!.content, /keep its AVAILABILITY goal without re-emitting TARGET/);
@@ -95,7 +106,7 @@ test("Semantic Interpreter sends the proposal schema and separates user data fro
   assert.equal(request.timeoutMs, RESTAURANT_SEMANTIC_REQUEST_TIMEOUT_MS);
   assert.equal(request.maxOutputTokens, 5_000);
   assert.deepEqual(request.messages.map((message) => message.role), ["system", "user"]);
-  assert.ok(request.messages[0]!.content.includes("2026-08-05T09:00:00+09:00"));
+  assert.ok(request.messages[1]!.content.includes("2026-08-05T09:00:00+09:00"));
   assert.match(request.messages[0]!.content, /code, not you, materializes relative dates and times/);
   assert.match(request.messages[0]!.content, /Flexibility does not\s+erase the preference it qualifies/i);
   assert.match(request.messages[0]!.content, /retain the condition with SOFT strength/i);
@@ -105,10 +116,10 @@ test("Semantic Interpreter sends the proposal schema and separates user data fro
   assert.match(request.messages[0]!.content, /\{"kind":"DATE","value":"YYYY-MM-DD","raw":"the user expression"\}/);
   assert.match(request.messages[0]!.content, /\{"kind":"TIME_WINDOW","earliest":"HH:mm","latest":"HH:mm","raw":"7 PM"\}/);
   assert.match(request.messages[0]!.content, /\{"kind":"TIME_WINDOW","daypart":"AFTERNOON","relativeDay":"TODAY","raw":"this afternoon"\}/);
-  assert.ok(request.messages[0]!.content.includes(JSON.stringify({ partySize: 2 })));
+  assert.ok(request.messages[1]!.content.includes(JSON.stringify({ partySize: 2 })));
   assert.ok(!request.messages[0]!.content.includes("Make it three."));
   assert.equal(
-    request.messages[1]!.content,
+    request.messages[1]!.content.split("\n").at(-1),
     'User restaurant message as JSON string: "Make it three."',
   );
 });
@@ -126,7 +137,7 @@ test("Semantic Interpreter preserves an existing target scope in its bounded mod
     },
   });
   assert.equal(result.status, "PROPOSED");
-  assert.ok(gateway.calls[0]?.messages[0]?.content.includes(JSON.stringify({
+  assert.ok(gateway.calls[0]?.messages[1]?.content.includes(JSON.stringify({
     target: { goal: "RECOMMENDATION", query: "restaurants in Shibuya", selectionScope: "OPEN_ENDED", requestedResultCount: 5 },
   })));
 });
@@ -173,7 +184,7 @@ test("named outlet survives supplemental visit inputs and goal changes while exp
       assert.equal(draft.date, "2026-08-06");
       assert.equal(draft.partySize, 2);
       assert.deepEqual(draft.timeWindow, { earliest: "19:00", latest: "19:30" });
-      assert.ok(gateway.calls[1]?.messages[0]?.content.includes('"query":"Sushi Dai"'));
+      assert.ok(gateway.calls[1]?.messages[1]?.content.includes('"query":"Sushi Dai"'));
     }
   }
   // Fixture transport proves these instructions reach the model; model compliance is a later real-model eval.

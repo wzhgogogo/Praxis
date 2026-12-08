@@ -13,7 +13,7 @@ export const clock = { now: () => new Date(now) };
 /** Current-schema model-double evidence; does not classify the supplied fixture goal. */
 export function fixtureGoalBasis(request: ModelRequest): RestaurantGoalBasis {
   const content = request.messages.find((message) => message.role === "user")!.content;
-  const message: string = JSON.parse(content.slice("User restaurant message as JSON string: ".length));
+  const message: string = JSON.parse(content.split("\n").at(-1)!.slice("User restaurant message as JSON string: ".length));
   return { type: "JUDGMENT", reason: "Controlled fixture target for the supplied request.", quotes: [message] };
 }
 

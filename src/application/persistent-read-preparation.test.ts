@@ -82,21 +82,28 @@ for (const kind of ["refresh","location"] as const) test(`old HTTP ${kind} canno
     const cookie = session.headers.get("set-cookie")!.split(";")[0]!;
     const application = host.application as unknown as {
       cancelActiveRead(record:unknown, prior:unknown, reason:string):Promise<boolean>;
+      withReadQuota(userId:string,taskId:string,requestId:string,kind:string,run:()=>Promise<unknown>):Promise<unknown>;
     };
-    const cancel = application.cancelActiveRead.bind(application);
-    application.cancelActiveRead = async (...args) => {
-      application.cancelActiveRead = cancel;
-      // Exercise replacement on both sides of the await that can yield to a newer request.
-      if (kind === "location") {
+    if (kind === "location") {
+      const cancel = application.cancelActiveRead.bind(application);
+      application.cancelActiveRead = async (...args) => {
+        application.cancelActiveRead = cancel;
         const replaced = await cancel(...args);
         parked.release();
         await release.promise;
         return replaced;
-      }
-      parked.release();
-      await release.promise;
-      return cancel(...args);
-    };
+      };
+    } else {
+      // An idle refresh skips cancellation. Park its admission after preflight
+      // and prove the eventual optimistic dispatch still rejects stale input.
+      const admit = application.withReadQuota.bind(application);
+      application.withReadQuota = async (...args) => {
+        application.withReadQuota = admit;
+        parked.release();
+        await release.promise;
+        return admit(...args);
+      };
+    }
     const input = {userId,caseId:view.case.caseId,expectedVersion:view.case.taskVersion};
     const before = await host.application.exportReadArtifact(view.case.caseId);
     old = fetch(host.baseUrl+`/api/cases/${encodeURIComponent(view.case.caseId)}/${kind}`,{

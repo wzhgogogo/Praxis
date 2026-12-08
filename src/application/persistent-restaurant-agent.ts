@@ -404,6 +404,7 @@ export class PersistentRestaurantAgentApplication {
   private readonly bookingTerms: PersistentRestaurantAgentOptions["restaurantQuestions"];
   private readonly preparingHandles = new Map<string, ActiveRead>();
   private readonly activeReads = new Map<string, ActiveRead>();
+  private readonly readCompletions = new Set<Promise<void>>();
   /** Current-process semantic work owns a task before the asynchronous loop exists. */
   private readonly preparingReads = new Map<string, number>();
   /** Narrow in-process guard for a duplicated HTTP delivery of one user message. */
@@ -527,7 +528,7 @@ export class PersistentRestaurantAgentApplication {
         } : {}),
         onReadStage: async (taskId,stage)=>{
           const handle = this.currentRead(taskId,true);
-          if (!handle || handle.controller.signal.aborted) return;
+          if (!handle || handle.controller.signal.aborted || handle.sourceStage === stage) return;
           handle.sourceStage=stage;
           this.readQuota?.phase(taskId,stage);
           await this.notifyCaseUpdate(handle.record);
@@ -990,8 +991,10 @@ export class PersistentRestaurantAgentApplication {
     const { retry, presented } = originalTarget;
     if (!retry.length && !presented?.length) throw new Error("Refresh requires currently presented read-only results");
     return this.withReadQuota(record.userId, record.rootTaskId, input.requestId, "REFRESH", () => this.withPreparingRead(record.rootTaskId, async () => {
-      const validated = await this.cancelAndRecheck(record, input, priorActive, "A refresh superseded the earlier read for this Case.",
-        state => JSON.stringify(target(state)) === JSON.stringify(originalTarget));
+      const validated = priorActive
+        ? await this.cancelAndRecheck(record, input, priorActive, "A refresh superseded the earlier read for this Case.",
+          state => JSON.stringify(target(state)) === JSON.stringify(originalTarget))
+        : snapshot;
       if (!validated) return this.project(record);
       if (validated.domainState.pageQuestion && !validated.domainState.pageQuestion.result) throw new Error("Finish or cancel the current restaurant question first");
       const candidateIds = retry.length ? retry : presented!;
@@ -1012,6 +1015,7 @@ export class PersistentRestaurantAgentApplication {
       );
       if (result.duplicateEvent) return this.project(record);
       const handle = this.prepareRead(record, result.snapshot);
+      handle.sourceStage = "CHECKING";
       await this.store.appendMessage({
         id: `message:0:${hash(`${record.id}:${input.requestId}`).slice(0, 24)}`,
         conversationId: record.id,
@@ -1157,9 +1161,10 @@ export class PersistentRestaurantAgentApplication {
 
   /** Graceful local shutdown records a safe end state instead of leaving an invisible run. */
   async stopActiveReads(): Promise<void> {
-    const active = [...this.activeReads.values()];
-    for (const read of active) read.controller.abort(new Error("The local read service stopped before this investigation completed."));
-    await Promise.all(active.map((read) => read.completion));
+    for (const read of this.activeReads.values()) {
+      read.controller.abort(new Error("The local read service stopped before this investigation completed."));
+    }
+    await Promise.all(this.readCompletions);
   }
 
   async listAgentTrajectory(userId: string, caseId: string): Promise<RestaurantAgentTrajectoryStep[]> {
@@ -1266,15 +1271,12 @@ export class PersistentRestaurantAgentApplication {
     };
   }
 
-  private async beginPilotReadSummary(record: ConversationRecord, handle: ActiveRead): Promise<() => Promise<PilotProperties | undefined>> {
+  private async beginPilotReadSummary(record: ConversationRecord, handle: ActiveRead): Promise<(view: RestaurantCaseView) => Promise<PilotProperties | undefined>> {
     const taskId = record.rootTaskId;
     const initialUsage = this.pilotGoogleUsage?.(handle.readRunId);
     const lastStep = initialUsage ? undefined : await this.trajectories.lastStepNumber(taskId);
-    return async () => {
-      const [view, trajectoryUsage] = await Promise.all([
-        this.project(record),
-        lastStep === undefined ? undefined : this.trajectories.lastGoogleUsageAfter(taskId,lastStep),
-      ]);
+    return async (view) => {
+      const trajectoryUsage = lastStep === undefined ? undefined : await this.trajectories.lastGoogleUsageAfter(taskId,lastStep);
       if (handle.questionRequestId && view.restaurant.pageQuestion?.requestId !== handle.questionRequestId) return;
       const finalUsage = initialUsage && this.pilotGoogleUsage?.(handle.readRunId);
       const usage = initialUsage && finalUsage ? {
@@ -1463,9 +1465,9 @@ export class PersistentRestaurantAgentApplication {
       let failureCode: string | undefined;
       try {
         const result = await (questionDeadline ? read() : this.agentLoop.withReadRun(read, record.rootTaskId));
-        if (capture) summary = await capture().catch(() => undefined);
         await this.notifyReadFinished(record.rootTaskId, result);
         failureCode = await this.appendAssistant(record, requestId);
+        if (capture) summary = await this.project(record).then(capture).catch(() => undefined);
       } catch (error) {
         failureCode = "READ_REQUEST_FAILED";
         throw error;
@@ -1484,37 +1486,43 @@ export class PersistentRestaurantAgentApplication {
     const {controller, completion} = handle;
     if (controller.signal.aborted) { handle.finish(); releaseBudget?.(); return; }
     this.activeReads.set(record.rootTaskId, handle);
+    this.readCompletions.add(completion);
     const finishQuota = this.readQuota?.retain();
     void (async () => {
       const capture = finishQuota && await this.beginPilotReadSummary(record,handle).catch(() => undefined);
-      let failureCode: string | undefined;
-      try {
-        const signal = runDeadlineSignal ? AbortSignal.any([controller.signal, runDeadlineSignal]) : controller.signal;
-        const read = async () => {
+      const signal = runDeadlineSignal ? AbortSignal.any([controller.signal, runDeadlineSignal]) : controller.signal;
+      const read = async () => {
+        let failureCode: string | undefined;
+        let summary: PilotProperties | undefined;
+        try {
           const result = await this.agentLoop.run(record.rootTaskId, signal, readDeadline, userSelection);
           if (result.status !== "TERMINAL" && result.status !== "WAITING_USER") failureCode = "READ_" + result.status;
-          // Keep B1 enrichment in the same browser budget/session ownership as the loop.
+          // B1 enrichment shares the investigation's browser budget and sessions.
           await readBookingTerms(signal);
-        };
-        await (questionDeadline ? read() : this.agentLoop.withReadRun(read, record.rootTaskId));
-      } catch (error) {
-        failureCode = "READ_EXECUTION_FAILED";
-        await this.recordUnexpectedRunFailure(record, handle, error);
-      } finally {
-        // Freeze the finished turn while this handle still owns the Case.
-        const summary = capture ? await capture().catch(() => undefined) : undefined;
-        if (this.activeReads.get(record.rootTaskId) === handle) this.activeReads.delete(record.rootTaskId);
-        try {
-          await this.notifyReadFinished(record.rootTaskId);
-          const persistedFailure = await this.appendAssistant(record, requestId);
-          failureCode = persistedFailure ?? failureCode;
-          await this.notifyCaseUpdate(record);
+        } catch (error) {
+          failureCode = "READ_EXECUTION_FAILED";
+          await this.recordUnexpectedRunFailure(record, handle, error);
         } finally {
-          try { await finishQuota?.(failureCode,summary); }
-          finally {
-            try { handle.finish(); } finally { releaseBudget?.(); }
+          if (this.activeReads.get(record.rootTaskId) === handle) this.activeReads.delete(record.rootTaskId);
+          try {
+            await this.notifyReadFinished(record.rootTaskId);
+            const persistedFailure = await this.appendAssistant(record, requestId);
+            failureCode = persistedFailure ?? failureCode;
+            const view = await this.project(record);
+            await this.notifyCaseUpdate(record, view);
+            if (capture) summary = await capture(view).catch(() => undefined);
+          } finally {
+            await finishQuota?.(failureCode,summary);
           }
         }
+      };
+      try {
+        // The read callback publishes and meters the final view before the
+        // enclosing browser scope closes. Completion still owns that cleanup.
+        await (questionDeadline ? read() : this.agentLoop.withReadRun(read, record.rootTaskId));
+      } finally {
+        this.readCompletions.delete(completion);
+        try { handle.finish(); } finally { releaseBudget?.(); }
       }
     })();
   }
@@ -1611,8 +1619,8 @@ export class PersistentRestaurantAgentApplication {
     }
   }
 
-  private async notifyCaseUpdate(record: ConversationRecord): Promise<void> {
-    const view = await this.project(record);
+  private async notifyCaseUpdate(record: ConversationRecord, projected?: RestaurantCaseView): Promise<void> {
+    const view = projected ?? await this.project(record);
     this.readQuota?.phase(record.rootTaskId,view.restaurant.progress.stage);
     const readRunId = view.restaurant.sourceReadContext?.runId;
     if (view.restaurant.readyCandidateIds.length > 0) this.readQuota?.markFirstCard(record.rootTaskId, readRunId);

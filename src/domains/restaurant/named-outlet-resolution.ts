@@ -177,11 +177,12 @@ export function verifiedOutletPagesForAvailability(state:NamedState,candidateIds
 }
 
 /** Verified or native entrances that can be rechecked without a name search. */
-export function knownAvailabilityOutletCandidateIds(state:NamedState,now:string): Set<string> {
+export function knownAvailabilityOutletCandidateIds(state:NamedState,now:string, usable: (candidateId: string, source: "TABELOG" | "TABLECHECK") => boolean): Set<string> {
   const direct = new Set(verifiedOutletPagesForAvailability(state,state.candidates.map(candidate=>candidate.restaurant.id),now)
-    .map(page=>page.candidateId));
+    .filter(page=>usable(page.candidateId,page.provider)).map(page=>page.candidateId));
   for (const { restaurant } of state.candidates) {
-    if (restaurant.sourceIds.tabelogNativeDetailUri || restaurant.sourceIds.tablecheckNativeGuideUri) direct.add(restaurant.id);
+    if ((restaurant.sourceIds.tabelogNativeDetailUri && usable(restaurant.id,"TABELOG"))
+      || (restaurant.sourceIds.tablecheckNativeGuideUri && usable(restaurant.id,"TABLECHECK"))) direct.add(restaurant.id);
   }
   return direct;
 }

@@ -53,7 +53,13 @@ export interface RestaurantAgentTrajectoryStep {
     | "CANCELLED";
 }
 
+export type RestaurantAgentTrajectorySummary = Pick<RestaurantAgentTrajectoryStep, "stepNumber" | "stepOutcome"> & {
+  observation?: Pick<RestaurantReadObservation, "type" | "detail">;
+  actionValidation?: Pick<RestaurantActionValidation, "status">;
+};
+
 export interface RestaurantAgentTrajectoryStore {
+  listRecentSummaries?(taskId: string, limit?: number): Promise<RestaurantAgentTrajectorySummary[]>;
   append(step: RestaurantAgentTrajectoryStep): Promise<void>;
   list(taskId: string): Promise<RestaurantAgentTrajectoryStep[]>;
 }
@@ -133,6 +139,29 @@ export class PostgresRestaurantAgentTrajectoryStore implements RestaurantAgentTr
       [taskId,stepNumber],
     );
     return rows[0] ? parseJson(rows[0].usage) : undefined;
+  }
+
+  async listRecentSummaries(taskId: string, limit = 12): Promise<RestaurantAgentTrajectorySummary[]> {
+    const { rows } = await this.database.query<{
+      step_number: number;
+      step_outcome: RestaurantAgentTrajectoryStep["stepOutcome"];
+      observation_type: RestaurantReadObservation["type"] | null;
+      observation_detail: string | null;
+      validation_status: RestaurantActionValidation["status"] | null;
+    }>(
+      `SELECT step_number, step_outcome, observation->>'type' AS observation_type,
+              observation->>'detail' AS observation_detail, action_validation->>'status' AS validation_status
+         FROM restaurant_agent_trajectory_steps
+        WHERE task_id = $1
+        ORDER BY step_number DESC LIMIT $2`,
+      [taskId, limit],
+    );
+    return rows.reverse().map(row => ({
+      stepNumber: row.step_number,
+      stepOutcome: row.step_outcome,
+      ...(row.observation_type ? { observation: {type: row.observation_type, detail: row.observation_detail ?? ""} } : {}),
+      ...(row.validation_status ? { actionValidation: {status: row.validation_status} } : {}),
+    }));
   }
 
   async list(taskId: string): Promise<RestaurantAgentTrajectoryStep[]> {

@@ -3,7 +3,7 @@ import { inspectTabelogVacancyResponse } from "./tabelog-vacancy-response.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { RestaurantAvailabilityRequest, RestaurantCandidate } from "../../domains/restaurant/contracts.js";
-import type { BrowserSession, BrowserSnapshot } from "../../infrastructure/browser/browser-runtime.js";
+import type { BrowserPageControl, BrowserSession, BrowserSnapshot } from "../../infrastructure/browser/browser-runtime.js";
 import { BrowserTaskExecutor, type BrowserExecutionDiagnostic } from "../../infrastructure/browser/browser-task-executor.js";
 import { TabelogBrowserAvailability } from "./tabelog-browser-availability.js";
 
@@ -24,10 +24,10 @@ function page(value: unknown = body(), responseUrl = endpoint, status = 200): Br
       <div class="p-booking-calendar"><button aria-selected="true" data-year="2026" data-month="11" data-day="3">3</button><fieldset><legend>Guests</legend><button aria-pressed="true">2</button></fieldset></div>`,
     responses: [{ url: responseUrl, status, sequence: 1, observedAt: now, body: value }] };
 }
-async function read(snapshot: BrowserSnapshot) {
+async function read(snapshot: BrowserSnapshot, controls: BrowserPageControl[] = []) {
   const diagnostics: BrowserExecutionDiagnostic[] = [];
   const session: BrowserSession = { metadata: { runtimeProvider: "LOCAL_PLAYWRIGHT_CHROMIUM", engine: "CHROMIUM", startedAt: now },
-    async navigate() {}, async snapshot() { return snapshot; }, async click() { assert.fail("no booking or slot click"); }, async fill() {},
+    async navigate() {}, async snapshot() { return snapshot; }, async observeControls() {return controls;}, async click() { assert.fail("no booking or slot click"); }, async fill() {},
     async select(_selector, value) { return [value]; }, async waitFor() {}, async waitForSettled() { return true; }, async screenshot() { return new Uint8Array(); }, async close() {} };
   const executor = new BrowserTaskExecutor({ openSession: async () => session }, { maxAutomaticElapsedMs: 30_000, maxOperationsPerCandidate: 24,
     maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, onDiagnostic: row => diagnostics.push(row) });
@@ -141,4 +141,25 @@ test("Tabelog vacancy exports no links for mismatched bindings, invalid targets 
     sourceResponse: { sequence: current.sequence, url: current.url, observedAt: current.observedAt },
   }, "unsupported after-midnight clocks remain excluded under the original rule");
   assert.deepEqual(inspectTabelogVacancyResponse(snapshot([response([])]), date, 2), { status: "UNKNOWN" });
+});
+
+test("Bound empty Tabelog results stop without a model; only explicit no-seat evidence proves unavailability", async () => {
+  const empty = page({...body(), selection: {}});
+  const noSeats = {...empty,text:"Availability\nNo available seats for 2 guests."};
+  const disabledGuest: BrowserPageControl = {id:"guest-2",stableKey:"guest-2",kind:"BUTTON",role:"button",
+    label:"Guests 2",visible:true,disabled:true,selected:true};
+  const cases = [
+    {snapshot:empty,status:"UNKNOWN",early:true,controls:[]},
+    {snapshot:noSeats,status:"UNAVAILABLE",early:true,controls:[]},
+    {snapshot:noSeats,status:"UNAVAILABLE",early:true,controls:[disabledGuest]},
+    {snapshot:{...noSeats,html:noSeats.html.replace('>2</button>','>3</button>')},status:"UNKNOWN",early:false,controls:[disabledGuest]},
+    {snapshot:{...page({...body(),selection:[]},endpoint.replace("rst_id=13123456","rst_id=999")),text:noSeats.text},status:"UNKNOWN",early:false,controls:[disabledGuest]},
+    {snapshot:page({...body(),selection:[]},endpoint.replace("&svps=2","")),status:"UNKNOWN",early:false,controls:[]},
+  ] as const;
+  for(const {snapshot,status,early,controls} of cases){
+    const {result,diagnostics} = await read(snapshot,[...controls]);
+    assert.equal(result.availabilityChecks[candidate.restaurant.id]?.status,status);
+    assert.deepEqual(result.offers,[]);
+    if(early) assert.ok(!diagnostics.some(row=>row.event==="SKILL_STARTED"||row.event==="MODEL_ACTION"));
+  }
 });

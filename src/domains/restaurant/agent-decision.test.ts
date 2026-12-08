@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { RestaurantAgentContext } from "./agent-context.js";
+import { fixtureCandidates, fixtureIntent } from "../../harness/restaurant-fixtures.js";
+import type { RestaurantTaskState } from "./contracts.js";
+import { projectRestaurantAgentContext, type RestaurantAgentContext } from "./agent-context.js";
 import { RESTAURANT_AGENT_DECISION_MAX_OUTPUT_TOKENS, RestaurantAgentDecision } from "./agent-decision.js";
 import { RESTAURANT_AGENT_CAPABILITIES } from "./restaurant-capabilities.js";
 import type { ModelGateway, ModelResponse } from "../../core/model/contracts.js";
@@ -55,7 +57,7 @@ test("Restaurant Agent sends a DeepSeek-strict compatible wire schema and restor
   if (result.status !== "PROPOSED") return;
   assert.deepEqual(result.action, { type: "SEARCH_RESTAURANTS", retrievalHint: "omakase near Shibuya" });
   assert.equal(result.decisionSummary, "Search first.");
-  assert.equal(result.modelAttempt.promptVersion, "32");
+  assert.equal(result.modelAttempt.promptVersion, "33");
   assert.equal(result.modelAttempt.providerRequestId, "request-123");
   assert.deepEqual(result.modelAttempt.outputSchema, { name: "restaurant_agent_action", version: "5" });
 });
@@ -141,4 +143,27 @@ test("ADR-0044 Agent output cannot introduce a goal or a semantic patch", async 
     assert.equal(result.status, "INVALID_MODEL_OUTPUT");
     assert.deepEqual(goalContext, before);
   }
+});
+
+test("Agent decisions share the exact capability and stable context prefix across steps", async () => {
+  const messages: string[] = [];
+  const decision = new RestaurantAgentDecision({ async complete(request) {
+    messages.push(request.messages[1]!.content);
+    return { invocationId: "prefix", provider: "FIXTURE", model: "offline", finishReason: "TOOL_CALLS", latencyMs: 0,
+      outputText: JSON.stringify({type:"END_READ",question:"",relatedFields:[],retrievalHint:"",candidateIds:[],candidateId:"",offerId:"",decisionSummary:"Done."}) };
+  }});
+  const state: RestaurantTaskState = {schemaVersion:"25",phase:"SEARCHING",intentDraft:{...fixtureIntent,schemaVersion:"3"},intent:fixtureIntent,
+    candidates:fixtureCandidates,availability:{},availabilityChecks:{},readEvidence:[],searchRevision:1};
+  for (const [step, remainingAutomaticMs] of [50_000, 40_000].entries()) {
+    const projected = projectRestaurantAgentContext(state,`2026-08-0${step+4}T09:00:00.000Z`,{remainingAutomaticMs});
+    await decision.decide({taskId:"stable-prefix",context:projected,capabilities:RESTAURANT_AGENT_CAPABILITIES,
+      recentExecutionHistory:[{type:"EXECUTED",detail:String(step)}]});
+  }
+  assert.equal(messages.length,2);
+  assert.notEqual(messages[0],messages[1]);
+  assert.ok(messages[0]!.startsWith('{"capabilities":'));
+  const prefix = (content: string) => Buffer.from(content.slice(0, content.indexOf(',"now":')));
+  assert.deepEqual(prefix(messages[0]!),prefix(messages[1]!));
+  assert.deepEqual(Object.keys(JSON.parse(messages[0]!).context).slice(0,5),
+    ["schemaVersion","intentDraft","intent","missingBlockingFields","candidates"]);
 });

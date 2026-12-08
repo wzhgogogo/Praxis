@@ -430,7 +430,15 @@ describe("PostgresTaskRuntime with PGlite", () => {
       });
 
       const [step] = await store.list("trajectory-context-task");
-      assert.equal(step?.contextSchemaVersion, "17");
+      assert.ok(step);
+      await store.append({...step,id:"trajectory-context-later",stepNumber:2,
+        stepOutcome:"REJECTED",actionValidation:{status:"REJECTED",code:"CANDIDATE_UNKNOWN",reason:"Test rejection"}});
+      assert.deepEqual(await store.listRecentSummaries(step.taskId,1),[{
+        stepNumber:2,stepOutcome:"REJECTED",observation:{type:"DISCOVERY",detail:"0 candidates discovered"},
+        actionValidation:{status:"REJECTED"},
+      }]);
+      assert.deepEqual((await store.listRecentSummaries(step.taskId)).map(summary=>summary.stepNumber),[1,2]);
+      assert.equal(step.contextSchemaVersion, "17");
       assert.deepEqual(step?.decisionContext, {
         schemaVersion: "17",
         now: "2026-08-20T00:00:00.000Z",

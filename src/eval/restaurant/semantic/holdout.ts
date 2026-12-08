@@ -256,13 +256,7 @@ export function restaurantSemanticHoldoutFrozenAudit(): RestaurantSemanticHoldou
   return {
     scorerVersion: RESTAURANT_SEMANTIC_SCORER_VERSION,
     proposalSchemaSha256: sha256(JSON.stringify(RESTAURANT_SEMANTIC_PROPOSAL_JSON_SCHEMA)),
-    promptTemplateSha256: sha256(
-      buildRestaurantSemanticInterpreterSystemPrompt({
-        referenceTime: RESTAURANT_SEMANTIC_HOLDOUT_REFERENCE_TIME,
-        timezone: "Asia/Tokyo",
-        retryAttempt: 1,
-      }),
-    ),
+    promptTemplateSha256: sha256(buildRestaurantSemanticInterpreterSystemPrompt()),
   };
 }
 

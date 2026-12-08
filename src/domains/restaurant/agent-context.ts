@@ -182,10 +182,6 @@ export function projectRestaurantAgentContext(
   };
   return {
     schemaVersion: "17",
-    now,
-    ...(state.pageQuestion && !state.pageQuestion.result ? { pageQuestion: { question: state.pageQuestion.question, outletName: state.candidates.find(c => c.restaurant.id === state.pageQuestion!.candidateId)?.restaurant.outletName ?? "" } } : {}),
-    ...(budget.remainingAutomaticMs !== undefined ? {readBudget:{remainingMs:budget.remainingAutomaticMs,conclusionReserveMs:RESTAURANT_READ_CONCLUSION_RESERVE_MS}} : {}),
-    phase: state.phase,
     ...(state.intentDraft ? { intentDraft: structuredClone(state.intentDraft) } : {}),
     ...(state.intent ? { intent: structuredClone(state.intent) } : {}),
     missingBlockingFields: state.intentDraft?.target?.goal === "AVAILABILITY"
@@ -197,12 +193,15 @@ export function projectRestaurantAgentContext(
       address: candidate.restaurant.address,
       ...observedCandidateDistance(state.readEvidence, candidate.restaurant.id, now),
       sourceCategories: observedCandidateSourceCategories(state.readEvidence, candidate.restaurant.id, now),
-      availabilityPath: observedCandidateAvailabilityPath(state.readEvidence, candidate.restaurant.id, now),
+      availabilityPath: observedCandidateAvailabilityPath(state.readEvidence, candidate.restaurant.id, now, state.availabilityChecks[candidate.restaurant.id], state.reusingVisitFailedBookingSources?.[candidate.restaurant.id]),
       matchReasons: [...candidate.matchReasons],
       warnings: [...candidate.warnings],
       executionConfidence: candidate.executionConfidence,
       ...candidateSummary(candidate.restaurant.id),
     })),
+    now,
+    ...(budget.remainingAutomaticMs !== undefined ? {readBudget:{remainingMs:budget.remainingAutomaticMs,conclusionReserveMs:RESTAURANT_READ_CONCLUSION_RESERVE_MS}} : {}),
+    phase: state.phase,
     availability: Object.fromEntries(
       Object.entries(state.availability).map(([candidateId, offers]) => [
         candidateId,
@@ -272,5 +271,6 @@ export function projectRestaurantAgentContext(
     ...(state.selectedCandidateId ? { selectedCandidateId: state.selectedCandidateId } : {}),
     ...(state.selectedOfferId ? { selectedOfferId: state.selectedOfferId } : {}),
     ...(state.failure ? { failure: { code: state.failure.code } } : {}),
+    ...(state.pageQuestion && !state.pageQuestion.result ? { pageQuestion: { question: state.pageQuestion.question, outletName: state.candidates.find(c => c.restaurant.id === state.pageQuestion!.candidateId)?.restaurant.outletName ?? "" } } : {}),
   };
 }

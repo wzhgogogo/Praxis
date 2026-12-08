@@ -30,12 +30,12 @@ test("native source session acquisition consumes the remaining source window and
   };
   const result = await native.search({ intent, continuation: {
     intentFingerprint: restaurantSearchIntentFingerprint(intent), usedPageTokens: [], pagesRead: 0, exhausted: false,
-    sourceProgress: { sourceId: "tabelog", inspectedSourceIds: [], detailAttempts: 0, pagesRead: 0, elapsedMs: 59_999,
+    sourceProgress: { sourceId: "tabelog", inspectedSourceIds: [], detailAttempts: 0, pagesRead: 0, elapsedMs: 39_999,
       pendingSourceIds: ["tokyo/A1304/A130401/100"], pendingSourceEntries: [{ sourceEntityId: "tokyo/A1304/A130401/100", sourceUrl: "https://tabelog.com/tokyo/A1304/A130401/100/", observedAt: reference.toISOString() }] },
   } }, new AbortController().signal);
   assert.equal(navigations.length, 0, "a session that misses the remaining source window cannot begin detail navigation");
   assert.equal(result.metadata.nativeDiscoveryFunnel?.sourceTimeLimitReached, true);
-  assert.equal(result.metadata.nativeDiscoveryFunnel?.sourceElapsedCapMs, 60_000);
+  assert.equal(result.metadata.nativeDiscoveryFunnel?.sourceElapsedCapMs, 40_000);
   assert.deepEqual(result.continuation?.sourceProgress?.pendingSourceIds, ["tokyo/A1304/A130401/100"]);
 });
 
@@ -161,4 +161,43 @@ test("native identity discovery stops after consecutive missing coordinates with
   assert.equal(result.metadata.nativeDiscoveryFunnel?.inspectedOutlets,2);
   assert.deepEqual(navigations,entries.slice(0,2).map(e=>e.sourceUrl));
   assert.equal(result.candidates.length,0);
+});
+
+for (const boundary of ["listing","details"] as const) test(`Tabelog ${boundary} deadline keeps only admitted outlets`, async t => {
+  let elapsed = 0;
+  t.mock.method(Date,"now",()=>elapsed);
+  const navigations: string[] = [];
+  const pages = sourcePages("TABELOG_DELIVERS",navigations,undefined,undefined,undefined,{guardedReadBoundary:true});
+  const runtime = {async openSession(input:Parameters<typeof pages.openSession>[0]){
+    const session = await pages.openSession(input);
+    const navigate = session.navigate.bind(session);
+    session.navigate = async url => {
+      if(boundary==="listing") elapsed = 25_000;
+      if(boundary==="details" && url.includes("/101/")) elapsed = 16_000;
+      await navigate(url);
+    };
+    return session;
+  }};
+  const locality = new GooglePlacesRestaurantSearch(new GooglePlacesClient({apiKey:"fixture-only",fetchImplementation:async()=>{throw Error("No external resolution");}}),
+    ()=>reference.toISOString(),10,{maxRequests:10});
+  const native = new NativeRestaurantSearch(runtime,locality,fixtureRetrieval,()=>reference.toISOString(),undefined,undefined,undefined,undefined,
+    {maxAutomaticElapsedMs:60_000,maxModelCallsPerCandidate:6,maxModelCallsTotal:24,maxOperationsPerCandidate:24},discoveryPackNetworkPolicy([tabelogDiscoveryPack]),[tabelogDiscoveryPack]);
+  const intent = {timezone:"Asia/Tokyo" as const,area:{query:"Shibuya",coordinates:{...center,observedAt:reference.toISOString(),source:"MANUAL_PLACE" as const}},
+    target:{goal:"RECOMMENDATION" as const,query:"Dinner"},criteria:[]};
+  const pending = [100,101].map(id=>({sourceEntityId:`tokyo/A1304/A130401/${id}`,sourceUrl:`https://tabelog.com/tokyo/A1304/A130401/${id}/`,observedAt:reference.toISOString()}));
+  const continuation = boundary==="listing" ? undefined : {
+    intentFingerprint:restaurantSearchIntentFingerprint(intent),usedPageTokens:[],pagesRead:0,exhausted:false,
+    sourceProgress:{sourceId:"tabelog",inspectedSourceIds:[],detailAttempts:0,pagesRead:0,elapsedMs:24_000,
+      pendingSourceEntries:pending,pendingSourceIds:pending.map(entry=>entry.sourceEntityId)},
+  };
+  const result = await native.search({intent,...(continuation?{continuation}:{})},new AbortController().signal);
+  assert.equal(result.metadata.failureCode,"BROWSER_BUDGET_EXHAUSTED");
+  assert.equal(result.metadata.nativeDiscoveryFunnel?.sourceElapsedCapMs,40_000);
+  assert.equal(result.metadata.nativeDiscoveryFunnel?.sourceElapsedMs,boundary==="listing"?25_000:40_000);
+  if(boundary==="listing") assert.equal(result.candidates.length,0);
+  else {
+    assert.equal(result.candidates.length,1);
+    assert.equal(result.candidates[0]!.restaurant.sourceIds.tabelog,pending[0]!.sourceEntityId);
+    assert.ok(result.evidence.some(row=>row.candidateId===result.candidates[0]!.restaurant.id));
+  }
 });

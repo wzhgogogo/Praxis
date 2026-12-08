@@ -149,7 +149,7 @@ const fixtureOutput = (request: ModelRequest): unknown => {
       sensitiveCategory:expected.category,sourceConflict:false,citations};
   }
   const user = request.messages.find(message=>message.role==="user")!.content;
-  const message = JSON.parse(user.slice("User restaurant message as JSON string: ".length)) as string;
+  const message = JSON.parse(user.split("\n").at(-1)!.slice("User restaurant message as JSON string: ".length)) as string;
   const scope = (overseas ? overseasCases : scopeCases).find(row=>row.message===message);
   if(scope) {
     if(scope.scope==="OUT_OF_SCOPE") return {schemaVersion:"5",scope:scope.scope,scopeReason:scope.reason,facts:[]};

@@ -134,9 +134,12 @@ for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
       }
 
       const started = page.waitForResponse(response => response.url().endsWith("/api/auth/google/start") && response.request().method() === "POST");
-      await page.getByRole("button",{name:"Continue with Google",exact:true}).click();
+      // The local OAuth response is the fixture's boundary. Chromium's
+      // auto-wait for the intercepted foreign navigation can outlive it.
+      await googleSubmit.click({noWaitAfter:true});
       const oauth = await started;
       assert.equal(oauth.status(),303);
+      assert.equal(new URL(oauth.headers().location!).origin,"https://accounts.google.com");
       assert.equal(new URLSearchParams(oauth.request().postData() ?? "").has("cf-turnstile-response"),false);
 
       await page.goto("/login");
@@ -611,7 +614,7 @@ test("Anonymous PILOT landing opens the complete Japan dining guide without Java
   const host=await startWorkspaceFixture({pilot:true});
   const browser=await isolatedNetworkBrowser();
   try {
-    for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
+    for (const viewport of [{width:1440,height:900},{width:390,height:844},{width:375,height:812}]) {
       const context=await browser.newContext({baseURL:host.baseUrl,viewport,javaScriptEnabled:false});
       await routeWorkspaceOrigin(context,host.baseUrl);
       const page=await context.newPage();
@@ -619,7 +622,20 @@ test("Anonymous PILOT landing opens the complete Japan dining guide without Java
         assert.equal((await page.goto("/"))?.status(),200);
         const primary=page.getByRole("button",{name:"Continue with email"});
         await primary.waitFor();
-        await page.getByRole("button",{name:"Continue with Google"}).waitFor();
+        const secondary=page.getByRole("button",{name:"Continue with Google"});
+        await secondary.waitFor();
+        await page.evaluate(()=>document.fonts.ready);
+        const assertTextCentered = async (button: typeof primary) => {
+          const offset=await button.evaluate(node=>{
+            const label=[...node.childNodes].find(child=>child.nodeType===Node.TEXT_NODE&&child.textContent?.trim()) ?? node;
+            const range=document.createRange();range.selectNodeContents(label);
+            const text=range.getBoundingClientRect(),box=node.getBoundingClientRect();
+            return Math.abs((text.top+text.bottom-box.top-box.bottom)/2);
+          });
+          assert.ok(offset<=1,`Button text is vertically offset by ${offset}px`);
+        };
+        await assertTextCentered(primary);
+        await assertTextCentered(secondary);
         const primaryStyle=await primary.evaluate(node=>{
           const style=getComputedStyle(node);
           return [style.backgroundColor,style.borderRadius,style.minHeight];
@@ -642,16 +658,26 @@ test("Anonymous PILOT landing opens the complete Japan dining guide without Java
           "Instead of clicking through five different booking sites and decoding fine print yourself, just tell Keenway what you want in plain English—city, budget, vibe, group size, or dietary needs. You get curated restaurant options across Japan with verified booking details, so you can stop researching and actually enjoy dinner.",
         ]);
         assert.deepEqual(await page.locator("article a").evaluateAll(links=>links.map(link=>[link.textContent,link.getAttribute("href")])),[
-          ["Keenway","https://keenway.app/"],["Keenway","https://keenway.app/"],["Try Keenway →","https://keenway.app/"],
+          ["Keenway","https://keenway.app/"],["Keenway","https://keenway.app/"],["Try Keenway","https://keenway.app/"],
         ]);
-        const cta=page.getByRole("link",{name:"Try Keenway →"});
+        const cta=page.getByRole("link",{name:"Try Keenway"});
         assert.deepEqual(await cta.evaluate(node=>{
           const style=getComputedStyle(node);
           return [style.backgroundColor,style.borderRadius,style.minHeight];
         }),primaryStyle);
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
-        const articleBounds=await page.locator("article").boundingBox();
-        assert.ok(articleBounds && articleBounds.width<=640 && articleBounds.x>=16);
+        await page.evaluate(()=>document.fonts.ready);
+        await assertTextCentered(cta);
+        const articleBounds=await page.locator("article").boundingBox(),ctaBounds=await cta.boundingBox();
+        assert.ok(articleBounds && articleBounds.width<=640 && articleBounds.x>=16 && ctaBounds);
+        assert.ok(Math.abs(articleBounds.x+articleBounds.width/2-ctaBounds.x-ctaBounds.width/2)<=2);
+        if(viewport.width===1440){
+          const lines=await page.locator(".guide h1").evaluate(heading=>{
+            const range=document.createRange();range.selectNodeContents(heading);
+            return new Set([...range.getClientRects()].map(row=>row.top)).size;
+          });
+          assert.equal(lines,2);
+        }
         await captureWorkspaceScreenshot(page,process.env.KEENWAY_GUIDE_SCREENSHOTS,"guide-"+viewport.width);
       } finally { await context.close(); }
     }

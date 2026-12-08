@@ -2203,7 +2203,7 @@ function mutationTestBoundary(application: PersistentRestaurantAgentApplication)
   };
 }
 
-for (const operation of ["refresh","another-batch"] as const) test(`HTTP stale ${operation} cannot target the next batch after its cancellation preflight`, async () => {
+for (const operation of ["refresh","another-batch"] as const) test(`HTTP stale ${operation} cannot target the next batch after its preflight`, async () => {
   await withDatabase(async ({database,clock}) => {
     const calls = {model:0,search:0,facts:0,availability:0};
     const running = await startServer(database,clock,{restaurant:selectionSessionFixture(calls),model:selectionSessionModel(calls)});
@@ -2214,22 +2214,33 @@ for (const operation of ["refresh","another-batch"] as const) test(`HTTP stale $
       const initial = await createCase(running.baseUrl,cookie,"batch-race", "Recommend restaurants in Shinjuku.");
       assert.deepEqual(initial.restaurant.presentedCandidateIds,["a","b","c"]);
       const boundary = mutationTestBoundary(running.application);
-      const cancel = boundary.cancelActiveRead.bind(boundary);
-      boundary.cancelActiveRead = async (...args) => {
-        if (args[2].startsWith(operation === "refresh" ? "A refresh" : "A new result batch")) {
-          // Only the first matching request stops, after its final preflight.
-          boundary.cancelActiveRead = cancel;
-          parked.resume();
-          await release.reached;
-        }
-        return cancel(...args);
-      };
+      if (operation === "refresh") {
+        const dispatch = boundary.runtime.dispatch.bind(boundary.runtime);
+        boundary.runtime.dispatch = async (...args) => {
+          if (args[0].event.type === "CANDIDATE_FACTS_REFRESH_REQUESTED") {
+            boundary.runtime.dispatch = dispatch;
+            parked.resume();
+            await release.reached;
+          }
+          return dispatch(...args);
+        };
+      } else {
+        const cancel = boundary.cancelActiveRead.bind(boundary);
+        boundary.cancelActiveRead = async (...args) => {
+          if (args[2].startsWith("A new result batch")) {
+            boundary.cancelActiveRead = cancel;
+            parked.resume();
+            await release.reached;
+          }
+          return cancel(...args);
+        };
+      }
       const endpoint = `/api/cases/${encodeURIComponent(initial.case.caseId)}`;
       const post = (op: string, requestId: string) => api(running.baseUrl,cookie,endpoint+"/"+op,{
         method:"POST",body:JSON.stringify({requestId,taskVersion:initial.case.taskVersion}),
       });
       stale = post(operation,"stale-operation");
-      await withinTestTimeout(parked.reached,"old operation to finish cancellation preflight");
+      await withinTestTimeout(parked.reached,"old operation to finish preflight");
       const winner = await post("another-batch","winning-batch");
       assert.equal(winner.response.status,200,JSON.stringify(winner.payload.error));
       assert.deepEqual((winner.payload.view as RestaurantCaseView).restaurant.presentedCandidateIds,["d","e","f"]);

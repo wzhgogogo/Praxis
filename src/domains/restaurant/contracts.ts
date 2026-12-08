@@ -819,6 +819,8 @@ export interface RestaurantTaskState {
   /** Prior discoveries are rebound to the edit intent until the first new discovery response. */
   reusingVisitCandidates?: true;
   reusingVisitPriorityCandidateIds?: string[];
+  /** Previous source failures inform EDIT ordering and path hints only. */
+  reusingVisitFailedBookingSources?: Record<string, Array<"TABELOG" | "TABLECHECK">>;
   /** An explicit recommendation refresh only re-reads facts for displayed candidates. */
   factRefreshRequestedCandidateIds?: string[];
   pendingUserQuestion?: { question: string; relatedFields?: string[] };

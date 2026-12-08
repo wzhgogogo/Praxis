@@ -41,7 +41,7 @@ export interface RestaurantAvailabilityPort {
   beginReadRun?(): void;
   endReadRun?(): void | Promise<void>;
   withReadRun?<T>(read: () => Promise<T>, scopeId?: string): Promise<T>;
-  withReadWorker?<T>(read: () => Promise<T>): Promise<T>;
+  withReadWorker?<T>(index: 0 | 1, read: () => Promise<T>): Promise<T>;
   check(request: RestaurantAvailabilityRequest, signal: AbortSignal, readRunId?: string): Promise<RestaurantAvailabilityRead>;
 }
 
@@ -174,9 +174,9 @@ async function checkAvailabilityBatch(
   if (request.candidates.length <= 1) {
     await worker();
   } else {
-    await Promise.all(Array.from({ length: 2 }, async () => {
+    await Promise.all(([0, 1] as const).map(async index => {
       try {
-        await (withReadWorker ? withReadWorker(worker) : worker());
+        await (withReadWorker ? withReadWorker(index, worker) : worker());
       } catch (error) {
         stop.abort(error);
       }
