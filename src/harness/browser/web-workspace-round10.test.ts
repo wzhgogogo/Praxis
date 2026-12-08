@@ -1626,7 +1626,49 @@ test('Desktop search transport retains unedited clauses after inline edits',{tim
 });
 
 
-for (const outcome of ["failed", "cancelled", "empty"] as const) {
+test("3e-3a a refreshed card expiring in a new tab still requires an explicit slot choice", { timeout: 30_000 }, async () => {
+  await fixture({ multiSlot: true, sourceValidityMs: 60_000 }, async (page, host) => {
+    await signin(page);
+    const { view: created } = await createPlan(page, "Dinner in Tokyo");
+    const before = await host.application.getCase(userId, created.case.caseId);
+    const candidateId = before.restaurant.presentedCandidateIds![0]!;
+    const initialChecks = host.providerCalls.length;
+    await expire(page, host, before, candidateId);
+    const firstRefresh = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/refresh"));
+    await page.locator("#choose").click();
+    assert.equal((await firstRefresh).status(), 200);
+    await page.locator("#handoff").waitFor();
+    const renewed = await host.application.getCase(userId, created.case.caseId);
+    assert.equal(renewed.restaurant.availabilityChecks[candidateId]?.slotRefresh, true);
+    assert.equal(renewed.restaurant.availability[candidateId]?.length, 2);
+
+    const second = await page.context().newPage();
+    try {
+      await second.clock.install({ time: host.clock.now() });
+      await second.goto("/");
+      await ready(second);
+      await second.getByText("Choose a new time to continue.", { exact: true }).waitFor();
+      await expire(second, host, renewed, candidateId);
+      const secondRefresh = second.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/refresh"));
+      await second.locator("#choose").click();
+      const response = await secondRefresh;
+      assert.equal(response.status(), 200);
+      assert.equal(response.request().postDataJSON().candidateId, candidateId);
+      await second.waitForFunction(() => !document.querySelector("#progress")?.getClientRects().length
+        && (document.querySelectorAll(".slot-time").length > 0 || !!document.querySelector("#handoff")?.getClientRects().length));
+      assert.equal(await second.locator("#handoff").isVisible(), false);
+      assert.equal(await second.locator(".slot-time[aria-pressed=true]").count(), 0);
+      assert.equal(await second.locator("#choose").isDisabled(), true);
+      await second.locator(".slot-time").last().click();
+      await second.locator("#choose").click();
+      await second.locator("#handoff").waitFor();
+      assert.match(await second.locator("#departure").getAttribute("href") ?? "", /start_time=19%3A30/);
+      assert.deepEqual(host.providerCalls.slice(initialChecks).map(call => call.candidateId), [candidateId, candidateId]);
+    } finally { await second.close(); }
+  });
+});
+
+for (const outcome of ["failed", "cancelled", "empty", "unsupported"] as const) {
   test("3e-3a Let's book after targeted refresh " + outcome, {timeout:30_000}, async()=>{
     const options:Options={multiSlot:true,sourceValidityMs:60_000,
       ...(outcome==="cancelled"?{}:{refreshOutcome:outcome})};
@@ -1657,7 +1699,8 @@ for (const outcome of ["failed", "cancelled", "empty"] as const) {
         const after=await host.application.getCase(userId,created.case.caseId);
         assert.deepEqual(after.restaurant.presentedCandidateIds,presented);
         assert.equal(after.restaurant.availability[target]?.length??0,0);
-        assert.equal(after.restaurant.availabilityChecks[target]?.status,outcome==="empty"?"UNAVAILABLE":"UNKNOWN");
+        const expectedStatus=outcome==="empty"?"UNAVAILABLE":outcome==="unsupported"?"SOURCE_UNSUPPORTED":"UNKNOWN";
+        assert.equal(after.restaurant.availabilityChecks[target]?.status,expectedStatus);
         assert.deepEqual(host.providerCalls.slice(callCount).map(call=>call.candidateId),[target]);
         for (const id of presented.slice(1)) assert.deepEqual(after.restaurant.availabilityChecks[id],before.restaurant.availabilityChecks[id]);
         assert.equal(await page.locator("#choose").isEnabled(),outcome!=="empty");

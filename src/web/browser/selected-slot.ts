@@ -15,7 +15,7 @@ export function bookingNeedsRefresh(id:string|null){
  if(!id||bookingUnavailable(id))return false;
  if(availabilityExpired(id))return true;
  const r=requireView().restaurant,check=r.availabilityChecks[id];
- return !freshOffers(id).length&&(!check||check.status==='UNKNOWN')
+ return !freshOffers(id).length&&(!check||check.status==='UNKNOWN'||check.status==='SOURCE_UNSUPPORTED')
   &&(!!check?.slotRefresh||r.intentDraft?.target?.goal==='AVAILABILITY');
 }
 export function offerFor(id:string|null){

@@ -222,17 +222,17 @@ export function finishPreparation(){
 export async function refreshSelectedSlot(){
  if(!canRefresh()||state.blocked||state.preparing||state.ui.reconfirmSlot)return;
  const id=state.ui.candidateId;if(!id)return;
- const nav=state.nav,caseId=requireView().case.caseId,revision=requireView().restaurant.requirementRevision;
- const old=(requireView().restaurant.availability[id]||[])[0];
+ const view=requireView(),nav=state.nav,caseId=view.case.caseId,revision=view.restaurant.requirementRevision;
+ const old=view.restaurant.availabilityChecks[id]?.slotRefresh?undefined:view.restaurant.availability[id]?.[0];
  const selection=state.ui.selectedSlot??old;
  if(old&&!state.ui.selectedSlot)selectSlot(old);
- const pending={id,nav,caseId,revision,version:requireView().case.taskVersion,...(selection?{selection}:{})};
+ const pending={id,nav,caseId,revision,version:view.case.taskVersion,...(selection?{selection}:{})};
  state.preparing=pending;clearError();
  const refreshed=await refreshCase(id);
  if(state.preparing!==pending)return;
  if(!refreshed){cancelPreparation();if(currentCase(nav,caseId))render();return;}
- const view=requireView();
- if(view.case.taskVersion<=pending.version&&!view.restaurant.progress.active){
+ const refreshedView=requireView();
+ if(refreshedView.case.taskVersion<=pending.version&&!refreshedView.restaurant.progress.active){
    cancelPreparation();report(new Error("Availability couldn't be confirmed. Try again."));render();
  }
 }
