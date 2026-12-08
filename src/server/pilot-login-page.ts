@@ -1,6 +1,9 @@
 import type { SignupMode } from "../infrastructure/postgres/postgres-pilot-store.js";
 import { TURNSTILE_ORIGIN } from "../infrastructure/auth/pilot-auth-transports.js";
 
+export const KEENWAY_SITE_ORIGIN = "https://keenway.app";
+export const JAPAN_DINING_GUIDE_PATH = "/guides/book-restaurants-in-japan";
+
 const styles = `
 @font-face {
   font-family: "DM Sans";
@@ -94,7 +97,7 @@ p { margin: 0; color: var(--ink-3); line-height: 1.5; }
   box-shadow: 0 8px 24px rgba(21,23,43,.08);
 }
 form { margin: 0; }
-button, input {
+button, input, .guide-cta {
   width: 100%;
   min-height: 52px;
   border-radius: 999px;
@@ -123,7 +126,7 @@ input:focus, input:focus-visible {
   40%, 80% { transform: translateX(6px); }
 }
 input.shake { animation: input-shake .32s ease-in-out; }
-button {
+button, .guide-cta {
   padding: .65rem 1rem;
   border: 0;
   background: var(--brand);
@@ -132,11 +135,11 @@ button {
   cursor: pointer;
   transition: transform 80ms ease-out, background-color 120ms ease-out;
 }
-button:hover { background: #3450ed; }
-button:active { transform: translateY(1px); }
+button:hover, .guide-cta:hover { background: #3450ed; }
+button:active, .guide-cta:active { transform: translateY(1px); }
 @media (prefers-reduced-motion: reduce) {
-  button { transition: none; }
-  button:active { transform: none; }
+  button, .guide-cta { transition: none; }
+  button:active, .guide-cta:active { transform: none; }
   input::placeholder { transition: none; }
   input.shake { animation: none; }
 }
@@ -191,6 +194,30 @@ a:focus-visible, button:focus-visible, summary:focus-visible {
 .privacy h1 { text-align: center; margin-bottom: 1.75rem; }
 .privacy h2 { margin: 1.5rem 0 .375rem; font-size: 1.125rem; }
 .privacy p { line-height: 1.65; }
+.site-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: .25rem 1rem;
+  padding-inline: 1rem;
+  color: var(--ink-3);
+  font-size: .75rem;
+}
+main:has(.guide) { align-content: start; }
+.guide { width: min(100%, 40rem); padding-block: clamp(1rem, 4vw, 2.5rem); }
+.guide h1 { font-size: clamp(1.75rem, 5vw, 2.5rem); margin-bottom: 1.5rem; }
+.guide p { line-height: 1.65; }
+.guide p + p { margin-top: 1rem; }
+.guide p a { color: var(--brand); }
+.guide strong { color: var(--ink); }
+.guide-cta {
+  display: inline-flex;
+  width: auto;
+  align-items: center;
+  margin-top: 1.5rem;
+  text-decoration: none;
+}
 `;
 
 const googleIcon = `<svg class="google-icon" aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 48 48">
@@ -206,13 +233,25 @@ function escape(value: string): string {
   return value.replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]!));
 }
 
-function page(title: string, description: string, content: string, bodyClass?: "auth-landing"): string {
+function page(title: string, description: string, content: string, options: { landing?: boolean; articleUrl?: string } = {}): string {
+  const { landing, articleUrl } = options;
+  const articleMeta = articleUrl ? `
+<link rel="canonical" href="${escape(articleUrl)}">
+<meta property="og:title" content="${escape(title)}">
+<meta property="og:description" content="${escape(description)}">
+<meta property="og:url" content="${escape(articleUrl)}">
+<meta property="og:type" content="article">` : "";
+  const footer = landing || articleUrl ? `
+<footer class="site-footer">
+  <a href="/privacy">Privacy Policy</a>
+  ${landing ? `<a href="${JAPAN_DINING_GUIDE_PATH}">Japan Dining Guide</a>` : ""}
+</footer>` : "";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="${escape(description)}"><title>${title}</title><style>${styles}</style></head>
-<body${bodyClass ? ` class="${bodyClass}"` : ""}>
+<meta name="description" content="${escape(description)}"><title>${escape(title)}</title>${articleMeta}<style>${styles}</style></head>
+<body${landing ? ' class="auth-landing"' : ""}>
 <header class="site-header"><a class="brand" href="/" aria-label="Keenway home">Keenway<span class="cursor" aria-hidden="true"></span></a></header>
-<main>${content}</main>
-${bodyClass === "auth-landing" ? '<script src="/assets/pilot-login.js" defer></script>' : ""}</body></html>`;
+<main>${content}</main>${footer}
+${landing ? '<script src="/assets/pilot-login.js" defer></script>' : ""}</body></html>`;
 }
 
 export function pilotLoginPage(input: {code: boolean; mode: SignupMode; invite?: string | null; failure?: string; webView?: boolean; turnstileSiteKey?: string}): string {
@@ -250,7 +289,7 @@ ${input.code ? `
   </details>` : ""}
 </form>`}
 ${consent}
-</div>`, "auth-landing");
+</div>`, { landing: true });
 }
 
 export function pilotPrivacyPage(contact: string | undefined): string {
@@ -264,4 +303,21 @@ ${email ? ` Contact <a href="mailto:${escape(encodeURIComponent(email).replace("
 <h2>Diagnostics</h2><p>Detailed run traces are retained short-term for troubleshooting. Before cleanup, we may turn them into anonymous engineering records with personal identifiers and original user input removed. We may use de-identified data to improve Keenway.</p>
 <h2>Service providers</h2><p>Cloudflare hosts Keenway, Supabase Tokyo stores its data, DeepSeek processes model inputs, Google provides sign-in and Maps services, and Resend delivers sign-in codes.</p>
 </article>`);
+}
+
+export function japanDiningGuidePage(): string {
+  const heading = "Why Booking Restaurants in Japan Is So Hard—and How to Skip the Hassle";
+  const home = KEENWAY_SITE_ORIGIN + "/";
+  return page(heading + " | Keenway",
+    "Tired of juggling Tabelog, TableCheck, and complicated Japanese reservation rules? Just tell Keenway what you want and get verified restaurant options.",
+    `
+<article class="guide">
+  <h1>${heading}</h1>
+  <p>Finding and booking a good restaurant in Japan shouldn't feel like a part-time job—yet for most travelers, it does.</p>
+  <p>Even a simple dinner request quickly turns into twenty open tabs. You check ratings on Google Maps, cross-check Tabelog (whose clunky interface and Japanese-only forms feel built to test your patience), then hunt across TableCheck, OMAKASE, and restaurant websites just to see if a table exists.</p>
+  <p>Once you finally find a spot, the real friction starts: Japanese phone number walls, strict cancellation policies, hidden course rules, and booking windows that open at odd hours in JST. Add a group or a dietary restriction, and half your trip planning is gone before you even eat.</p>
+  <p><strong>That's why we built <a href="${home}">Keenway</a>.</strong></p>
+  <p>Instead of clicking through five different booking sites and decoding fine print yourself, just tell <a href="${home}">Keenway</a> what you want in plain English—city, budget, vibe, group size, or dietary needs. You get curated restaurant options across Japan with verified booking details, so you can stop researching and actually enjoy dinner.</p>
+  <a class="guide-cta" href="${home}">Try Keenway →</a>
+</article>`, { articleUrl: KEENWAY_SITE_ORIGIN + JAPAN_DINING_GUIDE_PATH });
 }

@@ -5,7 +5,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { type Locator, type Page, type Request, type Response } from "playwright-core";
 import { hashPilotToken } from "../../application/pilot-authentication.js";
 import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixture-server.js";
-import { createFixtureBrowser, collectWorkspacePageErrors, routeWorkspaceOrigin } from "./workspace-browser-fixture.js";
+import { captureWorkspaceScreenshot, createFixtureBrowser, collectWorkspacePageErrors, routeWorkspaceOrigin } from "./workspace-browser-fixture.js";
 
 const isolatedNetworkBrowser = createFixtureBrowser({headless:true,args:["--disable-background-networking"]});
 
@@ -507,4 +507,55 @@ test("PILOT mobile invite login retries a wrong code and retains the draft at th
     await context.close();
     await host.close();
   }
+});
+
+test("Anonymous PILOT landing opens the complete Japan dining guide without JavaScript", {timeout:30_000}, async()=>{
+  const host=await startWorkspaceFixture({pilot:true});
+  const browser=await isolatedNetworkBrowser();
+  try {
+    for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
+      const context=await browser.newContext({baseURL:host.baseUrl,viewport,javaScriptEnabled:false});
+      await routeWorkspaceOrigin(context,host.baseUrl);
+      const page=await context.newPage();
+      try {
+        assert.equal((await page.goto("/"))?.status(),200);
+        const primary=page.getByRole("button",{name:"Continue with email"});
+        await primary.waitFor();
+        await page.getByRole("button",{name:"Continue with Google"}).waitFor();
+        const primaryStyle=await primary.evaluate(node=>{
+          const style=getComputedStyle(node);
+          return [style.backgroundColor,style.borderRadius,style.minHeight];
+        });
+        await page.locator("footer").getByRole("link",{name:"Privacy Policy"}).waitFor();
+        const entry=page.locator("footer").getByRole("link",{name:"Japan Dining Guide"});
+        assert.equal(await entry.getAttribute("href"),"/guides/book-restaurants-in-japan");
+        await captureWorkspaceScreenshot(page,process.env.KEENWAY_GUIDE_SCREENSHOTS,"landing-"+viewport.width);
+        const [response]=await Promise.all([
+          page.waitForResponse(r=>r.request().isNavigationRequest() && r.url().endsWith("/guides/book-restaurants-in-japan")),
+          entry.click(),
+        ]);
+        assert.equal(response.status(),200);
+        await page.getByRole("heading",{name:"Why Booking Restaurants in Japan Is So Hard—and How to Skip the Hassle"}).waitFor();
+        assert.deepEqual(await page.locator("article > p").allTextContents(),[
+          "Finding and booking a good restaurant in Japan shouldn't feel like a part-time job—yet for most travelers, it does.",
+          "Even a simple dinner request quickly turns into twenty open tabs. You check ratings on Google Maps, cross-check Tabelog (whose clunky interface and Japanese-only forms feel built to test your patience), then hunt across TableCheck, OMAKASE, and restaurant websites just to see if a table exists.",
+          "Once you finally find a spot, the real friction starts: Japanese phone number walls, strict cancellation policies, hidden course rules, and booking windows that open at odd hours in JST. Add a group or a dietary restriction, and half your trip planning is gone before you even eat.",
+          "That's why we built Keenway.",
+          "Instead of clicking through five different booking sites and decoding fine print yourself, just tell Keenway what you want in plain English—city, budget, vibe, group size, or dietary needs. You get curated restaurant options across Japan with verified booking details, so you can stop researching and actually enjoy dinner.",
+        ]);
+        assert.deepEqual(await page.locator("article a").evaluateAll(links=>links.map(link=>[link.textContent,link.getAttribute("href")])),[
+          ["Keenway","https://keenway.app/"],["Keenway","https://keenway.app/"],["Try Keenway →","https://keenway.app/"],
+        ]);
+        const cta=page.getByRole("link",{name:"Try Keenway →"});
+        assert.deepEqual(await cta.evaluate(node=>{
+          const style=getComputedStyle(node);
+          return [style.backgroundColor,style.borderRadius,style.minHeight];
+        }),primaryStyle);
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+        const articleBounds=await page.locator("article").boundingBox();
+        assert.ok(articleBounds && articleBounds.width<=640 && articleBounds.x>=16);
+        await captureWorkspaceScreenshot(page,process.env.KEENWAY_GUIDE_SCREENSHOTS,"guide-"+viewport.width);
+      } finally { await context.close(); }
+    }
+  } finally { await host.close(); }
 });
