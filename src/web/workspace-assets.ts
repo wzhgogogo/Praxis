@@ -31,6 +31,7 @@ const PILOT_LOGIN_SCRIPT = `(() => {
       window.keenwayTurnstileError = fail;
       document.getElementById("turnstile-api")?.addEventListener("error", fail, {once:true});
       if (hasResponse()) updateSecurityStatus("");
+      setTimeout(() => { if (!passed && !window.turnstile) fail(); }, 10_000);
     }
 
     form.addEventListener("submit", event => {

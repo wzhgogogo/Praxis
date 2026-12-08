@@ -182,6 +182,11 @@ summary { cursor: pointer; }
 .card-note { margin-bottom: 1.125rem; text-align: center; }
 .consent, .alternate { margin-top: 1rem; text-align: center; }
 .consent { font-size: .75rem; }
+@media (width < 820px) {
+  .intro h1 { font-size: clamp(1.125rem, 5.3vw, 1.625rem); line-height: 1.18; }
+  .consent { line-height: 1.45; text-wrap: balance; }
+  .consent a { white-space: nowrap; }
+}
 .alternate { font-size: .875rem; }
 a { color: inherit; text-underline-offset: .15em; }
 a:focus-visible, button:focus-visible, summary:focus-visible {
@@ -202,7 +207,7 @@ const googleIcon = `<svg class="google-icon" aria-hidden="true" focusable="false
   <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.91-5.8l-7.73-6c-2.15 1.45-4.92 2.3-8.18 2.3-6.26 0-11.57-4.22-13.46-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48Z"/>
 </svg>`;
 
-const consent = `<p class="consent">By continuing, you acknowledge Keenway’s <a href="/privacy">Privacy Policy</a> and agree to get occasional promotional emails and notifications.</p>`;
+const consent = `<p class="consent">By continuing, you agree to our <a href="/privacy">Privacy Policy</a> and occasional promo emails.</p>`;
 
 function escape(value: string): string {
   return value.replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]!));

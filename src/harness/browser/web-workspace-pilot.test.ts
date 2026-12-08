@@ -80,7 +80,38 @@ for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
         });
         assert.ok(hittable,`${action} should be hittable on the first screen`);
       }
+      const assertLoginLines = async (width: number) => {
+        const layout = await page.evaluate(async()=>{
+          await document.fonts.ready;
+          const heading=document.querySelector<HTMLElement>(".intro h1")!;
+          const consent=document.querySelector<HTMLElement>(".consent")!;
+          const [headingLines,consentLines]=[heading,consent].map(element=>
+            Math.round(element.getBoundingClientRect().height/parseFloat(getComputedStyle(element).lineHeight)));
+          return {
+            heading:headingLines, consent:consentLines,
+            privacy:consent.querySelector("a")!.getClientRects().length,
+            fits:document.documentElement.scrollWidth<=innerWidth && heading.scrollWidth<=heading.clientWidth,
+          };
+        });
+        assert.equal(layout.heading,width<820?2:1,`heading at ${width}px`);
+        assert.equal(layout.fits,true,`viewport fit at ${width}px`);
+        if(width<820){
+          assert.equal(layout.consent,2,`consent at ${width}px`);
+          assert.equal(layout.privacy,1,`privacy link at ${width}px`);
+        }
+      };
+      await assertLoginLines(viewport.width);
+      assert.equal(await page.locator(".intro h1").innerText(),"Just ask — skip juggling restaurant booking sites in Japan.");
+      assert.equal(await page.locator(".intro p").innerText(),"Live tables, verified details.");
+      assert.equal(await page.locator(".consent").innerText(),"By continuing, you agree to our Privacy Policy and occasional promo emails.");
+      assert.equal(await page.locator(".consent a").getAttribute("href"),"/privacy");
       await capture("login");
+      if (mobile) {
+        await page.setViewportSize({width:375,height:812});
+        await assertLoginLines(375);
+        await capture("login-375");
+        await page.setViewportSize(viewport);
+      }
 
       const started = page.waitForResponse(response => response.url().endsWith("/api/auth/google/start") && response.request().method() === "POST");
       await page.getByRole("button",{name:"Continue with Google",exact:true}).click();
@@ -573,6 +604,14 @@ test("PILOT handles a Turnstile asset error and detects a response already prese
     assert.equal(await page.locator("#email").isEnabled(),true);
     assert.equal(await page.getByRole("button",{name:"Continue with Google"}).isEnabled(),true);
     sdkAvailable=true;
+    // No script error event and no SDK global, as when the error escaped the listener.
+    await page.clock.install({time:host.clock.now()});
+    await page.goto("/login");
+    const status=page.locator(".turnstile-status");
+    assert.equal(await status.innerText(),"Completing security check…");
+    await page.clock.runFor(10_000);
+    assert.equal(await status.innerText(),"Security check couldn't load. Refresh or continue with Google.");
+    assert.equal(await page.locator(".email-submit").isDisabled(),true);
     await page.route("**/login?prefilled=1",async route=>{
       const response=await route.fetch();
       const body=(await response.text()).replace(
@@ -582,6 +621,7 @@ test("PILOT handles a Turnstile asset error and detects a response already prese
       await route.fulfill({response,body});
     });
     await page.goto("/login?prefilled=1");
+    await page.clock.runFor(10_000);
     assert.equal(await page.locator(".email-submit").isEnabled(),true);
     assert.equal(await page.locator(".turnstile-status").isVisible(),false);
   }finally{await context.close();await host.close();}
