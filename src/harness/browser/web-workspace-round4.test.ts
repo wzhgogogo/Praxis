@@ -28,9 +28,12 @@ test('Round5 '+mobileViewport.width+': failed existing-Case submit restores card
   const slots=page.locator('#delivery-slots .slot-time');assert.equal(await slots.count(),2);assert.equal(await page.locator('#choose').isEnabled(),true);
   const gate=new Promise<void>(r=>{release=r;});await page.route('**/api/conversations/*/messages',async r=>{await gate;await r.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Controlled submit failure'})});});
   const draft='Change this existing plan';await page.locator('#message').fill(draft);const sent=page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/messages'));await page.locator('#send').click();await sent;
-  assert.equal(await page.locator('#choose').isDisabled(),true);for(const slot of await slots.all())assert.equal(await slot.isDisabled(),true);
+  await page.locator('#stages').getByText('Updating your request',{exact:true}).waitFor();
+  assert.equal(await page.locator('#candidate-panel').isVisible(),false);
+  assert.equal(await page.locator('#choose').isVisible(),false);for(const slot of await slots.all())assert.equal(await slot.isVisible(),false);
   assert.equal(await page.locator('#messages').isVisible(),false);await page.locator('#message').fill('');release();
   await page.locator('#error').waitFor({state:'visible'});assert.match(await page.locator('#error').innerText(),/Controlled submit failure/);
+  await page.locator('#candidate-panel').waitFor({state:'visible'});
   assert.equal(await page.locator('#choose').isEnabled(),true);for(const slot of await slots.all())assert.equal(await slot.isEnabled(),true);
   assert.equal(await page.locator('#messages').isVisible(),true);assert.equal(await page.locator('#messages').innerText(),projected.restaurant.clarificationQuestion);
   assert.equal(await page.locator('#message').inputValue(),draft);assert.equal(await page.locator('#send').getAttribute('aria-busy'),'false');await shot(page,'round5-'+mobileViewport.width+'-failed-submit-restored');
