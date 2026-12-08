@@ -55,7 +55,7 @@ type PilotFixtureOptions = {
 };
 
 /** Uses the existing B1 source fixture and restaurant fixture candidates. No external transport exists. */
-export async function startWorkspaceFixture(options:{pilot?:boolean | PilotFixtureOptions;semanticProposal?:(message:string)=>RestaurantSemanticProposal|undefined;photoHttp?:PhotoHttpPort;photoGoogle?:GooglePhotoTransport;photoLongAddress?:boolean;revisionCuisine?:boolean;questionCitations?:boolean;naturalRecommendation?:boolean;matchReasons?:string[];staged?:boolean;multiSlot?:boolean|string[];offerRevision?:string;cuisineDisagreement?:boolean|string;provider?:"TABELOG"|"TABLECHECK";cancellationConflict?:boolean;questions?:boolean|{beforeAnswer:(input:RestaurantPageQuestionRequest,signal:AbortSignal)=>Promise<void>;answer?:(input:RestaurantPageQuestionRequest)=>Promise<RestaurantPageAnswer>};inferredParty?:boolean;extraCandidates?:boolean;checkWholePool?:boolean;laterBatchFirstOnRevision?:boolean;cachedCrossSourceDuplicate?:boolean|{newCandidates:number;beforeDecision?:()=>Promise<void>};sourceValidityMs?:number;revisionScenario?:"structured"|"missing";outcome?:"empty"|"all-sources-failed"|"partial";continuation?:"pool"|"search";beerDiscoveryQuery?:string;discoveryCriterion?:string;beforeSemantic?:(message:string)=>Promise<void>;beforeSearch?:(signal:AbortSignal)=>Promise<void>;semanticFailureMessage?:string;beforeAgentDecision?:()=>void;visitRefill?:boolean;refreshOutcome?:"empty"|"failed"|"unsupported"}={}) {
+export async function startWorkspaceFixture(options:{pilot?:boolean | PilotFixtureOptions;semanticProposal?:(message:string)=>RestaurantSemanticProposal|undefined;photoHttp?:PhotoHttpPort;photoGoogle?:GooglePhotoTransport;photoLongAddress?:boolean;revisionCuisine?:boolean;questionCitations?:boolean;naturalRecommendation?:boolean;matchReasons?:string[];staged?:boolean;multiSlot?:boolean|string[];offerRevision?:string;cuisineDisagreement?:boolean|string;provider?:"TABELOG"|"TABLECHECK";cancellationConflict?:boolean;questions?:boolean|{beforeAnswer:(input:RestaurantPageQuestionRequest,signal:AbortSignal)=>Promise<void>;answer?:(input:RestaurantPageQuestionRequest)=>Promise<RestaurantPageAnswer>};inferredParty?:boolean;extraCandidates?:boolean;checkWholePool?:boolean;laterBatchFirstOnRevision?:boolean;cachedCrossSourceDuplicate?:boolean|{newCandidates:number;beforeDecision?:()=>Promise<void>};sourceValidityMs?:number;revisionScenario?:"structured"|"missing";outcome?:"empty"|"all-sources-failed"|"partial";continuation?:"pool"|"search";beerDiscoveryQuery?:string;discoveryCriterion?:string;beforeSemantic?:(message:string)=>Promise<void>;beforeSearch?:(signal:AbortSignal)=>Promise<void>;semanticFailureMessage?:string;beforeAgentDecision?:()=>void;visitRefill?:boolean;visitPriority?:"single"|"pair";refreshOutcome?:"empty"|"failed"|"unsupported"}={}) {
   const raw=JSON.parse(await readFile(new URL("../domains/restaurant/fixtures/booking-handoff/source.json",import.meta.url),"utf8")) as {context:BookingHandoffContext;source:BookingHandoffSource};
   const pglite=await createMigratedTestDatabase(),database=new Database(pglite),clock=new FakeClock(raw.context.now);
   let held=options.staged??false,release:()=>void=()=>{},gate=Promise.resolve(),checkStarted:()=>void=()=>{};
@@ -129,7 +129,7 @@ export async function startWorkspaceFixture(options:{pilot?:boolean | PilotFixtu
       ]:refer?[
         {field:"TARGET",operation:"CORRECT",value:{kind:"TARGET",goal:"AVAILABILITY",query:viewed?.outletName??"UNRESOLVED",selectionScope:"SPECIFIC_OUTLET",goalBasis:{type:"JUDGMENT",reason:"Fixture current reference",quotes:[text]}}},
       ]:[
-        {field:"TARGET",operation:"ASSERT",value:{kind:"TARGET",goal:"AVAILABILITY",query:"sushi in Tokyo",selectionScope:"OPEN_ENDED",...(options.outcome==="partial"||options.visitRefill?{requestedResultCount:2}:{}),goalBasis:{type:"BOOKING_WORDING",reason:"Fixture booking wording",quotes:[text]}}},
+        {field:"TARGET",operation:"ASSERT",value:{kind:"TARGET",goal:"AVAILABILITY",query:"sushi in Tokyo",selectionScope:"OPEN_ENDED",...(options.visitPriority==="single"?{requestedResultCount:1}:options.outcome==="partial"||options.visitRefill||options.visitPriority==="pair"?{requestedResultCount:2}:{}),goalBasis:{type:"BOOKING_WORDING",reason:"Fixture booking wording",quotes:[text]}}},
         ...dateFacts,
         {field:"TIME_WINDOW",operation:"ASSERT",value:{kind:"TIME_WINDOW",earliest:"19:00",latest:"19:30",raw:"19:00"}},
         {field:"PARTY_SIZE",operation:"ASSERT",value:{kind:"PARTY_SIZE",value:options.inferredParty||options.visitRefill?4:2,source:options.inferredParty?"INFERRED_CLOSED_PARTY":"EXPLICIT"}},
@@ -143,6 +143,12 @@ export async function startWorkspaceFixture(options:{pilot?:boolean | PilotFixtu
       const ready=batchPool?context.legalActions?.presentResults??[]:context.presentation?.filter(item=>item.eligible&&!context.resultBatchTarget?.excludeCandidateIds.includes(item.candidateId)).map(item=>item.candidateId)??[];
       body=options.beerDiscoveryQuery && context.missingBlockingFields?.includes("area")
         ? {...strictAction("ASK_USER"),question:"Which area works for you?",relatedFields:["area"]}
+        : options.visitPriority && ready.length && !context.checkableCandidateIds?.includes("fixture-restaurant-3")
+          && (options.visitPriority==="single" || ready.length>=2)
+        ? strictAction("PRESENT_RESULTS",ready)
+        : options.visitPriority==="single" && context.checkableCandidateIds?.length===2
+          && context.checkableCandidateIds.includes("fixture-restaurant-3")
+        ? strictAction("CHECK_AVAILABILITY",["fixture-restaurant-3"])
         : options.visitRefill&&!context.checkableCandidateIds?.length&&ready.length<2&&context.legalActions?.search
         ? strictAction("SEARCH_RESTAURANTS")
         : (options.checkWholePool||options.cachedCrossSourceDuplicate)&&context.checkableCandidateIds?.length
@@ -178,6 +184,7 @@ export async function startWorkspaceFixture(options:{pilot?:boolean | PilotFixtu
         candidates.push({...structuredClone(first),restaurant:{...structuredClone(first.restaurant),id:"fixture-cache-alias"}},...cached);
       }
       candidates.forEach((c,i)=>{const serial=c.restaurant.id==="fixture-refill-d"?90:c.restaurant.id==="fixture-revision-added"?99:c.restaurant.id.startsWith("fixture-continuation-")?100+i:i;c.restaurant.sourceIds={tabelog:String(13123456+serial),...(provider==="TABLECHECK"?{tablecheck:serial===99?"fixture-revision-new":"fixture-sushi"+(serial||"")}:{})};c.executionConfidence="HIGH";});
+      if(options.visitPriority)candidates[0]!.restaurant.sourceIds.tablecheckNativeGuideUri="https://www.tablecheck.com/en/fixture-sushi";
       if(options.cachedCrossSourceDuplicate)for(const [index,candidate] of candidates.entries()){
         candidate.restaurant.sourceIds.discoverySourceId=index<3?"tabelog":"tablecheck";
       }
@@ -205,12 +212,14 @@ export async function startWorkspaceFixture(options:{pilot?:boolean | PilotFixtu
       const changed=!!options.revisionScenario&&request.partySize===3;
       const reserve=!!options.continuation&&!reserveUsed;
       const refresh=request.recheck?.reason==="USER_REQUESTED_REFRESH";
-      const failed=refresh&&options.refreshOutcome==="failed"||!failuresRecovered&&(options.outcome==="all-sources-failed"||(options.outcome==="partial"&&index===1)||(reserve&&options.continuation==="pool"));
+      const priorityFailure=!!options.visitPriority && index===0;
+      const failed=priorityFailure||refresh&&options.refreshOutcome==="failed"||!failuresRecovered&&(options.outcome==="all-sources-failed"||(options.outcome==="partial"&&index===1)||(reserve&&options.continuation==="pool"));
       const noSlot=reserve||options.outcome==="empty"||refresh&&options.refreshOutcome==="empty"
         || options.visitRefill&&request.partySize===5&&id==="fixture-restaurant-2"||(changed&&id==="fixture-restaurant-3");
       const unsupported=refresh&&options.refreshOutcome==="unsupported";
       const amount=changed&&id==="fixture-restaurant-2"?20_000:5_000;
-      const result=ground(candidate,request,{candidateId:id,sourceEntityId,sourceUrl,observedAt:clock.now().toISOString(),...(options.sourceValidityMs?{sourceExpiresAt:new Date(clock.now().valueOf()+options.sourceValidityMs).toISOString()}:{}),requestedDate:request.date,requestedPartySize:request.partySize,visibleSlots:noSlot||failed||unsupported?[]:options.multiSlot===true?[request.timeWindow.earliest,request.timeWindow.latest]:options.multiSlot||[request.timeWindow.earliest],pageState:failed?"BOT_CHALLENGE":noSlot?"NO_MATCHING_SLOT":unsupported?"SOURCE_UNSUPPORTED":"AVAILABLE",entityMatch:{confidence:"HIGH",matchedBy:["SYNTHETIC_SAME_OUTLET"]},
+      const result=ground(candidate,request,{candidateId:id,sourceEntityId,sourceUrl,observedAt:clock.now().toISOString(),...(options.sourceValidityMs?{sourceExpiresAt:new Date(clock.now().valueOf()+options.sourceValidityMs).toISOString()}:{}),requestedDate:request.date,requestedPartySize:request.partySize,visibleSlots:noSlot||failed||unsupported?[]:options.multiSlot===true?[request.timeWindow.earliest,request.timeWindow.latest]:options.multiSlot||[request.timeWindow.earliest],pageState:failed?"BOT_CHALLENGE":noSlot?"NO_MATCHING_SLOT":unsupported?"SOURCE_UNSUPPORTED":"AVAILABLE",entityMatch:priorityFailure
+          ? {confidence:"LOW",matchedBy:[]} : {confidence:"HIGH",matchedBy:["SYNTHETIC_SAME_OUTLET"]},
         ...(options.revisionScenario||options.photoLongAddress?{priceFacts:{schemaVersion:"restaurant-price-facts@1" as const,listedCoursePricesYen:[{amount,kind:"MEAL" as const,meal:"DINNER" as const,tax:"INCLUDED" as const,quote:"Dinner course ¥"+amount,sourceUrl}]}}:{})},clock.now().toISOString());
       if(options.cuisineDisagreement){
         const at=clock.now().toISOString(),placeId='fixture-place:'+id;

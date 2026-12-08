@@ -29,7 +29,11 @@ function hintedProviderOrder(
   const applicable = ranked.filter((item) => item.affinity !== "INAPPLICABLE");
   const byPackPriority = (left: typeof applicable[number], right: typeof applicable[number]) =>
     (right.binding.pack.availability?.availabilityPriority ?? 0) - (left.binding.pack.availability?.availabilityPriority ?? 0);
-  return [...applicable.filter((item) => item.affinity === "PREFERRED").sort(byPackPriority), ...applicable.filter((item) => item.affinity === "NEUTRAL").sort(byPackPriority)]
+  const originalOrder = [...applicable.filter((item) => item.affinity === "PREFERRED").sort(byPackPriority),
+    ...applicable.filter((item) => item.affinity === "NEUTRAL").sort(byPackPriority)];
+  const hasVerifiedPage = ({ binding }: typeof applicable[number]) => request.verifiedOutletPages?.filter(page =>
+    page.candidateId === candidate.id && page.provider === binding.provider.provider).length === 1;
+  return originalOrder.sort((left, right) => Number(hasVerifiedPage(right)) - Number(hasVerifiedPage(left)))
     .map((item) => item.binding.provider);
 }
 

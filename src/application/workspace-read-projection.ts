@@ -120,7 +120,9 @@ export function projectWorkspaceRead(input: {
   } : undefined;
   const attempts = [...Object.values(state.availabilityChecks).flatMap(check => check.sourceAttempts ?? []),
     ...Object.values(state.factChecks ?? {}).flatMap(check => check.sourceAttempts ?? [])];
-  const unchecked = attempts.some(attempt => ["FAILED", "UNKNOWN", "SOURCE_UNSUPPORTED"].includes(attempt.outcome));
+  const unchecked = attempts.some(attempt => attempt.outcome === "FAILED" || attempt.outcome === "UNKNOWN"
+    || (attempt.outcome === "SOURCE_UNSUPPORTED" && attempt.reasonCode !== "ONLINE_AVAILABILITY_UNSUPPORTED"
+      && attempt.reasonCode !== "EXTERNAL_BOOKING_PROVIDER_REQUIRED"));
   // Displayed cards can remain browsable after their inventory expires.
   const hasResults = !semanticFailed && (state.phase === "PRESENT_RESULTS" || state.slotRefreshCandidateId ? openable.size > 0
     : state.phase !== "NO_VERIFIED_RESULT" && ready.size > 0);

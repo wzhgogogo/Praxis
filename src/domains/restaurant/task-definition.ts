@@ -30,6 +30,7 @@ import { assessRestaurantRead, restaurantCurrentFactEvidence, restaurantPresenta
 import { defaultBatchDeliveryCandidateIds, validateRestaurantAction } from "./action-validator.js";
 import { restaurantReadStopIsSystem, restaurantUnverifiedReadSummary } from "./read-loop-termination.js";
 import { canContinueRestaurantRead, canRetryFailedRestaurantRead, failedSourceRetryCandidateIds } from "./read-continuation.js";
+import { knownAvailabilityOutletCandidateIds } from "./named-outlet-resolution.js";
 
 function requirePhase(state: Readonly<RestaurantTaskState>, allowed: RestaurantPhase[], eventType: string) {
   if (!allowed.includes(state.phase)) {
@@ -142,10 +143,19 @@ function reuseVisitCandidates(
     if (item.kind==="RESTAURANT_FACT"&&!Object.keys(claims).length&&!quotes?.length) return [];
     return [{...structuredClone(record),claims:structuredClone(claims),...(quotes?.length?{sourceFieldQuotes:structuredClone(quotes)}:{})}];
   });
+  const delivered = new Set([...(state.presentedResults?.candidateIds ?? []), ...(state.selectionSession?.deliveredCandidateIds ?? [])]);
+  const direct = knownAvailabilityOutletCandidateIds(state);
+  const rank = (id: string) => {
+    if (delivered.has(id)) return 0;
+    const status = state.availabilityChecks[id]?.status;
+    if (status === "UNKNOWN" || status === "SOURCE_UNSUPPORTED") return 3;
+    return direct.has(id) ? 1 : 2;
+  };
+  const candidates = [...state.candidates].sort((left,right)=>rank(left.restaurant.id)-rank(right.restaurant.id));
   const pendingResultBatchTarget=requestedResultBatchTarget(intent);
   return {
     ...reset,phase:"SEARCHING",intent,reusingVisitCandidates:true,
-    candidates:state.candidates.map(candidate=>({...structuredClone(candidate),matchReasons:[]})),
+    candidates:candidates.map(candidate=>({...structuredClone(candidate),matchReasons:[]})),
     readEvidence,...(pendingResultBatchTarget!==undefined?{pendingResultBatchTarget}:{}),
   };
 }

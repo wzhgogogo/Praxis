@@ -336,6 +336,37 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
       session = await this.executor.acquire(signal, "TABELOG", "DISCOVERY", this.options.networkPolicy);
       await session.captureResponses?.(TABELOG_VACANCY_RESPONSES);
       const browser = { ...session.metadata };
+      const boundPages = request.verifiedOutletPages?.filter(page =>
+        page.candidateId === candidate.restaurant.id && page.provider === this.provider);
+      if (!this.options.identityOnly && boundPages?.length === 1) {
+        const bound = boundPages[0]!;
+        if (!normalizeTabelogOutletUrl(bound.sourceUrl) || !sameNativeOutletUrl("TABELOG", bound.sourceUrl, bound.sourceUrl)) {
+          return this.unconfirmedOutlet(candidate, request, observedAt, browser);
+        }
+        await this.executor.navigate({
+          source: "TABELOG", stage: "IDENTITY", signal, allowedOrigins: ["https://tabelog.com"], session, url: bound.sourceUrl, observed: true,
+        });
+        const page = await this.retryBusyPage(candidate.restaurant.id, session, signal,
+          await this.executor.snapshot({ source: "TABELOG", stage: "IDENTITY", signal, session }), "IDENTITY");
+        if (!sameNativeOutletUrl("TABELOG", bound.sourceUrl, page.url) || hasBotChallenge(page)) {
+          return this.unconfirmedOutlet(candidate, request, observedAt, browser);
+        }
+        const extraction = parseTabelogOutletIdentityWithEvidence(page, {sourceUrl:page.url,sourceEntityId:"",outletName:""});
+        const fromPage = (field: keyof typeof extraction.fields) => {
+          const { source } = extraction.fields[field];
+          return source !== "ABSENT" && source !== "SEARCH_RESULT";
+        };
+        const continuity = inspectNativeOutletContinuity({ ...bound, provider: "TABELOG" }, page, {
+          sourceEntityId: extraction.outlet.sourceEntityId, sourceUrl: extraction.outlet.sourceUrl, canonicalUrl: extraction.canonicalUrl,
+          pageOwnedName: fromPage("outletName"), pageOwnedAddress: fromPage("address"),
+        });
+        const resolved = inspectCandidateOutlet(candidate, [extraction.outlet], extraction, page).resolution;
+        if (!continuity.confirmed || extraction.outlet.sourceEntityId !== bound.sourceEntityId || resolved.confidence !== "HIGH") {
+          return this.unconfirmedOutlet(candidate, request, observedAt, browser);
+        }
+        retainedIdentity = { sourceEntityId: extraction.outlet.sourceEntityId, sourceUrl: extraction.outlet.sourceUrl, entityMatch: resolved };
+        return await this.readMatchedOutlet(candidate, request, session, signal, observedAt, browser, resolved, page, [], bound.sourceUrl);
+      }
       let requestedSearchUrl = tabelogDiscoveryPack.browser!.startupUrl!;
       const listedOutlet = listedTabelogOutlet(candidate);
       let directIdentityVerified = false;
@@ -619,6 +650,12 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
     }
   }
 
+  private unconfirmedOutlet(candidate: RestaurantAvailabilityRequest["candidates"][number], request: RestaurantAvailabilityRequest,
+    observedAt: string, browser: BrowserSessionMetadata) {
+    return this.ground(candidate, request, { candidate, observedAt, entityMatch: { confidence: "LOW", matchedBy: [] },
+      pageState: "EXTRACTION_FAILED", failureCode: "ENTITY_MATCH_UNCERTAIN" }, browser);
+  }
+
   /** Shared request-control and slot tail after either cross-source or native HIGH identity. */
   private async readMatchedOutlet(
     candidate: RestaurantAvailabilityRequest["candidates"][number],
@@ -630,6 +667,7 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
     resolved: TabelogEntityResolution,
     lastOutletPage: BrowserSnapshot | undefined,
     verifiedAlternateUrls: string[],
+    boundSourceUrl?: string,
   ) {
       const sourceOutlet = resolved.outlet;
       if (!sourceOutlet) throw new Error("HIGH Tabelog identity has no outlet");
@@ -641,7 +679,8 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
       let activeIdentity = resolved;
       const activeSource = () => activeIdentity.outlet ? { sourceEntityId: activeIdentity.outlet.sourceEntityId } : {};
       let page = lastOutletPage;
-      if (page?.url !== sourceOutlet.sourceUrl) {
+      const followsBoundOutlet = (snapshot: BrowserSnapshot) => !boundSourceUrl || sameNativeOutletUrl("TABELOG", boundSourceUrl, snapshot.url);
+      if (!page || (boundSourceUrl ? !followsBoundOutlet(page) : page.url !== sourceOutlet.sourceUrl)) {
         await this.executor.navigate({
           source: "TABELOG", stage: "AVAILABILITY", signal, allowedOrigins: ["https://tabelog.com"], session, url: sourceOutlet.sourceUrl, observed: true,
         });
@@ -654,6 +693,7 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
         page = recovered.page;
         if (recovered.entityMatch) activeIdentity = recovered.entityMatch;
       }
+      if (!followsBoundOutlet(page)) return this.unconfirmedOutlet(candidate, request, observedAt, browser);
       const menuReadAt = this.now();
       const menuIdentity = this.options.sourceFactsModel && !hasBotChallenge(page) && !detectExternalReservationRedirect(page)
         ? this.ground(candidate, request, { candidate, observedAt: menuReadAt, ...activeSource(), sourceUrl: page.url,
@@ -671,6 +711,7 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
       {
         page = await this.retryBusyPage(candidate.restaurant.id, session, signal, page, "AVAILABILITY");
         page = await this.executor.settledSnapshot({ source: "TABELOG", stage: "AVAILABILITY", signal, session }, page);
+        if (!followsBoundOutlet(page)) return this.unconfirmedOutlet(candidate, request, observedAt, browser);
         const visibleQueryControls = await session.observeControls?.(tabelogQueryControlHints(page)) ?? [];
         if (tabelogQueryControlsRestricted(page, visibleQueryControls, request.partySize)) {
           return finish({
@@ -688,6 +729,7 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
           completion: current => tabelogAvailabilityCompletion(current, request),
         });
         const querySnapshot = await this.retryBusyPage(candidate.restaurant.id, session, signal, query.snapshot, "AVAILABILITY");
+        if (!followsBoundOutlet(querySnapshot)) return this.unconfirmedOutlet(candidate, request, observedAt, browser);
         const structureChanged = this.vacancyStructureChanged(querySnapshot, request);
         if (structureChanged || !hasTabelogSelectedQuery(querySnapshot, request.date, request.partySize)) return finish({
           candidate, observedAt: this.now(), ...activeSource(), sourceUrl: querySnapshot.url, entityMatch: activeIdentity, pageState: "EXTRACTION_FAILED", failureCode: structureChanged ? "SOURCE_STRUCTURE_CHANGED" : query.reasonCode ?? "REQUEST_SELECTION_UNCONFIRMED", excerpt: pageExcerpt(querySnapshot),
@@ -705,6 +747,7 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
         if (recovered.entityMatch) activeIdentity = recovered.entityMatch;
       }
       if (hasBotChallenge(page)) return finish({ candidate, observedAt: this.now(), ...activeSource(), sourceUrl: page.url, entityMatch: activeIdentity, pageState: "BOT_CHALLENGE", excerpt: pageExcerpt(page) });
+      if (!followsBoundOutlet(page)) return this.unconfirmedOutlet(candidate, request, observedAt, browser);
       if (this.vacancyStructureChanged(page, request)) return finish({
         candidate, observedAt: this.now(), ...activeSource(), sourceUrl: page.url, entityMatch: activeIdentity,
         pageState: "EXTRACTION_FAILED", failureCode: "SOURCE_STRUCTURE_CHANGED", excerpt: pageExcerpt(page),

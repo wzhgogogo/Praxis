@@ -172,3 +172,13 @@ export function verifiedOutletPagesForAvailability(state:NamedState,candidateIds
     });
   });
 }
+
+/** Verified or native entrances that can be rechecked without a name search. */
+export function knownAvailabilityOutletCandidateIds(state:NamedState): Set<string> {
+  const direct = new Set(verifiedOutletPagesForAvailability(state,state.candidates.map(candidate=>candidate.restaurant.id))
+    .filter(page=>page.provider==="TABELOG"||page.provider==="TABLECHECK").map(page=>page.candidateId));
+  for (const { restaurant } of state.candidates) {
+    if (restaurant.sourceIds.tabelogNativeDetailUri || restaurant.sourceIds.tablecheckNativeGuideUri) direct.add(restaurant.id);
+  }
+  return direct;
+}

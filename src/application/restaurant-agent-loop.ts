@@ -21,6 +21,8 @@ import {
 import { defaultBatchDeliveryCandidateIds, defaultBatchHasOnlyNameResolutionRemaining, validateRestaurantAction } from "../domains/restaurant/action-validator.js";
 import { assessRestaurantRead, canSettlePageQuestion, restaurantInvestigationReadRunId, restaurantPresentableCandidateIds } from "../domains/restaurant/read-assessment.js";
 import { restaurantReadStopIsSystem } from "../domains/restaurant/read-loop-termination.js";
+import { knownAvailabilityOutletCandidateIds } from "../domains/restaurant/named-outlet-resolution.js";
+import { observedCandidateAvailabilityPath } from "../domains/restaurant/candidate-read-observations.js";
 import type {
   RestaurantAgentLoopTermination,
   RestaurantCommand,
@@ -36,6 +38,18 @@ import type {
 } from "../infrastructure/postgres/restaurant-agent-trajectory-store.js";
 import { RestaurantExecutionRouter } from "./restaurant-execution-router.js";
 import { userBookingCandidate, type UserBookingSelectionRequest } from "./restaurant-user-booking-selection.js";
+
+function firstVisitRecheckCandidateIds(state: RestaurantTaskState, now: string): string[] {
+  if (!state.reusingVisitCandidates || state.intentDraft?.target?.goal !== "AVAILABILITY" || Object.keys(state.availabilityChecks).length) return [];
+  const first = assessRestaurantRead(state, now).checkableCandidateIds.slice(0, 2);
+  const knownOutlets = knownAvailabilityOutletCandidateIds(state);
+  const prefix: string[] = [];
+  for (const id of first) {
+    if (!knownOutlets.has(id) && observedCandidateAvailabilityPath(state.readEvidence, id, now) !== "DIRECT_SOURCE_PAGE") break;
+    prefix.push(id);
+  }
+  return prefix.length ? prefix : first;
+}
 
 export interface RestaurantAgentLoopRuntime {
   listEvents(taskId: string): Promise<readonly EventEnvelope<RestaurantEvent>[]>;
@@ -327,9 +341,7 @@ export class RestaurantAgentLoopCoordinator {
       }
       const context = projectRestaurantAgentContext(snapshot.domainState, this.clock.now().toISOString(),{ remainingAutomaticMs: Math.max(0, deadlineAt.valueOf() - this.clock.now().valueOf()) });
       const slotRefreshCandidateId = snapshot.domainState.slotRefreshCandidateId;
-      const reused = snapshot.domainState.reusingVisitCandidates && snapshot.domainState.intentDraft?.target?.goal==="AVAILABILITY"
-        && !Object.keys(snapshot.domainState.availabilityChecks).length
-        ? assessRestaurantRead(snapshot.domainState,this.clock.now().toISOString()).checkableCandidateIds.slice(0,2) : [];
+      const reused = firstVisitRecheckCandidateIds(snapshot.domainState, this.clock.now().toISOString());
       const checkIds = slotRefreshCandidateId ? [slotRefreshCandidateId] : reused;
       const decision = checkIds.length
         ? {status:"PROPOSED" as const,action:{type:"CHECK_AVAILABILITY" as const,candidateIds:checkIds},

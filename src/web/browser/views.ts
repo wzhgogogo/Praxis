@@ -44,10 +44,10 @@ export function renderProgress(){
  const view=state.deferredView?.view??state.view;
  const pending=state.pendingCase,preview=state.preview,r=view?.restaurant,p=r?.progress??{active:false,stopped:false};
  const newerSnapshot=!!state.deferredView&&view!.case.taskVersion>(state.view?.case.taskVersion??-1);
- const updating=!!state.updating&&(p.stage==='UNDERSTANDING'||!p.active&&!newerSnapshot);
+ const updating=!!state.updating&&(p.stage==='UNDERSTANDING'||!newerSnapshot);
  const understanding=p.stage==='UNDERSTANDING'||!p.stage&&view?.case.phase==='UNDERSTANDING';
  const active=updating||!!pending||!!preview||understanding||!!(p.active&&!p.stopped&&!['MODEL_FAILURE','NO_QUALIFIED_RESULTS','ALL_SOURCES_FAILED','OTHER_FAILURE'].includes(r?.readStatus.kind??'PENDING'));
- const hasCard=p.stage!=='FINDING'&&!understanding&&!pending&&state.ui.view==='CANDIDATES'&&(!preview||preview.phase==='card')&&!!candidate();
+ const hasCard=!state.updating&&p.stage!=='FINDING'&&!understanding&&!pending&&state.ui.view==='CANDIDATES'&&(!preview||preview.phase==='card')&&!!candidate();
  show('progress',active);$('progress').classList.toggle('has-card',hasCard);$('brand').classList.toggle('working',active);show('stop',!pending&&!preview&&!!p.active&&active);$('stop').disabled=state.blocked;
  text('stop',hasCard?'Stop searching':'Stop');
  if(!active)return;
@@ -362,13 +362,19 @@ export function render(){
   }
   reconcileSlot();
   renderCaseTitle(requireView().case.title,requireView().case.caseId);const savedCount=(r.shortlistCandidateIds||[]).length;text('saved-count',savedCount);show('saved-count',savedCount>0);$('saved').setAttribute('aria-label',savedCount>0?'Saved '+savedCount:'Saved');
-  renderConditions();renderChanges();renderProgress();const end=mode==='CANDIDATES'&&state.ui.atEnd&&!r.progress.active&&requireView().case.phase==='PRESENT_RESULTS';
-  show('candidate-panel',mode==='CANDIDATES'&&!!candidate()&&!end&&(!state.preview||state.preview.phase==='card'));show('batch-end',!!end);show('details',mode==='DETAILS'&&!!candidate());show('saved-panel',mode==='SAVED');show('saved',mode!=='SAVED');conditionRow.hidden=['SAVED','HANDOFF'].includes(mode);conditionRow.style.visibility=mode==='CANDIDATES'&&(state.preview&&state.preview.phase==='understanding'||!candidate()&&!$('request-conditions').childElementCount&&(r.progress.active||requireView().case.phase==='UNDERSTANDING'))?'hidden':'';show('handoff',mode==='HANDOFF'&&!!candidate());
+  const replacingResults=!!state.updating;
+  renderConditions();renderChanges();renderProgress();
+  if(replacingResults)show('revision-changes',false);
+  const end=!replacingResults&&mode==='CANDIDATES'&&state.ui.atEnd&&!r.progress.active&&requireView().case.phase==='PRESENT_RESULTS';
+  show('candidate-panel',!replacingResults&&mode==='CANDIDATES'&&!!candidate()&&!end&&(!state.preview||state.preview.phase==='card'));show('batch-end',end);show('details',!replacingResults&&mode==='DETAILS'&&!!candidate());show('saved-panel',mode==='SAVED');show('saved',mode!=='SAVED');conditionRow.hidden=['SAVED','HANDOFF'].includes(mode);conditionRow.style.visibility=mode==='CANDIDATES'&&(state.preview&&state.preview.phase==='understanding'||!candidate()&&!$('request-conditions').childElementCount&&(r.progress.active||requireView().case.phase==='UNDERSTANDING'))?'hidden':'';show('handoff',!replacingResults&&mode==='HANDOFF'&&!!candidate());
   $('find-more').disabled=state.blocked;
-  if(mode==='CANDIDATES'&&!end)renderCard();if(mode==='DETAILS')renderDetails();if(mode==='SAVED')renderSaved();if(mode==='HANDOFF')renderHandoff();renderPhotos();
+  if(!replacingResults){
+    if(mode==='CANDIDATES'&&!end)renderCard();if(mode==='DETAILS')renderDetails();if(mode==='SAVED')renderSaved();if(mode==='HANDOFF')renderHandoff();
+  }
+  renderPhotos();
   renderReadState(!!end);
   const pilotCase = requireView().case;
-  pilotView(mode!=="CANDIDATES" ? mode : end ? "END" : r.progress.active ? "READING" : !$("empty-state").hidden ? "EMPTY" : "CANDIDATES",pilotCase.caseId);
+  pilotView(replacingResults ? "READING" : mode!=="CANDIDATES" ? mode : end ? "END" : r.progress.active ? "READING" : !$("empty-state").hidden ? "EMPTY" : "CANDIDATES",pilotCase.caseId);
   renderPilotBookingFeedback(pilotCase.caseId);
   const busy=!!(pending||state.preview||state.sending||state.researching||state.blocked||r.progress.active||['UNDERSTANDING','SEARCHING'].includes(requireView().case.phase));
   const clarifying=!busy&&mode==='CANDIDATES'&&requireView().case.phase==='NEEDS_INPUT';
@@ -380,7 +386,10 @@ export function render(){
   const area=r.intentDraft?.area,needsLocation=!!area&&area.query.trim().toLocaleLowerCase('en-US')==='nearby'&&!area.coordinates;
   show('use-location',mode==='CANDIDATES'&&!busy&&((r.missingRequiredFields||[]).includes('location')||needsLocation));
   $('use-location').disabled=!!state.locating;
-  if(mode!=='CANDIDATES')for(const id of ['progress','empty-state','understanding-error','partial-source-note','messages','use-location'])show(id,false);
+  if(mode!=='CANDIDATES'){
+    if(!replacingResults)show('progress',false);
+    for(const id of ['empty-state','understanding-error','partial-source-note','messages','use-location'])show(id,false);
+  }
   show('mode-note',requireView().mode==='FIXTURE');text('mode-note','Fixture only. No real availability or reservations.');savePosition();clearTimeout(state.expiry);
   const expiry=Object.values(r.availability).flat().map((o)=>Date.parse(o.displayExpiresAt??'')).filter(t=>t>Date.now()).sort((a,b)=>a-b)[0];if(expiry)state.expiry=setTimeout(()=>{reconcileSlot();render();},Math.min(expiry-Date.now()+10,2147483647));show('feedback',state.feedbackPrompts.has(requireView().case.caseId));syncComposerPlaceholder();
 }
