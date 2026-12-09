@@ -322,3 +322,11 @@ EDIT 从用户提交计时，首卡与批次只归属本轮已提交的新调查
 EDIT 保留当前卡片的展示顺序，历史交付店的单次瞬态失败不丢优先级，无有效订位入口的店沉底。查位顺序与发现顺序分别保留，Find more 的拒绝返回当前合法候选。代码直接执行唯一合法收尾或已确定全量的交付，超出目标的候选仍由模型选择。
 
 Browser Decision Prompt 29 按实际可读操作压缩目标。Agent Context 18 / Prompt 34 将候选的稳定字段按发现顺序放在动态 `candidateStates` 之前。工作区收紧输入框反馈和 Handoff。所选时段、餐价、套餐、卡片要求、取消与平台费在同一确认单呈现。引用保留在 Source。[验收记录](TEST-LOG.md#phase-3e-3b-2-20261209)
+
+<a id="phase-3e-3b-3-web-ux-20261209"></a>
+
+## 2026-12-09 · Phase 3e-3b-3 Web 视觉基线与刷新反馈
+
+基于 `add810a49d4a53efbf8c514ae018e44bb56f28c8` 在独立工作树开发。视觉规范新增硬 Token 表，AGENTS.md 要求关键对齐、换行与防溢出有 Chromium 几何断言。工作区样式移到 `workspace-styles.ts`，由原模板继续内联。样式保留原层叠顺序。Saved、已问条目、移除列表和 Handoff 共用已有浅灰底、14px 圆角，保留各视图原有内边距。
+
+主卡可刷新时使用 `Check availability`，Handoff 使用 `Check availability again`。等待期间两处都显示 `Rechecking` 和右侧白圈，沿用原单店刷新链路。输入框预留透明边框，空闲聚焦时显示同色系流光，减少动态效果时用固定细边，发送时保留原忙碌提示。[验收记录](TEST-LOG.md#phase-3e-3b-3-web-ux-20261209)

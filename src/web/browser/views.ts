@@ -114,7 +114,12 @@ function distanceLabel(distance: NonNullable<Candidate['distanceObservation']>, 
  }
  return `${meters} m away`;
 }
-export function renderCard(){renderDelivery();const c=candidate();if(!c)return;const id=c.restaurant.id,r=requireView().restaurant,offer=offerFor(id), eligible=ids().includes(id), available=eligible&&freshOffers(id)[0],expired=availabilityExpired(id),unavailable=bookingUnavailable(id);const card=$('candidate-card'),changed=card.dataset.candidateId!==id;card.dataset.candidateId=id;text('restaurant-name',c.restaurant.outletName);text('restaurant-initial',Array.from(c.restaurant.outletName)[0]||'');const facts=[c.restaurant.address.replace(/^Japan,\s*/i,'').replace(/^(?:〒\s*)?\d{3}-?\d{4}\s*/,'')];if(c.distanceObservation)facts.push(distanceLabel(c.distanceObservation,r));if(offer&&offer.price)facts.push(money(offer.price.amount)+(offer.price.basis==='PER_PERSON'?' per guest':''));$('key-facts').replaceChildren(...facts.map((v,i)=>element('span',v,i===0?'address-line':undefined)));$('availability').dataset.status=unavailable?'unavailable':available?'available':'unknown';text('availability-status',unavailable?'No availability':available?displayDate(available.dateTime):expired?'Expired':'Not checked');text('recommendation',(c.matchReasons||[]).find(reason=>!reason.startsWith('Address explicitly matches requested area:')&&!reason.startsWith('Source coordinates within'))||'');renderSourceCategories(id);const saved=(r.shortlistCandidateIds||[]).includes(id);$('bookmark').disabled=!canShortlist();$('bookmark').setAttribute('aria-pressed',String(saved));$('bookmark').setAttribute('aria-label',saved?'Remove from saved':'Save for later');const n=ids().indexOf(id);text('card-counter',n>=0?(n+1)+' of '+ids().length:'');show('card-counter',true);$('card-counter').style.visibility=!r.progress.active&&!state.preview?'visible':'hidden';$('previous').disabled=n<=0;$('next').disabled=n<0||(n>=ids().length-1&&(r.progress.active||requireView().case.phase!=='PRESENT_RESULTS'));$('choose').disabled=state.blocked||!!state.ui.reconfirmSlot||needsSlotReselection(id)||!!state.preparing||!eligible||unavailable||!!state.ui.selectedSlot&&!!available&&!offer||bookingNeedsRefresh(id)&&!canRefresh();$('choose').setAttribute('aria-busy',String(!!state.preparing));if(changed&&!matchMedia('(prefers-reduced-motion: reduce)').matches)card.animate([{opacity:0},{opacity:1}],{duration:180,easing:'ease-out'});}
+export function renderCard(){renderDelivery();const c=candidate();if(!c)return;const id=c.restaurant.id,r=requireView().restaurant,offer=offerFor(id), eligible=ids().includes(id), available=eligible&&freshOffers(id)[0],expired=availabilityExpired(id),unavailable=bookingUnavailable(id);const card=$('candidate-card'),changed=card.dataset.candidateId!==id;card.dataset.candidateId=id;text('restaurant-name',c.restaurant.outletName);text('restaurant-initial',Array.from(c.restaurant.outletName)[0]||'');const facts=[c.restaurant.address.replace(/^Japan,\s*/i,'').replace(/^(?:〒\s*)?\d{3}-?\d{4}\s*/,'')];if(c.distanceObservation)facts.push(distanceLabel(c.distanceObservation,r));if(offer&&offer.price)facts.push(money(offer.price.amount)+(offer.price.basis==='PER_PERSON'?' per guest':''));$('key-facts').replaceChildren(...facts.map((v,i)=>element('span',v,i===0?'address-line':undefined)));$('availability').dataset.status=unavailable?'unavailable':available?'available':'unknown';text('availability-status',unavailable?'No availability':available?displayDate(available.dateTime):expired?'Expired':'Not checked');text('recommendation',(c.matchReasons||[]).find(reason=>!reason.startsWith('Address explicitly matches requested area:')&&!reason.startsWith('Source coordinates within'))||'');renderSourceCategories(id);const saved=(r.shortlistCandidateIds||[]).includes(id);$('bookmark').disabled=!canShortlist();$('bookmark').setAttribute('aria-pressed',String(saved));$('bookmark').setAttribute('aria-label',saved?'Remove from saved':'Save for later');const n=ids().indexOf(id);text('card-counter',n>=0?(n+1)+' of '+ids().length:'');show('card-counter',true);$('card-counter').style.visibility=!r.progress.active&&!state.preview?'visible':'hidden';$('previous').disabled=n<=0;$('next').disabled=n<0||(n>=ids().length-1&&(r.progress.active||requireView().case.phase!=='PRESENT_RESULTS'));
+ const choose=$('choose'),needsRefresh=bookingNeedsRefresh(id),refreshable=canRefresh(),rechecking=state.preparing?.id===id;
+ text('choose-title',rechecking?'Rechecking':needsRefresh&&refreshable?'Check availability':"Let's book");
+ choose.disabled=state.blocked||!!state.ui.reconfirmSlot||needsSlotReselection(id)||!!state.preparing||!eligible||unavailable||!!state.ui.selectedSlot&&!!available&&!offer||needsRefresh&&!refreshable;
+ choose.setAttribute('aria-busy',String(rechecking));
+ if(changed&&!matchMedia('(prefers-reduced-motion: reduce)').matches)card.animate([{opacity:0},{opacity:1}],{duration:180,easing:'ease-out'});}
 interface AboutReading {
  url:string;
  readAt?:string;
@@ -275,7 +280,8 @@ export function renderReadState(end:boolean){
 }
 export function renderHandoff(){
   const c=candidate();if(!c)return;
-  const h=currentHandoff(),source=sourceFor(c.restaurant.id);
+  const rechecking=state.preparing?.id===c.restaurant.id;
+  const h=rechecking?undefined:currentHandoff(),source=sourceFor(c.restaurant.id);
   text('handoff-name',c.restaurant.outletName);
   const slots=handoffs(),selector=$('handoff-slot');show('handoff-confirmation',slots.length>0);selector.disabled=state.blocked||!!state.preparing||!!h&&slots.length<=1;
   selector.replaceChildren(...slots.map(slot=>{const offer=(requireView().restaurant.availability[c.restaurant.id]||[]).find(o=>o.id===slot.offerId);const option=element('option',offer?availabilityTime(offer.dateTime,slots.length===1)+' · '+offer.partySize+(offer.partySize===1?' guest':' guests'):slot.continueLabel);option.value=slot.offerId;return option;}));
@@ -286,8 +292,11 @@ export function renderHandoff(){
   show('handoff-price-row',!!price&&!planName);text('handoff-price',planName?'':priceLabel);
   selector.onchange=()=>{const offer=freshOffers(c.restaurant.id).find(o=>o.id===selector.value);if(offer){selectSlot(offer);savePosition();renderHandoff();}};
   const refreshable=canRefresh(),refresh=refreshable&&bookingNeedsRefresh(c.restaurant.id);
-  show('departure',!!h||refresh);show('departure-fields',!!h);show('handoff-unavailable',!h&&!refresh);
-  if(!h&&refresh){text('departure-title','Check availability again');$('departure').href='#';}
+  const departure=$('departure');
+  departure.setAttribute('aria-busy',String(rechecking));
+  departure.setAttribute('aria-disabled',String(rechecking));
+  show('departure',!!h||refresh||rechecking);show('departure-fields',!!h);show('handoff-unavailable',!h&&!refresh&&!rechecking);
+  if(rechecking||!h&&refresh){text('departure-title',rechecking?'Rechecking':'Check availability again');departure.href='#';}
   show('verification-hint',!!h&&!!h.verificationHint&&!['Check date and guests','Check date and guests on the website'].includes(h.verificationHint));
   if(h){
     const parts=h.continueLabel.split(' — ');

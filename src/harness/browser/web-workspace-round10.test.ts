@@ -131,6 +131,7 @@ for (const entry of ["handoff", "card", "renewed"] as const) {
       const time = page.getByRole("button", { name: "Time 19:00 on Mon, Nov 2", exact: true });
       assert.equal(await time.getAttribute("aria-pressed"), "true");
       assert.equal(await choose.isEnabled(), true);
+      assert.equal(await choose.innerText(), "Let's book");
       await page.getByRole("button", { name: "Time 19:30 on Mon, Nov 2", exact: true }).click();
       const departure = page.locator("#departure");
       if (entry !== "card") {
@@ -138,11 +139,61 @@ for (const entry of ["handoff", "card", "renewed"] as const) {
         assert.match(await departure.getAttribute("href") ?? "", /start_time=19%3A30/);
       }
       await expire(page, host, before, candidateId);
-      if (entry !== "card") assert.equal(await page.locator("#departure-title").innerText(), "Check availability again");
+      const action = entry === "card" ? choose : departure;
+      assert.equal(await action.innerText(), entry === "card" ? "Check availability" : "Check availability again");
+      const spinner = action.locator(".recheck-spinner");
+      assert.equal(await spinner.isVisible(), false);
+      const expiredSize = await action.evaluate(button => {
+        const { width, height } = button.getBoundingClientRect();
+        return { width, height };
+      });
+      const output = process.env.KEENWAY_3E_3B_3_VISUAL_OUTPUT;
+      if (entry === "card") await captureWorkspaceScreenshot(page, output, "card-expired-390");
+
       options.multiSlot = retainsSlot;
+      host.hold(candidateId);
       const refreshed = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/refresh"));
-      await (entry === "card" ? choose : departure).click();
-      assert.equal((await refreshed).status(), 200);
+      try {
+        await action.click();
+        assert.equal((await refreshed).status(), 200);
+        await host.waitForCheck();
+        await spinner.waitFor();
+        assert.equal(await action.innerText(), "Rechecking");
+        assert.equal(await action.getAttribute("aria-busy"), "true");
+        const layout = await action.evaluate(button => {
+          const label = button.querySelector("span:first-child")!;
+          const spinner = button.querySelector<HTMLElement>(".recheck-spinner")!;
+          const range = document.createRange();
+          range.selectNodeContents(label);
+          const labelBox = range.getBoundingClientRect();
+          const spinnerBox = spinner.getBoundingClientRect();
+          const buttonBox = button.getBoundingClientRect();
+          return {
+            width: buttonBox.width,
+            height: buttonBox.height,
+            lines: range.getClientRects().length,
+            inBounds: labelBox.left >= buttonBox.left && spinnerBox.right <= buttonBox.right,
+            gap: (spinnerBox.left + spinnerBox.right) / 2 - spinner.offsetWidth / 2 - label.getBoundingClientRect().right,
+            centerDelta: Math.abs((spinnerBox.top + spinnerBox.bottom) / 2 -
+              (label.getBoundingClientRect().top + label.getBoundingClientRect().bottom) / 2),
+            textColor: getComputedStyle(label).color,
+            spinnerColor: getComputedStyle(spinner).borderTopColor,
+            spinnerSize: [spinner.offsetWidth, spinner.offsetHeight],
+            animation: getComputedStyle(spinner).animationName,
+          };
+        });
+        assert.ok(Math.abs(layout.width - expiredSize.width) <= 0.5 && Math.abs(layout.height - expiredSize.height) <= 0.5);
+        assert.equal(layout.lines, 1);
+        assert.equal(layout.inBounds, true);
+        assert.ok(Math.abs(layout.gap - 8) <= 0.5 && layout.centerDelta <= 1, JSON.stringify(layout));
+        assert.equal(layout.textColor, "rgb(255, 255, 255)");
+        assert.equal(layout.spinnerColor, "rgb(255, 255, 255)");
+        assert.deepEqual(layout.spinnerSize, [14, 14]);
+        assert.equal(layout.animation, "control-spin");
+        if (entry !== "renewed") await captureWorkspaceScreenshot(page, output, entry + "-rechecking-390");
+      } finally {
+        host.release();
+      }
       if (retainsSlot) {
         await page.waitForFunction(() => document.getElementById("departure")?.getAttribute("href")?.includes("start_time=19%3A30"));
         assert.equal(await page.locator("#handoff").isVisible(), true);
@@ -1938,6 +1989,7 @@ for(const width of [1440,390,375]) test(`Phase 3e-3b-2 r3 Chromium ${width}: sin
     await source.click();
     await assertRefundSingleLine(page);
     await captureWorkspaceScreenshot(page,output,`handoff-single-${width}`);
+    if (width===390) await captureWorkspaceScreenshot(page,process.env.KEENWAY_3E_3B_3_VISUAL_OUTPUT,"handoff-single-390");
   },width!==1440);
 });
 
@@ -1995,16 +2047,53 @@ for(const width of [1440,390,375]) test(`Phase 3e-3b-2 Chromium ${width}: confir
     await captureWorkspaceScreenshot(page,output,`handoff-compact-${width}`);
     await page.locator("#handoff-back").click();
     const messageBox=page.locator("#message"),composer=page.locator("#composer"),send=page.locator("#send");
+    const appearance=()=>composer.evaluate(el=>{
+      const box=el.getBoundingClientRect(),style=getComputedStyle(el);
+      return {
+        width:box.width,height:box.height,background:style.backgroundColor,
+        gradient:style.backgroundImage,animation:style.animationName,duration:style.animationDuration,
+        borderColor:style.borderTopColor,
+      };
+    });
+    const idle=await appearance();
+    const assertStable=(current:typeof idle)=>{
+      assert.ok(Math.abs(current.width-idle.width)<=0.5 && Math.abs(current.height-idle.height)<=0.5,
+        JSON.stringify({idle,current}));
+    };
+    assert.equal(idle.animation,"none");
+    assert.equal(idle.background,"rgb(255, 255, 255)");
+    await page.emulateMedia({reducedMotion:"no-preference"});
+    await messageBox.focus();
+    const focused=await appearance();
+    assertStable(focused);
+    assert.equal(focused.animation,"composer-shimmer");
+    assert.equal(focused.duration,"5.5s");
+    assert.match(focused.gradient,/linear-gradient\(rgb\(255, 255, 255\).*conic-gradient/);
+    if (width!==375) await captureWorkspaceScreenshot(page,process.env.KEENWAY_3E_3B_3_VISUAL_OUTPUT,"composer-focus-"+width);
+    await page.emulateMedia({reducedMotion:"reduce"});
+    const reduced=await appearance();
+    assertStable(reduced);
+    assert.equal(reduced.animation,"none");
+    assert.equal(reduced.gradient,"none");
+    assert.equal(reduced.borderColor,"rgb(170, 182, 253)");
+    await page.emulateMedia({reducedMotion:"no-preference"});
     await messageBox.fill(message);
-    assert.equal(await composer.evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(255, 255, 255)");
-    await page.waitForFunction(()=>getComputedStyle(document.querySelector("#composer")!).boxShadow.includes("170, 182, 253"));
     try{
-      await send.click();
+      await messageBox.press("Enter");
       await page.locator('#composer[data-busy="true"]').waitFor();
       assert.equal(await messageBox.getAttribute("placeholder"),"Updating your plan…");
       assert.equal(await messageBox.inputValue(),"");
       await page.waitForFunction(()=>getComputedStyle(document.querySelector("#composer")!).backgroundColor==="rgb(245, 246, 249)");
-      assert.equal(await send.evaluate(el=>getComputedStyle(el,"::after").borderTopColor),"rgb(255, 255, 255)");
+      const busy=await appearance();
+      assertStable(busy);
+      assert.equal(busy.animation,"none");
+      assert.equal(busy.gradient,"none");
+      assert.equal(busy.background,"rgb(245, 246, 249)");
+      const iconSpinner=await send.evaluate(el=>{
+        const style=getComputedStyle(el,"::after");
+        return { color:style.borderTopColor,position:style.position,hiddenText:getComputedStyle(el).color };
+      });
+      assert.deepEqual(iconSpinner,{color:"rgb(255, 255, 255)",position:"absolute",hiddenText:"rgba(0, 0, 0, 0)"});
     }finally{semantic.release();}
   },width!==1440);
 });

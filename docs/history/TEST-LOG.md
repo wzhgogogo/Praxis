@@ -906,3 +906,26 @@ phase_ms 为理解、发现、查位，耗时单位为毫秒。SNAPSHOT 和 SESS
 L2 的 390×844 真数据 Handoff 图未产出。截图脚本在移动视口尝试直接点折叠侧栏中的 Case，三次均超时。原内存 Case 随服务关闭，未重跑第二个 Live Case。离线复现确认先打开 `#menu` 可进入 Handoff，见 `mobile-capture-sidebar.log`。
 
 回执为 `l1-local-result.json`、`l1-cloudflare-result.json` 和 `l2-result.json`，均保存在 `.eval-artifacts/local/phase-3e-3b-2-r3-20261209/`。本次执行的工具脚本 SHA-256 为 `4e2c53f0c596b7882faa98537ba60ac8164aca8a33275fd39faee666155b7369`。
+
+<a id="phase-3e-3b-3-web-ux-20261209"></a>
+
+## 2026-12-09 · Phase 3e-3b-3 Web 视觉基线与刷新反馈验收
+
+基线 `add810a49d4a53efbf8c514ae018e44bb56f28c8`。本轮使用本地 Chromium、fixture、PGlite 和离线录制。真实供应商调用为 0。
+
+| 验证 | 结果 |
+| --- | --- |
+| CSS 拆分 | Chromium 对照的 357 条原规则在还原等值 Token 后保持同序等价。独立 CSS 请求为 0。 |
+| 刷新 | 主卡和 Handoff 验证过期与等待文案、白圈在文案右侧、14px 大小及固定按钮宽高。继续覆盖原时段续用、重新选择和只请求目标店。 |
+| 输入框 | 1440×900、390×844 和 375×812 验证默认、聚焦和忙碌态宽高差均不超过 0.5px。空闲聚焦运行 5.5 秒动画，减少动态效果时静态显示同色边框，忙碌时保留灰底、占位文案和 Send 居中白圈。 |
+| 视觉差分 | 单时段、多时段、精简和普通单语共 10 张基线对照，Handoff 内容区像素差为 0。两张桌面全图的侧栏圆角边缘各有 1 个像素差，最大色值差为 1。390×844 单时段全图像素差为 0。 |
+| 图库复验 | 首轮全量有 1 条原生滚动用例超时，单独运行可复现且 `main` 对照通过。将 1.5px 边框放入既有输入框内边距后，同一用例定向及全量均通过。 |
+
+| 门禁 | 结果 |
+| --- | --- |
+| `check:worktree`、`typecheck`、`arch:check`、`build`、`git diff --check` | 通过 |
+| `npm test` | 2068/2068 |
+| `npm run test:browser:fixture` | Chromium 594/594，G6 160/160 |
+| 最终定向 Chromium | 11/11 |
+
+六张交付截图、原始门禁日志及基线比较数据保存在 `.eval-artifacts/local/phase-3e-3b-3-web-ux-20261209/`。

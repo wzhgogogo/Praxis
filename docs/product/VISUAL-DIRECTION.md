@@ -1,14 +1,27 @@
 # Keenway Web visual direction
 
 - Status: Accepted
-- Document revision: 1.0
-- Last updated: 2026-12-02
+- Document revision: 1.1
+- Last updated: 2026-12-09
 - Source of truth for: current English Web presentation
 - Related ADRs: [ADR-0049](../decisions/0049-source-bound-b1-booking-handoff.md) · [ADR-0050](../decisions/0050-two-line-handoff-presentation.md)
 - Related documents: [User flows](USER-FLOWS.md) · [Workspace](../architecture/AGENT-GATEWAY-AND-WORKSPACE.md)
 - Evidence status: current source contract. See [STATUS](../STATUS.md) and the validation ledger for verified scope. Native-device keyboard, zoom and other device-specific behavior have a separate acceptance scope.
 
 Historical originals: [Round 6–28 specification](../superseded/product/VISUAL-DIRECTION-ARCHIVE-20261202.md) · [pre-DM Sans direction](../history/VISUAL-DIRECTION-BEFORE-DM-SANS-20261117.md).
+
+## Hard Design Tokens & Prohibitions
+
+Use this table as the design baseline for every Web view. Apply existing, explicitly approved responsive and accessibility treatments where documented.
+
+| Area | Required |
+| --- | --- |
+| Typography | Use locally served DM Sans via `--ui-font`. Body text is `15px`. Helper text, confirmation panels and capsules are `13px`. Main headings are `24px` and card titles are `20px`. |
+| Color | Surface `#fff`, secondary surface `--fill: #F5F6F9`, primary text `--ink: #15172B`, secondary text `--ink-3: #5F6275`, dividers `--line: #E3E5EC` and brand `--brand: #3D5AFE`. |
+| Radius and spacing | White cards use `24px` radius and `padding: 16px`. Secondary pale-gray panels use `14px` radius and `padding: 14px 16px`. Divide groups with `.5px solid var(--line)`. |
+| Key-value tables | Use a single pair of alignment axes per card. Left labels use `var(--ink-3)` and weight `400`. Right values use `var(--ink)` and weight `600`. A single row must use the same value styling as its neighbors. |
+| Language | Translate foreign-language source text for the English-facing main card and confirmation panel. Keep untranslated source wording, such as Japanese cancellation text, inside the collapsed Source disclosure. |
+| Prohibitions | Approval is required for a new color, corner radius or font-weight exception. White capsules are reserved for interactive controls. |
 
 ## Foundations and public entry
 
@@ -40,8 +53,8 @@ Historical originals: [Round 6–28 specification](../superseded/product/VISUAL-
 - Group quotations by exact source URL and read time, retaining the original text, language, qualifiers, and provenance. Collapse Source initially. Opening disclosures keeps their horizontal origin and summary position, relative to the sheet for bottom dialogs. A group owns the frame and padding. Each source footer uses the source label and Tokyo date when known. Legacy ambiguous time stays undated. Keep merchant credit links legible and avoid redundant headings or identical quote text.
 - Show structured price or condition text with its attached source. Render longer materially distinct quotations as originals. Compact provenance-only material retains its source footer. A category summary is redundant only when its full normalized text is already visibly quoted. Removed-result names use verified human-facing links when available.
 - Answer sheets retain the drag handle, place/close header, question and bottom safe-area clearance. Answer wording and quoting are governed by [ADR-0046](../decisions/0046-observed-actions-and-source-quoted-answers.md).
-- Use a white composer and a thin `#AAB6FD` focus border. The sending state uses `#F5F6F9` with the updating placeholder and white spinner.
-- Refresh availability appears on demand only in the applicable availability path. Handoff uses one 14px pale gray confirmation panel. Reservation uses an aligned row. The selected meal price appears with the Plan cue when a plan is present, with only the price basis shown if the plan name contains the same amount. Otherwise the price has a separate aligned row. Hairlines divide the reservation, restaurant terms, and platform fee groups when present. Show a single time as plain text and multiple times in a dropdown. Give Plan, the plain-text card requirement, and Cancellation their own labels. For a verified bilingual conflict, align “Differs by language” with Cancellation and style it like the other right-column values. Show both source summaries in English, with the English page first. Keep the Japanese wording in the Source disclosure. Show Source below the panel when citations exist and align its left edge with the confirmation labels. Use the same 13px text scale for confirmation labels, notes and Source. Center the departure button and its hints. The feedback dialog has a centered title and centered Yes / Not yet controls with upper-right Close. Interaction and authority rules are defined in [User flows](USER-FLOWS.md).
+- Reserve a transparent `1.5px` composer border. While focused and idle, use the approved blue-violet palette (`#E8ECFF`, `#AAB6FD`, `#3D5AFE`) for a subtle 5.5-second border animation. For reduced motion, use a static `#AAB6FD` border. Sending keeps the `#F5F6F9` surface, updating placeholder and centered white icon spinner.
+- For refreshable expired availability, show “Check availability” on the card or “Check availability again” in Handoff. During the refresh, show “Rechecking” with a 14px white spinner to its right and keep the action dimensions stable. Handoff uses one 14px pale gray confirmation panel. Reservation uses an aligned row. The selected meal price appears with the Plan cue when a plan is present, with only the price basis shown if the plan name contains the same amount. Otherwise the price has a separate aligned row. Hairlines divide the reservation, restaurant terms, and platform fee groups when present. Show a single time as plain text and multiple times in a dropdown. Give Plan, the plain-text card requirement, and Cancellation their own labels. For a verified bilingual conflict, align “Differs by language” with Cancellation and style it like the other right-column values. Show both source summaries in English, with the English page first. Keep the Japanese wording in the Source disclosure. Show Source below the panel when citations exist and align its left edge with the confirmation labels. Use the same 13px text scale for confirmation labels, notes and Source. Center the departure button and its hints. The feedback dialog has a centered title and centered Yes / Not yet controls with upper-right Close. Interaction and authority rules are defined in [User flows](USER-FLOWS.md).
 
 ## 第一段验收与停止点
 

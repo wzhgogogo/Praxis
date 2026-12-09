@@ -24,6 +24,7 @@
 ## 强制边界
 
 - Web 前端不得持有或调用 DeepSeek、Google Maps、预约平台及其他生产 Secret。
+- 涉及 Web UI 样式或布局时，核对 [VISUAL-DIRECTION.md 的硬 Token 表](docs/product/VISUAL-DIRECTION.md#hard-design-tokens--prohibitions)。未经授权不得新增颜色、圆角或字重特例。新增或修改的关键对齐、折行和防溢出须补 Chromium 几何断言（`getBoundingClientRect`）。
 - 模型输出不得直接改变 Task State，不得直接执行预约、购买、取消、支付或其他副作用动作。
 - 没有通过 Policy Engine 且没有有效 Authorization，不得执行外部写操作。
 - Task Runtime 不得依赖具体 Domain；Domain 之间不得直接依赖。
