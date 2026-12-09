@@ -299,7 +299,7 @@ test("BrowserTaskExecutor exposes an ordinary observed query submit only in an i
   const unguardedExecutor = new BrowserTaskExecutor({ openSession: async () => unguarded }, { maxAutomaticElapsedMs: 300_000, maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24,
     modelDecision: { async decide(value) {
       const target = value.observation.targets.find(item => item.label === "Find availability");
-      assert.deepEqual(target?.availableActions, []);
+      assert.equal(target?.availableActions, undefined);
       return { type: "REQUEST_HUMAN_HELP", reason: "No installed request boundary." };
     } },
   });
@@ -344,7 +344,7 @@ test("BrowserTaskExecutor keeps an observed sensitive submit unavailable even in
   const executor = new BrowserTaskExecutor({ openSession: async () => session }, { maxAutomaticElapsedMs: 300_000, maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24,
     modelDecision: { async decide(value) {
       const target = value.observation.targets.find(item => item.label === "Reserve table");
-      assert.deepEqual(target?.availableActions, []);
+      assert.equal(target?.availableActions, undefined);
       return { type: "REQUEST_HUMAN_HELP", reason: "Sensitive intent remains unavailable." };
     } },
   });
@@ -429,6 +429,7 @@ test("BrowserTaskExecutor identifies an operation ceiling before a denied next o
   const actionAcquired = await actionExecutor.acquire(signal, "TABLECHECK", "AVAILABILITY");
   const actionResult = await actionExecutor.runSkill({ ...input(actionAcquired, signal), stage: "AVAILABILITY", completion: () => ({ complete: false, reason: "Date unconfirmed." }) });
   assert.equal(actionResult.status, "BUDGET_EXCEEDED");
+  assert.equal(actionResult.reasonCode, "BROWSER_OPERATION_BUDGET_EXCEEDED");
   assert.equal(actionSession.clicks, 0, "A click must not consume the last operation without room to verify it");
   assert.equal(actionDiagnostics.find(item => item.event === "BUDGET_EXHAUSTED")?.lifecycle.reason, "OPERATION_BUDGET_EXHAUSTED");
   await actionExecutor.close();
@@ -899,17 +900,18 @@ test("fragment UI click permission cannot be used for another document, origin, 
     const observe = session.observeControls.bind(session);
     session.observeControls = async () => (await observe()).map(control => ({ ...control,
       structure: { tag: "A", name: "", classes: [], dialogLabel: "", formClass: "", sliderCount: 0 } }));
+    let observedRef: string | undefined;
     const executor = new BrowserTaskExecutor({ openSession: async () => session }, { maxAutomaticElapsedMs: 300_000, maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24,  modelDecision: decisions(
       async value => {
-        const target = value.observation.targets[0]!;
-        assert.equal(target.availableActions?.includes("CLICK"), false, scenario.name);
-        return { type: "CLICK", targetRef: target.ref, reason: "Counterexample: try a prohibited fragment click." };
+        assert.ok(!value.observation.targets.some(target => target.availableActions?.includes("CLICK")), scenario.name);
+        assert.ok(observedRef);
+        return { type: "CLICK", targetRef: observedRef, reason: "Counterexample: try a prohibited fragment click." };
       },
       async () => ({ type: "REQUEST_HUMAN_HELP", reason: "The unrelated or sensitive control is not allowed." }),
     ) });
     const acquired = await executor.acquire(new AbortController().signal, "TABLECHECK", "DISCOVERY");
     try {
-      const result = await executor.runSkill(input(acquired));
+      const result = await executor.runSkill({ ...input(acquired), onObservation: value => { observedRef = value.targets[0]?.ref; } });
       assert.equal(result.status, "REQUESTED_HUMAN_HELP", scenario.name);
       assert.equal(session.clicks, 0, scenario.name);
     } finally { await executor.close(); }
@@ -963,7 +965,7 @@ test("BrowserTaskExecutor binds a public retrieval field by observed native name
       const search = decision.observation.targets.find(target => target.label === "Sushi tonight for 2 in Ginza")!;
       const email = decision.observation.targets.find(target => target.label === "Restaurant contact")!;
       assert.ok(search.availableActions?.includes("FILL_AUTHORITATIVE:RETRIEVAL"));
-      assert.equal(email.availableActions?.includes("FILL_AUTHORITATIVE:RETRIEVAL"), false);
+      assert.ok(!email.availableActions?.includes("FILL_AUTHORITATIVE:RETRIEVAL"));
       assert.equal(email.rejectionReason, "NO_BOUND_INPUT_FIELD");
       return { type: "FILL_AUTHORITATIVE", targetRef: search.ref, field: "RETRIEVAL", reason: "Use the observed public search field." };
     },
@@ -1013,7 +1015,7 @@ test("BrowserTaskExecutor shows a disabled date as read-only and rejects a propo
     modelDecision: decisions(async (value) => {
       const date = value.observation.targets.find(target => target.value === "2026-9-10")!;
       assert.equal(date.disabled, true);
-      assert.deepEqual(date.availableActions, []);
+      assert.equal(date.availableActions, undefined);
       assert.equal(date.rejectionReason, "DISABLED");
       return { type: "CLICK_AUTHORITATIVE", targetRef: date.ref, field: "DATE", reason: "Try the disabled date." };
     }, async () => ({ type: "REQUEST_HUMAN_HELP", reason: "The requested date cannot be selected." })),
@@ -1294,11 +1296,75 @@ test("BrowserTaskExecutor no-change feedback directs a current target and waits 
   finally{await executor.close();}
 });
 
-test("C2a rejects ordinary wrong-date clicks at execution even when the model ignores hints", async () => {
+test("C2a hides wrong-date controls from the model and still rejects an attempted click", async () => {
   const session=new FixtureSession([{url:"https://www.tablecheck.com/en/outlet",title:"Calendar",text:"Pick date",html:'<button data-date="2026-09-10">Date 2026-09-10</button><button data-date="2026-09-11">Date 2026-09-11</button>'}],false,true);
-  const executor=new BrowserTaskExecutor({openSession:async()=>session},{ maxAutomaticElapsedMs: 300_000, maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24, modelDecision:{async decide(value){const other=value.observation.targets.find(t=>t.value==='2026-09-11')!;assert.equal(other.rejectionReason,'NON_REQUEST_DATE');return {type:'CLICK',targetRef:other.ref,reason:'Try another day'};}}});
-  try{const read=await executor.runSkill({...input(session),stage:'AVAILABILITY',completion:()=>({complete:false,reason:'Date not selected'})});assert.equal(read.status,'NO_SAFE_ACTION');assert.equal(session.clicks,0);}
-  finally{await executor.close();}
+  let wrongRef: string | undefined;
+  const executor=new BrowserTaskExecutor({openSession:async()=>session},{
+    maxAutomaticElapsedMs: 30_000, maxModelCallsPerCandidate: 3, maxModelCallsTotal: 3, maxOperationsPerCandidate: 24,
+    modelDecision:{async decide(value){
+      assert.ok(!value.observation.targets.some(target=>target.value==="2026-09-11"));
+      assert.ok(wrongRef);
+      return {type:"CLICK",targetRef:wrongRef,reason:"Try another day"};
+    }},
+  });
+  try{
+    const read=await executor.runSkill({...input(session),stage:"AVAILABILITY",
+      onObservation: value=>{ wrongRef=value.targets.find(t=>t.value==="2026-09-11")?.ref; },
+      completion:()=>({complete:false,reason:"Date not selected"})});
+    assert.equal(read.status,"NO_SAFE_ACTION");assert.equal(session.clicks,0);
+  }finally{await executor.close();}
+});
+
+test("availability projects a compact model wire from 150+ controls without dropping query evidence", async t => {
+  const sourceUrl="https://www.tablecheck.com/en/outlet";
+  const session=new FixtureSession([{url:sourceUrl,title:"Calendar",text:"Select the exact date and guests",html:""}],false,true);
+  const controls: BrowserPageControl[] = [];
+  const button = (id:string,label:string,fields:Partial<BrowserPageControl>={}) => ({
+    id,stableKey:id,kind:"BUTTON" as const,role:"button",label,visible:true,disabled:false,...fields,
+  });
+  for(let day=1;day<=30;day++){
+    const date="2026-09-"+String(day).padStart(2,"0");
+    controls.push(button("date-"+day,"Date "+date,{calendarDate:date,value:date,disabled:day===10,selected:day===7}));
+  }
+  for(let index=0;index<120;index++){
+    controls.push(button("link-"+index,"Booking workflow "+index,{kind:"LINK",role:"link",href:sourceUrl+"/booking/checkout?index="+index}));
+  }
+  controls.push(button("party-2","Guests 2",{value:"2",disabled:true,controlGroupLabel:"Guests"}),
+    button("expand","Available dates"),
+    button("details","Public restaurant profile",{kind:"LINK",role:"link",href:sourceUrl+"/about"}));
+  session.observeControls=async()=>controls;
+  let fullBytes=0;
+  let compactBytes=0;
+  let modelTargets: BrowserReadDecisionInput["observation"]["targets"] = [];
+  const executor=new BrowserTaskExecutor({openSession:async()=>session},{
+    maxAutomaticElapsedMs:30_000,maxModelCallsPerCandidate:1,maxModelCallsTotal:1,maxOperationsPerCandidate:24,
+    modelDecision:{async decide({observation:{targets}}){
+      modelTargets=targets;
+      compactBytes=JSON.stringify(targets).length;
+      return {type:"REQUEST_HUMAN_HELP",reason:"Fixture captured the current decision wire"};
+    }},
+  });
+  try{
+    const result=await executor.runSkill({...input(session),stage:"AVAILABILITY",goal:{outlet:{name:"Fixture"},date:"2026-09-10",partySize:2,hardCriteria:[]},
+      onObservation: value=>{
+        assert.ok(value.targets.length>=140);
+        const modelBaseline = value.targets.map(target => {
+          const { controlId: _id, stableKey: _key, ...fields } = target as typeof target & { controlId?: string; stableKey?: string };
+          return fields;
+        });
+        fullBytes=JSON.stringify(modelBaseline).length;
+      },completion:()=>({complete:false,reason:"Pending current inventory"})});
+    assert.equal(result.reasonCode,"BROWSER_HUMAN_HELP_REQUESTED");
+    assert.equal(modelTargets.some(target=>target.label.startsWith("Booking workflow")),false);
+    assert.equal(modelTargets.some(target=>target.calendarDate==="2026-09-11"),false);
+    assert.ok(modelTargets.some(target=>target.calendarDate==="2026-09-07"&&target.selected));
+    assert.ok(modelTargets.some(target=>target.calendarDate==="2026-09-10"&&target.disabled));
+    assert.ok(modelTargets.some(target=>target.label==="Guests 2"&&target.disabled));
+    assert.ok(modelTargets.some(target=>target.label==="Public restaurant profile"&&target.availableActions?.includes("OPEN_LINK")));
+    assert.ok(modelTargets.every(target=>target.disabled!==false&&target.selected!==false&&target.availableActions?.length!==0));
+    t.diagnostic("targets characters: "+fullBytes+" -> "+compactBytes);
+    assert.ok(compactBytes>0 && compactBytes/fullBytes<=0.40);
+  }finally{await executor.close();}
 });
 
 test('LOCATION fills only the same-request authoritative name in an observed public location input', async () => {
@@ -1306,7 +1372,7 @@ test('LOCATION fills only the same-request authoritative name in an observed pub
   const controls:BrowserPageControl[]=[{id:'area',stableKey:'location',kind:'INPUT',role:'textbox',label:'Station or area',type:'search',visible:true,disabled:false,structure:{tag:'INPUT',name:'location',classes:[],dialogLabel:'',formClass:'',sliderCount:0}},{id:'address',stableKey:'personal-address',kind:'INPUT',role:'textbox',label:'Location address',type:'text',visible:true,disabled:false,structure:{tag:'INPUT',name:'customer_address',classes:[],dialogLabel:'',formClass:'',sliderCount:0}}];
   controls.push({id:'readonly-date',stableKey:'readonly-date',kind:'INPUT',role:'textbox',label:'November 6, 2026 (Fri)',type:'text',readOnly:true,visible:true,disabled:false,structure:{tag:'INPUT',name:'',classes:[],dialogLabel:'',formClass:'',sliderCount:0}});
   session.observeControls=async()=>controls;const fills:Array<[string,string]>=[];const publicSession:BrowserSession=session;publicSession.fill=async(id,value)=>{fills.push([id,value]);};
-  const executor=new BrowserTaskExecutor({openSession:async()=>session},{ maxAutomaticElapsedMs: 300_000, maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24, modelDecision:decisions(async d=>{const area=d.observation.targets.find(t=>t.label==='Station or area')!;assert.ok(area.availableActions?.includes('FILL_AUTHORITATIVE:LOCATION'));const date=d.observation.targets.find(t=>t.label==='November 6, 2026 (Fri)')!;assert.equal(date.availableActions?.some(action=>action.startsWith('FILL_AUTHORITATIVE:')),false);assert.ok(date.availableActions?.includes('CLICK'));assert.equal(d.observation.targets.find(t=>t.label==='Location address')!.availableActions?.includes('FILL_AUTHORITATIVE:LOCATION'),false);return {type:'FILL_AUTHORITATIVE',targetRef:area.ref,field:'LOCATION',reason:'Use the unchanged name'};},async()=>({type:'REQUEST_HUMAN_HELP',reason:'Stop after one fill'}))});
+  const executor=new BrowserTaskExecutor({openSession:async()=>session},{ maxAutomaticElapsedMs: 300_000, maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24, modelDecision:decisions(async d=>{const area=d.observation.targets.find(t=>t.label==='Station or area')!;assert.ok(area.availableActions?.includes('FILL_AUTHORITATIVE:LOCATION'));const date=d.observation.targets.find(t=>t.label==='November 6, 2026 (Fri)')!;assert.equal(date.availableActions?.some(action=>action.startsWith('FILL_AUTHORITATIVE:')),false);assert.ok(date.availableActions?.includes('CLICK'));assert.ok(!d.observation.targets.find(t=>t.label==='Location address')!.availableActions?.includes('FILL_AUTHORITATIVE:LOCATION'));return {type:'FILL_AUTHORITATIVE',targetRef:area.ref,field:'LOCATION',reason:'Use the unchanged name'};},async()=>({type:'REQUEST_HUMAN_HELP',reason:'Stop after one fill'}))});
   const signal=new AbortController().signal;const acquired=await executor.acquire(signal,'TABELOG','DISCOVERY');await executor.runSkill({...input(acquired,signal),goal:{outlet:{name:'Restaurants'},location:{name:'Ebisu Station',latitude:35.66,longitude:139.7,radiusMeters:1000},hardCriteria:[]},completion:()=>({complete:false,reason:'Only input binding'})});assert.deepEqual(fills,[['area','Ebisu Station']]);await executor.close();
 });
 test('LOCATION is unavailable for coordinate-only requests without an authoritative name', async()=>{
@@ -1353,7 +1419,7 @@ for (const selectedDate of ["2026-11-05", "2026-11-06"]) test(`group-window: dis
  ];
  let models=0;const executor=new BrowserTaskExecutor({openSession:async()=>session},{maxAutomaticElapsedMs:1000,maxModelCallsPerCandidate:1,maxModelCallsTotal:1,maxOperationsPerCandidate:20,modelDecision:{async decide(){models++;return{type:"REQUEST_HUMAN_HELP",reason:"Request date still unselected"};}}});
  const result=await executor.runSkill({taskId:"date-bound-party",source:"fixture",stage:"AVAILABILITY",session,signal:new AbortController().signal,allowedOrigins:["https://example.com"],goal:{outlet:{name:"Fixture",address:"Fixture"},date:"2026-11-06",partySize:10,hardCriteria:[]},objective:"Read exact date and party",completion:()=>({complete:false,reason:"No current inventory"})});
- assert.equal(result.reasonCode,selectedDate==="2026-11-06"?"PARTY_SIZE_NOT_SELECTABLE":undefined);assert.equal(models,selectedDate==="2026-11-06"?0:1);await executor.close();
+ assert.equal(result.reasonCode,selectedDate==="2026-11-06"?"PARTY_SIZE_NOT_SELECTABLE":"BROWSER_HUMAN_HELP_REQUESTED");assert.equal(models,selectedDate==="2026-11-06"?0:1);await executor.close();
 });
 
 
@@ -1430,7 +1496,7 @@ test("named query receipts bind unnamed inputs, normalized values and complete f
 test('source-confirmed date stays observable without another permitted action, even if a model insists',async()=>{
   const session=new FixtureSession([{url:'https://www.tablecheck.com/en/sushi',title:'Calendar',text:'Choose guests',html:'<button type="button" data-date="2026-9-10">Date 2026-09-10</button>'}]);
   const executor=new BrowserTaskExecutor({openSession:async()=>session},{maxAutomaticElapsedMs:300_000,maxModelCallsPerCandidate:3,maxModelCallsTotal:3,maxOperationsPerCandidate:24,modelDecision:decisions(
-    async value=>{const date=value.observation.targets.find(t=>t.label==='Date 2026-09-10')!;assert.deepEqual(date.availableActions,[]);assert.equal(date.rejectionReason,'SOURCE_DATE_CONFIRMED');return{type:'CLICK_AUTHORITATIVE',targetRef:date.ref,field:'DATE',reason:'LOCAL_CONSTRUCTION malicious repeated date'};},
+    async value=>{const date=value.observation.targets.find(t=>t.label==='Date 2026-09-10')!;assert.equal(date.availableActions,undefined);assert.equal(date.rejectionReason,'SOURCE_DATE_CONFIRMED');return{type:'CLICK_AUTHORITATIVE',targetRef:date.ref,field:'DATE',reason:'LOCAL_CONSTRUCTION malicious repeated date'};},
     async()=>({type:'REQUEST_HUMAN_HELP',reason:'No unconfirmed action selected'}),
   )});
   const acquired=await executor.acquire(new AbortController().signal,'TABLECHECK','AVAILABILITY');

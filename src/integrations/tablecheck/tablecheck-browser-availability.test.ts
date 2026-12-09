@@ -402,7 +402,7 @@ test("TableCheck keeps an exact captured failure diagnostic-only until page inve
   }, new AbortController().signal);
   assert.deepEqual(session.capturedResponseRules, [{ origin: "https://www.tablecheck.com", pathname: "/en/shops/cytokyo-lavarock/available" }]);
   assert.equal(result.availabilityChecks[scoped.restaurant.id]?.status, "UNKNOWN");
-  assert.equal(result.availabilityChecks[scoped.restaurant.id]?.reasonCode, "AVAILABILITY_RESULT_UNOBSERVED");
+  assert.equal(result.availabilityChecks[scoped.restaurant.id]?.reasonCode, "BROWSER_HUMAN_HELP_REQUESTED");
   assert.equal(result.evidence.some(item => item.kind === "AVAILABILITY" && item.claims.inventoryStatus === "UNAVAILABLE"), false);
 });
 
@@ -422,7 +422,7 @@ test("TableCheck does not complete an enabled HTML slot when its current live co
   const result = await new TableCheckBrowserAvailability({ openSession: async () => session }, () => "2026-08-05T09:00:00.000Z").check(request, new AbortController().signal);
   assert.equal(result.offers.length, 0);
   assert.equal(result.availabilityChecks[candidate.restaurant.id]?.status, "UNKNOWN");
-  assert.equal(result.availabilityChecks[candidate.restaurant.id]?.reasonCode, "AVAILABILITY_RESULT_UNOBSERVED");
+  assert.equal(result.availabilityChecks[candidate.restaurant.id]?.reasonCode, "BROWSER_HUMAN_HELP_REQUESTED");
 });
 
 test("TableCheck does not promote an exact reservation link hidden from the current DOM", async () => {
@@ -440,7 +440,7 @@ test("TableCheck does not promote an exact reservation link hidden from the curr
   const result = await new TableCheckBrowserAvailability({ openSession: async () => session }, () => "2026-08-05T09:00:00.000Z").check(request, new AbortController().signal);
   assert.equal(result.offers.length, 0);
   assert.equal(result.availabilityChecks[candidate.restaurant.id]?.status, "UNKNOWN");
-  assert.equal(result.availabilityChecks[candidate.restaurant.id]?.reasonCode, "AVAILABILITY_RESULT_UNOBSERVED");
+  assert.equal(result.availabilityChecks[candidate.restaurant.id]?.reasonCode, "BROWSER_HUMAN_HELP_REQUESTED");
 });
 
 test("TableCheck keeps a visible exact sibling when a nested hidden prior result has the same link", async () => {
@@ -477,7 +477,7 @@ test("TableCheck does not revive a disabled request card through an enabled hydr
   const result = await new TableCheckBrowserAvailability({ openSession: async () => session }, () => "2026-08-05T09:00:00.000Z").check(request, new AbortController().signal);
   assert.equal(result.offers.length, 0);
   assert.equal(result.availabilityChecks[candidate.restaurant.id]?.status, "UNKNOWN");
-  assert.equal(result.availabilityChecks[candidate.restaurant.id]?.reasonCode, "AVAILABILITY_RESULT_UNOBSERVED");
+  assert.equal(result.availabilityChecks[candidate.restaurant.id]?.reasonCode, "BROWSER_HUMAN_HELP_REQUESTED");
 });
 
 test("TableCheck keeps an enabled exact slot when a different slot in the requested window is disabled", async () => {
@@ -519,7 +519,7 @@ test("TableCheck does not complete a current exact slot while its availability w
   const loading = await new TableCheckBrowserAvailability({ openSession: async () => loadingSession }, () => "2026-08-05T09:00:00.000Z").check(request, new AbortController().signal);
   assert.equal(loading.offers.length, 0);
   assert.equal(loading.availabilityChecks[candidate.restaurant.id]?.status, "UNKNOWN");
-  assert.equal(loading.availabilityChecks[candidate.restaurant.id]?.reasonCode, "AVAILABILITY_RESULT_UNOBSERVED");
+  assert.equal(loading.availabilityChecks[candidate.restaurant.id]?.reasonCode, "BROWSER_HUMAN_HELP_REQUESTED");
 
   const settledSession = new ResponseFixtureBrowserSession([
     discoveryPage({ href: "/en/restaurant1", text: "Restaurant 1" }),
@@ -549,7 +549,7 @@ test("TableCheck does not treat an outside or ambiguous-widget reservation entra
   const result = await new TableCheckBrowserAvailability({ openSession: async () => session }, () => "2026-08-05T09:00:00.000Z").check(request, new AbortController().signal);
   assert.equal(result.offers.length, 0);
   assert.equal(result.availabilityChecks[candidate.restaurant.id]?.status, "UNKNOWN");
-  assert.equal(result.availabilityChecks[candidate.restaurant.id]?.reasonCode, "AVAILABILITY_RESULT_UNOBSERVED");
+  assert.equal(result.availabilityChecks[candidate.restaurant.id]?.reasonCode, "BROWSER_HUMAN_HELP_REQUESTED");
 
   const duplicatedWidget = new ResponseFixtureBrowserSession([
     discoveryPage({ href: "/en/restaurant1", text: "Restaurant 1" }),
@@ -1655,7 +1655,10 @@ test("TableCheck actual empty widget stops mealtime loops without claiming a wid
       assert.equal(result.offers.length, 0);
       assert.equal(check.status, variant === "exact" ? "UNAVAILABLE" : "UNKNOWN");
       if (variant === "wide") assert.equal(check.reasonCode, "SELECTED_MEALTIME_EMPTY");
-      if (variant === "wrong-party") assert.equal(check.reasonCode, "REQUEST_SELECTION_UNCONFIRMED");
+      if (variant === "wrong-party") {
+        assert.equal(check.reasonCode, "REQUEST_SELECTION_UNCONFIRMED");
+        assert.equal(result.metadata.failureCode, "REQUEST_SELECTION_UNCONFIRMED");
+      }
     } finally { await executor.close(); }
   }
 });

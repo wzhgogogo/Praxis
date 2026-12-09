@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ModelGateway, ModelResponse } from "../core/model/contracts.js";
+import type { ModelGateway } from "../core/model/contracts.js";
 import type { RestaurantAgentContext } from "../domains/restaurant/agent-context.js";
 import { groundTableCheckAvailability } from "../domains/restaurant/read-grounding.js";
 import { HIGASHI_GINZA_EVALUATION_LOCATION } from "../eval/restaurant/agent-loop/live-evaluation-location.js";
@@ -10,26 +10,26 @@ import { createRouterFixtureComposition, fixtureGoalBasis, googleFixture, now, r
 // Coordinator, Router, grounder and Reducer consume scripted external reads.
 // The independent fixture oracle is exactly one outlet, 2026-09-17 19:00/2.
 test("F6 whole-read reserve: 100-second admission, completed children and bounded closing", async t => {
-  const modes = ["normal-100", "zero-empty", "slow-empty-model", "unsupported-hard", "thinking-crosses", "partial", "wrong-identity", "wrong-date", "wrong-party", "wrong-time", "expired", "zero-calls", "last-model-fails", "slow-model", "slow-close", "unsettled-close"] as const;
+  const modes = ["normal-100", "zero-empty", "model-free-empty", "unsupported-hard", "thinking-crosses", "partial", "wrong-identity", "wrong-date", "wrong-party", "wrong-time", "expired", "zero-calls", "last-model-fails", "model-free-short", "slow-close", "unsettled-close"] as const;
   for (const mode of modes) await t.test(mode, { timeout: 5_000 }, async tt => {
     tt.mock.timers.enable({ apis: ["setTimeout", "Date"], now: now.valueOf() });
     const start = now.valueOf(), deadline = start + 500_000, taskId = `fixture:f6:${mode}`;
     let instant = start, reads = 0, agentCalls = 0, modelBalance = 50;
-    let notifyBlocked!: () => void, releaseRead!: () => void, releaseModel!: (result: ModelResponse) => void;
+    let notifyBlocked!: () => void, releaseRead!: () => void;
     const blocked = new Promise<void>(resolve => { notifyBlocked = resolve; });
     const readClock = { now: () => new Date(instant) };
     const source = googleFixture([], { maxRequests: 40 }, ["one", "two", "three"]);
     const originalSearch = source.client.textSearchPage.bind(source.client);
     source.client.textSearchPage = async (...args) => {
       const value = await originalSearch(...args);
-      instant = deadline - (["zero-empty", "slow-empty-model", "unsupported-hard"].includes(mode) ? 20_000 : 100_000);
+      instant = deadline - (["zero-empty", "model-free-empty", "unsupported-hard"].includes(mode) ? 20_000 : 100_000);
       if (mode === "zero-empty") modelBalance = 0;
       return value;
     };
     const originalNearby = source.client.nearbySearch.bind(source.client);
     source.client.nearbySearch = async (...args) => {
       const value = await originalNearby(...args);
-      instant = deadline - (["zero-empty", "slow-empty-model", "unsupported-hard"].includes(mode) ? 20_000 : 100_000);
+      instant = deadline - (["zero-empty", "model-free-empty", "unsupported-hard"].includes(mode) ? 20_000 : 100_000);
       if (mode === "zero-empty") modelBalance = 0;
       return value;
     };
@@ -49,10 +49,8 @@ test("F6 whole-read reserve: 100-second admission, completed children and bounde
       agentCalls++;
       const context = JSON.parse(input.messages.find(x => x.role === "user")!.content).context as RestaurantAgentContext;
       contexts.push(context);
-      if (reads && mode === "slow-model" || context.candidates.length && mode === "slow-empty-model") {
-        assert.ok(input.timeoutMs <= 30_000);
-        notifyBlocked();
-        return new Promise<ModelResponse>(resolve => { releaseModel = resolve; });
+      if (reads && mode === "model-free-short" || context.candidates.length && mode === "model-free-empty") {
+        throw new Error("An already determined conclusion must bypass the model transport");
       }
       if (reads && mode === "last-model-fails") throw new Error("local closing transport failure");
       if (!context.candidates.length) return response(JSON.stringify(strictAction("SEARCH_RESTAURANTS")), "agent-search");
@@ -108,19 +106,17 @@ test("F6 whole-read reserve: 100-second admission, completed children and bounde
         tt.mock.timers.tick(mode === "slow-close" ? 1_000 : 2_000);
         if (mode === "unsettled-close") instant += 2_000;
       }
-    } else if (mode === "slow-model" || mode === "slow-empty-model") {
-      await blocked;
-      instant = deadline - 2_000;
-      tt.mock.timers.tick(mode === "slow-empty-model" ? 18_000 : 48_000);
     }
     const result = await pending;
     const final = composition.runtime.snapshot(taskId).domainState;
     assert.ok(instant < deadline, "closing stays inside the original 500 seconds");
     if (mode !== "unsettled-close") assert.equal(final.failure, undefined);
-    const shouldPresent = ["normal-100", "partial", "zero-calls", "last-model-fails", "slow-model", "slow-close"].includes(mode);
+    const shouldPresent = ["normal-100", "partial", "zero-calls", "last-model-fails", "model-free-short", "slow-close"].includes(mode);
     assert.equal(final.phase, mode === "unsettled-close" ? "FAILED" : shouldPresent ? "PRESENT_RESULTS" : "NO_VERIFIED_RESULT", JSON.stringify({ mode, result, reads, failure: final.failure, contexts: contexts.map(c => c.legalActions) }));
-    assert.equal(reads, ["thinking-crosses", "zero-empty", "slow-empty-model", "unsupported-hard"].includes(mode) ? 0 : partial ? 2 : 1);
-    assert.ok(contexts.some(c => c.readBudget?.remainingMs === (["slow-empty-model", "unsupported-hard"].includes(mode) ? 20_000 : mode === "zero-empty" ? 500_000 : 100_000)));
+    assert.equal(reads, ["thinking-crosses", "zero-empty", "model-free-empty", "unsupported-hard"].includes(mode) ? 0 : partial ? 2 : 1);
+    const decisions = composition.trajectories.steps;
+    const projectedContexts = [...contexts, ...decisions.flatMap(step=>step.decisionContext?[step.decisionContext]:[])];
+    assert.ok(projectedContexts.some(c => c.readBudget?.remainingMs === (["model-free-empty", "unsupported-hard"].includes(mode) ? 20_000 : mode === "zero-empty" ? 500_000 : 100_000)));
     if (reads) assert.ok(contexts.slice(2).every(c => !c.legalActions.search && !c.legalActions.checkAvailability.length && !c.legalActions.investigateCandidateFacts.length));
     if (shouldPresent) {
       const shown = final.presentedResults!.candidateIds;
@@ -146,10 +142,16 @@ test("F6 whole-read reserve: 100-second admission, completed children and bounde
       assert.equal(final.failure?.code, "READ_CANCELLATION_UNSETTLED");
       assert.equal(final.noVerifiedResult, undefined, "do not claim normal completion or preservation when source settlement failed");
     }
-    if (mode === "slow-model" || mode === "slow-empty-model" || mode === "unsettled-close") {
+    if (mode === "model-free-short" || mode === "model-free-empty") {
+      const last = decisions.at(-1);
+      assert.equal(last?.agentAction?.type, mode === "model-free-short" ? "PRESENT_RESULTS" : "END_READ");
+      assert.equal(last?.actionValidation?.status, "ALLOWED");
+      assert.equal(last?.modelAttempt, undefined);
+      assert.equal(agentCalls, mode === "model-free-short" ? 2 : 1);
+    }
+    if (mode === "unsettled-close") {
       const version = composition.runtime.snapshot(taskId).version, calls = agentCalls;
-      if (mode === "slow-model" || mode === "slow-empty-model") releaseModel(response(JSON.stringify({ ...strictAction("CHECK_AVAILABILITY", ["forged"]), retrievalHint: "late non-placeholder" }), "late-model"));
-      else releaseRead();
+      releaseRead();
       await new Promise<void>(resolve => setImmediate(resolve));
       assert.equal(composition.runtime.snapshot(taskId).version, version);
       assert.equal(agentCalls, calls, "late work cannot initiate another model correction or mutate the completed task");

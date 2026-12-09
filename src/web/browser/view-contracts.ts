@@ -18,7 +18,7 @@ export interface Condition {text:string;status:'MET'|'NOT_MET'|'NOT_CHECKED';str
 export interface Citation {text:string;url:string;readAt:string;sourceRow?:{id:string;header:string;value:string}}
 export interface Answer {status:'ANSWERED'|'NOT_STATED'|'OUT_OF_SCOPE'|'UNVERIFIED';answer?:string|null;confirmationRequired?:boolean;citations?:Citation[];checkedPages:{url:string;readAt:string}[]}
 export interface PageQuestion {requestId:string;question:string;candidateId:string;readRunId?:string;result?:Answer}
-export interface Handoff {candidateId:string;offerId:string;provider:string;url:string;continueLabel:string;selectionHint?:string;verificationHint?:string;displayExpiresAt:string;terms:{label:string;citations:Citation[]}[];cancellationNotice?:string;cancellationConfirmation?:string;platformFee?:{label:string}}
+export interface Handoff {candidateId:string;offerId:string;provider:string;url:string;continueLabel:string;selectionHint?:string;verificationHint?:string;displayExpiresAt:string;terms:{label:string;citations:Citation[]}[];cancellationNotice?:string;cancellationConfirmation?:string;platformFee?:{amountPerPersonJPY:number}}
 export interface FeedbackPrompt {departure:{id:string}}
 export interface IntentDraft {area?:{query:string;coordinates?:{latitude:number;longitude:number}};date?:string;timeWindow?:{earliest:string;latest:string};partySize?:number;partySizeSource?:string;budgetPerPerson?:{max:number};criteria:{text:string}[];target?:{goal:string}}
 export interface WorkspaceView {

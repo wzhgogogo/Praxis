@@ -427,8 +427,8 @@ for(const size of [{width:390,height:844},{width:1440,height:900}])test(`Round20
    await captureRound8(page,`round20-${size.width}-${different?'different':'same'}-reading`);await page.locator('#answer-close').click();
   }
   await page.locator('#details-back').click();await page.locator('#choose').click();await page.locator('#handoff').waitFor();
-  const h=projected.restaurant.bookingHandoffs!.find(h=>h.candidateId===id)!;assert.ok(h.cancellationNotice,"Tabelog bilingual conflict Fixture is required");for(const term of h.terms)for(const quote of term.citations){assert.ok((await page.locator('#handoff-terms').textContent())!.includes(quote.text));assert.ok((await page.locator('#handoff-terms').textContent())!.includes(term.label));}
+  const h=projected.restaurant.bookingHandoffs!.find(h=>h.candidateId===id)!;assert.ok(h.cancellationNotice,"Tabelog bilingual conflict Fixture is required");for(const term of h.terms)for(const quote of term.citations){assert.ok((await page.locator('#handoff-source').textContent())!.includes(quote.text));assert.ok((await page.locator('#handoff-source').textContent())!.includes(term.label));}
   const conflict=page.locator('[data-kind="cancellation-conflict"]');assert.match(await conflict.innerText(),/English page:[\s\S]*Confirm cancellation terms on the website/);
-  const expected=new Set(h.terms.flatMap(t=>t.citations.map(c=>JSON.stringify([c.url,c.readAt]))));assert.equal(await page.locator('#handoff-terms .citation-footer').count(),expected.size);await page.locator('#handoff-terms summary').click();await captureRound8(page,`round20-${size.width}-handoff-reading-groups`);
+  const expected=new Set(h.terms.flatMap(t=>t.citations.map(c=>JSON.stringify([c.url,c.readAt]))));assert.equal(await page.locator('#handoff-source .citation-footer').count(),expected.size);await page.locator('#handoff-source summary').click();await captureRound8(page,`round20-${size.width}-handoff-reading-groups`);
  }finally{await context.close();await host.close();}
 });

@@ -20,9 +20,9 @@ const visibleHtml = (body: HTMLElement) => {
       read(node: Node): string {
         if (node.nodeType === Node.TEXT_NODE) return this.escape(node.textContent ?? "");
         if (!(node instanceof Element)) return "";
+        if (node.matches('script,style,template,noscript,[hidden],[aria-hidden="true"]')) return "";
         const style = getComputedStyle(node);
-        if (node.matches('script,style,template,noscript,[hidden],[aria-hidden="true"]')
-          || style.display === "none" || style.visibility === "hidden") return "";
+        if (style.display === "none" || style.visibility === "hidden") return "";
         const name = node.tagName.toLowerCase();
         const attributes = new Map([...node.attributes].map(attribute => [attribute.name, attribute.value]));
         if (node instanceof HTMLInputElement) {
@@ -134,7 +134,6 @@ export function observeInteractiveState(page: Page): Promise<string> {
 }
 
 function capturePage(body: HTMLElement) {
-  const textBefore = body.innerText;
   const busy = pageBusy();
   const state = interactiveState();
   const doctype = document.doctype ? new XMLSerializer().serializeToString(document.doctype) : "";
@@ -143,7 +142,7 @@ function capturePage(body: HTMLElement) {
   const visible = visibleHtml(body);
   const text = body.innerText;
   return { url: document.URL, title: document.title, text, html, images,
-    visibleHtml: visible, interactiveState: state, busy, visibleTextChanging: text !== textBefore };
+    visibleHtml: visible, interactiveState: state, busy };
 }
 
 export type PlaywrightPageSample = ReturnType<typeof capturePage>;
@@ -155,6 +154,6 @@ export const capturePageSource = 'function(body) { const __name = value => value
   + '); const interactiveState = (' + interactiveState.toString() + '); return (' + capturePage.toString() + ')(body); }';
 const captureInUtilityWorld = new Function("return (" + capturePageSource + ")")() as typeof capturePage;
 
-export function observePlaywrightPage(page: Page, timeout = 5_000): Promise<PlaywrightPageSample> {
+export function observePlaywrightPage(page: Page, timeout = 10_000): Promise<PlaywrightPageSample> {
   return page.locator("body").evaluate(captureInUtilityWorld, undefined, { timeout });
 }

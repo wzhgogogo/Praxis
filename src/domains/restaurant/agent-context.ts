@@ -1,4 +1,4 @@
-import {restaurantCandidateReadPriority} from "./candidate-read-priority.js";
+import {orderAvailabilityCandidates, restaurantCandidateReadPriority} from "./candidate-read-priority.js";
 import {restaurantReadActionFits,RESTAURANT_READ_CONCLUSION_RESERVE_MS} from "./read-time-reserve.js";
 import { priceCommercialNotes } from "./condition-states.js";
 import type {
@@ -9,17 +9,17 @@ import type {
   RestaurantTaskState,
 } from "./contracts.js";
 import { missingBlockingFields, missingSearchFields } from "./intent-state.js";
-import { assessRestaurantRead, restaurantPresentableCandidateIds, discoveryShortBatchDeliveryReady, discoveryPlanSearchBlockReason, restaurantCurrentFactEvidence, immediateRequestWindowExpired } from "./read-assessment.js";
+import { assessRestaurantRead, restaurantPendingBatchExcludedCandidateIds, restaurantPresentableCandidateIds, discoveryShortBatchDeliveryReady, discoveryPlanSearchBlockReason, restaurantCurrentFactEvidence, immediateRequestWindowExpired } from "./read-assessment.js";
 import { observedCandidateAvailabilityPath, observedCandidateDistance, type CandidateDistanceObservation } from "./candidate-read-observations.js";
 import { defaultBatchDeliveryWindowActive, visitReuseBlocksSearch, type RestaurantReadBudgetStatus } from "./action-validator.js";
 
 export const RESTAURANT_AGENT_CONTEXT_SCHEMA = {
   name: "restaurant_agent_context",
-  version: "17",
+  version: "18",
 } as const;
 
 export interface RestaurantAgentContext {
-  schemaVersion: "17";
+  schemaVersion: "18";
   now: string;
   pageQuestion?: { question: string; outletName: string };
   /** Code-owned whole-read remainder; the Agent cannot alter it. */
@@ -34,10 +34,12 @@ export interface RestaurantAgentContext {
     address: string;
     distanceObservation?: CandidateDistanceObservation;
     sourceCategories: Array<{ source: string; values: string[] }>;
+    executionConfidence: "HIGH" | "MEDIUM" | "LOW";
+  }>;
+  candidateStates: Record<string, {
     availabilityPath: "DIRECT_SOURCE_PAGE" | "NAME_RESOLUTION" | "NONE";
     matchReasons: string[];
     warnings: string[];
-    executionConfidence: "HIGH" | "MEDIUM" | "LOW";
     /** Bounded business facts, not raw pages, URLs, provider payloads, or authority objects. */
     observedFacts: {
       verifiedHardCriteria: string[];
@@ -130,8 +132,13 @@ export function projectRestaurantAgentContext(
   const factRefreshPending = Boolean(state.factRefreshRequestedCandidateIds?.length);
   const deliveryWindow = defaultBatchDeliveryWindowActive(state, now);
   const nativeBatchDeliveryReady = discoveryShortBatchDeliveryReady(state, now);
-  const presentation = assessment.presentation;
+  const visitOrder = new Map(state.reusingVisitCandidateOrder?.map((id, index) => [id, index]));
+  const presentation = visitOrder.size
+    ? [...assessment.presentation].sort((a,b) =>
+        (visitOrder.get(a.candidateId) ?? visitOrder.size) - (visitOrder.get(b.candidateId) ?? visitOrder.size))
+    : assessment.presentation;
   const checkExistingCandidates = visitReuseBlocksSearch(state, now, assessment);
+  const orderedChecks = orderAvailabilityCandidates(state, assessment.checkableCandidateIds, now);
   const candidateSummary = (candidateId: string) => {
     const facts = restaurantCurrentFactEvidence(state, candidateId);
     const claimed = (key: string) => facts.flatMap((evidence) => {
@@ -181,24 +188,26 @@ export function projectRestaurantAgentContext(
     };
   };
   return {
-    schemaVersion: "17",
+    schemaVersion: "18",
     ...(state.intentDraft ? { intentDraft: structuredClone(state.intentDraft) } : {}),
     ...(state.intent ? { intent: structuredClone(state.intent) } : {}),
     missingBlockingFields: state.intentDraft?.target?.goal === "AVAILABILITY"
       ? missingBlockingFields(state.intentDraft)
       : missingSearchFields(state.intentDraft ?? {}),
-    candidates: [...state.candidates].sort((a,b)=>restaurantCandidateReadPriority(state,a.restaurant.id)-restaurantCandidateReadPriority(state,b.restaurant.id)).map((candidate) => ({
+    candidates: state.candidates.map((candidate) => ({
       id: candidate.restaurant.id,
       outletName: candidate.restaurant.outletName,
       address: candidate.restaurant.address,
       ...observedCandidateDistance(state.readEvidence, candidate.restaurant.id, now),
       sourceCategories: observedCandidateSourceCategories(state.readEvidence, candidate.restaurant.id, now),
+      executionConfidence: candidate.executionConfidence,
+    })),
+    candidateStates: Object.fromEntries(state.candidates.map(candidate => [candidate.restaurant.id, {
       availabilityPath: observedCandidateAvailabilityPath(state.readEvidence, candidate.restaurant.id, now, state.availabilityChecks[candidate.restaurant.id], state.reusingVisitFailedBookingSources?.[candidate.restaurant.id]),
       matchReasons: [...candidate.matchReasons],
       warnings: [...candidate.warnings],
-      executionConfidence: candidate.executionConfidence,
       ...candidateSummary(candidate.restaurant.id),
-    })),
+    }])),
     now,
     ...(budget.remainingAutomaticMs !== undefined ? {readBudget:{remainingMs:budget.remainingAutomaticMs,conclusionReserveMs:RESTAURANT_READ_CONCLUSION_RESERVE_MS}} : {}),
     phase: state.phase,
@@ -242,7 +251,7 @@ export function projectRestaurantAgentContext(
       : state.sourceReadState?.googlePlacesSearchBudget === "EXHAUSTED" || state.searchContinuation?.exhausted === true
       ? { available: false, reason: state.searchContinuation?.exhausted ? "DISCOVERY_PLAN_EXHAUSTED" : "GOOGLE_LOCAL_REQUEST_BUDGET_EXCEEDED" }
       : { available: true },
-    ...(!deliveryWindow && restaurantReadActionFits("CHECK_AVAILABILITY",budget.remainingAutomaticMs) && assessment.checkableCandidateIds.length ? { checkableCandidateIds: [...assessment.checkableCandidateIds].sort((a,b)=>restaurantCandidateReadPriority(state,a)-restaurantCandidateReadPriority(state,b)) } : {}),
+    ...(!deliveryWindow && restaurantReadActionFits("CHECK_AVAILABILITY",budget.remainingAutomaticMs) && assessment.checkableCandidateIds.length ? { checkableCandidateIds: orderedChecks } : {}),
     ...(!deliveryWindow && restaurantReadActionFits("INVESTIGATE_CANDIDATE_FACTS",budget.remainingAutomaticMs) && assessment.factInvestigableCandidateIds.length ? { factInvestigableCandidateIds: [...assessment.factInvestigableCandidateIds].sort((a,b)=>restaurantCandidateReadPriority(state,a)-restaurantCandidateReadPriority(state,b)) } : {}),
     readCompletion: {
       allowed: assessment.canEndRead,
@@ -254,7 +263,7 @@ export function projectRestaurantAgentContext(
       answerPageQuestion: !!state.pageQuestion && !state.pageQuestion.result,
       search: !checkExistingCandidates && !factRefreshPending && restaurantReadActionFits("SEARCH_RESTAURANTS",budget.remainingAutomaticMs) && !/^(MODEL_CALL_RESERVE|READ_TIME_RESERVE|IMMEDIATE_SOURCES_CLOSED)/.test(assessment.endReadReason ?? "") && !immediateRequestWindowExpired(state, now) && !deliveryWindow && !nativeBatchDeliveryReady && !discoveryPlanSearchBlockReason(state, now) && state.sourceReadState?.googlePlacesSearchBudget !== "EXHAUSTED" && state.searchContinuation?.exhausted !== true && missingSearchFields(state.intentDraft ?? {}).length === 0,
       investigateCandidateFacts: deliveryWindow || !restaurantReadActionFits("INVESTIGATE_CANDIDATE_FACTS",budget.remainingAutomaticMs) ? [] : [...assessment.factInvestigableCandidateIds].sort((a,b)=>restaurantCandidateReadPriority(state,a)-restaurantCandidateReadPriority(state,b)),
-      checkAvailability: deliveryWindow || !restaurantReadActionFits("CHECK_AVAILABILITY",budget.remainingAutomaticMs) ? [] : [...assessment.checkableCandidateIds].sort((a,b)=>restaurantCandidateReadPriority(state,a)-restaurantCandidateReadPriority(state,b)),
+      checkAvailability: deliveryWindow || !restaurantReadActionFits("CHECK_AVAILABILITY",budget.remainingAutomaticMs) ? [] : orderedChecks,
       presentResults: restaurantPresentableCandidateIds(state, now, presentation),
       endRead: assessment.canEndRead,
     },
@@ -264,7 +273,7 @@ export function projectRestaurantAgentContext(
     ...(state.pendingResultBatchTarget !== undefined ? {
       resultBatchTarget: {
         candidateCount: state.pendingResultBatchTarget,
-        excludeCandidateIds: [...(state.selectionSession?.deliveredCandidateIds ?? [])],
+        excludeCandidateIds: restaurantPendingBatchExcludedCandidateIds(state),
       },
     } : {}),
     ...(state.selectionSession?.feedback?.length ? { selectionFeedback: [...state.selectionSession.feedback] } : {}),

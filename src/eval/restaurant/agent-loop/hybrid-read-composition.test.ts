@@ -1151,7 +1151,7 @@ test("a closed-hours refresh removes historical support from the Agent context (
   const currentCheckIds = state.factChecks![candidateId]!.evidenceIds;
   const currentHours = state.readEvidence.filter(e => currentCheckIds.includes(e.evidenceId) && e.kind === "RESTAURANT_FACT").map(e => e.claims.openingHoursMatch);
   assert.ok(currentHours.includes(false), "source really produced closed-hours evidence");
-  assert.equal(context.candidates[0]?.observedFacts.openingHoursMatch, false, "Context must not summarize superseded opening hours as true");
+  assert.equal(context.candidateStates[context.candidates[0]!.id]?.observedFacts.openingHoursMatch, false, "Context must not summarize superseded opening hours as true");
 });
 
 /** Actual CLI composition: only Google HTTP, model transport and browser I/O are replaced. */

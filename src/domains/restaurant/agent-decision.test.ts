@@ -10,14 +10,14 @@ import type { ModelGateway, ModelResponse } from "../../core/model/contracts.js"
 import { DeepSeekModelGateway } from "../../infrastructure/deepseek/deepseek-model-gateway.js";
 
 const context: RestaurantAgentContext = {
-  schemaVersion: "17",
+  schemaVersion: "18",
   now: "2026-01-01T00:00:00.000Z",
   phase: "UNDERSTANDING",
   intentDraft: {
     schemaVersion: "3", timezone: "Asia/Tokyo", criteria: [{ text: "omakase", polarity: "POSITIVE", strength: "HARD" }],
     date: "2026-09-03", timeWindow: { earliest: "19:00", latest: "19:00" }, partySize: 2, area: { query: "near Shibuya" },
   },
-  missingBlockingFields: [], candidates: [], availability: {}, availabilityChecks: {}, presentation: [], readCompletion: { allowed: false, investigationRecorded: false, unresolvedCandidateIds: [] }, legalActions: { answerPageQuestion:false, search: true, investigateCandidateFacts: [], checkAvailability: [], presentResults: [], endRead: false }, searchAvailability: { available: true },
+  missingBlockingFields: [], candidates: [], candidateStates: {}, availability: {}, availabilityChecks: {}, presentation: [], readCompletion: { allowed: false, investigationRecorded: false, unresolvedCandidateIds: [] }, legalActions: { answerPageQuestion:false, search: true, investigateCandidateFacts: [], checkAvailability: [], presentResults: [], endRead: false }, searchAvailability: { available: true },
 };
 
 test("Restaurant Agent sends a DeepSeek-strict compatible wire schema and restores the canonical action", async () => {
@@ -57,7 +57,7 @@ test("Restaurant Agent sends a DeepSeek-strict compatible wire schema and restor
   if (result.status !== "PROPOSED") return;
   assert.deepEqual(result.action, { type: "SEARCH_RESTAURANTS", retrievalHint: "omakase near Shibuya" });
   assert.equal(result.decisionSummary, "Search first.");
-  assert.equal(result.modelAttempt.promptVersion, "33");
+  assert.equal(result.modelAttempt.promptVersion, "34");
   assert.equal(result.modelAttempt.providerRequestId, "request-123");
   assert.deepEqual(result.modelAttempt.outputSchema, { name: "restaurant_agent_action", version: "5" });
 });
@@ -109,13 +109,16 @@ test("Restaurant Agent supplies candidate commercial comparisons only as source-
     ...context,
     phase: "SEARCHING",
     candidates: [{
-      id: "restaurant-a", outletName: "A", address: "Tokyo", matchReasons: [], warnings: [], executionConfidence: "HIGH", sourceCategories: [], availabilityPath: "NAME_RESOLUTION",
+      id: "restaurant-a", outletName: "A", address: "Tokyo", executionConfidence: "HIGH", sourceCategories: [],
+    }],
+    candidateStates: { "restaurant-a": {
+      matchReasons: [], warnings: [], availabilityPath: "NAME_RESOLUTION",
       observedFacts: {
         verifiedHardCriteria: [], verifiedNegativeCriteria: [], violatedNegativeCriteria: [], openingHoursMatch: false,
         commercialNotes: [{ field: "COURSE_PRICE", value: "8000 JPY (tax included)", source: "RESTAURANT_WEBSITE" }],
       },
       sourceAttempts: [],
-    }],
+    } },
     presentation: [{ candidateId: "restaurant-a", eligible: true }],
     legalActions: { ...context.legalActions, presentResults: ["restaurant-a"] },
   };
@@ -124,7 +127,7 @@ test("Restaurant Agent supplies candidate commercial comparisons only as source-
     taskId: "task-commercial", context: commercialContext, recentExecutionHistory: [], capabilities: RESTAURANT_AGENT_CAPABILITIES,
   });
 
-  assert.deepEqual((suppliedContext?.candidates as Array<Record<string, unknown>>)[0]?.observedFacts, commercialContext.candidates[0]!.observedFacts);
+  assert.deepEqual((suppliedContext?.candidateStates as RestaurantAgentContext["candidateStates"])["restaurant-a"]?.observedFacts, commercialContext.candidateStates["restaurant-a"]!.observedFacts);
   assert.equal(JSON.stringify(suppliedContext).includes("sourceUrl"), false);
   assert.equal(JSON.stringify(suppliedContext).includes("evidenceId"), false);
   assert.equal(result.status, "PROPOSED");
@@ -152,9 +155,22 @@ test("Agent decisions share the exact capability and stable context prefix acros
     return { invocationId: "prefix", provider: "FIXTURE", model: "offline", finishReason: "TOOL_CALLS", latencyMs: 0,
       outputText: JSON.stringify({type:"END_READ",question:"",relatedFields:[],retrievalHint:"",candidateIds:[],candidateId:"",offerId:"",decisionSummary:"Done."}) };
   }});
+  const candidates = Array.from({ length: 40 }, (_, index) => {
+    const id = "discovery-" + (40 - index);
+    return { ...fixtureCandidates[0]!, restaurant: { ...fixtureCandidates[0]!.restaurant, id, outletName: "Restaurant " + id } };
+  });
   const state: RestaurantTaskState = {schemaVersion:"25",phase:"SEARCHING",intentDraft:{...fixtureIntent,schemaVersion:"3"},intent:fixtureIntent,
-    candidates:fixtureCandidates,availability:{},availabilityChecks:{},readEvidence:[],searchRevision:1};
+    candidates,availability:{},availabilityChecks:{},readEvidence:[],searchRevision:1};
   for (const [step, remainingAutomaticMs] of [50_000, 40_000].entries()) {
+    if (step) {
+      for (const { restaurant: { id } } of candidates.slice(0, 2)) {
+        state.availabilityChecks[id] = { status: "UNKNOWN", checkedAt: "2026-08-04T09:00:00Z", evidenceIds: [],
+          sourceProvider: "TABELOG", reasonCode: "BROWSER_TIMEOUT" };
+        state.readEvidence.push({ evidenceId: id, kind:"ENTITY_MATCH", provider:"TABLECHECK", candidateId:id,
+          sourceEntityId:id, sourceUrl:"https://www.tablecheck.com/en/" + id, observedAt:"2026-08-04T09:00:00Z",
+          requestFingerprint:"fixture", entityMatch:{confidence:"HIGH",matchedBy:["EXACT_NAME_AND_ADDRESS"]}, claims:{} });
+      }
+    }
     const projected = projectRestaurantAgentContext(state,`2026-08-0${step+4}T09:00:00.000Z`,{remainingAutomaticMs});
     await decision.decide({taskId:"stable-prefix",context:projected,capabilities:RESTAURANT_AGENT_CAPABILITIES,
       recentExecutionHistory:[{type:"EXECUTED",detail:String(step)}]});
@@ -162,8 +178,14 @@ test("Agent decisions share the exact capability and stable context prefix acros
   assert.equal(messages.length,2);
   assert.notEqual(messages[0],messages[1]);
   assert.ok(messages[0]!.startsWith('{"capabilities":'));
-  const prefix = (content: string) => Buffer.from(content.slice(0, content.indexOf(',"now":')));
+  const prefix = (content: string) => Buffer.from(content.slice(0, content.indexOf(',"candidateStates":')));
   assert.deepEqual(prefix(messages[0]!),prefix(messages[1]!));
+  const before = JSON.parse(messages[0]!).context as RestaurantAgentContext;
+  const after = JSON.parse(messages[1]!).context as RestaurantAgentContext;
+  assert.deepEqual(after.candidates.map(({ id }) => id), candidates.map(candidate => candidate.restaurant.id));
+  assert.notDeepEqual(before.candidateStates, after.candidateStates);
+  assert.equal(after.candidateStates["discovery-40"]?.availabilityPath, "DIRECT_SOURCE_PAGE");
+  assert.equal(after.candidateStates["discovery-40"]?.sourceAttempts[0]?.reasonCode, "BROWSER_TIMEOUT");
   assert.deepEqual(Object.keys(JSON.parse(messages[0]!).context).slice(0,5),
     ["schemaVersion","intentDraft","intent","missingBlockingFields","candidates"]);
 });

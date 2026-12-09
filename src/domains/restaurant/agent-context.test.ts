@@ -68,7 +68,7 @@ test("Restaurant Agent context retains bounded observations and action scope whi
   const context = projectRestaurantAgentContext(state);
 
   assert.deepEqual(context.missingBlockingFields, []);
-  assert.equal(context.schemaVersion, "17");
+  assert.equal(context.schemaVersion, "18");
   assert.deepEqual(context.searchAvailability, { available: true });
   assert.deepEqual(context.failure, { code: "SEARCH_FAILED" });
   assert.deepEqual(context.availabilityChecks, {
@@ -79,10 +79,12 @@ test("Restaurant Agent context retains bounded observations and action scope whi
     outletName: fixtureCandidates[0]!.restaurant.outletName,
     address: fixtureCandidates[0]!.restaurant.address,
     sourceCategories: [],
+    executionConfidence: fixtureCandidates[0]!.executionConfidence,
+  });
+  assert.deepEqual(context.candidateStates[fixtureCandidates[0]!.restaurant.id], {
     availabilityPath: "NONE",
     matchReasons: fixtureCandidates[0]!.matchReasons,
     warnings: fixtureCandidates[0]!.warnings,
-    executionConfidence: fixtureCandidates[0]!.executionConfidence,
     observedFacts: {
       verifiedHardCriteria: [],
       verifiedNegativeCriteria: [],
@@ -135,7 +137,7 @@ test("current identity-bound negative HARD conflict removes an outlet from costl
     { evidenceId: "hotpot", kind: "RESTAURANT_FACT", provider: "GOOGLE_PLACES", candidateId, sourceEntityId: "place-1",
       observedAt: "2026-08-05T09:00:00.000Z", requestFingerprint: "request", claims: { violatedNegativeCriteria: ["hot pot restaurant"], restaurantTypeFacts: ["hot pot restaurant"] } }],
   });
-  assert.equal(context.candidates[0]?.observedFacts.violatedNegativeCriteria.includes("hot pot restaurant"), true);
+  assert.equal(context.candidateStates[context.candidates[0]!.id]?.observedFacts.violatedNegativeCriteria.includes("hot pot restaurant"), true);
   assert.equal(context.legalActions.checkAvailability.includes(candidateId), false);
   assert.equal(context.legalActions.investigateCandidateFacts.includes(candidateId), false);
 });
@@ -147,7 +149,7 @@ test("missing negative HARD evidence stays UNKNOWN and leaves a legal read path"
     schemaVersion: "25", phase: "SEARCHING", intentDraft: { ...fixtureIntent, schemaVersion: "3", criteria },
     intent: { ...fixtureIntent, criteria }, candidates: [fixtureCandidates[0]!], availability: {}, availabilityChecks: {}, readEvidence: [], searchRevision: 1,
   });
-  assert.equal(context.candidates[0]?.observedFacts.violatedNegativeCriteria.length, 0);
+  assert.equal(context.candidateStates[context.candidates[0]!.id]?.observedFacts.violatedNegativeCriteria.length, 0);
   assert.equal(context.legalActions.checkAvailability.includes(candidateId), true);
 });
 
@@ -172,10 +174,10 @@ test("Restaurant Agent context exposes bounded candidate facts, provider attempt
       claims: { verifiedHardCriteria: ["yakiniku"], verifiedNegativeCriteria: ["not all-you-can-eat"], openingHoursMatch: true },
     }],
   });
-  assert.deepEqual(context.candidates[0]?.observedFacts, {
+  assert.deepEqual(context.candidateStates[context.candidates[0]!.id]?.observedFacts, {
     verifiedHardCriteria: ["yakiniku"], verifiedNegativeCriteria: ["not all-you-can-eat"], violatedNegativeCriteria: [], openingHoursMatch: true, commercialNotes: [],
   });
-  assert.deepEqual(context.candidates[0]?.sourceAttempts, [
+  assert.deepEqual(context.candidateStates[context.candidates[0]!.id]?.sourceAttempts, [
     { source: "RESTAURANT_WEBSITE", outcome: "COMPLETED" },
     { source: "TABLECHECK", outcome: "FAILED", reasonCode: "NO_MATCHING_SLOT" },
   ]);
@@ -207,7 +209,7 @@ test("Restaurant Agent context exposes only current candidate-bound commercial n
     }],
   });
 
-  assert.deepEqual(context.candidates[0]?.observedFacts.commercialNotes, [
+  assert.deepEqual(context.candidateStates[context.candidates[0]!.id]?.observedFacts.commercialNotes, [
     { field: "COURSE_DETAILS", value: "Lunch course: JPY 6000, tax included; lunch only.", source: "RESTAURANT_WEBSITE" },
     { field: "COURSE_PRICE", value: "8000 JPY (tax included)", source: "RESTAURANT_WEBSITE" },
     { field: "PRIVATE_ROOM_MINIMUM", value: "20000 JPY", source: "RESTAURANT_WEBSITE" },
@@ -227,7 +229,7 @@ test("C8 source categories remain advisory and source-attributed without changin
   assert.deepEqual(after.candidates[0]!.sourceCategories,[{source:'GOOGLE_PLACES',values:['italian_restaurant','restaurant']},{source:'TABELOG',values:['Italian cuisine']}]);
   assert.deepEqual(after.legalActions.checkAvailability,before.legalActions.checkAvailability);
   assert.deepEqual(after.presentation,before.presentation);
-  assert.deepEqual(after.candidates[0]!.observedFacts.verifiedHardCriteria,[]);
+  assert.deepEqual(after.candidateStates[candidateId]!.observedFacts.verifiedHardCriteria,[]);
 });
 
 

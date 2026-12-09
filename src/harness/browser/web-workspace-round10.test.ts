@@ -1793,7 +1793,7 @@ test("3e-3a.1 EDIT delivers the previous verified result while the old slow outl
         && document.querySelector("#request-conditions")?.textContent?.includes("5");
     },undefined,{timeout:5000});
     const after=await host.application.getCase(userId,view.case.caseId);
-    assert.deepEqual(after.restaurant.candidates.map(item=>item.restaurant.id),[c,b,a]);
+    assert.deepEqual(after.restaurant.candidates.map(item=>item.restaurant.id),[a,b,c]);
     assert.deepEqual(after.restaurant.presentedCandidateIds,[c]);
     assert.equal(after.restaurant.availability[c!]?.[0]?.partySize,5);
     assert.deepEqual(host.providerCalls.filter(call=>call.partySize===5).map(call=>call.candidateId),[c]);
@@ -1856,32 +1856,70 @@ for (const from of ["card","clarification","batch end"] as const) test("3e-3a.1 
   },true);
 });
 
-for(const width of [1440,390,375]) test(`3e-3b.1 Handoff ${width}: centering, fee wrapping and no horizontal overflow`, {timeout:25_000}, async()=>{
-  await fixture({provider:"TABELOG"},async(page)=>{
+for(const width of [1440,390,375]) test(`Phase 3e-3b-2 Chromium ${width}: confirmation, price switching and composer states`,{timeout:30_000},async()=>{
+  const message="Change 2 guests to 3", semantic=latch();
+  const output=process.env.KEENWAY_3E_3B_2_VISUAL_OUTPUT;
+  await fixture({provider:"TABELOG",multiSlot:true,cancellationConflict:true,visualHandoffPrices:true,
+    beforeSemantic:async value=>{if(value===message)await semantic.ready;}},async page=>{
     await page.setViewportSize({width,height:width===1440?900:width===390?844:812});
     await signin(page);await createPlan(page,"Dinner in Tokyo");
     await page.locator("#choose").click();
-    await page.locator("#handoff").waitFor();
-    const label=await page.locator("#handoff-slot-label").evaluate(el=>el.firstChild?.textContent?.trim());
-    assert.equal(label,"Reservation");
-    const fee=page.locator("#handoff-terms p").filter({hasText:"cancels."});
-    await fee.waitFor();
-    assert.equal(await fee.evaluate(el=>getComputedStyle(el).getPropertyValue("text-wrap-style")),"balance");
+    await page.locator("#handoff-confirmation").waitFor();
+    assert.equal(await page.locator("#handoff-slot-label").evaluate(el=>el.firstChild?.textContent?.trim()),"Reservation");
+    const price=page.locator("#handoff-price");
+    assert.equal(await price.innerText(),"¥9,800 per guest");
+    await page.locator("#handoff-slot").selectOption({index:1});
+    assert.equal(await price.innerText(),"¥22,000 total");
+    await page.locator("#handoff-slot").selectOption({index:0});
+    assert.equal(await price.innerText(),"¥9,800 per guest");
+    assert.equal(await page.getByText("Omakase Nigiri ¥9,800",{exact:true}).count(),1);
+    assert.equal(await page.locator(".handoff-plan-note").innerText(),"Select on Tabelog");
+    assert.ok(await page.locator("#handoff-source summary").isVisible());
+    const fee=page.locator("#handoff-fee-refund");
+    assert.equal(await fee.innerText(),"Refunded only if the restaurant cancels.");
+    const wraps=await fee.evaluate(el=>{
+      const range=document.createRange();range.selectNodeContents(el);
+      const rects=[...range.getClientRects()],box=el.closest("#handoff-confirmation")!.getBoundingClientRect();
+      return rects.length!==1||rects.some(rect=>rect.right>box.right||rect.left<box.left);
+    });
+    assert.equal(wraps,false,"refund text fits on one line inside the confirmation");
     const offset=await page.locator("#departure").evaluate(button=>{
-      const range=document.createRange();
-      range.selectNodeContents(button.querySelector("#departure-title")!);
+      const range=document.createRange();range.selectNodeContents(button.querySelector("#departure-title")!);
       const text=range.getBoundingClientRect(),box=button.getBoundingClientRect();
       return Math.abs((text.top+text.bottom-box.top-box.bottom)/2);
     });
     assert.ok(offset<=1,`Departure text is vertically offset by ${offset}px`);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth
       && document.querySelector("#handoff")!.scrollWidth<=document.querySelector("#handoff")!.clientWidth),true);
-    await captureWorkspaceScreenshot(page,process.env.KEENWAY_ROUND8_VISUAL_OUTPUT,`handoff-layout-${width}`);
+    await captureWorkspaceScreenshot(page,output,`handoff-full-${width}`);
+    await page.locator("#handoff-back").click();
+    await page.locator("#next").click();
+    await page.locator("#choose").click();
+    await page.locator("#handoff-confirmation").waitFor();
+    assert.equal(await page.locator(".handoff-plan-note").count(),0);
+    assert.equal(await page.locator(".handoff-cancellation").count(),0);
+    assert.equal(await price.isVisible(),false);
+    await captureWorkspaceScreenshot(page,output,`handoff-compact-${width}`);
+    await page.locator("#handoff-back").click();
+    const messageBox=page.locator("#message"),composer=page.locator("#composer"),send=page.locator("#send");
+    await messageBox.fill(message);
+    assert.equal(await composer.evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(255, 255, 255)");
+    assert.match(await composer.evaluate(el=>getComputedStyle(el).boxShadow),/170, 182, 253/);
+    await captureWorkspaceScreenshot(page,output,`composer-focus-${width}`);
+    try{
+      await send.click();
+      await page.locator('#composer[data-busy="true"]').waitFor();
+      assert.equal(await messageBox.getAttribute("placeholder"),"Updating your plan…");
+      assert.equal(await messageBox.inputValue(),"");
+      assert.equal(await composer.evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(245, 246, 249)");
+      assert.equal(await send.evaluate(el=>getComputedStyle(el,"::after").borderTopColor),"rgb(255, 255, 255)");
+      await captureWorkspaceScreenshot(page,output,`composer-busy-${width}`);
+    }finally{semantic.release();}
   },width!==1440);
 });
 
 test("3e-3a.1 EDIT first checks only the displayed next batch after A and B were delivered", {timeout:25_000}, async()=>{
-  await fixture({visitPriority:"history"},async(page,host)=>{
+  await fixture({visitPriority:"history",retryCheckedOnFindMore:true},async(page,host)=>{
     await signin(page);
     const {view}=await createPlan(page,"Dinner in Tokyo",false);
     await page.waitForFunction(()=>document.querySelector("#card-counter")?.textContent==="1 of 2"
@@ -1892,11 +1930,19 @@ test("3e-3a.1 EDIT first checks only the displayed next batch after A and B were
     await page.locator("#next").click();
     await page.locator("#next").click();
     host.hold(c);
+    const checkedBeforeMore=host.providerCalls.length;
     const next=page.waitForResponse(r=>r.request().method()==="POST"&&r.url().endsWith("/another-batch"));
     try {
       await page.locator("#find-more").click();
       assert.equal((await next).status(),200);
       await round20Barrier(host.waitForCheck(),"next batch availability");
+      assert.deepEqual(host.providerCalls.slice(checkedBeforeMore).map(call=>call.candidateId),[c]);
+      const attempts=host.requests.filter(request=>request.purpose==="restaurant_agent_decide")
+        .map(request=>JSON.parse(request.messages[1]!.content))
+        .filter(wire=>wire.context.resultBatchTarget?.excludeCandidateIds.length);
+      assert.deepEqual(attempts[0]?.context.resultBatchTarget.excludeCandidateIds,[a,b]);
+      assert.equal(attempts[1]?.lastRejection?.code,"AVAILABILITY_ALREADY_CHECKED");
+      assert.ok(attempts[1]?.lastRejection?.reason.includes("Legal candidates: "+c+"."));
       // Leave the conclusion reserve so the real policy can deliver a short next batch.
       host.clock.advance(LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxAutomaticBrowserMs-19_000);
     } finally { host.release(); }

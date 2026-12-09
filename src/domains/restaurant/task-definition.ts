@@ -31,7 +31,7 @@ import { defaultBatchDeliveryCandidateIds, validateRestaurantAction } from "./ac
 import { restaurantReadStopIsSystem, restaurantUnverifiedReadSummary } from "./read-loop-termination.js";
 import { canContinueRestaurantRead, canRetryFailedRestaurantRead, failedSourceRetryCandidateIds } from "./read-continuation.js";
 import { bookingSourceEntranceFailed } from "./candidate-read-observations.js";
-import { knownAvailabilityOutletCandidateIds } from "./named-outlet-resolution.js";
+import { directAvailabilityCandidateIds, restaurantCandidateReadPriority } from "./candidate-read-priority.js";
 
 function requirePhase(state: Readonly<RestaurantTaskState>, allowed: RestaurantPhase[], eventType: string) {
   if (!allowed.includes(state.phase)) {
@@ -72,6 +72,7 @@ function resetForSemanticUpdate(
     slotRefreshCandidateId: _slotRefreshCandidateId,
     reusingVisitCandidates: _reusingVisitCandidates,
     reusingVisitPriorityCandidateIds: _reusingVisitPriorityCandidateIds,
+    reusingVisitCandidateOrder: _reusingVisitCandidateOrder,
     reusingVisitFailedBookingSources: _reusingVisitFailedBookingSources,
     factRefreshRequestedCandidateIds: _factRefreshRequestedCandidateIds,
     pendingResultBatchTarget: _pendingResultBatchTarget,
@@ -150,33 +151,33 @@ function reuseVisitCandidates(
   const presented = state.presentedResults?.candidateIds;
   const currentShown = presented?.length ? presented : state.candidates.map(candidate=>candidate.restaurant.id)
     .filter(id=>state.availabilityChecks[id]?.status==="AVAILABLE");
-  const shownPosition = new Map(currentShown.map((id,index)=>[id,index]));
   const delivered = new Set(state.selectionSession?.deliveredCandidateIds);
   const failedBookingSources = Object.fromEntries(state.candidates.flatMap(({restaurant:{id}}) => {
     const check = state.availabilityChecks[id];
-    const sources = check ? (["TABELOG","TABLECHECK"] as const).filter(source => bookingSourceEntranceFailed(check,source))
-      : state.reusingVisitFailedBookingSources?.[id] ?? [];
+    const sources = (["TABELOG", "TABLECHECK"] as const).filter(source =>
+      bookingSourceEntranceFailed(check, source, state.reusingVisitFailedBookingSources?.[id]));
     return sources.length ? [[id,sources] as const] : [];
   }));
-  const direct = knownAvailabilityOutletCandidateIds(state,now,(id, source) => !failedBookingSources[id]?.includes(source));
+  const direct = directAvailabilityCandidateIds(state, now, failedBookingSources);
+  const failedEntrance = (id: string) => Boolean(failedBookingSources[id]?.length) && !direct.has(id);
+  const priority = currentShown.filter(id => !failedEntrance(id));
+  const shownPosition = new Map(priority.map((id, index) => [id, index]));
   const rank = (id: string) => {
+    if (failedEntrance(id)) return Number.MAX_SAFE_INTEGER;
     const position = shownPosition.get(id);
     if (position !== undefined) return position;
-    const check = state.availabilityChecks[id];
-    const failedEntrance = Boolean(failedBookingSources[id]?.length);
-    if ((failedEntrance || check?.status === "UNKNOWN" || check?.status === "SOURCE_UNSUPPORTED") && !(failedEntrance && direct.has(id))) {
-      return currentShown.length + 3;
-    }
-    if (delivered.has(id)) return currentShown.length;
-    return currentShown.length + (direct.has(id) ? 1 : 2);
+    if (delivered.has(id)) return priority.length;
+    return priority.length + 1 + 2 * restaurantCandidateReadPriority(state, id) + (direct.has(id) ? 0 : 1);
   };
-  const candidates = [...state.candidates].sort((left,right)=>rank(left.restaurant.id)-rank(right.restaurant.id));
+  const candidateOrder = state.candidates.map(({ restaurant }) => ({ id: restaurant.id, rank: rank(restaurant.id) }))
+    .sort((left, right) => left.rank - right.rank).map(({ id }) => id);
   const pendingResultBatchTarget=requestedResultBatchTarget(intent);
   return {
     ...reset,phase:"SEARCHING",intent,reusingVisitCandidates:true,
-    ...(currentShown.length ? {reusingVisitPriorityCandidateIds:[...currentShown]} : {}),
+    ...(priority.length ? { reusingVisitPriorityCandidateIds: priority } : {}),
+    reusingVisitCandidateOrder: candidateOrder,
     ...(Object.keys(failedBookingSources).length ? {reusingVisitFailedBookingSources:failedBookingSources} : {}),
-    candidates:candidates.map(candidate=>({...structuredClone(candidate),matchReasons:[]})),
+    candidates:state.candidates.map(candidate=>({...structuredClone(candidate),matchReasons:[]})),
     readEvidence,...(pendingResultBatchTarget!==undefined?{pendingResultBatchTarget}:{}),
   };
 }
@@ -539,6 +540,7 @@ function transition(
           presentedResults: _presentedResults,
           reusingVisitCandidates: _reusedVisit,
           reusingVisitPriorityCandidateIds: _reusedVisitPriority,
+          reusingVisitCandidateOrder: _reusedVisitOrder,
           reusingVisitFailedBookingSources: _reusedVisitFailures,
           pendingUserQuestion: _pendingUserQuestion,
           failure: _failure,
@@ -888,9 +890,11 @@ function transition(
       if (!event.investigatedCandidateIds.every((candidateId) => known.has(candidateId)) || !event.unresolvedCandidateIds.every((candidateId) => known.has(candidateId))) {
         throw new Error("Normal read completion must only describe known candidates");
       }
+      const { failure, ...remaining } = state;
       return {
         state: {
-          ...state,
+          ...remaining,
+          ...(failure && failure.code !== "DELIVERY_RESERVE_REACHED" ? { failure } : {}),
           phase: "NO_VERIFIED_RESULT",
           noVerifiedResult: {
             termination: { type: "END_READ", reasonCode: "AGENT_END_READ", isSystemReason: false, initiator: "AGENT" },

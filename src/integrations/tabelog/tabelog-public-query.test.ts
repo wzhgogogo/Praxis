@@ -66,3 +66,21 @@ test("3e-dev-09 the national directory admits its public query and preserves cal
   assert.equal(await dispatched(calendar+params+"&email=a%40example.test","GET","fetch"),false);
   assert.equal(await dispatched(calendar+params,"POST","fetch"),false);
 });
+
+test("Tabelog calendar reads accept either trailing-slash spelling and keep the exact request shape", async () => {
+  const base = "https://tabelog.com/en/booking/calendar/";
+  for (const [path, fields] of [
+    ["initial_vacancy", "rst_id=13320527"],
+    ["find_vacancy_date_with_status", "rst_id=13320527"],
+    ["find_vacancy_member_by_date", "rst_id=13320527&svd=20261210"],
+  ]) {
+    for (const slash of ["", "/"]) {
+      const url = base+path+slash+"?"+fields;
+      assert.equal(await dispatched(url,"GET","xhr"),true,url);
+      assert.equal(await dispatched(url,"POST","xhr"),false,url);
+      assert.equal(await dispatched(url,"GET","document"),false,url);
+      assert.equal(await dispatched(url+"&unknown=1","GET","xhr"),false,url);
+      assert.equal(await dispatched(base+path+slash,"GET","xhr"),false,url);
+    }
+  }
+});

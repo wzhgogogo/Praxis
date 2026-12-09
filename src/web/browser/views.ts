@@ -277,7 +277,7 @@ export function renderHandoff(){
   const c=candidate();if(!c)return;
   const h=currentHandoff(),source=sourceFor(c.restaurant.id);
   text('handoff-name',c.restaurant.outletName);
-  const slots=handoffs(),selector=$('handoff-slot');show('handoff-slot-label',slots.length>0);show('handoff-time-row',slots.length>0);selector.disabled=state.blocked||!!state.preparing||!!h&&slots.length<=1;
+  const slots=handoffs(),selector=$('handoff-slot');show('handoff-slot-label',slots.length>0);show('handoff-time-row',slots.length>0);show('handoff-confirmation',slots.length>0);selector.disabled=state.blocked||!!state.preparing||!!h&&slots.length<=1;
   selector.replaceChildren(...slots.map(slot=>{const offer=(requireView().restaurant.availability[c.restaurant.id]||[]).find(o=>o.id===slot.offerId);const option=element('option',offer?availabilityTime(offer.dateTime)+'　'+offer.partySize+' guests':slot.continueLabel);option.value=slot.offerId;return option;}));
   if(h)selector.value=h.offerId;else{const placeholder=element('option','Choose a time');placeholder.value='';placeholder.disabled=true;placeholder.selected=true;selector.prepend(placeholder);}
   const selectedOffer=h&&(requireView().restaurant.availability[c.restaurant.id]||[]).find(o=>o.id===h.offerId),price=selectedOffer&&selectedOffer.price;show('handoff-price',!!price);text('handoff-price',price?money(price.amount)+(price.basis==='PER_PERSON'?' per guest':price.basis==='TOTAL'?' total':''):'');
@@ -285,31 +285,53 @@ export function renderHandoff(){
   const refreshable=canRefresh(),refresh=refreshable&&bookingNeedsRefresh(c.restaurant.id);
   show('departure',!!h||refresh);show('departure-fields',!!h);show('handoff-unavailable',!h&&!refresh);
   if(!h&&refresh){text('departure-title','Check availability again');$('departure').href='#';}
-  show('selection-hint',!!h&&!!h.selectionHint);show('verification-hint',!!h&&!!h.verificationHint&&!['Check date and guests','Check date and guests on the website'].includes(h.verificationHint));
+  show('verification-hint',!!h&&!!h.verificationHint&&!['Check date and guests','Check date and guests on the website'].includes(h.verificationHint));
   if(h){
     const parts=h.continueLabel.split(' — ');
     text('departure-title',parts[0]+' ↗');const fields=parts[1]||'';text('departure-fields',fields.charAt(0).toUpperCase()+fields.slice(1));
-    $('departure').href=h.url;text('selection-hint',h.selectionHint||'');text('verification-hint',h.verificationHint==='Check date and guests'?'Check date and guests on the website':h.verificationHint||'');
+    $('departure').href=h.url;text('verification-hint',h.verificationHint==='Check date and guests'?'Check date and guests on the website':h.verificationHint||'');
   }
   const signature=JSON.stringify([c.restaurant.id,h||null]);
   if(signature!==state.handoffKey){
     state.handoffKey=signature;
-    preserveSources($('handoff-terms'),target=>{
-      if(!h)return;
-      if(h.selectionHint)target.append(element('h3',h.selectionHint.replace(/^Pick /,'')));
-      const citations:SourceExcerpt[]=[];
-      for(const [index,term]of h.terms.entries()){
-        const row=element('div',undefined,'fact');
-        row.append(element('p',term.label));
-        for(const quote of term.citations)citations.push({...quote,label:term.label});
-        if(h.cancellationNotice&&index===1){
-          row.dataset.kind='cancellation-conflict';
-          row.append(element('p',h.cancellationConfirmation,'muted'));
-        }
-        target.append(row);
+    const terms=$('handoff-terms'),citations:SourceExcerpt[]=[];
+    terms.replaceChildren();
+    if(h){
+      const row=(label:string,value:string)=>{
+        const node=element('div',undefined,'handoff-summary-row');
+        node.append(element('span',label,'handoff-summary-label'),element('span',value,'handoff-summary-value'));
+        terms.append(node);return node;
+      };
+      if(h.selectionHint){
+        const plan=row('Plan',h.selectionHint.replace(/^Pick /,''));
+        plan.append(element('p',h.provider==='TABELOG'?'Select on Tabelog':'Select on TableCheck','handoff-plan-note'));
       }
-      renderCitations(target,citations);
-      if(h.platformFee)target.append(element('p',h.platformFee.label,'muted'));
+      const cancellation=element('div',undefined,'handoff-cancellation');
+      const cardLabels=['Card required','No card needed','May require a card'];
+      let card:string|undefined;
+      for(const term of h.terms){
+        if(cardLabels.includes(term.label))card=term.label;
+        else cancellation.append(element('p',term.label));
+        for(const quote of term.citations)citations.push({...quote,label:term.label});
+      }
+      if(card)row('Card',card==='Card required'?'Required':card==='No card needed'?'Not required':'May be required');
+      if(cancellation.childElementCount){
+        cancellation.prepend(element('span','Cancellation','handoff-summary-label'));
+        if(h.cancellationConfirmation){
+          cancellation.dataset.kind='cancellation-conflict';
+          cancellation.append(element('p',h.cancellationConfirmation,'muted'));
+        }
+        terms.append(cancellation);
+      }
+      if(h.platformFee){
+        const fee=row('System fee',money(h.platformFee.amountPerPersonJPY)+' / guest');
+        const note=element('p','Refunded only if the restaurant cancels.','handoff-summary-note');
+        note.id='handoff-fee-refund';fee.append(note);
+      }
+    }
+    preserveSources($('handoff-source'),target=>{
+      if(citations.length)renderCitations(target,citations);
+      else if(h&&source&&safeLink(source.sourceUrl))target.append(link('Source',source.sourceUrl));
     });
   }
   const href=h&&h.url||source&&safeLink(source.sourceUrl);

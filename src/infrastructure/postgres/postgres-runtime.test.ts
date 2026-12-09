@@ -410,13 +410,14 @@ describe("PostgresTaskRuntime with PGlite", () => {
         stateHashBefore: "context-hash",
         causalRefs: { eventIds: [], commandIds: [], attemptIds: [], evidenceIds: [] },
         capabilities: [],
-          contextSchemaVersion: "17",
+          contextSchemaVersion: "18",
         decisionContext: {
-            schemaVersion: "17",
+            schemaVersion: "18",
           now: "2026-08-20T00:00:00.000Z",
           phase: "SEARCHING",
           missingBlockingFields: [],
           candidates: [],
+          candidateStates: {},
           availability: {},
           availabilityChecks: {},
           presentation: [],
@@ -438,13 +439,14 @@ describe("PostgresTaskRuntime with PGlite", () => {
         actionValidation:{status:"REJECTED"},
       }]);
       assert.deepEqual((await store.listRecentSummaries(step.taskId)).map(summary=>summary.stepNumber),[1,2]);
-      assert.equal(step.contextSchemaVersion, "17");
+      assert.equal(step.contextSchemaVersion, "18");
       assert.deepEqual(step?.decisionContext, {
-        schemaVersion: "17",
+        schemaVersion: "18",
         now: "2026-08-20T00:00:00.000Z",
         phase: "SEARCHING",
         missingBlockingFields: [],
         candidates: [],
+        candidateStates: {},
         availability: {},
         availabilityChecks: {},
         presentation: [],

@@ -771,3 +771,26 @@ G6 子入口墙钟 40.444s → 39.874s。完整浏览器包含 G2。网页定向
 全量门禁通过。 `check:worktree`、`typecheck`、`arch:check`、`build`、`git diff --check` 均为绿，`npm test` 通过 2,062 项，Chromium 通过 589 项，G6 通过 160 项。初轮保留原始失败日志。收尾通知顺序、刷新预检、编辑草稿与模型上下文断言修正后复跑，登录 OAuth 回归以本地表单请求、303 和跳转目标为观察边界。
 
 本机日志与截图在 `.eval-artifacts/local/phase-3e-3b-1-20261208/`。线上耗时及 DeepSeek 缓存命中率待授权后验证。未合入、推送或部署。下次发布时将 `KEENWAY_APP_SHA=$(git rev-parse HEAD)` 注入部署配置。
+
+
+<a id="phase-3e-3b-2-20261209"></a>
+
+## 2026-12-09 · Phase 3e-3b-2 离线验收
+
+基线 `1364c55e8`。独立分支 `codex/feat-3e-3b-2-tabelog-guard-speed-and-handoff-ui`。实际外部供应商调用为 0。
+
+| 范围 | 离线证据 |
+| --- | --- |
+| 四人查位 | 真实 Chromium 经 Guard 点击日期并发出无斜杠的日历 GET，请求准入后选择 4 人，随后取得绑定同店、日期与人数的 18:00 空位。方法、资源类型和必需参数反例仍拒绝。Sen 保持 UNKNOWN，区分人工协助与候选模型预算，TableCheck 错人数仍是 REQUEST_SELECTION_UNCONFIRMED。 |
+| CDP 快照 | 组合采样保留零矩形容器中的 4 人原生选项，排除明确隐藏内容，动态正文及已经结束的上一轮动态文本等待各有回归。 |
+| EDIT / Find more | 断言实际发送给来源的首批 ID。历史交付遇瞬态 UNKNOWN 保持优先，单个来源失效不覆盖另一可用入口。故意选旧店遭拒后，模型收到合法候选并实际查新店。确定的名单和唯一的 END_READ 仍经过校验并记录轨迹，4 选 3 保留模型选择。 |
+| 决策输入 | 153 控件夹具的模型 targets 从 39,886 字符降到 1,025（减少 97.4%），保留请求值与当前选择。录制日历可用组绑定完成翻月。40 家店跨批次查位，稳定序列化前缀逐字节一致，路径及来源尝试进入动态 candidateStates。 |
+| 界面 | 1440×900、390×844、375×812 共 12 张截图。检查完整及精简 Handoff、聚焦与忙碌态、退款单行、套餐不重复、每人价与总价随时段更新、双语引文和按钮对齐。 |
+
+| 门禁 | 结果 |
+| --- | --- |
+| `check:worktree`、`typecheck`、`arch:check`、`build`、`git diff --check` | 通过 |
+| `npm test` | 2067/2067 |
+| `npm run test:browser:fixture` | Chromium 590/590，G6 160/160 |
+
+日志和截图目录为 `.eval-artifacts/local/phase-3e-3b-2-20261209/`。上线后的 SNAPSHOT 延迟与真实模型 token 用量待生产观测。交付仅本地提交，供独立复核。

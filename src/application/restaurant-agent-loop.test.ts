@@ -209,7 +209,12 @@ test('F6 slot3 26.596 seconds blocks the original availability action and ends h
  }},decision,router,trajectories,localClock,{maxSteps:4,maxRejectedActions:3,timeoutMs:f.maxAutomaticMs,remainingModelCalls:()=>f.remainingModelCalls});
  await coordinator.run(current.id,undefined,new Date(start+f.maxAutomaticMs));
  assert.equal(sourceCalls,0,'the original slot3 CHECK_AVAILABILITY must never start with only 26.596 seconds');
- assert.deepEqual(observedContexts[0]?.legalActions.checkAvailability,[],'real code-derived context removes the unaffordable action');
+ assert.deepEqual(observedContexts,[],"the only legal END_READ needs no model call");
+ const step=(await trajectories.list(current.id)).at(-1);
+ assert.deepEqual(step?.decisionContext?.legalActions.checkAvailability,[]);
+ assert.deepEqual(step?.agentAction,{type:"END_READ"});
+ assert.equal(step?.actionValidation?.status,"ALLOWED");
+ assert.equal(step?.modelAttempt,undefined);
  assert.equal(current.domainState.phase,'NO_VERIFIED_RESULT');assert.equal(current.domainState.presentedResults,undefined);
  assert.ok(current.domainState.noVerifiedResult?.remainingGaps.some(gap=>/time|reserve|未|UNKNOWN|NOT_CHECKED/i.test(gap)));
  assert.equal(current.domainState.searchContinuation?.exhausted,f.state.searchContinuation?.exhausted,'closure cannot manufacture source exhaustion');
@@ -243,6 +248,18 @@ function qualifiedBudgetFixture(count: number): SavedState {
     },
   };
 }
+
+for (const count of [3, 4]) test("fully qualified choice set of "+count+" keeps model selection only when needed", async () => {
+  const fixture=qualifiedBudgetFixture(count);
+  fixture.state.factChecks=Object.fromEntries(fixture.state.candidates.map(({restaurant:{id}})=>
+    [id,{ status:"COMPLETED", checkedAt:fixture.now, evidenceIds:["fact-"+id] }]));
+  const chosen={type:"PRESENT_RESULTS" as const,candidateIds:["4","2","3"]};
+  const result=await stop(fixture,"NO_PROGRESS",undefined,{now:()=>new Date(fixture.now),decisions:[chosen]});
+  assert.deepEqual(result.current.domainState.presentedResults?.candidateIds,count===3?["1","2","3"]:chosen.candidateIds);
+  const step=(await result.trajectories.list(result.current.id)).at(-1);
+  assert.equal(step?.actionValidation?.status,"ALLOWED");
+  assert.equal(Boolean(step?.modelAttempt),count===4);
+});
 
 for (const count of [1,2]) test(`first short batch still delivers ${count} qualified restaurants after saving a card`,async()=>{
   const fixture = qualifiedBudgetFixture(count);

@@ -211,7 +211,16 @@ class FixedCurrentCaseModel implements ModelGateway {
     return modelResponse(JSON.stringify(action(next)), `agent:${this.plan.id}:${next}`);
   }
 
-  assertConsumed(): void { assert.deepEqual(this.remainingActions, [], `all fixed ${this.plan.id} actions must execute`); }
+  assertConsumed(steps: readonly import("../../../infrastructure/postgres/restaurant-agent-trajectory-store.js").RestaurantAgentTrajectoryStep[] = []): void {
+    const pending = this.remainingActions;
+    const closing = steps.at(-1);
+    if (pending.length === 1 && (pending[0] === "PRESENT_RESULTS" || pending[0] === "END_READ")
+      && closing?.agentAction?.type === pending[0] && closing.actionValidation?.status === "ALLOWED") {
+      assert.equal(closing.modelAttempt, undefined, "only the deterministic final action may bypass the scripted model");
+      return;
+    }
+    assert.deepEqual(pending, [], `all fixed ${this.plan.id} actions must execute`);
+  }
 }
 
 type StrengthUpgradeControl = "missing-current-hard-evidence" | "current-hard-evidence";
@@ -411,7 +420,7 @@ test("current H001-H005 raw requests complete through the real offline Hybrid co
     t.diagnostic(JSON.stringify({ caseId: plan.id, phase: state.phase, qualified: evaluation.execution.taskProducedQualifiedResult,
       completionDiagnostic: evaluation.findings.find(finding => finding.dimension === "COMPLETION_OUTCOME")?.status,
       sourceCalls: sources.calls }));
-    model.assertConsumed();
+    model.assertConsumed(composition.trajectories.steps);
     assert.equal(sources.calls.search, 1);
     assert.equal(state.intentDraft?.target?.goal, plan.goal);
     assert.equal(state.intentDraft?.date, plan.date);

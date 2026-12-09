@@ -358,10 +358,10 @@ test("3e-3a.1 EDIT preserves display order, prioritizes streamed cards, and clea
     {type:"SEMANTIC_PROPOSAL_COMPILED",allowVisitReuse:true,patch:{schemaVersion:"3",partySize:5}},context).state;
   const streamed=edit(before);
   assert.deepEqual(streamed.reusingVisitPriorityCandidateIds,["C"]);
-  assert.deepEqual(streamed.candidates.map(candidate=>candidate.restaurant.id),["C","B","A"]);
+  assert.deepEqual(streamed.reusingVisitCandidateOrder,["C","A","B"]);
   const shown=edit({...before,presentedResults:{candidateIds:["C","B"],presentedAt:now,evidenceIds:[],conditionStates:{}}});
   assert.deepEqual(shown.reusingVisitPriorityCandidateIds,["C","B"]);
-  assert.deepEqual(shown.candidates.map(candidate=>candidate.restaurant.id),["C","B","A"]);
+  assert.deepEqual(shown.reusingVisitCandidateOrder,["C","B","A"]);
   const reset=restaurantBookingTaskDefinition.transition(shown,{type:"SEMANTIC_PROPOSAL_COMPILED",allowVisitReuse:true,
     patch:{schemaVersion:"3",area:{query:"Ginza"}}},context).state;
   assert.equal(reset.reusingVisitPriorityCandidateIds,undefined);
@@ -387,12 +387,12 @@ test("An EDIT demotes only the failed booking entrance and retains independent s
   assert.equal(observedCandidateAvailabilityPath(state.readEvidence,"B",now,state.availabilityChecks.B),"DIRECT_SOURCE_PAGE");
   const after=restaurantBookingTaskDefinition.transition(state,{type:"SEMANTIC_PROPOSAL_COMPILED",allowVisitReuse:true,patch:{schemaVersion:"3",partySize:5}},
     {taskId:"edit",runId:"edit",now,createId:prefix=>prefix}).state;
-  assert.deepEqual(after.candidates.map(item=>item.restaurant.id),["B","C","A"]);
+  assert.deepEqual(after.reusingVisitCandidateOrder,["B","C","A"]);
   assert.ok(after.readEvidence.some(row=>row.evidenceId==="tabelog-A"));
   assert.deepEqual(after.availabilityChecks,{});
   const context = projectRestaurantAgentContext(after,now);
-  assert.equal(context.candidates.find(candidate=>candidate.id==="A")?.availabilityPath,"NAME_RESOLUTION");
-  assert.equal(context.candidates.find(candidate=>candidate.id==="B")?.availabilityPath,"DIRECT_SOURCE_PAGE");
+  assert.equal(context.candidateStates.A?.availabilityPath,"NAME_RESOLUTION");
+  assert.equal(context.candidateStates.B?.availabilityPath,"DIRECT_SOURCE_PAGE");
 });
 
 test("A targeted refresh publishes its terminal view and finishes quota before read cleanup settles", {timeout:20_000}, async () => {
@@ -434,4 +434,20 @@ test("A targeted refresh publishes its terminal view and finishes quota before r
     releaseClose.release();
     await host.close();
   }
+});
+
+test("Phase 3e-3b-2 EDIT with no old cards dispatches the direct and healthy candidates first", {timeout:20_000}, async () => {
+  const host=await startWorkspaceFixture({visitPriority:"fallback",outcome:"empty",provider:"TABELOG"});
+  try {
+    const before=await startCase(host);
+    const [a,b,c]=before.restaurant.candidates.map(candidate=>candidate.restaurant.id);
+    assert.equal(before.restaurant.presentedCandidateIds?.length ?? 0,0);
+    assert.equal(before.restaurant.availabilityChecks[a!]?.reasonCode,"ONLINE_AVAILABILITY_UNSUPPORTED");
+    const priorCalls=host.providerCalls.length;
+    await settle(host,await host.application.submitMessage({
+      userId,conversationId:before.conversation.id,requestId:"fallback-visit-order",
+      expectedVersion:before.case.taskVersion,message:"Change 2 guests to 5",
+    }));
+    assert.deepEqual(host.providerCalls.slice(priorCalls,priorCalls+2).map(call=>[call.candidateId,call.partySize]),[[c,5],[b,5]]);
+  }finally{await host.close();}
 });

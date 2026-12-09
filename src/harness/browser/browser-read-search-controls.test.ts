@@ -13,8 +13,8 @@ for (const runtimeKind of ["LOCAL", "CLOUDFLARE_SESSION"] as const) {
       const wrapper = input.observation.targets.find(target => target.role === "combobox" && target.kind === "BUTTON");
       const field = input.observation.targets.find(target => target.label === "Sushi tonight for 2 in Ginza" && target.kind === "INPUT");
       assert.ok(wrapper?.availableActions?.includes("CLICK"));
-      assert.equal(wrapper!.availableActions?.some(action => action.startsWith("FILL")), false);
-      assert.equal(field?.availableActions?.some(action => action.startsWith("FILL")), false, "no unbound free-text model fill");
+      assert.ok(!wrapper!.availableActions?.some(action => action.startsWith("FILL")));
+      assert.ok(!field?.availableActions?.some(action => action.startsWith("FILL")), "no unbound free-text model fill");
       projected = true;
       return { type: "REQUEST_HUMAN_HELP", reason: "No code-bound search text is supplied" };
     } } });
@@ -72,8 +72,8 @@ for (const runtimeKind of ["LOCAL", "CLOUDFLARE_SESSION"] as const) {
       }
       assert.ok(option.availableActions?.includes("CHOOSE_OPTION:RETRIEVAL"), "the exact bound retrieval option must be actionable");
       assert.equal(input.observation.targets.some(target => target.label === "Find availability"), false, "the listbox-covered background control is not an action target");
-      assert.equal(input.observation.targets.find(target => target.label === "Nearby")?.availableActions?.includes("CHOOSE_OPTION:RETRIEVAL"), false, "a different suggestion cannot replace the bound query");
-      assert.equal(input.observation.targets.find(target => target.label === "Search")?.availableActions?.includes("CLICK"), false, "query selection grants no general submit permission");
+      assert.ok(!input.observation.targets.find(target => target.label === "Nearby")?.availableActions?.includes("CHOOSE_OPTION:RETRIEVAL"), "a different suggestion cannot replace the bound query");
+      assert.ok(!input.observation.targets.find(target => target.label === "Search")?.availableActions?.includes("CLICK"), "query selection grants no general submit permission");
       if (decisions === 2) return { type: "CHOOSE_OPTION", targetRef: input.observation.targets.find(target => target.label === "Nearby")!.ref, field: "RETRIEVAL", reason: "Counterexample: attempt an unrelated suggestion." };
       assert.match(input.progress, /label conflicts with the authoritative request/);
       return { type: "CHOOSE_OPTION", targetRef: option.ref, field: "RETRIEVAL", reason: "Submit the exact observed query suggestion." };

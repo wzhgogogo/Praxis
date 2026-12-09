@@ -44,6 +44,7 @@
 - 自动化浏览禁止进入预约性质的 `/reserve` 与提交、登录、支付及管理工作流。公开只读日历/库存端点由 [Tabelog 网络合同](../../src/integrations/tabelog/tabelog-public-query.ts) 指定。
 - B1 使用已审核响应中绑定同店、日期、人数和时段的 `/en/booking/form_course/new` 链接。仅用户去来源操作。来源链接准备与出发复核见 [B1 实际校验](../../src/domains/restaurant/booking-handoff.ts)。
 
+- 三个已审核的日历读取端点同时接受有、无尾斜杠的路径。仍限原域名、GET、fetch/xhr 和规定参数。浏览器预算退出和人工协助分别记录失败码，人工协助仍无已核实空位。
 - Tabelog 已结算的空日历响应仅在确切绑定同店、日期和人数后结束查位循环。只有同时看到当前查询的明确无位提示，才报告无位。
 
 ### TableCheck

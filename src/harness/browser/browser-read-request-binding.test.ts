@@ -25,8 +25,8 @@ for (const runtimeKind of ["LOCAL", "CLOUDFLARE_SESSION"] as const) {
         if (party) {
           assert.equal(target.value, "2", "the current select value is not inferred from the first option");
           assert.deepEqual(target.options, [
-            { value: "2", label: "2", selected: true, disabled: false },
-            { value: "10", label: "10", selected: false, disabled: false },
+            { value: "2", label: "2", selected: true },
+            { value: "10", label: "10" },
           ]);
         }
         const option = input.observation.targets.find(item => item.kind === "OPTION" && item.ownerRef === target.ref && item.label === "10");
@@ -178,7 +178,7 @@ for (const order of ["party-first", "date-first"] as const) test(`TableCheck rea
       const list = targets.find(item => item.role === "listbox" && item.scrollable);
       const ten = targets.find(item => item.label === "10 guests" && item.kind === "OPTION");
       const tenPlus = targets.find(item => item.label === "10+ guests");
-      if (tenPlus) assert.equal(tenPlus.availableActions?.includes("CHOOSE_OPTION:PARTY_SIZE"), false, "10+ is not an exact party of ten");
+      if (tenPlus) assert.ok(!tenPlus.availableActions?.includes("CHOOSE_OPTION:PARTY_SIZE"), "10+ is not an exact party of ten");
       const selectDate = () => ({ type: "CLICK_AUTHORITATIVE" as const, targetRef: date!.ref, field: "DATE" as const, reason: "Select exact date." });
       const openParty = () => ({ type: "CLICK" as const, targetRef: party!.ref, reason: "Open the observed party choices." });
       const partyIsTen = party?.label === "10 guests";
@@ -445,7 +445,7 @@ test(`native dynamic Tabelog ${outcome} reaches formal H001 ${outcome === "AVAIL
         "a historical same-page quote cannot substitute for this read's accepted evidence");
     }
   }
-  const latestAgentCandidate = agentContexts.at(-1)?.candidates.find(candidate => candidate.id === candidateId);
+  const latestAgentCandidate = agentContexts.at(-1)?.candidateStates[candidateId];
   assert.ok(latestAgentCandidate, "the actual last Agent context must still contain this candidate");
   assert.ok(latestAgentCandidate.observedFacts.verifiedHardCriteria.includes("omakase"),
     "the actual Agent decision context must expose the current verified omakase fact");
@@ -481,7 +481,7 @@ test(`native dynamic Tabelog ${outcome} reaches formal H001 ${outcome === "AVAIL
       "a replacement investigation must exclude every old accepted judgment from current facts");
     assert.equal(successorFacts.some(evidence => Array.isArray(evidence.claims.verifiedHardCriteria)
       && evidence.claims.verifiedHardCriteria.includes("omakase")), false, "current facts cannot retain an obsolete verified claim");
-    const successorCandidate = projectRestaurantAgentContext(successor, reference.toISOString()).candidates.find(candidate => candidate.id === candidateId);
+    const successorCandidate = projectRestaurantAgentContext(successor, reference.toISOString()).candidateStates[candidateId];
     assert.equal(successorCandidate?.observedFacts.verifiedHardCriteria.includes("omakase"), false,
       "the next Agent context must not retain obsolete verified omakase after a replacement read");
     t.diagnostic(JSON.stringify({ outcome, control: "LOCAL_CONSTRUCTED_FACT_REPLACEMENT", historicalJudgmentsRetained: judgments.length,

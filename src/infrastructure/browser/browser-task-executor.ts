@@ -913,15 +913,15 @@ export class BrowserTaskExecutor {
       assertSharedModelSlot();
       if (this.modelCalls >= (this.options.maxModelCallsPerCandidate)) {
         this.recordBudgetExhausted(input, "MODEL_BUDGET_EXHAUSTED");
-        return { status: "BUDGET_EXCEEDED", snapshot, controls: [] };
+        return { status: "BUDGET_EXCEEDED", reasonCode: "BROWSER_CANDIDATE_MODEL_BUDGET_EXCEEDED", snapshot, controls: [] };
       }
       if (this.operationCount >= (this.options.maxOperationsPerCandidate)) {
         this.recordBudgetExhausted(input, "OPERATION_BUDGET_EXHAUSTED");
-        return { status: "BUDGET_EXCEEDED", snapshot, controls: [] };
+        return { status: "BUDGET_EXCEEDED", reasonCode: "BROWSER_OPERATION_BUDGET_EXCEEDED", snapshot, controls: [] };
       }
       if (this.remaining(1) <= 0) {
         this.recordBudgetExhausted(input, "DEADLINE_EXCEEDED");
-        return { status: "BUDGET_EXCEEDED", snapshot, controls: [] };
+        return { status: "BUDGET_EXCEEDED", reasonCode: "BROWSER_TIMEOUT", snapshot, controls: [] };
       }
       // The browser model may only choose a safe observed navigation/control.
       // It never writes or asserts a Restaurant fact; the adapter grounds a
@@ -1000,9 +1000,8 @@ export class BrowserTaskExecutor {
         "WAIT",
         "PRESS_ESCAPE",
       ] : ["WAIT"],
-            targets: actionTargets.map(({ controlId: _controlId, stableKey: _stableKey, controlGroupKey: _groupKey, nativeTag: _nativeTag, readOnly: _readOnly, optionNative: _optionNative, optionOwnerId: _optionOwnerId, ownerStableKey: _ownerStableKey, radioGroupKey: _radioGroupKey, ...target }) => ({
-              ...target, ...(confirmedDate(observation.targets.get(target.ref)!)?{availableActions:[],rejectionReason:"SOURCE_DATE_CONFIRMED"}:this.actionHints(input, observation, observation.targets.get(target.ref)!, pendingOption !== undefined || pendingRadio !== undefined)),
-            })),
+            targets: actionTargets.flatMap(target => this.modelTarget(input, observation, target,
+              pendingOption !== undefined || pendingRadio !== undefined, !!confirmedDate(target))),
           },
         }, {
           signal: modelSignal,
@@ -1081,7 +1080,7 @@ export class BrowserTaskExecutor {
         // region that hydrated without changing a control value.
         if (this.operationCount + 3 > (this.options.maxOperationsPerCandidate)) {
           this.recordBudgetExhausted(input, "OPERATION_BUDGET_EXHAUSTED");
-          return { status: "BUDGET_EXCEEDED", snapshot, controls: observation.controls };
+          return { status: "BUDGET_EXCEEDED", reasonCode: "BROWSER_OPERATION_BUDGET_EXCEEDED", snapshot, controls: observation.controls };
         }
         if (this.pageUnsettled || snapshot.settlement !== "SETTLED" || snapshot.settlementDiagnostics?.blockingDataRequests
           || snapshot.settlementDiagnostics?.busySelectors?.length || snapshot.settlementDiagnostics?.visibleTextChanging) {
@@ -1095,7 +1094,7 @@ export class BrowserTaskExecutor {
         postAction = true;
         continue;
       }
-      if (action.type === "REQUEST_HUMAN_HELP") return { status: "REQUESTED_HUMAN_HELP", snapshot, controls: observation.controls };
+      if (action.type === "REQUEST_HUMAN_HELP") return { status: "REQUESTED_HUMAN_HELP", reasonCode: "BROWSER_HUMAN_HELP_REQUESTED", snapshot, controls: observation.controls };
       const target = action.type === "WAIT" || action.type === "PRESS_ESCAPE" ? undefined : observation.targets.get(action.targetRef);
       if (!target && action.type !== "WAIT" && action.type !== "PRESS_ESCAPE") {
         this.record({ source: input.source, stage: input.stage, event: "REJECTED", url: snapshot.url, detail: "STALE_OR_UNKNOWN_TARGET_REF" });
@@ -1119,7 +1118,7 @@ export class BrowserTaskExecutor {
       const confirmationOperations = 2 + (input.session.observeControls ? 1 : 0);
       if (this.operationCount + confirmationOperations > (this.options.maxOperationsPerCandidate)) {
         this.recordBudgetExhausted(input, "OPERATION_BUDGET_EXHAUSTED");
-        return { status: "BUDGET_EXCEEDED", snapshot, controls: observation.controls };
+        return { status: "BUDGET_EXCEEDED", reasonCode: "BROWSER_OPERATION_BUDGET_EXCEEDED", snapshot, controls: observation.controls };
       }
       try {
         if (target && confirmedDate(target)) throw new Error("SOURCE_DATE_CONFIRMED: the current source response already confirms the requested date");
@@ -1419,6 +1418,41 @@ export class BrowserTaskExecutor {
     const group = controls.filter(control => control.kind === "RADIO" && control.structure?.radioGroupKey === target.radioGroupKey);
     const selected = group.filter(control => control.checked === true);
     return selected.length === 1 && selected[0]!.stableKey === target.stableKey;
+  }
+
+  private modelTarget(
+    input: BrowserSkillReadInput, observation: Observation, target: ObservedTarget,
+    pendingSelection: boolean, dateConfirmed: boolean,
+  ): BrowserReadActionTarget[] {
+    const hints = dateConfirmed
+      ? { availableActions: [], rejectionReason: "SOURCE_DATE_CONFIRMED" }
+      : this.actionHints(input, observation, target, pendingSelection);
+    const requested = (field: "DATE" | "PARTY_SIZE") => matchesAuthoritativeControl(target, field, input.goal);
+    const current = target.selected || target.checked || dateConfirmed || requested("DATE") || requested("PARTY_SIZE");
+    if (hints.rejectionReason === "NAVIGATION_PROHIBITED" || (!current && hints.rejectionReason === "NON_REQUEST_DATE")) return [];
+
+    const {
+      controlId: _controlId, stableKey: _stableKey, controlGroupKey: _groupKey,
+      nativeTag: _nativeTag, readOnly: _readOnly, optionNative: _optionNative,
+      optionOwnerId: _optionOwnerId, ownerStableKey: _ownerStableKey, radioGroupKey: _radioGroupKey,
+      selected, disabled, checked, outsideViewport, scrollable, blockedByActiveLayer, options, ...modelFields
+    } = target;
+    return [{
+      ...modelFields,
+      ...(selected ? { selected } : {}),
+      ...(disabled ? { disabled } : {}),
+      ...(checked ? { checked } : {}),
+      ...(outsideViewport ? { outsideViewport } : {}),
+      ...(scrollable ? { scrollable } : {}),
+      ...(blockedByActiveLayer ? { blockedByActiveLayer } : {}),
+      ...(options?.length ? { options: options.map(option => ({
+        value: option.value, label: option.label,
+        ...(option.selected ? { selected: true } : {}),
+        ...(option.disabled ? { disabled: true } : {}),
+      })) } : {}),
+      ...(hints.availableActions?.length ? { availableActions: hints.availableActions } : {}),
+      ...(hints.rejectionReason ? { rejectionReason: hints.rejectionReason } : {}),
+    }];
   }
 
   private actionHints(input: BrowserSkillReadInput, observation: Observation, target: ObservedTarget, pendingSelection: boolean, allowAdvance = true): Pick<BrowserReadActionTarget, "availableActions" | "rejectionReason"> {
@@ -2145,10 +2179,11 @@ function displayedCalendarMonth(controls: BrowserPageControl[]) {
 
 /** Values are positive DOM observations. Empty or multiple values never imply a default. */
 function observedControlGroups(observation: Observation): NonNullable<BrowserReadDecisionInput["observation"]["controlGroups"]> {
-  const groups = new Map<string, { ref: string; label: string; selectedValues: string[] }>();
+  const groups = new Map<string, NonNullable<BrowserReadDecisionInput["observation"]["controlGroups"]>[number]>();
   for (const target of observation.targets.values()) {
     if (!target.controlGroupRef || !target.controlGroupLabel || target.controlGroupLabel === "Unlabelled group") continue;
-    const group = groups.get(target.controlGroupRef) ?? { ref: target.controlGroupRef, label: target.controlGroupLabel, selectedValues: [] };
+    const group: NonNullable<BrowserReadDecisionInput["observation"]["controlGroups"]>[number] = groups.get(target.controlGroupRef) ?? { ref: target.controlGroupRef, label: target.controlGroupLabel, selectedValues: [] };
+    if (target.calendarDate) group.hasDateChoices = true;
     groups.set(group.ref, group);
     const values = target.kind === "SELECT" ? (target.options ?? []).filter(option => option.selected).map(option => option.value || option.label)
       : target.selected || target.checked ? [target.calendarDate || target.value || target.label] : [];

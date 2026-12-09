@@ -142,10 +142,10 @@ export class CloudflareBrowserSession implements BrowserSession {
   }
 
   private async snapshotFrom(sample: PlaywrightPageSample): Promise<BrowserSnapshot> {
-    const {busy, visibleTextChanging, ...dom} = sample;
+    const {busy, ...dom} = sample;
     const snapshot:BrowserSnapshot = {
       settlement: this.lastSettlement ? "SETTLED" : "PENDING",
-      ...(this.lastSettlementDiagnostic || this.networkGuard ? { settlementDiagnostics: { pendingByType: {}, oldestPendingMs: 0, blockingDataRequests: 0, visibleTextChanging: false, ...this.lastSettlementDiagnostic, url: dom.url, ...busy } } : {}),
+      ...(this.lastSettlementDiagnostic || this.networkGuard ? { settlementDiagnostics: { pendingByType: {}, oldestPendingMs: 0, blockingDataRequests: 0, ...this.lastSettlementDiagnostic, url: dom.url, ...busy, visibleTextChanging: false } } : {}),
       ...dom,
       pageId: this.pageId(this.page),
       responses: await this.responses.snapshot(this.page),
@@ -153,7 +153,6 @@ export class CloudflareBrowserSession implements BrowserSession {
       ...(this.networkGuard?.snapshotRequests().length ? { networkRequests: this.networkGuard.snapshotRequests() } : {}),
       ...(this.networkGuard?.snapshotResourceTypes().length ? { networkResourceTypes: this.networkGuard.snapshotResourceTypes() } : {}),
     };
-    if (snapshot.settlementDiagnostics) snapshot.settlementDiagnostics.visibleTextChanging = visibleTextChanging;
     const activity = this.networkGuard?.settlementActivity();
     if (activity && snapshot.settlementDiagnostics) Object.assign(snapshot.settlementDiagnostics, {
       pendingByType: activity.pendingByType, oldestPendingMs: activity.oldestPendingMs, blockingDataRequests: activity.pending,

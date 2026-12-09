@@ -94,14 +94,15 @@ test("availability selection leaves all otherwise legal candidates to the model 
   };
   const originalFacts = assessRestaurantRead(state, now).factInvestigableCandidateIds;
   const context = projectRestaurantAgentContext(state, now);
-  assert.deepEqual(context.checkableCandidateIds, ids);
+  assert.deepEqual(context.candidates.map(candidate=>candidate.id), ids);
+  assert.deepEqual(context.checkableCandidateIds, ["direct-c", "outside", "direct-a", "direct-b", "name-near"]);
   assert.deepEqual(context.legalActions.checkAvailability, context.checkableCandidateIds);
   assert.deepEqual(context.factInvestigableCandidateIds, originalFacts);
   assert.equal(validateRestaurantAction(state, { type: "CHECK_AVAILABILITY", candidateIds: ["name-near"] }, now).status, "ALLOWED");
   assert.equal(validateRestaurantAction(state, { type: "CHECK_AVAILABILITY", candidateIds: ["direct-c", "direct-b"] }, now).status, "ALLOWED");
   assert.equal(validateRestaurantAction(state, { type: "INVESTIGATE_CANDIDATE_FACTS", candidateIds: ["name-near"] }, now).status, "ALLOWED");
   const fewer = { ...state, availabilityChecks: { "direct-c": { status: "UNKNOWN" as const, checkedAt: now, evidenceIds: [] } } };
-  assert.deepEqual(projectRestaurantAgentContext(fewer, now).checkableCandidateIds, ["name-near", "outside", "direct-a", "direct-b"], "a checked direct cannot trigger the three-unchecked rule");
+  assert.deepEqual(projectRestaurantAgentContext(fewer, now).checkableCandidateIds, ["outside", "direct-a", "direct-b", "name-near"], "a checked direct is removed while all other legal candidates remain");
   const refresh = { ...state, availabilityChecks: { "name-near": { status: "AVAILABLE" as const, checkedAt: now, evidenceIds: [] } }, refreshRequestedCandidateIds: ["name-near"] };
   assert.equal(validateRestaurantAction(refresh, { type: "CHECK_AVAILABILITY", candidateIds: ["name-near"] }, now).status, "ALLOWED", "an explicit user refresh is not allocation of a new first-read batch");
 });
@@ -406,7 +407,7 @@ test("candidate fact investigation is bound to known candidates and cannot repea
   assert.equal(validateRestaurantAction(state, { type: "INVESTIGATE_CANDIDATE_FACTS", candidateIds: ["missing"] }, now).status, "REJECTED");
   assert.deepEqual(
     validateRestaurantAction({ ...state, factChecks: { "cafe-a": { status: "UNKNOWN", checkedAt: now, evidenceIds: [], reasonCode: "GOOGLE_TIMEOUT" } } }, { type: "INVESTIGATE_CANDIDATE_FACTS", candidateIds: ["cafe-a"] }, now),
-    { status: "REJECTED", code: "FACTS_ALREADY_CHECKED", reason: "Facts were already checked for cafe-a in this request" },
+    { status: "REJECTED", code: "FACTS_ALREADY_CHECKED", reason: "Facts were already checked for cafe-a in this request. There are no legal candidates for this action." },
   );
 });
 
@@ -453,7 +454,7 @@ test("Action validator rejects availability reads that would repeat a candidate 
   };
   assert.deepEqual(
     validateRestaurantAction(state, { type: "CHECK_AVAILABILITY", candidateIds: ["a"] }, now),
-    { status: "REJECTED", code: "AVAILABILITY_ALREADY_CHECKED", reason: "Availability was already checked for a and no expiry or user refresh permits a recheck" },
+    { status: "REJECTED", code: "AVAILABILITY_ALREADY_CHECKED", reason: "Availability was already checked for a and no expiry or user refresh permits a recheck. Legal candidates: b." },
   );
   assert.equal(validateRestaurantAction(state, { type: "CHECK_AVAILABILITY", candidateIds: ["b"] }, now).status, "ALLOWED");
   assert.equal(validateRestaurantAction(state, { type: "CHECK_AVAILABILITY", candidateIds: ["a", "b"] }, now).status, "REJECTED");

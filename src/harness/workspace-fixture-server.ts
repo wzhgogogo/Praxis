@@ -55,7 +55,7 @@ type PilotFixtureOptions = {
 };
 
 /** Uses the existing B1 source fixture and restaurant fixture candidates. No external transport exists. */
-export async function startWorkspaceFixture(options:{pilot?:boolean | PilotFixtureOptions;semanticProposal?:(message:string)=>RestaurantSemanticProposal|undefined;photoHttp?:PhotoHttpPort;photoGoogle?:GooglePhotoTransport;photoLongAddress?:boolean;revisionCuisine?:boolean;questionCitations?:boolean;naturalRecommendation?:boolean;matchReasons?:string[];staged?:boolean;multiSlot?:boolean|string[];offerRevision?:string;cuisineDisagreement?:boolean|string;provider?:"TABELOG"|"TABLECHECK";cancellationConflict?:boolean;questions?:boolean|{beforeAnswer:(input:RestaurantPageQuestionRequest,signal:AbortSignal)=>Promise<void>;answer?:(input:RestaurantPageQuestionRequest)=>Promise<RestaurantPageAnswer>};inferredParty?:boolean;extraCandidates?:boolean;checkWholePool?:boolean;laterBatchFirstOnRevision?:boolean;cachedCrossSourceDuplicate?:boolean|{newCandidates:number;beforeDecision?:()=>Promise<void>};sourceValidityMs?:number;revisionScenario?:"structured"|"missing";outcome?:"empty"|"all-sources-failed"|"partial";continuation?:"pool"|"search";beerDiscoveryQuery?:string;discoveryCriterion?:string;beforeSemantic?:(message:string)=>Promise<void>;beforeSearch?:(signal:AbortSignal)=>Promise<void>;beforeReadCleanup?:()=>Promise<void>;semanticFailureMessage?:string;beforeAgentDecision?:()=>void;visitRefill?:boolean;visitPriority?:"single"|"pair"|"history";refreshOutcome?:"empty"|"failed"|"unsupported"}={}) {
+export async function startWorkspaceFixture(options:{pilot?:boolean | PilotFixtureOptions;semanticProposal?:(message:string)=>RestaurantSemanticProposal|undefined;photoHttp?:PhotoHttpPort;photoGoogle?:GooglePhotoTransport;photoLongAddress?:boolean;revisionCuisine?:boolean;questionCitations?:boolean;naturalRecommendation?:boolean;matchReasons?:string[];staged?:boolean;multiSlot?:boolean|string[];visualHandoffPrices?:boolean;offerRevision?:string;cuisineDisagreement?:boolean|string;provider?:"TABELOG"|"TABLECHECK";cancellationConflict?:boolean;questions?:boolean|{beforeAnswer:(input:RestaurantPageQuestionRequest,signal:AbortSignal)=>Promise<void>;answer?:(input:RestaurantPageQuestionRequest)=>Promise<RestaurantPageAnswer>};inferredParty?:boolean;extraCandidates?:boolean;checkWholePool?:boolean;laterBatchFirstOnRevision?:boolean;cachedCrossSourceDuplicate?:boolean|{newCandidates:number;beforeDecision?:()=>Promise<void>};sourceValidityMs?:number;revisionScenario?:"structured"|"missing";outcome?:"empty"|"all-sources-failed"|"partial";continuation?:"pool"|"search";beerDiscoveryQuery?:string;discoveryCriterion?:string;beforeSemantic?:(message:string)=>Promise<void>;beforeSearch?:(signal:AbortSignal)=>Promise<void>;beforeReadCleanup?:()=>Promise<void>;semanticFailureMessage?:string;beforeAgentDecision?:()=>void;retryCheckedOnFindMore?:boolean;visitRefill?:boolean;visitPriority?:"single"|"pair"|"history"|"fallback";refreshOutcome?:"empty"|"failed"|"unsupported"}={}) {
   const raw=JSON.parse(await readFile(new URL("../domains/restaurant/fixtures/booking-handoff/source.json",import.meta.url),"utf8")) as {context:BookingHandoffContext;source:BookingHandoffSource};
   const pglite=await createMigratedTestDatabase(),database=new Database(pglite),clock=new FakeClock(raw.context.now);
   let held=options.staged??false,release:()=>void=()=>{},gate=Promise.resolve(),checkStarted:()=>void=()=>{};
@@ -138,10 +138,16 @@ export async function startWorkspaceFixture(options:{pilot?:boolean | PilotFixtu
       body=options.semanticProposal?.(text)??{schemaVersion:"4",facts};
     } else if(request.purpose==="restaurant_agent_decide"){
       options.beforeAgentDecision?.();
-      const {context}=JSON.parse(request.messages.find(m=>m.role==="user")!.content) as {context:{missingBlockingFields?:string[];candidates?:Array<{id:string}>;checkableCandidateIds?:string[];legalActions?:{search:boolean;presentResults:string[]};searchAvailability?:{available:boolean};presentation?:Array<{candidateId:string;eligible:boolean}>;resultBatchTarget?:{excludeCandidateIds:string[]}}};
+      const {context,lastRejection}=JSON.parse(request.messages.find(m=>m.role==="user")!.content) as {
+        context: import("../domains/restaurant/agent-context.js").RestaurantAgentContext;
+        lastRejection?: { code: string; reason: string };
+      };
       await batchPool?.beforeDecision?.();
       const ready=batchPool?context.legalActions?.presentResults??[]:context.presentation?.filter(item=>item.eligible&&!context.resultBatchTarget?.excludeCandidateIds.includes(item.candidateId)).map(item=>item.candidateId)??[];
-      body=options.beerDiscoveryQuery && context.missingBlockingFields?.includes("area")
+      const excluded=context.resultBatchTarget?.excludeCandidateIds ?? [];
+      body=options.retryCheckedOnFindMore && excluded.length && context.checkableCandidateIds?.length && !lastRejection
+        ? strictAction("CHECK_AVAILABILITY",[excluded[0]!])
+        : options.beerDiscoveryQuery && context.missingBlockingFields?.includes("area")
         ? {...strictAction("ASK_USER"),question:"Which area works for you?",relatedFields:["area"]}
         : options.visitPriority==="history" && ready.length>=2
         ? strictAction("PRESENT_RESULTS",ready.slice(0,2))
@@ -187,6 +193,11 @@ export async function startWorkspaceFixture(options:{pilot?:boolean | PilotFixtu
       }
       candidates.forEach((c,i)=>{const serial=c.restaurant.id==="fixture-refill-d"?90:c.restaurant.id==="fixture-revision-added"?99:c.restaurant.id.startsWith("fixture-continuation-")?100+i:i;c.restaurant.sourceIds={tabelog:String(13123456+serial),...(provider==="TABLECHECK"?{tablecheck:serial===99?"fixture-revision-new":"fixture-sushi"+(serial||"")}:{})};c.executionConfidence="HIGH";});
       if(options.visitPriority)candidates[0]!.restaurant.sourceIds.tablecheckNativeGuideUri="https://www.tablecheck.com/en/fixture-sushi";
+      if(options.visitPriority==="fallback"){
+        candidates[0]!.restaurant.sourceIds.tabelogNativeDetailUri="https://tabelog.com/en/tokyo/A1301/A130101/13123456/";
+        delete candidates[0]!.restaurant.sourceIds.tablecheckNativeGuideUri;
+        candidates[2]!.restaurant.sourceIds.tabelogNativeDetailUri="https://www.tabelog.com/en/tokyo/A1301/A130101/13123458/";
+      }
       if(options.cachedCrossSourceDuplicate)for(const [index,candidate] of candidates.entries()){
         candidate.restaurant.sourceIds.discoverySourceId=index<3?"tabelog":"tablecheck";
       }
@@ -214,15 +225,16 @@ export async function startWorkspaceFixture(options:{pilot?:boolean | PilotFixtu
       const changed=!!options.revisionScenario&&request.partySize===3;
       const reserve=!!options.continuation&&!reserveUsed;
       const refresh=request.recheck?.reason==="USER_REQUESTED_REFRESH";
-      const priorityFailure=(options.visitPriority==="single"||options.visitPriority==="pair") && index===0;
+      const priorityFailure=(options.visitPriority==="single"||options.visitPriority==="pair") && index===0
+        || options.visitPriority==="fallback" && index===1;
       const reasonCode=priorityFailure?"BROWSER_TIMEOUT":"BOT_CHALLENGE";
       const failed=priorityFailure||refresh&&options.refreshOutcome==="failed"||!failuresRecovered&&(options.outcome==="all-sources-failed"||(options.outcome==="partial"&&index===1)||(reserve&&options.continuation==="pool"));
       const noSlot=reserve||options.outcome==="empty"||refresh&&options.refreshOutcome==="empty"
         || options.visitRefill&&request.partySize===5&&id==="fixture-restaurant-2"||(changed&&id==="fixture-restaurant-3");
-      const unsupported=refresh&&options.refreshOutcome==="unsupported";
+      const unsupported=refresh&&options.refreshOutcome==="unsupported" || options.visitPriority==="fallback" && index===0;
       const amount=changed&&id==="fixture-restaurant-2"?20_000:5_000;
-      const result=ground(candidate,request,{candidateId:id,sourceEntityId,sourceUrl,observedAt:clock.now().toISOString(),...(options.sourceValidityMs?{sourceExpiresAt:new Date(clock.now().valueOf()+options.sourceValidityMs).toISOString()}:{}),requestedDate:request.date,requestedPartySize:request.partySize,visibleSlots:noSlot||failed||unsupported?[]:options.multiSlot===true?[request.timeWindow.earliest,request.timeWindow.latest]:options.multiSlot||[request.timeWindow.earliest],pageState:priorityFailure?"EXTRACTION_FAILED":failed?"BOT_CHALLENGE":noSlot?"NO_MATCHING_SLOT":unsupported?"SOURCE_UNSUPPORTED":"AVAILABLE",
-        ...(priorityFailure?{failureCode:reasonCode}:{}),entityMatch:priorityFailure
+      const result=ground(candidate,request,{candidateId:id,sourceEntityId,sourceUrl,observedAt:clock.now().toISOString(),...(options.sourceValidityMs?{sourceExpiresAt:new Date(clock.now().valueOf()+options.sourceValidityMs).toISOString()}:{}),requestedDate:request.date,requestedPartySize:request.partySize,visibleSlots:noSlot||failed||unsupported?[]:options.multiSlot===true?[request.timeWindow.earliest,request.timeWindow.latest]:options.multiSlot||[request.timeWindow.earliest],pageState:priorityFailure?"EXTRACTION_FAILED":failed?"BOT_CHALLENGE":unsupported?"SOURCE_UNSUPPORTED":noSlot?"NO_MATCHING_SLOT":"AVAILABLE",
+        ...(priorityFailure?{failureCode:reasonCode}:unsupported?{failureCode:"ONLINE_AVAILABILITY_UNSUPPORTED"}:{}),entityMatch:priorityFailure
           ? {confidence:"LOW",matchedBy:[]} : {confidence:"HIGH",matchedBy:["SYNTHETIC_SAME_OUTLET"]},
         ...(options.revisionScenario||options.photoLongAddress?{priceFacts:{schemaVersion:"restaurant-price-facts@1" as const,listedCoursePricesYen:[{amount,kind:"MEAL" as const,meal:"DINNER" as const,tax:"INCLUDED" as const,quote:"Dinner course ¥"+amount,sourceUrl}]}}:{})},clock.now().toISOString());
       if(options.cuisineDisagreement){
@@ -239,6 +251,8 @@ export async function startWorkspaceFixture(options:{pilot?:boolean | PilotFixtu
       for(const offer of result.offers){
       if(options.offerRevision)offer.id+=":"+options.offerRevision;
       if(options.photoLongAddress)offer.price={amount,currency:"JPY",basis:"PER_PERSON"};
+      if(options.visualHandoffPrices && index===0)offer.price=offer.dateTime.slice(11,16)===request.timeWindow.earliest
+        ? {amount:9800,currency:"JPY",basis:"PER_PERSON"} : {amount:22000,currency:"JPY",basis:"TOTAL"};
       let source:BookingHandoffSource={...structuredClone(raw.source),observedAt:clock.now().toISOString(),candidateId:id,sourceEntityId,offerId:offer.id,availabilityEvidenceId:availability.evidenceId,
         url:index===0&&request.partySize===raw.context.request.partySize&&request.date===raw.context.request.date&&offer.dateTime===raw.context.offer.dateTime?raw.source.url:"https://tabelog.com/en/booking/form_course/new?rcd="+sourceEntityId+"&member="+request.partySize+"&visit_date="+request.date.replaceAll("-","")+"&visit_time="+offer.dateTime.slice(11,16).replace(":","")};
       // The source-cache preparation uses the same request binding that the

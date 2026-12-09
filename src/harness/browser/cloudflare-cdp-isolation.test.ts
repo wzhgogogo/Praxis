@@ -519,7 +519,9 @@ test("Phase 3e: combined CDP observation preserves PENDING and native form prove
   let arrived = 0;
   const cdp = await loopbackCdp(
     '<!doctype html><title>Wait for current results</title><body aria-busy="true">'
-      + '<p>Old results</p><form method="get" action="/results"><button name="area" value="Tokyo">Find</button></form>',
+      + '<p>Old results</p><form method="get" action="/results"><button name="area" value="Tokyo">Find</button></form>'
+      + '<div style="display:contents"><label>Guests <select name="guests"><option value="2">2</option><option value="4" selected>4</option></select></label></div>'
+      + '<div hidden>Hidden fixture node</div>',
     (request, response) => {
       if (request.url !== "/results?area=Tokyo") return false;
       arrived++;
@@ -542,6 +544,9 @@ test("Phase 3e: combined CDP observation preserves PENDING and native form prove
     const pending = await session.snapshotAndControls!();
     assert.equal(pending.snapshot.settlement,"PENDING");
     assert.match(pending.snapshot.text,/Old results/);
+    assert.match(pending.snapshot.visibleHtml ?? "",/<option[^>]+value="4"[^>]+selected/);
+    assert.doesNotMatch(pending.snapshot.visibleHtml ?? "",/Hidden fixture node/);
+    assert.ok(pending.controls.some(control => control.options?.some(option => option.value === "4" && option.selected)));
     assert.ok(pending.snapshot.settlementDiagnostics?.contentBusySelectors?.includes('[aria-busy="true"]'));
     assert.equal(arrived,0);
     const find = pending.controls.find(control => control.label === "Find");

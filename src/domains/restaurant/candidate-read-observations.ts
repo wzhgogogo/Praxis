@@ -10,15 +10,17 @@ export interface CandidateDistanceObservation {
 type BookingSource = "TABELOG" | "TABLECHECK";
 const failedEntranceReasons = new Set(["ENTITY_MATCH_UNCERTAIN", "ONLINE_AVAILABILITY_UNSUPPORTED", "EXTERNAL_BOOKING_PROVIDER_REQUIRED"]);
 
-export function bookingSourceEntranceFailed(check: RestaurantAvailabilityCheck | undefined, source: BookingSource): boolean {
+export function bookingSourceEntranceFailed(check: RestaurantAvailabilityCheck | undefined, source: BookingSource, previousFailures: readonly BookingSource[] = []): boolean {
   const attempt = check?.sourceAttempts?.findLast(item => item.source === source);
   const reason = attempt ? attempt.reasonCode : check?.sourceProvider === source ? check.reasonCode : undefined;
-  return reason !== undefined && failedEntranceReasons.has(reason);
+  if (reason && failedEntranceReasons.has(reason)) return true;
+  if (check?.sourceProvider === source && (check.status === "AVAILABLE" || check.status === "UNAVAILABLE")) return false;
+  return previousFailures.includes(source);
 }
 
 /** Reuse the route's verified outlet proof before considering discovery hints. */
 export function observedCandidateAvailabilityPath(evidence: readonly RestaurantReadEvidence[], candidateId: string, now: string, check?: RestaurantAvailabilityCheck, previousFailures: readonly BookingSource[] = []): "DIRECT_SOURCE_PAGE" | "NAME_RESOLUTION" | "NONE" {
-  const failed = (source: BookingSource) => check ? bookingSourceEntranceFailed(check,source) : previousFailures.includes(source);
+  const failed = (source: BookingSource) => bookingSourceEntranceFailed(check, source, previousFailures);
   if (uniqueVerifiedAvailabilityOutletPages(evidence,candidateId,now).some(page => !failed(page.provider))) {
     return "DIRECT_SOURCE_PAGE";
   }
@@ -28,7 +30,7 @@ export function observedCandidateAvailabilityPath(evidence: readonly RestaurantR
   if (hint === "DIRECT_SOURCE_PAGE") {
     const website = typeof latest?.claims.websiteUri === "string" ? URL.parse(latest.claims.websiteUri)?.hostname : undefined;
     const source = latest?.provider === "TABELOG" || latest?.provider === "TABLECHECK" ? latest.provider
-      : website === "tabelog.com" ? "TABELOG"
+      : website === "tabelog.com" || website === "www.tabelog.com" ? "TABELOG"
       : website === "www.tablecheck.com" || website === "tablecheck.com" ? "TABLECHECK" : undefined;
     if (source ? failed(source) : failed("TABELOG") || failed("TABLECHECK")) {
       return "NAME_RESOLUTION";

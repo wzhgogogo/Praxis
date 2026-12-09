@@ -1329,7 +1329,7 @@ test("W13 ordinary Web presents a qualified short batch using its shared model-c
       assert.deepEqual(state.presentedResults?.candidateIds, ["a"]);
       assert.deepEqual(state.selectionSession?.resultBatchTarget, { candidateCount: 3, met: false });
       assert.equal(calls.facts, 0, "the shared reserve blocks further fact reads while a qualified result exists");
-      assert.equal(calls.model, 3, "semantic and both Agent decisions share the six-call scope");
+      assert.equal(calls.model, 2, "semantic and discovery use the shared scope, deterministic short delivery uses no model");
       assert.ok((artifact.events as Array<{ event: { type: string } }>).some(event => event.event.type === "DEFAULT_BATCH_DELIVERY_WINDOW_OPENED"));
       assert.equal(evaluateRestaurantHybridLiveArtifact(artifact, { path: "w13-call-delivery.result.json", sha256: "fixture" }).execution.completion, "PRESENTATION_RECORDED");
     } finally {
