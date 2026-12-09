@@ -600,3 +600,52 @@ test("Phase 3e closeout: a recommendation keeps investigating the third candidat
   assert.deepEqual(result.events, ["CANDIDATE_FACTS_CHECKED", "RESULTS_PRESENTED"]);
   assert.deepEqual(result.current.domainState.presentedResults?.candidateIds, ["1", "2", "3"]);
 });
+
+
+test("Find more after an empty batch corrects the old outlet to ranked unread candidates", async () => {
+  const fixture = qualifiedBudgetFixture(3);
+  const state = fixture.state;
+  state.intentDraft = { ...state.intentDraft!, target: { ...state.intentDraft!.target!, goal: "AVAILABILITY" },
+    date: "2026-11-20", timeWindow: { earliest: "19:00", latest: "19:00" }, partySize: 2 };
+  state.intent = completeRestaurantSearchIntent(state.intentDraft)!;
+  state.candidates[2]!.restaurant.sourceIds.tabelogNativeDetailUri = "https://tabelog.com/en/tokyo/A1301/A130101/13123456/";
+  state.phase = "NO_VERIFIED_RESULT";
+  delete state.pendingResultBatchTarget;
+  state.availabilityChecks = { "1": { status: "UNAVAILABLE", checkedAt: fixture.now, evidenceIds: [], reasonCode: "NO_MATCHING_SLOT" } };
+  state.noVerifiedResult = {
+    endedAt: fixture.now,
+    investigatedCandidateIds: ["1"],
+    unresolvedCandidateIds: ["2", "3"],
+    remainingGaps: [],
+    termination: { type: "END_READ", initiator: "AGENT", reasonCode: "AGENT_END_READ", isSystemReason: false },
+  };
+  state.searchContinuation = { intentFingerprint: restaurantSearchIntentFingerprint(state.intent), usedPageTokens: [], pagesRead: 1, exhausted: true };
+  fixture.state = definition.transition(state, { type: "NEXT_BATCH_REPLENISHMENT_REQUESTED", targetCandidateCount: 3 },
+    { taskId: "empty-more", runId: "empty-more", now: fixture.now, createId: prefix => prefix }).state;
+  const requested: string[] = [];
+  const router = new RestaurantExecutionRouter(
+    { executionRoute: "STRUCTURED_ADAPTER", async search() { throw new Error("Unused discovery"); } },
+    { executionRoute: "STRUCTURED_ADAPTER", async check(request) {
+      requested.push(...request.candidateIds);
+      return { offers: [], evidence: [], availabilityChecks: Object.fromEntries(request.candidateIds.map(id => [
+        id, { status: "UNAVAILABLE" as const, checkedAt: fixture.now, evidenceIds: [], reasonCode: "NO_MATCHING_SLOT" },
+      ])), metadata: { provider: "FIXTURE", route: "STRUCTURED_ADAPTER", latencyMs: 0 } };
+    } },
+    { structuredReadTimeoutMs: 1000, browserReadTimeoutMs: 1000 },
+  );
+  const result = await stop(fixture, "NO_PROGRESS", undefined, {
+    now: () => new Date(fixture.now), router,
+    decisions: [{ type: "CHECK_AVAILABILITY", candidateIds: ["1"] },
+      { type: "CHECK_AVAILABILITY", candidateIds: ["3", "2"] }, { type: "END_READ" }],
+  });
+  const steps = await result.trajectories.list(result.current.id);
+  assert.deepEqual(steps[0]?.actionValidation, { status: "REJECTED", code: "AVAILABILITY_ALREADY_CHECKED",
+    reason: "Empty-result continuation cannot reinvestigate an already investigated outlet. Legal candidates: 3, 2." });
+  assert.equal(steps[1]?.actionValidation?.status, "ALLOWED");
+  assert.deepEqual(requested, ["3", "2"]);
+  assert.equal(result.current.domainState.noVerifiedResult?.termination.type, "END_READ");
+
+  const factsVerdict = validateRestaurantAction(fixture.state, { type: "INVESTIGATE_CANDIDATE_FACTS", candidateIds: ["1"] }, fixture.now);
+  assert.deepEqual(factsVerdict, { status: "REJECTED", code: "FACTS_ALREADY_CHECKED",
+    reason: "Empty-result continuation cannot reinvestigate an already investigated outlet. Legal candidates: 2, 3." });
+});

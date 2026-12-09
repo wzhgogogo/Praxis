@@ -794,3 +794,19 @@ G6 子入口墙钟 40.444s → 39.874s。完整浏览器包含 G2。网页定向
 | `npm run test:browser:fixture` | Chromium 590/590，G6 160/160 |
 
 日志和截图目录为 `.eval-artifacts/local/phase-3e-3b-2-20261209/`。上线后的 SNAPSHOT 延迟与真实模型 token 用量待生产观测。交付仅本地提交，供独立复核。
+
+
+<a id="phase-3e-3b-2-r2-offline-20261209"></a>
+
+## 2026-12-09 · Phase 3e-3b-2 R2 离线验收
+
+基于 `54c58fb81` 在同一工作树复核。空结果续查的旧店拒绝包含按优先级排列的合法新候选，实际下一步查新店并正常收尾。Handoff 使用 14px 圆角、共用左右边缘与按内容渲染的分组。单时段为透明纯文本，多时段保留白底胶囊，餐价独立成行。三个视口核对标签及数值对齐、下拉选项不截断、退款单行和精简卡隐藏 Source。
+
+| 门禁 | 结果 |
+| --- | --- |
+| `check:worktree`、`typecheck`、`arch:check`、`build`、`git diff --check` | 通过 |
+| `npm test` | 2068/2068 |
+| `npm run test:browser:fixture` | Chromium 593/593，G6 160/160 |
+| 定向视口验证 | 6/6，完整单时段、完整多时段、精简版各三个视口 |
+
+离线真实供应商调用为 0。截图和日志在 `.eval-artifacts/local/phase-3e-3b-2-r2-20261209/`。多时段选项保留月日、时间和人数，省略星期以容纳最窄视口。

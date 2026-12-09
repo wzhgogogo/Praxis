@@ -13,9 +13,9 @@ export function safeLink(value:string|undefined){try{const u=new URL(value??'');
 export function link(label:string,url:string|undefined){const n=element('a',label);const href=safeLink(url);if(href){n.href=href;n.target='_blank';n.rel='noopener noreferrer';}return n;}
 export function money(value:number){return '¥'+Number(value).toLocaleString('en-US');}
 export function displayTime(value:string){return new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value));}
-export function displayDate(value:string){return new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Tokyo',weekday:'short',month:'short',day:'numeric'}).format(new Date(value.length===10?value+'T12:00:00+09:00':value));}
+export function displayDate(value:string, includeWeekday=true){return new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Tokyo',...(includeWeekday?{weekday:'short' as const}:{}),month:'short',day:'numeric'}).format(new Date(value.length===10?value+'T12:00:00+09:00':value));}
 export function readAt(value:string){return 'Checked '+new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Tokyo',month:'short',day:'numeric'}).format(new Date(value));}
-export function availabilityTime(value:string){return displayDate(value)+' '+displayTime(value);}
+export function availabilityTime(value:string, includeWeekday=true){return displayDate(value,includeWeekday)+' '+displayTime(value);}
 export function displayTitle(value:string){return String(value).replace(/\p{L}/u,letter=>letter.toLocaleUpperCase('en-US'));}
 export function caseLabel(summary:CaseSummary){
   if(state.preview?.caseId===summary.caseId||summary.status==='ACTIVE')return 'In progress';

@@ -216,8 +216,13 @@ export function validateRestaurantAction(
     return rejected("INTENT_INCOMPLETE", "IMMEDIATE_REQUEST_EXPIRED: End this read or ask for a new nearest-bookable-time window");
 
   if ((action.type === "INVESTIGATE_CANDIDATE_FACTS" || action.type === "CHECK_AVAILABILITY")
-    && state.pendingResultBatchTarget !== undefined && action.candidateIds.some(id => state.noVerifiedResult?.investigatedCandidateIds.includes(id)))
-    return rejected(action.type === "CHECK_AVAILABILITY" ? "AVAILABILITY_ALREADY_CHECKED" : "FACTS_ALREADY_CHECKED", "Empty-result continuation cannot reinvestigate an already investigated outlet");
+    && state.pendingResultBatchTarget !== undefined && action.candidateIds.some(id => state.noVerifiedResult?.investigatedCandidateIds.includes(id))) {
+    const assessment = assessRestaurantRead(state, now);
+    const reason = "Empty-result continuation cannot reinvestigate an already investigated outlet.";
+    return action.type === "CHECK_AVAILABILITY"
+      ? rejected("AVAILABILITY_ALREADY_CHECKED", candidateCorrection(reason, orderAvailabilityCandidates(state, assessment.checkableCandidateIds, now)))
+      : rejected("FACTS_ALREADY_CHECKED", candidateCorrection(reason, assessment.factInvestigableCandidateIds));
+  }
 
   if (action.type === "SEARCH_RESTAURANTS") {
     if (visitReuseBlocksSearch(state, now))
