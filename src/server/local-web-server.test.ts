@@ -3036,16 +3036,38 @@ test("3B open signup persists first touch, requires proof, validates telemetry o
         assert.ok(article.includes('<meta property="og:'+property+'" content="'+value+'">'),property);
       }
       assert.doesNotMatch(article,/<script|SIGN_IN_REQUIRED/);
-      assert.ok(html.includes('<a href="'+guidePath+'">Japan Dining Guide</a>'));
+      assert.ok(html.includes('<a href="/guides">Guides</a>'));
+      const directory = await call("/guides");
+      assert.equal(directory.status,200);
+      const directoryHtml = await directory.text();
+      assert.match(directoryHtml,/<h1>Japan Dining Guides<\/h1>/);
+      assert.match(directoryHtml,/<link rel="canonical" href="https:\/\/keenway.app\/guides">/);
+      const newGuidePaths = [
+        "/guides/group-and-kid-friendly-restaurants-japan",
+        "/guides/gluten-free-and-vegan-restaurants-japan",
+      ];
+      for (const path of [guidePath,...newGuidePaths]) {
+        assert.ok(directoryHtml.includes('<a href="'+path+'">'),path);
+      }
+      for (const path of newGuidePaths) {
+        const result = await call(path);
+        assert.equal(result.status,200,path);
+        assert.match(result.headers.get("content-type") ?? "",/^text\/html; charset=utf-8$/i);
+        const body = await result.text();
+        assert.ok(body.includes('<link rel="canonical" href="https://keenway.app'+path+'">'),path);
+        assert.ok(body.includes('<meta property="og:type" content="article">'),path);
+        assert.doesNotMatch(body,/<script|SIGN_IN_REQUIRED/);
+      }
       const sitemap = await call("/sitemap.xml");
       assert.equal(sitemap.status,200);
       assert.equal(sitemap.headers.get("content-type"),"application/xml; charset=utf-8");
       assert.deepEqual(Array.from((await sitemap.text()).matchAll(/<loc>([^<]+)<\/loc>/g),match=>match[1]),
-        ["https://keenway.app/","https://keenway.app/privacy",guideUrl]);
+        ["https://keenway.app/","https://keenway.app/privacy","https://keenway.app/guides",guideUrl,
+          ...newGuidePaths.map(path=>"https://keenway.app"+path)]);
       const robots = await call("/robots.txt");
       assert.equal(robots.status,200);
       const policy = await robots.text();
-      assert.match(policy,/Allow: \/\$\nAllow: \/privacy\nAllow: \/guides\/\nDisallow: \/api\//);
+      assert.match(policy,/Allow: \/\$\nAllow: \/privacy\nAllow: \/guides\$\nAllow: \/guides\/\nDisallow: \/api\//);
       assert.ok(policy.endsWith("Sitemap: https://keenway.app/sitemap.xml\n"));
       for (let n=0;n<2;n++) assert.equal((await call("/api/session","GET",undefined,owner.cookie)).status,200);
       const created = await call("/api/cases","POST",{message:COMPLETE_REQUEST,requestId:"telemetry-owned",viewContext:{view:"HOME",comparedCandidateIds:[]}},owner.cookie);

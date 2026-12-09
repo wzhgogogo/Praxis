@@ -52,7 +52,7 @@ for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
       await page.goto("/");
       const footer = page.locator("footer.site-footer");
       assert.equal(await footer.getByRole("link",{name:"Privacy Policy"}).getAttribute("href"),"/privacy");
-      assert.equal(await footer.getByRole("link",{name:"Japan Dining Guide"}).getAttribute("href"),"/guides/book-restaurants-in-japan");
+      assert.equal(await footer.getByRole("link",{name:"Guides",exact:true}).getAttribute("href"),"/guides");
       const widget = page.locator("form .cf-turnstile");
       assert.equal(await widget.getAttribute("data-sitekey"),"fixture-site-key");
       const email = page.getByLabel("Email",{exact:true});
@@ -610,7 +610,7 @@ test("PILOT mobile invite login retries a wrong code and retains the draft at th
   }
 });
 
-test("Anonymous PILOT landing opens the complete Japan dining guide without JavaScript", {timeout:30_000}, async()=>{
+test("Anonymous PILOT landing opens the Japan dining guides without JavaScript", {timeout:30_000}, async()=>{
   const host=await startWorkspaceFixture({pilot:true});
   const browser=await isolatedNetworkBrowser();
   try {
@@ -641,12 +641,38 @@ test("Anonymous PILOT landing opens the complete Japan dining guide without Java
           return [style.backgroundColor,style.borderRadius,style.minHeight];
         });
         await page.locator("footer").getByRole("link",{name:"Privacy Policy"}).waitFor();
-        const entry=page.locator("footer").getByRole("link",{name:"Japan Dining Guide"});
-        assert.equal(await entry.getAttribute("href"),"/guides/book-restaurants-in-japan");
+        const entry=page.locator("footer").getByRole("link",{name:"Guides",exact:true});
+        assert.equal(await entry.getAttribute("href"),"/guides");
+        const lineCount = (heading: Locator) => heading.evaluate(node=>{
+          const range=document.createRange();
+          range.selectNodeContents(node);
+          return new Set([...range.getClientRects()].map(row=>row.top)).size;
+        });
+        assert.equal(await lineCount(page.locator(".intro h1")),viewport.width===1440?1:2);
         await captureWorkspaceScreenshot(page,process.env.KEENWAY_GUIDE_SCREENSHOTS,"landing-"+viewport.width);
+        await entry.click();
+        assert.equal(new URL(page.url()).pathname,"/guides");
+        await page.getByRole("heading",{name:"Japan Dining Guides",exact:true}).waitFor();
+        const originalTitle="Why Booking Restaurants in Japan Is So Hard—and How to Skip the Hassle";
+        const newGuides = [
+          {
+            slug:"group-and-kid-friendly-restaurants-japan",
+            title:"Booking Restaurants in Japan for Groups & Kids Without Hitting Dead Ends",
+            description:"Counter-only seating, 4-person booking caps, and age minimums make group and family dining tricky in Japan. Here is how to find tables that actually fit.",
+            emphasis:["koshitsu"], brandLinks:2,
+          },
+          {
+            slug:"gluten-free-and-vegan-restaurants-japan",
+            title:"Gluten-Free & Vegan Dining in Japan: Avoiding Hidden Wheat and Dashi",
+            description:"Hidden wheat in soy sauce and fish dashi in vegetable dishes make gluten-free and vegan dining tricky in Japan. Find restaurants with verified dietary options.",
+            emphasis:["shoyu","dashi"], brandLinks:1,
+          },
+        ];
+        assert.deepEqual(await page.locator(".guide-list h2 a").allTextContents(),[originalTitle,...newGuides.map(guide=>guide.title)]);
+        await captureWorkspaceScreenshot(page,process.env.KEENWAY_GUIDE_SCREENSHOTS,"directory-"+viewport.width);
         const [response]=await Promise.all([
           page.waitForResponse(r=>r.request().isNavigationRequest() && r.url().endsWith("/guides/book-restaurants-in-japan")),
-          entry.click(),
+          page.getByRole("link",{name:originalTitle,exact:true}).click(),
         ]);
         assert.equal(response.status(),200);
         await page.getByRole("heading",{name:"Why Booking Restaurants in Japan Is So Hard—and How to Skip the Hassle"}).waitFor();
@@ -660,25 +686,48 @@ test("Anonymous PILOT landing opens the complete Japan dining guide without Java
         assert.deepEqual(await page.locator("article a").evaluateAll(links=>links.map(link=>[link.textContent,link.getAttribute("href")])),[
           ["Keenway","https://keenway.app/"],["Keenway","https://keenway.app/"],["Try Keenway","https://keenway.app/"],
         ]);
-        const cta=page.getByRole("link",{name:"Try Keenway"});
-        assert.deepEqual(await cta.evaluate(node=>{
-          const style=getComputedStyle(node);
-          return [style.backgroundColor,style.borderRadius,style.minHeight];
-        }),primaryStyle);
-        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
-        await page.evaluate(()=>document.fonts.ready);
-        await assertTextCentered(cta);
-        const articleBounds=await page.locator("article").boundingBox(),ctaBounds=await cta.boundingBox();
-        assert.ok(articleBounds && articleBounds.width<=640 && articleBounds.x>=16 && ctaBounds);
-        assert.ok(Math.abs(articleBounds.x+articleBounds.width/2-ctaBounds.x-ctaBounds.width/2)<=2);
-        if(viewport.width===1440){
-          const lines=await page.locator(".guide h1").evaluate(heading=>{
-            const range=document.createRange();range.selectNodeContents(heading);
-            return new Set([...range.getClientRects()].map(row=>row.top)).size;
-          });
-          assert.equal(lines,2);
-        }
+        const checkArticleLayout = async (cta: Locator) => {
+          assert.deepEqual(await cta.evaluate(node=>{
+            const style=getComputedStyle(node);
+            return [style.backgroundColor,style.borderRadius,style.minHeight];
+          }),primaryStyle);
+          assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+          await page.evaluate(()=>document.fonts.ready);
+          await assertTextCentered(cta);
+          const articleBounds=await page.locator("article").boundingBox(),ctaBounds=await cta.boundingBox();
+          assert.ok(articleBounds && articleBounds.width<=640 && articleBounds.x>=16 && ctaBounds);
+          assert.ok(Math.abs(articleBounds.x+articleBounds.width/2-ctaBounds.x-ctaBounds.width/2)<=2);
+          if(viewport.width===1440) assert.equal(await lineCount(page.locator(".guide h1")),2);
+        };
+        await checkArticleLayout(page.getByRole("link",{name:"Try Keenway",exact:true}));
         await captureWorkspaceScreenshot(page,process.env.KEENWAY_GUIDE_SCREENSHOTS,"guide-"+viewport.width);
+        for(const guide of newGuides){
+          const path="/guides/"+guide.slug;
+          await page.locator("footer").getByRole("link",{name:"Guides",exact:true}).click();
+          const link=page.getByRole("link",{name:guide.title,exact:true});
+          assert.equal(await link.getAttribute("href"),path);
+          const [articleResponse]=await Promise.all([
+            page.waitForResponse(r=>r.request().isNavigationRequest() && r.url().endsWith(path)),
+            link.click(),
+          ]);
+          assert.equal(articleResponse.status(),200,path);
+          assert.equal(await page.title(),guide.title+" | Keenway");
+          assert.equal(await page.locator("article h1").innerText(),guide.title);
+          assert.equal(await page.locator('meta[name="description"]').getAttribute("content"),guide.description);
+          assert.equal(await page.locator('link[rel="canonical"]').getAttribute("href"),"https://keenway.app"+path);
+          for(const [key,value] of [["title",guide.title+" | Keenway"],["description",guide.description],["url","https://keenway.app"+path],["type","article"]]){
+            assert.equal(await page.locator('meta[property="og:'+key+'"]').getAttribute("content"),value);
+          }
+          assert.equal(await page.locator("article > p").count(),4);
+          assert.deepEqual(await page.locator("article em").allTextContents(),guide.emphasis);
+          const brandLinks=page.locator("article p").getByRole("link",{name:"Keenway",exact:true});
+          assert.deepEqual(await brandLinks.evaluateAll(links=>links.map(link=>link.getAttribute("href"))),
+            Array(guide.brandLinks).fill("https://keenway.app/"));
+          const cta=page.getByRole("link",{name:"Try Keenway →",exact:true});
+          assert.equal(await cta.getAttribute("href"),"https://keenway.app/");
+          await checkArticleLayout(cta);
+          await captureWorkspaceScreenshot(page,process.env.KEENWAY_GUIDE_SCREENSHOTS,guide.slug+"-"+viewport.width);
+        }
       } finally { await context.close(); }
     }
   } finally { await host.close(); }

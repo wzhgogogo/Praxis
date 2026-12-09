@@ -9,7 +9,8 @@ import { PilotReadQuota } from "../application/pilot-read-quota.js";
 import { WorkspaceRequestError } from "../application/workspace-request-error.js";
 import { PostgresPilotStore, type SignupMode } from "../infrastructure/postgres/postgres-pilot-store.js";
 import { googleVerifiedEmail, sendResendCode, TURNSTILE_ORIGIN, verifyTurnstile, type TurnstileVerificationResult } from "../infrastructure/auth/pilot-auth-transports.js";
-import { JAPAN_DINING_GUIDE_PATH, KEENWAY_SITE_ORIGIN, japanDiningGuidePage, pilotLoginPage, pilotPrivacyPage } from "./pilot-login-page.js";
+import { japanDiningGuidePage, pilotLoginPage, pilotPrivacyPage } from "./pilot-login-page.js";
+import { GUIDES_PATH, JAPAN_DINING_GUIDES, KEENWAY_SITE_ORIGIN } from "./japan-dining-guides.js";
 import { ATTRIBUTION_COOKIE, encodeFirstTouch, firstTouch, readFirstTouch } from "./pilot-attribution.js";
 import { parsePilotClientEvents } from "./pilot-client-events.js";
 import { pilotObservability } from "./pilot-observability.js";
@@ -381,12 +382,13 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
         publicPage(response,pilotPrivacyPage(options.contactEmail));
         return;
       }
-      if (method === "GET" && url.pathname === JAPAN_DINING_GUIDE_PATH) {
-        publicPage(response,japanDiningGuidePage());
+      const guide = method === "GET" ? japanDiningGuidePage(url.pathname) : undefined;
+      if (guide !== undefined) {
+        publicPage(response,guide);
         return;
       }
       if (method === "GET" && url.pathname === "/sitemap.xml") {
-        const paths = ["/", "/privacy", JAPAN_DINING_GUIDE_PATH];
+        const paths = ["/", "/privacy", GUIDES_PATH, ...JAPAN_DINING_GUIDES.map(article => article.path)];
         response.writeHead(200,{"content-type":"application/xml; charset=utf-8"});
         response.end(`<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -397,7 +399,7 @@ ${paths.map(path => `  <url><loc>${KEENWAY_SITE_ORIGIN}${path}</loc></url>`).joi
       }
       if (method === "GET" && url.pathname === "/robots.txt") {
         response.writeHead(200,{"content-type":"text/plain; charset=utf-8"});
-        response.end(`User-agent: *\nAllow: /$\nAllow: /privacy\nAllow: /guides/\nDisallow: /api/\n\nSitemap: ${KEENWAY_SITE_ORIGIN}/sitemap.xml\n`);
+        response.end(`User-agent: *\nAllow: /$\nAllow: /privacy\nAllow: /guides$\nAllow: /guides/\nDisallow: /api/\n\nSitemap: ${KEENWAY_SITE_ORIGIN}/sitemap.xml\n`);
         return;
       }
       if (auth && method === "GET" && url.pathname === "/login") {

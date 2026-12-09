@@ -1,8 +1,7 @@
 import type { SignupMode } from "../infrastructure/postgres/postgres-pilot-store.js";
 import { TURNSTILE_ORIGIN } from "../infrastructure/auth/pilot-auth-transports.js";
 
-export const KEENWAY_SITE_ORIGIN = "https://keenway.app";
-export const JAPAN_DINING_GUIDE_PATH = "/guides/book-restaurants-in-japan";
+import { GUIDES_PATH, JAPAN_DINING_GUIDES, KEENWAY_SITE_ORIGIN } from "./japan-dining-guides.js";
 
 const styles = `
 @font-face {
@@ -224,6 +223,9 @@ main:has(.guide) { align-content: start; }
 .guide p + p { margin-top: 1rem; }
 .guide p a { color: var(--brand); }
 .guide strong { color: var(--ink); }
+.guide-list { list-style: none; margin: 0; padding: 0; }
+.guide-list li { padding-block: 1rem; border-top: 1px solid #E9ECF2; }
+.guide-list h2 { margin: 0 0 .375rem; font-size: 1.125rem; font-weight: 600; }
 .guide-cta {
   display: flex;
   width: fit-content;
@@ -247,21 +249,26 @@ function escape(value: string): string {
   return value.replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]!));
 }
 
-function page(title: string, description: string, content: string, options: { landing?: boolean; articleUrl?: string; loadTurnstile?: boolean } = {}): string {
-  const { landing, articleUrl, loadTurnstile } = options;
-  const articleMeta = articleUrl ? `
-<link rel="canonical" href="${escape(articleUrl)}">
+function page(title: string, description: string, content: string, options: {
+  landing?: boolean;
+  guide?: { path: string; type: "article" | "website" };
+  loadTurnstile?: boolean;
+} = {}): string {
+  const { landing, guide, loadTurnstile } = options;
+  const canonical = guide ? escape(KEENWAY_SITE_ORIGIN + guide.path) : "";
+  const guideMeta = guide ? `
+<link rel="canonical" href="${canonical}">
 <meta property="og:title" content="${escape(title)}">
 <meta property="og:description" content="${escape(description)}">
-<meta property="og:url" content="${escape(articleUrl)}">
-<meta property="og:type" content="article">` : "";
-  const footer = landing || articleUrl ? `
+<meta property="og:url" content="${canonical}">
+<meta property="og:type" content="${guide.type}">` : "";
+  const footer = landing || guide ? `
 <footer class="site-footer">
   <a href="/privacy">Privacy Policy</a>
-  ${landing ? `<a href="${JAPAN_DINING_GUIDE_PATH}">Japan Dining Guide</a>` : ""}
+  ${landing || guide?.type === "article" ? `<a href="${GUIDES_PATH}">Guides</a>` : ""}
 </footer>` : "";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="${escape(description)}"><title>${escape(title)}</title>${articleMeta}<style>${styles}</style></head>
+<meta name="description" content="${escape(description)}"><title>${escape(title)}</title>${guideMeta}<style>${styles}</style></head>
 <body${landing ? ' class="auth-landing"' : ""}>
 <header class="site-header"><a class="brand" href="/" aria-label="Keenway home">Keenway<span class="cursor" aria-hidden="true"></span></a></header>
 <main>${content}</main>${footer}
@@ -322,19 +329,28 @@ ${email ? ` Contact <a href="mailto:${escape(encodeURIComponent(email).replace("
 </article>`);
 }
 
-export function japanDiningGuidePage(): string {
-  const heading = "Why Booking Restaurants in Japan Is So Hard—and How to Skip the Hassle";
-  const home = KEENWAY_SITE_ORIGIN + "/";
-  return page(heading + " | Keenway",
-    "Tired of juggling Tabelog, TableCheck, and complicated Japanese reservation rules? Just tell Keenway what you want and get verified restaurant options.",
-    `
+export function japanDiningGuidePage(pathname: string): string | undefined {
+  if (pathname === GUIDES_PATH) {
+    return page("Japan Dining Guides | Keenway",
+      "Practical guides to booking restaurants in Japan, dining with groups and kids, and finding gluten-free and vegan options.",
+      `
+<section class="guide">
+  <h1>Japan Dining Guides</h1>
+  <ul class="guide-list">
+    ${JAPAN_DINING_GUIDES.map(guide => `<li>
+      <h2><a href="${escape(guide.path)}">${escape(guide.title)}</a></h2>
+      <p>${escape(guide.description)}</p>
+    </li>`).join("\n")}
+  </ul>
+</section>`, { guide: { path: GUIDES_PATH, type: "website" } });
+  }
+
+  const guide = JAPAN_DINING_GUIDES.find(item => item.path === pathname);
+  if (!guide) return undefined;
+  return page(guide.title + " | Keenway", guide.description, `
 <article class="guide">
-  <h1>${heading}</h1>
-  <p>Finding and booking a good restaurant in Japan shouldn't feel like a part-time job—yet for most travelers, it does.</p>
-  <p>Even a simple dinner request quickly turns into twenty open tabs. You check ratings on Google Maps, cross-check Tabelog (whose clunky interface and Japanese-only forms feel built to test your patience), then hunt across TableCheck, OMAKASE, and restaurant websites just to see if a table exists.</p>
-  <p>Once you finally find a spot, the real friction starts: Japanese phone number walls, strict cancellation policies, hidden course rules, and booking windows that open at odd hours in JST. Add a group or a dietary restriction, and half your trip planning is gone before you even eat.</p>
-  <p><strong>That's why we built <a href="${home}">Keenway</a>.</strong></p>
-  <p>Instead of clicking through five different booking sites and decoding fine print yourself, just tell <a href="${home}">Keenway</a> what you want in plain English—city, budget, vibe, group size, or dietary needs. You get curated restaurant options across Japan with verified booking details, so you can stop researching and actually enjoy dinner.</p>
-  <a class="guide-cta" href="${home}">Try Keenway</a>
-</article>`, { articleUrl: KEENWAY_SITE_ORIGIN + JAPAN_DINING_GUIDE_PATH });
+  <h1>${escape(guide.title)}</h1>
+${guide.body}
+  <a class="guide-cta" href="${KEENWAY_SITE_ORIGIN}/">${escape(guide.cta)}</a>
+</article>`, { guide: { path: guide.path, type: "article" } });
 }

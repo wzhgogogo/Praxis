@@ -771,3 +771,9 @@ G6 子入口墙钟 40.444s → 39.874s。完整浏览器包含 G2。网页定向
 全量门禁通过。 `check:worktree`、`typecheck`、`arch:check`、`build`、`git diff --check` 均为绿，`npm test` 通过 2,062 项，Chromium 通过 589 项，G6 通过 160 项。初轮保留原始失败日志。收尾通知顺序、刷新预检、编辑草稿与模型上下文断言修正后复跑，登录 OAuth 回归以本地表单请求、303 和跳转目标为观察边界。
 
 本机日志与截图在 `.eval-artifacts/local/phase-3e-3b-1-20261208/`。线上耗时及 DeepSeek 缓存命中率待授权后验证。未合入、推送或部署。下次发布时将 `KEENWAY_APP_SHA=$(git rev-parse HEAD)` 注入部署配置。
+
+<a id="japan-dining-guides-20261209"></a>
+
+## 2026-12-09 · 日本餐饮攻略目录与两篇新稿验收
+
+本地匿名 HTTP 覆盖六个 sitemap URL、攻略元信息和 robots。使用 Chromium 禁用 JavaScript 走通首页、目录与全部三篇攻略，在 1440、390 和 375 像素视口验证 CTA 居中。首页主标题桌面一行，手机两行。登录流程回归覆盖 Turnstile、Google 和邮箱提交。离线测试的真实供应商调用为 0。
