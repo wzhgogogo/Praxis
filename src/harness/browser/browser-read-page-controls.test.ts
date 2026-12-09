@@ -208,7 +208,7 @@ test("shared executor keeps unguarded public filters unavailable", async () => {
       };
       if (step === 1) {
         const sushi = find("Sushi");
-        assert.deepEqual(sushi.availableActions, [], "a local fixture without an installed boundary must retain the narrow action policy");
+        assert.equal(sushi.availableActions, undefined, "a local fixture without an installed boundary must retain the narrow action policy");
         return { type: "REQUEST_HUMAN_HELP", reason: "No installed read boundary permits public query controls." };
       }
       throw new Error("unexpected extra model decision");

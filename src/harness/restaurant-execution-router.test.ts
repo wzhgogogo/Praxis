@@ -502,7 +502,10 @@ test("Router partial-port contract: fresh request-bound inventory can receive mi
   assert.deepEqual(state.selectionSession?.resultBatchTarget, { candidateCount: 3, met: true });
   assert.equal(state.presentedResults?.candidateIds.length, 3);
   assert.deepEqual(actions.slice(0, 3), ["SEARCH_RESTAURANTS:0", "CHECK_AVAILABILITY:1", "INVESTIGATE_CANDIDATE_FACTS:1"]);
-  assert.equal(actions.at(-1), "PRESENT_RESULTS:3");
+  const delivered=composition.trajectories.steps.at(-1);
+  assert.equal(delivered?.agentAction?.type,"PRESENT_RESULTS");
+  assert.equal(delivered?.actionValidation?.status,"ALLOWED");
+  assert.equal(delivered?.modelAttempt,undefined);
 });
 
 test("Router partial-port contract: default delivery keeps a produced source-backed result when the next availability batch would consume the reserve (packs=Google; maxAgentSteps=8, maxRejectedActions=3, maxAutomaticBrowserMs=300000, maxStructuredReadMs=8000)", async (t) => {
@@ -758,7 +761,7 @@ test("Router partial-port contract: C0b reserves the last four calls inside a pr
         assert.equal(reads, 2);
         const stopped = composition.trajectories.steps.find(item => item.executionMetadata?.failureCode === "BUDGET_RESERVED_FOR_DELIVERY");
         assert.equal(stopped?.observation?.type, "AVAILABILITY_UNKNOWN");
-        assert.equal(budget.usage(taskId)?.calls, 6, "one browser call followed by delivery preserves the four-call reserve");
+        assert.equal(budget.usage(taskId)?.calls, 5, "one browser call followed by model-free short delivery preserves the four-call reserve");
         assert.deepEqual(state.selectionSession?.resultBatchTarget, { candidateCount: 3, met: false });
         assert.equal(state.presentedResults?.candidateIds.length, 1);
         const offers = state.availability[state.presentedResults!.candidateIds[0]!]!;

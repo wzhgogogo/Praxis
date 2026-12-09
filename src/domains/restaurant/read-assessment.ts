@@ -241,6 +241,14 @@ export function immediateSourcesClosed(state: Readonly<RestaurantTaskState>): bo
   });
 }
 
+export function restaurantPendingBatchExcludedCandidateIds(state: Readonly<RestaurantTaskState>): string[] {
+  if (state.pendingResultBatchTarget === undefined) return [];
+  return [...new Set([
+    ...(state.selectionSession?.deliveredCandidateIds ?? []),
+    ...(state.noVerifiedResult?.investigatedCandidateIds ?? []),
+  ])];
+}
+
 export function assessRestaurantRead(state: Readonly<RestaurantTaskState>, now: string): RestaurantReadAssessment {
   const intent = completeRestaurantSearchIntent(state.intentDraft);
   if (!intent) return { presentation: [], factInvestigableCandidateIds: [], checkableCandidateIds: [], investigationRecorded: false, canEndRead: false, endReadBlockReason: "The current request is incomplete", unresolvedCandidateIds: [] };
@@ -277,9 +285,7 @@ export function assessRestaurantRead(state: Readonly<RestaurantTaskState>, now: 
   }
   // A pending next batch is a continuation of the same request, not a reason
   // to reopen or count an already delivered restaurant again.
-  const excludedFromPendingBatch = new Set(state.pendingResultBatchTarget === undefined
-    ? []
-    : [...(state.selectionSession?.deliveredCandidateIds ?? []), ...(state.noVerifiedResult?.investigatedCandidateIds ?? [])]);
+  const excludedFromPendingBatch = new Set(restaurantPendingBatchExcludedCandidateIds(state));
   const hardConflictedCandidates = new Set(state.candidates.filter((candidate) =>
     hasCurrentHardConflict(state, candidate.restaurant.id, intent)).map((candidate) => candidate.restaurant.id));
   const completeBookingIntent = completeRestaurantIntent(state.intentDraft);

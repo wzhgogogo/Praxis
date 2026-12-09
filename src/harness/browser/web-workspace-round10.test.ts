@@ -1793,7 +1793,7 @@ test("3e-3a.1 EDIT delivers the previous verified result while the old slow outl
         && document.querySelector("#request-conditions")?.textContent?.includes("5");
     },undefined,{timeout:5000});
     const after=await host.application.getCase(userId,view.case.caseId);
-    assert.deepEqual(after.restaurant.candidates.map(item=>item.restaurant.id),[c,b,a]);
+    assert.deepEqual(after.restaurant.candidates.map(item=>item.restaurant.id),[a,b,c]);
     assert.deepEqual(after.restaurant.presentedCandidateIds,[c]);
     assert.equal(after.restaurant.availability[c!]?.[0]?.partySize,5);
     assert.deepEqual(host.providerCalls.filter(call=>call.partySize===5).map(call=>call.candidateId),[c]);
@@ -1856,32 +1856,161 @@ for (const from of ["card","clarification","batch end"] as const) test("3e-3a.1 
   },true);
 });
 
-for(const width of [1440,390,375]) test(`3e-3b.1 Handoff ${width}: centering, fee wrapping and no horizontal overflow`, {timeout:25_000}, async()=>{
-  await fixture({provider:"TABELOG"},async(page)=>{
+async function assertRefundSingleLine(page: Page) {
+  const fee = page.locator("#handoff-fee-refund");
+  assert.equal(await fee.innerText(), "Refunded only if the restaurant cancels.");
+  assert.equal(await fee.evaluate(el => {
+    const range = document.createRange(); range.selectNodeContents(el);
+    const lines = [...range.getClientRects()], box = el.getBoundingClientRect();
+    return lines.length === 1 && lines.every(line => line.left >= box.left && line.right <= box.right);
+  }), true);
+}
+
+for(const width of [1440,390,375]) test(`Phase 3e-3b-2 r3 Chromium ${width}: single-slot labels and values share both axes`,{timeout:30_000},async()=>{
+  const output=process.env.KEENWAY_3E_3B_2_R3_VISUAL_OUTPUT;
+  await fixture({provider:"TABELOG",cancellationConflict:true,visualHandoffPrices:true},async page=>{
     await page.setViewportSize({width,height:width===1440?900:width===390?844:812});
     await signin(page);await createPlan(page,"Dinner in Tokyo");
     await page.locator("#choose").click();
-    await page.locator("#handoff").waitFor();
-    const label=await page.locator("#handoff-slot-label").evaluate(el=>el.firstChild?.textContent?.trim());
-    assert.equal(label,"Reservation");
-    const fee=page.locator("#handoff-terms p").filter({hasText:"cancels."});
-    await fee.waitFor();
-    assert.equal(await fee.evaluate(el=>getComputedStyle(el).getPropertyValue("text-wrap-style")),"balance");
+    const box=page.locator("#handoff-confirmation");
+    await box.waitFor();
+    assert.equal(await box.evaluate(el=>getComputedStyle(el).borderRadius),"14px");
+    assert.equal(await box.locator(":scope > .handoff-section").count(),3);
+    assert.equal(await box.locator("#handoff-slot").isDisabled(),true);
+    assert.equal(await box.locator("#handoff-slot").evaluate(el=>getComputedStyle(el).backgroundColor),"rgba(0, 0, 0, 0)");
+    assert.equal(await box.locator(".handoff-chevron").isVisible(),false);
+    const geometry=await box.evaluate(el=>{
+      const labels=[...el.querySelectorAll(".handoff-summary-label")].filter(node=>node.getClientRects().length);
+      const values=[...el.querySelectorAll("#handoff-slot, .handoff-summary-value:not(.handoff-slot-control)")].filter(node=>node.getClientRects().length);
+      const left=labels.map(node=>node.getBoundingClientRect().left);
+      const right=values.map(node=>node.getBoundingClientRect().right);
+      return {
+        labels: labels.map(node=>node.textContent?.trim()),
+        left: Math.max(...left)-Math.min(...left),
+        right: Math.max(...right)-Math.min(...right),
+        values:values.length,
+        fits:el.scrollWidth<=el.clientWidth && document.documentElement.scrollWidth<=innerWidth,
+      };
+    });
+    assert.deepEqual(geometry.labels,["Reservation","Plan","Card","Cancellation","System fee"]);
+    assert.equal(geometry.values,5);
+    assert.ok(geometry.left<=1,JSON.stringify(geometry));
+    assert.ok(geometry.right<=2,JSON.stringify(geometry));
+    assert.equal(geometry.fits,true);
+    const source=page.locator("#handoff-source summary");
+    const sourceLayout=()=>source.evaluate(async summary=>{
+      await document.fonts.ready;
+      const label=document.querySelector("#handoff-slot-label")!;
+      const amount=document.querySelector("#handoff-slot")!;
+      const note=document.querySelector(".handoff-plan-note")!;
+      const warning=document.querySelector(".handoff-cancellation .handoff-summary-value")!;
+      const labelStyle=getComputedStyle(label),sourceStyle=getComputedStyle(summary);
+      const warningStyle=getComputedStyle(warning),amountStyle=getComputedStyle(amount);
+      const sourceLeft=summary.getBoundingClientRect().left;
+      return {
+        x:sourceLeft,
+        inset:sourceLeft-document.querySelector("#handoff-confirmation")!.getBoundingClientRect().left,
+        offset:sourceLeft-label.getBoundingClientRect().left,
+        warningStyle:{color:warningStyle.color,weight:warningStyle.fontWeight},
+        amountStyle:{color:amountStyle.color,weight:amountStyle.fontWeight},
+        family:sourceStyle.fontFamily,
+        sameFamily:[label,amount,note,warning].every(node=>getComputedStyle(node).fontFamily===sourceStyle.fontFamily),
+        dmSansLoaded:[...document.fonts].some(font=>font.family==="DM Sans"&&font.status==="loaded"),
+        sizes:[summary,label,note,warning].map(node=>getComputedStyle(node).fontSize),
+        sameLineHeight:sourceStyle.lineHeight===labelStyle.lineHeight,
+        fits:document.documentElement.scrollWidth<=innerWidth,
+      };
+    });
+    const collapsed=await sourceLayout();
+    assert.ok(Math.abs(collapsed.offset)<=1,JSON.stringify(collapsed));
+    assert.equal(collapsed.inset,16);
+    assert.deepEqual(collapsed.warningStyle,collapsed.amountStyle);
+    assert.deepEqual(collapsed.warningStyle,{color:"rgb(21, 23, 43)",weight:"600"});
+    assert.match(collapsed.family,/^"DM Sans",/);
+    assert.equal(collapsed.sameFamily,true);
+    assert.equal(collapsed.dmSansLoaded,true);
+    assert.deepEqual(collapsed.sizes,["13px","13px","13px","13px"]);
+    assert.equal(collapsed.sameLineHeight,true);
+    await source.click();
+    const expanded=await sourceLayout();
+    assert.ok(Math.abs(expanded.x-collapsed.x)<=1,JSON.stringify(expanded));
+    assert.equal(expanded.fits,true);
+    await source.click();
+    await assertRefundSingleLine(page);
+    await captureWorkspaceScreenshot(page,output,`handoff-single-${width}`);
+  },width!==1440);
+});
+
+for(const width of [1440,390,375]) test(`Phase 3e-3b-2 Chromium ${width}: confirmation, price switching and composer states`,{timeout:30_000},async()=>{
+  const message="Change 2 guests to 3", semantic=latch();
+  const output=process.env.KEENWAY_3E_3B_2_R3_VISUAL_OUTPUT;
+  await fixture({provider:"TABELOG",multiSlot:true,cancellationConflict:true,visualHandoffPrices:true,
+    beforeSemantic:async value=>{if(value===message)await semantic.ready;}},async page=>{
+    await page.setViewportSize({width,height:width===1440?900:width===390?844:812});
+    await signin(page);await createPlan(page,"Dinner in Tokyo");
+    await page.locator("#choose").click();
+    await page.locator("#handoff-confirmation").waitFor();
+    assert.equal(await page.locator("#handoff-slot-label").evaluate(el=>el.firstChild?.textContent?.trim()),"Reservation");
+    const price=page.locator("#handoff-price-row"),note=page.locator(".handoff-plan-note");
+    assert.equal(await price.isVisible(),false);
+    assert.equal(await note.innerText(),"Per guest · Select on Tabelog");
+    await page.locator("#handoff-slot").selectOption({index:1});
+    assert.equal(await price.isVisible(),false);
+    assert.equal(await note.innerText(),"¥22,000 total · Select on Tabelog");
+    await page.locator("#handoff-slot").selectOption({index:0});
+    assert.equal(await note.innerText(),"Per guest · Select on Tabelog");
+    assert.equal(await page.getByText("Omakase Nigiri ¥9,800",{exact:true}).count(),1);
+    assert.ok(await page.locator("#handoff-source summary").isVisible());
+    await assertRefundSingleLine(page);
+    assert.equal(await page.locator("#handoff-slot").isEnabled(),true);
+    assert.equal(await page.locator("#handoff-slot").evaluate(el=>getComputedStyle(el).borderRadius),"999px");
+    assert.equal(await page.locator(".handoff-chevron").isVisible(),true);
+    assert.equal(await page.locator("#handoff-slot").evaluate(el=>{
+      const select=el as HTMLSelectElement,style=getComputedStyle(el);
+      const width=select.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+      const canvas=document.createElement("canvas").getContext("2d")!;
+      canvas.font=[style.fontWeight,style.fontSize,style.fontFamily].join(" ");
+      return [...select.options].every(option=>canvas.measureText(option.text).width<=width+1);
+    }),true,"the selected option fits inside the dropdown at every requested width");
     const offset=await page.locator("#departure").evaluate(button=>{
-      const range=document.createRange();
-      range.selectNodeContents(button.querySelector("#departure-title")!);
+      const range=document.createRange();range.selectNodeContents(button.querySelector("#departure-title")!);
       const text=range.getBoundingClientRect(),box=button.getBoundingClientRect();
       return Math.abs((text.top+text.bottom-box.top-box.bottom)/2);
     });
     assert.ok(offset<=1,`Departure text is vertically offset by ${offset}px`);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth
       && document.querySelector("#handoff")!.scrollWidth<=document.querySelector("#handoff")!.clientWidth),true);
-    await captureWorkspaceScreenshot(page,process.env.KEENWAY_ROUND8_VISUAL_OUTPUT,`handoff-layout-${width}`);
+    await captureWorkspaceScreenshot(page,output,`handoff-multi-${width}`);
+    await page.locator("#handoff-back").click();
+    await page.locator("#next").click();
+    await page.locator("#choose").click();
+    await page.locator("#handoff-confirmation").waitFor();
+    assert.equal(await page.locator(".handoff-plan-note").count(),0);
+    assert.equal(await page.locator(".handoff-cancellation").count(),0);
+    assert.equal(await price.isVisible(),false);
+    assert.equal(await page.locator("#handoff-terms").count(),0);
+    assert.equal(await page.locator("#handoff-source").textContent(),"");
+    assert.equal(await page.locator("#handoff-source").isVisible(),false);
+    await assertRefundSingleLine(page);
+    await captureWorkspaceScreenshot(page,output,`handoff-compact-${width}`);
+    await page.locator("#handoff-back").click();
+    const messageBox=page.locator("#message"),composer=page.locator("#composer"),send=page.locator("#send");
+    await messageBox.fill(message);
+    assert.equal(await composer.evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(255, 255, 255)");
+    await page.waitForFunction(()=>getComputedStyle(document.querySelector("#composer")!).boxShadow.includes("170, 182, 253"));
+    try{
+      await send.click();
+      await page.locator('#composer[data-busy="true"]').waitFor();
+      assert.equal(await messageBox.getAttribute("placeholder"),"Updating your plan…");
+      assert.equal(await messageBox.inputValue(),"");
+      await page.waitForFunction(()=>getComputedStyle(document.querySelector("#composer")!).backgroundColor==="rgb(245, 246, 249)");
+      assert.equal(await send.evaluate(el=>getComputedStyle(el,"::after").borderTopColor),"rgb(255, 255, 255)");
+    }finally{semantic.release();}
   },width!==1440);
 });
 
 test("3e-3a.1 EDIT first checks only the displayed next batch after A and B were delivered", {timeout:25_000}, async()=>{
-  await fixture({visitPriority:"history"},async(page,host)=>{
+  await fixture({visitPriority:"history",retryCheckedOnFindMore:true},async(page,host)=>{
     await signin(page);
     const {view}=await createPlan(page,"Dinner in Tokyo",false);
     await page.waitForFunction(()=>document.querySelector("#card-counter")?.textContent==="1 of 2"
@@ -1892,11 +2021,19 @@ test("3e-3a.1 EDIT first checks only the displayed next batch after A and B were
     await page.locator("#next").click();
     await page.locator("#next").click();
     host.hold(c);
+    const checkedBeforeMore=host.providerCalls.length;
     const next=page.waitForResponse(r=>r.request().method()==="POST"&&r.url().endsWith("/another-batch"));
     try {
       await page.locator("#find-more").click();
       assert.equal((await next).status(),200);
       await round20Barrier(host.waitForCheck(),"next batch availability");
+      assert.deepEqual(host.providerCalls.slice(checkedBeforeMore).map(call=>call.candidateId),[c]);
+      const attempts=host.requests.filter(request=>request.purpose==="restaurant_agent_decide")
+        .map(request=>JSON.parse(request.messages[1]!.content))
+        .filter(wire=>wire.context.resultBatchTarget?.excludeCandidateIds.length);
+      assert.deepEqual(attempts[0]?.context.resultBatchTarget.excludeCandidateIds,[a,b]);
+      assert.equal(attempts[1]?.lastRejection?.code,"AVAILABILITY_ALREADY_CHECKED");
+      assert.ok(attempts[1]?.lastRejection?.reason.includes("Legal candidates: "+c+"."));
       // Leave the conclusion reserve so the real policy can deliver a short next batch.
       host.clock.advance(LIVE_READ_DEBUG_INVESTIGATION_BUDGET.maxAutomaticBrowserMs-19_000);
     } finally { host.release(); }
@@ -1911,4 +2048,25 @@ test("3e-3a.1 EDIT first checks only the displayed next batch after A and B were
       assert.deepEqual(host.providerCalls.filter(call=>call.partySize===5).map(call=>call.candidateId),[c]);
     } finally { host.release(); }
   });
+});
+
+
+test("Phase 3e-3b-2 Chromium: ordinary cancellation and price without a plan",{timeout:30_000},async()=>{
+  await fixture({provider:"TABELOG",photoLongAddress:true,visualHandoffPrices:true},async page=>{
+    await page.setViewportSize({width:390,height:844});
+    await signin(page);await createPlan(page,"Dinner in Tokyo");
+    await page.locator("#choose").click();
+    const cancellation=page.locator(".handoff-cancellation"),price=page.locator("#handoff-price");
+    await cancellation.waitFor();
+    assert.deepEqual(await cancellation.locator("p").allTextContents(),["Same-day cancellation costs 100%."]);
+    assert.equal(await cancellation.getAttribute("data-kind"),null);
+    assert.equal(await price.isVisible(),false);
+    await captureWorkspaceScreenshot(page,process.env.KEENWAY_3E_3B_2_R3_VISUAL_OUTPUT,"handoff-monolingual-390");
+    await page.locator("#handoff-back").click();
+    await page.locator("#next").click();
+    await page.locator("#choose").click();
+    await price.waitFor();
+    assert.match(await price.innerText(),/^¥[\d,]+ \/ guest$/);
+    assert.equal(await page.locator(".handoff-plan-note").count(),0);
+  },true);
 });

@@ -15,9 +15,10 @@ import type {
 import { BrowserRuntimeError } from "./browser-runtime-errors.js";
 import { PlaywrightReadNetworkGuard } from "./playwright-read-network-guard.js";
 import { PlaywrightResponseObserver } from "./playwright-response-observer.js";
+import { REMOTE_INTERACTIVE_ACTION_TIMEOUT_MS as INTERACTIVE_ACTION_TIMEOUT_MS } from "./browser-runtime.js";
 import { PlaywrightControlRegistry, waitForPageSettled, activateObservedControl, observedLinkCovered, watchClickNavigation } from "./playwright-browser-controls.js";
 
-const INTERACTIVE_ACTION_TIMEOUT_MS = 5_000;
+
 
 function actionTimeout(options: BrowserActionOptions): number {
   return options.timeoutMs ?? INTERACTIVE_ACTION_TIMEOUT_MS;
@@ -142,10 +143,10 @@ export class CloudflareBrowserSession implements BrowserSession {
   }
 
   private async snapshotFrom(sample: PlaywrightPageSample): Promise<BrowserSnapshot> {
-    const {busy, visibleTextChanging, ...dom} = sample;
+    const {busy, ...dom} = sample;
     const snapshot:BrowserSnapshot = {
       settlement: this.lastSettlement ? "SETTLED" : "PENDING",
-      ...(this.lastSettlementDiagnostic || this.networkGuard ? { settlementDiagnostics: { pendingByType: {}, oldestPendingMs: 0, blockingDataRequests: 0, visibleTextChanging: false, ...this.lastSettlementDiagnostic, url: dom.url, ...busy } } : {}),
+      ...(this.lastSettlementDiagnostic || this.networkGuard ? { settlementDiagnostics: { pendingByType: {}, oldestPendingMs: 0, blockingDataRequests: 0, ...this.lastSettlementDiagnostic, url: dom.url, ...busy, visibleTextChanging: false } } : {}),
       ...dom,
       pageId: this.pageId(this.page),
       responses: await this.responses.snapshot(this.page),
@@ -153,7 +154,6 @@ export class CloudflareBrowserSession implements BrowserSession {
       ...(this.networkGuard?.snapshotRequests().length ? { networkRequests: this.networkGuard.snapshotRequests() } : {}),
       ...(this.networkGuard?.snapshotResourceTypes().length ? { networkResourceTypes: this.networkGuard.snapshotResourceTypes() } : {}),
     };
-    if (snapshot.settlementDiagnostics) snapshot.settlementDiagnostics.visibleTextChanging = visibleTextChanging;
     const activity = this.networkGuard?.settlementActivity();
     if (activity && snapshot.settlementDiagnostics) Object.assign(snapshot.settlementDiagnostics, {
       pendingByType: activity.pendingByType, oldestPendingMs: activity.oldestPendingMs, blockingDataRequests: activity.pending,
@@ -168,11 +168,11 @@ export class CloudflareBrowserSession implements BrowserSession {
     await this.run(async () => {
       const page = this.page;
       await watchClickNavigation(page, actionTimeout(options), this.networkGuard, async remaining => {
-        const locator = await this.controls.target(target);
-        if (locator) await this.networkGuard?.forms.beforeClick(page, locator);
+        const control = await this.controls.actionTarget(target);
+        if (control) await this.networkGuard?.forms.beforeClick(page, control.element);
         // The Executor passes observed refs; deterministic callers can still
         // use their code-owned selectors.
-        if (locator) await activateObservedControl(locator, remaining());
+        if (control) await activateObservedControl(control, remaining());
         else await page.locator(target).click({ timeout: remaining() });
       });
     });

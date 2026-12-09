@@ -249,6 +249,8 @@ export interface BrowserSessionMetadata {
   readNetworkBoundary?: "INSTALLED";
 }
 
+export const REMOTE_INTERACTIVE_ACTION_TIMEOUT_MS = 8_000;
+
 /** A code-owned cap for one interactive browser operation. */
 /** Code-owned input origin; never accepted as a model-provided value or permission. */
 export type BrowserPublicInputSource = "AREA" | "CUISINE" | "DATE" | "TIME" | "PARTY_SIZE" | "SPECIFIC_OUTLET" | "G4_SOURCE_TERM";

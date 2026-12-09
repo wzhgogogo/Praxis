@@ -2,6 +2,7 @@ import { StaleTaskVersionError } from "../core/task-runtime/errors.js";
 import type { RestaurantPageAnswer } from "../domains/restaurant/page-question.js";
 import type { RestaurantAgentAction } from "../domains/restaurant/agent-action.js";
 import { RESTAURANT_READ_CONCLUSION_RESERVE_MS, RESTAURANT_READ_FINALIZE_ALLOWANCE_MS } from "../domains/restaurant/read-time-reserve.js";
+import { orderAvailabilityCandidates } from "../domains/restaurant/candidate-read-priority.js";
 import { restaurantFailureCode } from "../domains/restaurant/failure-codes.js";
 import { restaurantReadBudgetExhausted } from "../domains/restaurant/action-validator.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -41,7 +42,19 @@ function firstVisitRecheckCandidateIds(state: RestaurantTaskState, now: string):
   if (!state.reusingVisitCandidates || state.intentDraft?.target?.goal !== "AVAILABILITY" || Object.keys(state.availabilityChecks).length) return [];
   const checkable = assessRestaurantRead(state, now).checkableCandidateIds;
   const priority = state.reusingVisitPriorityCandidateIds?.filter(id=>checkable.includes(id)) ?? [];
-  return (priority.length ? priority : checkable).slice(0, 2);
+  return (priority.length ? priority : orderAvailabilityCandidates(state, checkable, now)).slice(0, 2);
+}
+
+function determinedReadConclusion(state: RestaurantTaskState, context: RestaurantAgentContext): RestaurantAgentAction | undefined {
+  const legal = context.legalActions;
+  const canContinue = legal.answerPageQuestion || legal.search || legal.investigateCandidateFacts.length || legal.checkAvailability.length;
+  if (!canContinue && !legal.presentResults.length && legal.endRead) return { type: "END_READ" };
+  const count = context.resultBatchTarget?.candidateCount;
+  if (!count || !legal.presentResults.length || legal.presentResults.length > count) return undefined;
+  if (legal.checkAvailability.length || legal.investigateCandidateFacts.length || legal.answerPageQuestion) return undefined;
+  const action = { type: "PRESENT_RESULTS" as const, candidateIds: legal.presentResults };
+  if (validateRestaurantAction(state, action, context.now).status === "ALLOWED") return action;
+  return undefined;
 }
 
 export interface RestaurantAgentLoopRuntime {
@@ -337,9 +350,14 @@ export class RestaurantAgentLoopCoordinator {
       const slotRefreshCandidateId = snapshot.domainState.slotRefreshCandidateId;
       const reused = firstVisitRecheckCandidateIds(snapshot.domainState, this.clock.now().toISOString());
       const checkIds = slotRefreshCandidateId ? [slotRefreshCandidateId] : reused;
-      const decision = checkIds.length
-        ? {status:"PROPOSED" as const,action:{type:"CHECK_AVAILABILITY" as const,candidateIds:checkIds},
-            decisionSummary:slotRefreshCandidateId?"User refreshed this displayed restaurant.":"Recheck known candidates against the updated visit.",modelAttempt:undefined}
+      const automaticAction: RestaurantAgentAction | undefined = checkIds.length
+        ? { type: "CHECK_AVAILABILITY", candidateIds: checkIds }
+        : determinedReadConclusion(snapshot.domainState, context);
+      const decision = automaticAction
+        ? { status: "PROPOSED" as const, action: automaticAction,
+            decisionSummary: slotRefreshCandidateId ? "User refreshed this displayed restaurant."
+              : reused.length ? "Recheck known candidates against the updated visit."
+              : "The read rules determined this conclusion from current evidence.", modelAttempt: undefined }
         : await this.boundedDecision({
         taskId,
         context,
@@ -348,7 +366,7 @@ export class RestaurantAgentLoopCoordinator {
         ...(lastRejection ? { lastRejection } : {}),
       }, deadlineAt, signal);
       stepNumber += 1;
-      if (!checkIds.length) snapshot = await this.runtime.snapshot(taskId);
+      if (!automaticAction) snapshot = await this.runtime.snapshot(taskId);
       let base = this.base(taskId, stepNumber, snapshot, context);
 
       if (signal?.aborted) return this.abort(snapshot, taskId, step + 1, base, signal, deadlineAt);

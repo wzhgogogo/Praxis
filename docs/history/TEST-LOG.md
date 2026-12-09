@@ -779,3 +779,130 @@ G6 子入口墙钟 40.444s → 39.874s。完整浏览器包含 G2。网页定向
 本地匿名 HTTP 覆盖六个 sitemap URL、攻略元信息和 robots。使用 Chromium 禁用 JavaScript 走通首页、目录与全部三篇攻略，在 1440、390 和 375 像素视口验证 CTA 居中。首页主标题桌面一行，手机两行。登录流程回归覆盖 Turnstile、Google 和邮箱提交。离线测试的真实供应商调用为 0。
 
 定向复验捕获旧桌面标题行偏移超过 50 像素。修整后逐行距文章中线不超过 1 像素，三篇文章 CTA 均显示 Try Keenway，首页断行与登录回归通过。
+
+<a id="phase-3e-3b-2-20261209"></a>
+
+## 2026-12-09 · Phase 3e-3b-2 离线验收
+
+基线 `1364c55e8`。独立分支 `codex/feat-3e-3b-2-tabelog-guard-speed-and-handoff-ui`。实际外部供应商调用为 0。
+
+| 范围 | 离线证据 |
+| --- | --- |
+| 四人查位 | 真实 Chromium 经 Guard 点击日期并发出无斜杠的日历 GET，请求准入后选择 4 人，随后取得绑定同店、日期与人数的 18:00 空位。方法、资源类型和必需参数反例仍拒绝。Sen 保持 UNKNOWN，区分人工协助与候选模型预算，TableCheck 错人数仍是 REQUEST_SELECTION_UNCONFIRMED。 |
+| CDP 快照 | 组合采样保留零矩形容器中的 4 人原生选项，排除明确隐藏内容，动态正文及已经结束的上一轮动态文本等待各有回归。 |
+| EDIT / Find more | 断言实际发送给来源的首批 ID。历史交付遇瞬态 UNKNOWN 保持优先，单个来源失效不覆盖另一可用入口。故意选旧店遭拒后，模型收到合法候选并实际查新店。确定的名单和唯一的 END_READ 仍经过校验并记录轨迹，4 选 3 保留模型选择。 |
+| 决策输入 | 153 控件夹具的模型 targets 从 39,886 字符降到 1,025（减少 97.4%），保留请求值与当前选择。录制日历可用组绑定完成翻月。40 家店跨批次查位，稳定序列化前缀逐字节一致，路径及来源尝试进入动态 candidateStates。 |
+| 界面 | 1440×900、390×844、375×812 共 12 张截图。检查完整及精简 Handoff、聚焦与忙碌态、退款单行、套餐不重复、每人价与总价随时段更新、双语引文和按钮对齐。 |
+
+| 门禁 | 结果 |
+| --- | --- |
+| `check:worktree`、`typecheck`、`arch:check`、`build`、`git diff --check` | 通过 |
+| `npm test` | 2067/2067 |
+| `npm run test:browser:fixture` | Chromium 590/590，G6 160/160 |
+
+日志和截图目录为 `.eval-artifacts/local/phase-3e-3b-2-20261209/`。上线后的 SNAPSHOT 延迟与真实模型 token 用量待生产观测。交付仅本地提交，供独立复核。
+
+
+<a id="phase-3e-3b-2-r2-offline-20261209"></a>
+
+## 2026-12-09 · Phase 3e-3b-2 R2 离线验收
+
+基于 `54c58fb81` 在同一工作树复核。空结果续查的旧店拒绝包含按优先级排列的合法新候选，实际下一步查新店并正常收尾。Handoff 使用 14px 圆角、共用左右边缘与按内容渲染的分组。单时段为透明纯文本，多时段保留白底胶囊，餐价独立成行。三个视口核对标签及数值对齐、下拉选项不截断、退款单行和精简卡隐藏 Source。
+
+| 门禁 | 结果 |
+| --- | --- |
+| `check:worktree`、`typecheck`、`arch:check`、`build`、`git diff --check` | 通过 |
+| `npm test` | 2068/2068 |
+| `npm run test:browser:fixture` | Chromium 593/593，G6 160/160 |
+| 定向视口验证 | 6/6，完整单时段、完整多时段、精简版各三个视口 |
+
+离线真实供应商调用为 0。截图和日志在 `.eval-artifacts/local/phase-3e-3b-2-r2-20261209/`。多时段选项保留月日、时间和人数，省略星期以容纳最窄视口。
+
+
+<a id="phase-3e-3b-2-r2-live-20261209"></a>
+
+## 2026-12-09 · Phase 3e-3b-2 R2 本机 Live 验收
+
+源码 `f34fe8bc10326b138cf6f4865961c0a7c9858315`。L1 固定门店 13320527，日期 2026-12-10 18:00 JST，4 人。L2 使用进程内 PGlite、回环服务与 Fixture 鉴权，在同一 Case 执行 4 个阶段。Live 归档目录为 `.eval-artifacts/local/phase-3e-3b-2-r2-20261209/`。
+
+**L1。** 返回 UNKNOWN / REQUEST_SELECTION_UNCONFIRMED，耗时 43.551 秒。首个 SNAPSHOT 在 14.213 秒返回。无尾斜杠的 initial_vacancy 获准，未观察到 find_vacancy_member_by_date 请求或 4 人选中。CLICK_AUTHORITATIVE 在 5.662 秒后报 BROWSER_RUNTIME_FAILED。唯一 browser_read_decide 调用使用 deepseek-flash，输入 13,644 token，其中 1,152 命中缓存。Google Places 为 0，Cloudflare 会话开 1、关 1。
+
+**L2。** SEARCH 2 人、EDIT 4 人、ANOTHER_BATCH（Find more）、EDIT 改回 2 人，均以 NO_VERIFIED_RESULT 收尾。Find more 的 Case 活动记录有 6 次 AVAILABILITY_CHECKED，最终事件为 READ_ENDED_NO_VERIFIED_RESULT。四个阶段全部用完且没有可刷新的卡片，未进入 REFRESH，也没有可截取的真实 Handoff。L2 Cloudflare 会话开 56、关 56。临时服务和内存数据库随脚本退出关闭。
+
+phase_ms 为理解、发现、查位，各耗时单位为毫秒。SNAPSHOT 和 SESSION_OPEN 按次数／总时长／最大时长／失败次数列出。— 表示该字段未记录。
+
+| stage | total_s | failure_code | phase_ms 理解/发现/查位 | first_card_ms | batch_presented_ms | browser_session_ms | session_opens | session_open_ms | delivered | available | handoff_ready | google_reqs | SNAPSHOT | SESSION_OPEN | REJECTED | METHOD_INCOMPLETE |
+| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- | --- |
+| SEARCH | 480.109 | — | 3638/35585/440886 | — | — | 707243 | 14 | 88497 | 0 | 0 | 0 | 3 | 47/155242/17620/5 | 14/88497/9545/0 | OTHER 3, ACTION_TIMEOUT 7, ACTION_POST_CLICK_TIMEOUT 4 | — |
+| EDIT | 480.198 | — | 2719/—/477479 | — | — | 777038 | 11 | 72094 | 0 | 0 | 0 | 0 | 49/117252/9694/1 | 11/72094/10418/0 | OTHER 1, ACTION_TIMEOUT 11, ACTION_POST_CLICK_TIMEOUT 2 | — |
+| ANOTHER_BATCH | 453.486 | — | 4471/—/449015 | — | — | 550529 | 18 | 115251 | 0 | 0 | 0 | 0 | 30/76829/4459/1 | 18/115251/7558/0 | ACTION_TIMEOUT 17 | — |
+| EDIT（改回 2 人） | 471.832 | — | 3111/—/468721 | — | — | 710247 | 13 | 83763 | 0 | 0 | 0 | 0 | 43/121674/11902/2 | 13/83763/7511/0 | OTHER 1, ACTION_TIMEOUT 13, ACTION_POST_CLICK_TIMEOUT 4 | — |
+
+| purpose | calls | avg_ms | input_tokens | cached_tokens | cache_hit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `browser_read_decide` | 125 | 3815.7 | 2,164,289 | 528,254 | 24.4% |
+| `restaurant_agent_decide` | 26 | 4562.8 | 575,781 | 279,168 | 48.5% |
+| `restaurant_discovery_retrieval` | 1 | 1522 | 849 | 640 | 75.4% |
+| `restaurant_named_source_query` | 3 | 1814 | 1,517 | 768 | 50.6% |
+| `restaurant_semantic_interpret` | 3 | 3100.3 | 23,180 | 22,528 | 97.2% |
+| `restaurant_source_facts` | 2 | 3596.5 | 15,371 | 1,024 | 6.7% |
+
+回执为 `l1-result.json`、`l2-result.json` 和 `l2-case-activity.json`。日志同时保留来源健康细分。工具脚本 SHA-256 为 `032c85af922306b203502f2fc1ed78dbba0f993bfc8b7d03502b66b77fabf8c9`。
+
+
+<a id="phase-3e-3b-2-r3-offline-20261209"></a>
+
+## 2026-12-09 · Phase 3e-3b-2 R3 离线验收
+
+基线 `1d4c410ca`，验收源码 `4ede6f4e806e23e18b4d8d60e47e6a97b50c220f`。真实供应商调用为 0。
+
+| 范围 | 离线证据 |
+| --- | --- |
+| Handoff | 三个视口核对同一确认单的圆角、分栏、退款单行和精简卡隐藏 Source。Plan 含所选金额时只显示价格口径。切换到其他金额时副文更新，无 Plan 才显示独立 Price。双语冲突在 Cancellation 标题旁提示，下面依次显示英文摘要和日文原文。单语只展示一句英文。 |
+| 点击前置校验 | 同一页面求值验证原节点签名、可见性、禁用状态、选项所有者与激活方式。回环 CDP 验证被替换的节点用一次页面求值拒绝，鼠标事件为 0。Cloudflare 运行时和 Executor 上限为 8 秒，仍服从外层剩余预算。 |
+| 模型输入 | 查位排除至少 80 个同站跨文档链接，保留翻月锚点、所选项和请求日期及人数。夹具 targets 从 57,841 降至 1,081 字符（98.1%）。伪造被过滤链接的操作仍被 Executor 拒绝。 |
+
+| 门禁 | 结果 |
+| --- | --- |
+| `check:worktree`、`typecheck`、`arch:check`、`build`、`git diff --check` | 通过 |
+| `npm test` | 2068/2068 |
+| `npm run test:browser:fixture` | Chromium 594/594，G6 160/160 |
+
+十张离线截图和门禁原始日志保存在 `.eval-artifacts/local/phase-3e-3b-2-r3-20261209/`。初轮全量单测中，旧 advance 夹具仍向模型索取现已滤除的导航链接。调整夹具保留拒绝该动作的 Executor 回归后复跑全绿。
+
+
+<a id="phase-3e-3b-2-r3-live-20261209"></a>
+
+## 2026-12-09 · Phase 3e-3b-2 R3 本机 Live 验收
+
+Live 源码 `4ede6f4e806e23e18b4d8d60e47e6a97b50c220f`。L1 固定门店 13320527，日期 2026-12-10 18:00 JST，4 人，两种引擎各 1 个浏览器会话及 45 秒上限，Google Places 调用为 0。L2 使用 LOCAL_CHROMIUM、Fixture 登录、回环服务和进程内 PGlite。三项均为来源只读，未访问订位表单或 keenway.app，未连接远端数据库。所有供应商浏览器会话均关闭。
+
+| L1 | 结论 | 首个 SNAPSHOT | CLICK_AUTHORITATIVE | 无尾斜杠人数请求 | browser_read_decide 输入 token |
+| --- | --- | ---: | --- | --- | --- |
+| Local | AVAILABLE，13.164 秒，1 个已核实的 18:00 / 4 人时段，无 failure code | 62 ms | 83 / 43 ms，均完成 | ADMITTED，选中 4 人，find_vacancy 200 返回 members=4 | 8,057 / 8,123 |
+| Cloudflare | 45.010 秒触发 BROWSER_ABORTED，未形成 Adapter 查位结论 | 11,158 ms | 4,854 ms，日期点击完成 | ADMITTED，随后在 OBSERVE_CONTROLS 阶段到达外层截止，未选中 4 人 | 8,057 |
+
+L1 使用 `deepseek-flash`、Browser Decision Prompt 29。相比旧观察 13,644 / 17,757，当前输入约 8.1K，按对应值少 40.9% / 54.3%。云端本次日期点击通过，未复现旧的 5 秒点击失败，云端 4 人流程仍未验通。
+
+L2 同一 Case 的 SEARCH、EDIT、REFRESH 全部为 RESULTS。SEARCH 出 3 张 2 人卡，EDIT 出 3 张 4 人卡。REFRESH 定向查 1 家并保留 3 张可浏览卡。L2 共开闭本地供应商会话 6 个，Google 请求均发生在 SEARCH，共 3 次。
+
+phase_ms 为理解、发现、查位，耗时单位为毫秒。SNAPSHOT 和 SESSION_OPEN 依次列次数／总时长／最大时长／失败次数。— 表示该字段未记录。
+
+| stage | total_s | failure_code | phase_ms 理解/发现/查位 | first_card_ms | batch_presented_ms | browser_session_ms | session_opens | session_open_ms | delivered | available | handoff_ready | google_reqs | SNAPSHOT | SESSION_OPEN | REJECTED | METHOD_INCOMPLETE |
+| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- | --- |
+| SEARCH | 95.672 | — | 3330/34174/58168 | 65277 | 95648 | 140865 | 3 | 446 | 3 | 3 | 3 | 3 | 27/1475/152/0 | 3/446/210/0 | — | NO_PROGRESS 1, ASYNC_RESULT_NOT_READY 1 |
+| EDIT | 52.848 | — | 2871/—/49976 | 20289 | 52824 | 99621 | 2 | 232 | 3 | 3 | 3 | 0 | 17/643/54/0 | 2/232/117/0 | — | ASYNC_RESULT_NOT_READY 1 |
+| REFRESH | 12.057 | — | —/—/12057 | 12044 | 12044 | 11925 | 1 | 93 | 3 | 3 | 3 | 0 | 4/157/45/0 | 1/93/93/0 | — | — |
+
+| purpose | calls | avg_ms | input_tokens | cached_tokens | cache_hit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `browser_read_decide` | 25 | 2549.8 | 317,465 | 147,968 | 46.6% |
+| `restaurant_agent_decide` | 10 | 3094.6 | 223,395 | 88,576 | 39.6% |
+| `restaurant_discovery_retrieval` | 1 | 1838 | 849 | 640 | 75.4% |
+| `restaurant_fact_judgment` | 7 | 1805.7 | 13,479 | 8,960 | 66.5% |
+| `restaurant_semantic_interpret` | 2 | 3047.5 | 15,420 | 14,976 | 97.1% |
+| `restaurant_source_facts` | 2 | 3353 | 15,367 | 1,024 | 6.7% |
+
+L2 的 390×844 真数据 Handoff 图未产出。截图脚本在移动视口尝试直接点折叠侧栏中的 Case，三次均超时。原内存 Case 随服务关闭，未重跑第二个 Live Case。离线复现确认先打开 `#menu` 可进入 Handoff，见 `mobile-capture-sidebar.log`。
+
+回执为 `l1-local-result.json`、`l1-cloudflare-result.json` 和 `l2-result.json`，均保存在 `.eval-artifacts/local/phase-3e-3b-2-r3-20261209/`。本次执行的工具脚本 SHA-256 为 `4e2c53f0c596b7882faa98537ba60ac8164aca8a33275fd39faee666155b7369`。

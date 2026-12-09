@@ -740,6 +740,13 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
             completionUsesControls: false,
             completion: current => tabelogAvailabilityCompletion(current, request),
           });
+          if (query.reasonCode && (query.status === "BUDGET_EXCEEDED" || query.status === "REQUESTED_HUMAN_HELP")) {
+            if (!followsBoundOutlet(query.snapshot)) return this.unconfirmedOutlet(candidate, request, observedAt, browser);
+            return finish({
+              candidate, observedAt: this.now(), ...activeSource(), sourceUrl: query.snapshot.url, entityMatch: activeIdentity,
+              pageState: "EXTRACTION_FAILED", failureCode: query.reasonCode, excerpt: pageExcerpt(query.snapshot),
+            });
+          }
           const querySnapshot = await this.retryBusyPage(candidate.restaurant.id, session, signal, query.snapshot, "AVAILABILITY");
           if (!followsBoundOutlet(querySnapshot)) return this.unconfirmedOutlet(candidate, request, observedAt, browser);
           const structureChanged = this.vacancyStructureChanged(querySnapshot, request);

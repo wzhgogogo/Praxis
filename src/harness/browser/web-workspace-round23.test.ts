@@ -217,7 +217,7 @@ for(const width of [390,1440])test(`Round23 UI: R5 ${width} Q&A-only smoking hea
    await shot(page,`round23-r5-${width}-${variant}-history`);
   }
   assert.equal(await page.locator('#details-content blockquote').count(),0,'short condition quotations use a compact footer');assert.equal(await page.locator('#asked-earlier blockquote').filter({hasText:'Non-smoking/smoking'}).count(),0,'earlier Q&A smoking group remains filtered');
-  const handoff=view.restaurant.bookingHandoffs!.find(h=>h.candidateId===id)!;assert.ok(handoff);handoff.terms=[{label:'Smoking policy',citations:['Non-smoking/smoking','Non smoking'].map(text=>({text,url,readAt:time,identityEvidenceId:base.evidenceId}))}];await update();await page.locator('#details-back').click();await page.locator('#choose').click();await page.locator('#handoff').waitFor();assert.deepEqual(await page.locator('#handoff-terms blockquote').allTextContents(),['Non-smoking/smoking','Non smoking']);await shot(page,`round23-r5-${width}-handoff-control`);
+  const handoff=view.restaurant.bookingHandoffs!.find(h=>h.candidateId===id)!;assert.ok(handoff);handoff.terms=[{label:'Smoking policy',citations:['Non-smoking/smoking','Non smoking'].map(text=>({text,url,readAt:time,identityEvidenceId:base.evidenceId}))}];await update();await page.locator('#details-back').click();await page.locator('#choose').click();await page.locator('#handoff').waitFor();assert.deepEqual(await page.locator('#handoff-source blockquote').allTextContents(),['Non-smoking/smoking','Non smoking']);await shot(page,`round23-r5-${width}-handoff-control`);
  });
 });
 

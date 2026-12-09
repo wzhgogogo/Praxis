@@ -137,11 +137,11 @@ class LocalPlaywrightChromiumSession implements BrowserSession {
     await this.run(async () => {
       const page = this.page;
       await watchClickNavigation(page, actionTimeout(options), this.networkGuard, async remaining => {
-        const locator = await this.controls.target(target);
-        if (locator) await this.networkGuard?.forms.beforeClick(page, locator);
+        const control = await this.controls.actionTarget(target);
+        if (control) await this.networkGuard?.forms.beforeClick(page, control.element);
         // The Executor passes observed refs; deterministic callers can still
         // use their code-owned selectors.
-        if (locator) await traceFormEvidence("CLICK", () => activateObservedControl(locator, remaining()));
+        if (control) await traceFormEvidence("CLICK", () => activateObservedControl(control, remaining()));
         else await page.locator(target).click({ timeout: remaining() });
       });
     });

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { BrowserTaskExecutor, type BrowserExecutionDiagnostic } from "../../infrastructure/browser/browser-task-executor.js";
 import type { BrowserRuntime, BrowserSession } from "../../infrastructure/browser/browser-runtime.js";
 import { BrowserRuntimeError } from "../../infrastructure/browser/browser-runtime-errors.js";
-import { url, localFixture } from "./browser-read-test-fixtures.js";
+import { url, localFixture, guardedPages } from "./browser-read-test-fixtures.js";
 
 test("Tabelog category discovery expands observed links and removes the keyword within the same area", async () => {
   const areaRoot = "https://tabelog.com/en/tokyo/A1303/A130301/rstLst/";
@@ -240,7 +240,7 @@ for (const runtimeKind of ["LOCAL", "CLOUDFLARE_SESSION"] as const) {
     const executor = new BrowserTaskExecutor(localFixture({[sourceUrl]:html,[searchUrl]:searchHtml}, runtimeKind), { maxAutomaticElapsedMs: 300_000, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24,  modelDecision: { async decide(input) {
       const disabledDate = input.observation.targets.find(target=>target.label === "Disabled date");
       assert.equal(disabledDate?.disabled, true);
-      assert.deepEqual(disabledDate?.availableActions, []);
+      assert.equal(disabledDate?.availableActions, undefined);
       assert.equal(disabledDate?.rejectionReason, "DISABLED");
       assert.ok(!input.observation.targets.some(target=>target.label.includes("7:00 PM")), "booking time buttons are evidence-only, not model actions");
       const field = ++calls === 1 ? "DATE" as const : "PARTY_SIZE" as const;
@@ -267,7 +267,9 @@ for (const runtimeKind of ["LOCAL", "CLOUDFLARE_SESSION"] as const) {
       assert.equal(hasTabelogSelectedQuery(snapshot,"2026-09-17",2),false);
       assert.deepEqual(parseTabelogAvailabilitySlots(snapshot,{date:"2026-09-20",partySize:4}),{availableSlots:[],hasExplicitSlotUi:false});
       assert.equal(result.offers.length,0,"query options alone cannot establish inventory");
-      assert.equal(result.availabilityChecks[candidate.restaurant.id]?.reasonCode,"EXTRACTION_FAILED");
+      assert.equal(result.availabilityChecks[candidate.restaurant.id]?.status,"UNKNOWN");
+      assert.equal(result.availabilityChecks[candidate.restaurant.id]?.reasonCode,"BROWSER_CANDIDATE_MODEL_BUDGET_EXCEEDED");
+      assert.equal(result.metadata.failureCode,"BROWSER_CANDIDATE_MODEL_BUDGET_EXCEEDED");
       assert.equal(calls,2,"production Adapter must reach the shared model loop");
     } finally { await executor.close(); }
   });
@@ -307,7 +309,7 @@ for (const runtimeKind of ["LOCAL", "CLOUDFLARE_SESSION"] as const) {
       const last=rows.findIndex((row:{text:string})=>/2\s*-\s*4/.test(row.text));assert.ok(first>=0&&last>=first);
       return {invocationId:"source-menu-fixture",provider:"FIXTURE",model:"fixture",finishReason:"TOOL_CALLS",latencyMs:0,outputText:JSON.stringify({selections:[{firstStatementId:rows[first].id,lastStatementId:rows[last].id,priceStatementId:rows.slice(first,last+1).find((s:{text:string})=>/JPY|[¥￥円]/u.test(s.text))!.id,role:"COURSE"}]})};
     }};
-    const executor=new BrowserTaskExecutor(localFixture(pages,runtimeKind),{ maxAutomaticElapsedMs: 300_000, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24, modelDecision:{async decide(input){assert.equal(input.observation.targets.some(t=>t.label==="Booking time 6:45 PM"&&(t.availableActions?.length??0)>0),false,"time has no model action");const field=++calls===1?"DATE" as const:"PARTY_SIZE" as const;if(calls===2)assert.deepEqual(input.observation.targets.find(t=>t.label==="Date 2026-09-20")?.availableActions, [], "selected date remains evidence without a repeat action");const target=input.observation.targets.find(t=>t.label===(field==="DATE"?"Date 2026-09-20":"Guests 4"));assert.ok(target);return {type:"CLICK_AUTHORITATIVE",field,targetRef:target.ref,reason:"Exact query"}}},maxModelCallsPerCandidate:3});
+    const executor=new BrowserTaskExecutor(localFixture(pages,runtimeKind),{ maxAutomaticElapsedMs: 300_000, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24, modelDecision:{async decide(input){assert.equal(input.observation.targets.some(t=>t.label==="Booking time 6:45 PM"&&(t.availableActions?.length??0)>0),false,"time has no model action");const field=++calls===1?"DATE" as const:"PARTY_SIZE" as const;if(calls===2)assert.equal(input.observation.targets.find(t=>t.label==="Date 2026-09-20")?.availableActions, undefined, "selected date remains evidence without a repeat action");const target=input.observation.targets.find(t=>t.label===(field==="DATE"?"Date 2026-09-20":"Guests 4"));assert.ok(target);return {type:"CLICK_AUTHORITATIVE",field,targetRef:target.ref,reason:"Exact query"}}},maxModelCallsPerCandidate:3});
     const signal=new AbortController().signal;
     try{
       const result=await new TabelogBrowserAvailability(executor, undefined, 5, {sourceFactsModel}).check({candidates:[candidate],candidateIds:[candidate.restaurant.id],date:"2026-09-20",partySize:4,timeWindow:{earliest:"18:30",latest:"19:30"},hardCriteria:[]},signal);
@@ -327,3 +329,78 @@ for (const runtimeKind of ["LOCAL", "CLOUDFLARE_SESSION"] as const) {
   });
 }
  }
+
+test("guarded Tabelog date change repopulates guests from the slashless endpoint and verifies four seats", async () => {
+  const { TabelogBrowserAvailability } = await import("../../integrations/tabelog/tabelog-browser-availability.js");
+  const { tabelogPublicReadNetworkPolicy } = await import("../../integrations/tabelog/tabelog-public-query.js");
+  const { fixtureCandidates } = await import("../restaurant-fixtures.js");
+  const sourceId = "13320527";
+  const sourceEntityId = "en/tokyo/A1301/A130101/" + sourceId;
+  const origin = "https://tabelog.com";
+  const outletUrl = origin + "/" + sourceEntityId + "/";
+  const date = "2026-12-10";
+  const vacancy = "/en/booking/calendar/find_vacancy?rst_id=" + sourceId + "&svd=20261210&svps=4";
+  const members = "/en/booking/calendar/find_vacancy_member_by_date?rst_id=" + sourceId + "&svd=20261210";
+  const candidate = structuredClone(fixtureCandidates[0]!);
+  candidate.restaurant.sourceIds.phone = "03-1111-2222";
+  const candidateId = candidate.restaurant.id;
+  const html = `<h1 class="restaurant-name">${candidate.restaurant.outletName}</h1><p class="restaurant-address">${candidate.restaurant.address}</p><a href="tel:03-1111-2222">03-1111-2222</a>
+    <div class="p-booking-calendar"><button id="day" type="button" data-year="2026" data-month="12" data-day="10">10</button>
+    <fieldset><legend>Guests</legend><div id="guests" aria-busy="false"></div></fieldset><p id="times">Availability</p></div>
+    <script>
+    document.querySelector('#day').onclick=async event=>{
+      const day=event.currentTarget, guests=document.querySelector('#guests');
+      day.setAttribute('aria-current','date');
+      guests.setAttribute('aria-busy','true');
+      try {
+        const response=await fetch(${JSON.stringify(members)});
+        const data=await response.json();
+        for(const count of data.guests){
+          const button=document.createElement('button');
+          button.type='button';button.className='p-booking-calendar__people-button';button.textContent=count;
+          button.onclick=async()=>{
+            button.setAttribute('aria-pressed','true');
+            const inventory=await fetch(${JSON.stringify(vacancy)});
+            if(inventory.ok) document.querySelector('#times').textContent='Availability updated';
+          };
+          guests.append(button);
+        }
+      } catch { guests.textContent='Guest counts could not load'; }
+      guests.setAttribute('aria-busy','false');
+    };
+    </script>`;
+  const fixture = await guardedPages({
+    [outletUrl]: html,
+    [origin+members]: JSON.stringify({guests:[4]}),
+    [origin+vacancy]: JSON.stringify({base_date:{year:2026,month:12,day:10},members:4,selection:{
+      0:{time:"18:00",url:"/en/booking/form_course/new?rcd="+sourceId+"&member=4&visit_date=20261210&visit_time=1800"},
+    }}),
+  },tabelogPublicReadNetworkPolicy);
+  const selected: string[] = [];
+  const executor = new BrowserTaskExecutor(fixture.runtime,{
+    maxAutomaticElapsedMs:30_000,maxModelCallsPerCandidate:3,maxModelCallsTotal:3,maxOperationsPerCandidate:24,
+    modelDecision:{async decide({observation}){
+      const field=selected.length===0?"DATE" as const:"PARTY_SIZE" as const;
+      const label=field==="DATE"?"Date "+date:"Guests 4";
+      const target=observation.targets.find(item=>item.label===label && item.availableActions?.includes("CLICK_AUTHORITATIVE:"+field));
+      assert.ok(target,label);
+      selected.push(label);
+      return {type:"CLICK_AUTHORITATIVE",field,targetRef:target.ref,reason:"Apply the requested value"};
+    }},
+  });
+  const signal=new AbortController().signal;
+  try{
+    const result=await new TabelogBrowserAvailability(executor,()=> "2026-12-09T03:00:00Z",5,{networkPolicy:tabelogPublicReadNetworkPolicy}).check({
+      candidates:[candidate],candidateIds:[candidateId],date,partySize:4,timeWindow:{earliest:"18:00",latest:"18:00"},hardCriteria:[],
+      verifiedOutletPages:[{candidateId,provider:"TABELOG",sourceEntityId,sourceUrl:outletUrl}],
+    },signal);
+    assert.deepEqual(selected,["Date "+date,"Guests 4"],JSON.stringify(result));
+    assert.equal(result.availabilityChecks[candidateId]?.status,"AVAILABLE",JSON.stringify(result));
+    assert.deepEqual(result.offers.map(offer=>[offer.partySize,offer.dateTime.slice(11,16)]),[[4,"18:00"]]);
+    assert.equal(result.metadata.failureCode,undefined);
+    const session=await executor.acquire(signal,"TABELOG","AVAILABILITY");
+    const snapshot=await session.snapshot();
+    assert.ok(snapshot.networkRequests?.some(request=>request.outcome==="ADMITTED" &&
+      request.pathname==="/en/booking/calendar/find_vacancy_member_by_date"));
+  }finally{await executor.closeAll();await fixture.close();}
+});

@@ -162,7 +162,10 @@ test("remote CDP observes hundreds of controls with bounded requests and preserv
     await session.fill(control('Search terms').id, 'sushi');
     assert.deepEqual(await session.select!(control('Party size').id, '4'), ['4']);
     await session.click(control('Replace node').id);
+    cdp.requestCounts.clear();
     await assert.rejects(session.click(control('Same target').id), {code:'BROWSER_STALE_TARGET'});
+    assert.equal(cdp.requestCounts.get('Runtime.callFunctionOn'), 1, 'A stale target needs only one page-side preflight');
+    assert.equal(cdp.requestCounts.get('Input.dispatchMouseEvent') ?? 0, 0, 'A replaced node is never clicked');
     const next = await observe();
     assert.ok(next.controls.some(item => item.label === 'Clicked shadow'));
     assert.equal(control('Search terms', next.controls).value, 'sushi');
@@ -519,7 +522,9 @@ test("Phase 3e: combined CDP observation preserves PENDING and native form prove
   let arrived = 0;
   const cdp = await loopbackCdp(
     '<!doctype html><title>Wait for current results</title><body aria-busy="true">'
-      + '<p>Old results</p><form method="get" action="/results"><button name="area" value="Tokyo">Find</button></form>',
+      + '<p>Old results</p><form method="get" action="/results"><button name="area" value="Tokyo">Find</button></form>'
+      + '<div style="display:contents"><label>Guests <select name="guests"><option value="2">2</option><option value="4" selected>4</option></select></label></div>'
+      + '<div hidden>Hidden fixture node</div>',
     (request, response) => {
       if (request.url !== "/results?area=Tokyo") return false;
       arrived++;
@@ -542,6 +547,9 @@ test("Phase 3e: combined CDP observation preserves PENDING and native form prove
     const pending = await session.snapshotAndControls!();
     assert.equal(pending.snapshot.settlement,"PENDING");
     assert.match(pending.snapshot.text,/Old results/);
+    assert.match(pending.snapshot.visibleHtml ?? "",/<option[^>]+value="4"[^>]+selected/);
+    assert.doesNotMatch(pending.snapshot.visibleHtml ?? "",/Hidden fixture node/);
+    assert.ok(pending.controls.some(control => control.options?.some(option => option.value === "4" && option.selected)));
     assert.ok(pending.snapshot.settlementDiagnostics?.contentBusySelectors?.includes('[aria-busy="true"]'));
     assert.equal(arrived,0);
     const find = pending.controls.find(control => control.label === "Find");

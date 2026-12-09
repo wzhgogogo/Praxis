@@ -11,7 +11,7 @@ test("button name metadata does not replace visible time or Reserve safety label
     const time = input.observation.targets.find(target => target.label === "20:00");
     const reserve = input.observation.targets.find(target => target.label === "Reserve");
     assert.ok(time?.availableActions?.includes("CLICK"));
-    assert.equal(reserve?.availableActions?.includes("CLICK"), false);
+    assert.ok(!reserve?.availableActions?.includes("CLICK"));
     assert.equal(reserve?.rejectionReason, "WRITE_PROHIBITED");
     return { type: "REQUEST_HUMAN_HELP", reason: "Read-only label audit complete" };
   } } });

@@ -81,10 +81,26 @@ test("captured kf-h001 Sen has no public query or response proof and remains UNK
   assert.equal(tabelogAvailabilityCompletion(page, request).complete, false);
   assert.equal(parseTabelogAvailabilitySlots(page, request).hasExplicitSlotUi, false);
   const sen = { ...candidate, restaurant: { ...candidate.restaurant, outletName: "Shibuya Sushi Sen", address: "1500002 Tokyo Shibuya Shibuya Tokyo ", sourceIds: { tabelog: "en/tokyo/A1303/A130301/13275802", tabelogNativeDetailUri: page.url } } };
-  const session = new FixtureBrowserSession([page]);
-  const result = await new TabelogBrowserAvailability({ openSession: async () => session }).check({ ...request, candidateIds: [sen.restaurant.id], candidates: [sen], hardCriteria: [] }, new AbortController().signal);
-  assert.equal(result.availabilityChecks[sen.restaurant.id]?.status, "UNKNOWN");
-  assert.equal(result.metadata.failureCode, "REQUEST_SELECTION_UNCONFIRMED");
+  for (const [maxModelCallsPerCandidate, failureCode] of [
+    [2, "BROWSER_HUMAN_HELP_REQUESTED"],
+    [1, "BROWSER_CANDIDATE_MODEL_BUDGET_EXCEEDED"],
+  ] as const) {
+    const session = new FixtureBrowserSession([page]);
+    const executor = new BrowserTaskExecutor({ openSession: async () => session }, {
+      maxAutomaticElapsedMs: 30_000, maxModelCallsPerCandidate, maxModelCallsTotal: 2, maxOperationsPerCandidate: 12,
+      modelDecision: { async decide() {
+        return maxModelCallsPerCandidate===1
+          ? { type: "COMPLETE", reason: "Attempt completion without a confirmed query" }
+          : { type: "REQUEST_HUMAN_HELP", reason: "Unavailable controls" };
+      } },
+    });
+    try {
+      const result = await new TabelogBrowserAvailability(executor).check({ ...request, candidateIds: [sen.restaurant.id], candidates: [sen], hardCriteria: [] }, new AbortController().signal);
+      assert.equal(result.availabilityChecks[sen.restaurant.id]?.status, "UNKNOWN");
+      assert.equal(result.availabilityChecks[sen.restaurant.id]?.reasonCode, failureCode);
+      assert.equal(result.metadata.failureCode, failureCode);
+    } finally { await executor.closeAll(); }
+  }
 });
 
 test("three recorded Tabelog busy pages remain source-busy UNKNOWN after one waited retry, before identity", async () => {

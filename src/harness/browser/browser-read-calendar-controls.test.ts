@@ -34,7 +34,7 @@ for (const initialParty of [1, 2]) test(`Matsumoto selected-party ${initialParty
       }
       const selectedParty = input.observation.targets.find(t => t.value === "2" && t.controlGroupLabel === "Guests");
       assert.equal(selectedParty?.selected, true, "keep the selected button as observation evidence");
-      assert.deepEqual(selectedParty.availableActions, [], "confirmed party cannot be clicked again");
+      assert.equal(selectedParty.availableActions, undefined, "confirmed party cannot be clicked again");
       const next = input.observation.targets.find(t => t.label === "Next month" && t.controlGroupLabel === "Calendar");
       const date = input.observation.targets.find(t => t.calendarDate === "2026-11-03");
       if (date) { choices.push("DATE"); return { type: "CLICK_AUTHORITATIVE", targetRef: date.ref, field: "DATE", reason: "Select the requested date." }; }
@@ -260,19 +260,19 @@ test("C2a recorded date controls reject other days without class-derived party c
   const {tabelogQueryControlHints}=await import("../../integrations/tabelog/tabelog-query-controls.js");
   for(const [name,date,sourceUrl] of [["yuu","2026-10-24","https://tabelog.com/en/tokyo/A1301/A130101/13291436/"],["labo","2026-10-22","https://tabelog.com/en/tokyo/A1303/A130301/13284556/"]]){
     const html=await readFile(new URL(`./fixtures/calendar-${name}-20261010.html`,import.meta.url),'utf8');
-    let calls=0;
+    let calls=0, otherRef:string|undefined;
     const executor=new BrowserTaskExecutor(localFixture({[sourceUrl!]:html}),{ maxAutomaticElapsedMs: 300_000, maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24, modelDecision:{async decide(value){calls++;
       const requested=value.observation.targets.find(t=>t.value===date);
       assert.ok(requested,"the recorded unavailable day must be an observed target");
-      assert.equal(requested.rejectionReason,"DATE_NOT_SELECTABLE");assert.deepEqual(requested.availableActions,[]);
+      assert.equal(requested.rejectionReason,"DATE_NOT_SELECTABLE");assert.equal(requested.availableActions,undefined);
       const other=value.observation.targets.find(t=>/^Date 2026-10-/.test(t.label)&&t.value!==date&&!t.disabled);
-      assert.ok(other);assert.ok(!other.availableActions?.includes("CLICK"),"another date cannot be a generic click");
-      return {type:"CLICK",targetRef:other.ref,reason:"Counterexample tries another day"};
+      assert.equal(other,undefined,"another date is hidden from the model");assert.ok(otherRef);
+      return {type:"CLICK",targetRef:otherRef,reason:"Counterexample tries another day"};
     }}});
     const signal=new AbortController().signal;const session=await executor.acquire(signal,'FIXTURE','AVAILABILITY');
     try{
       await executor.navigate({ observed: true,session,signal,source:'FIXTURE',stage:'AVAILABILITY',allowedOrigins:['https://tabelog.com'],url:sourceUrl!});
-      const read=await executor.runSkill({taskId:'calendar',session,signal,source:'FIXTURE',stage:'AVAILABILITY',allowedOrigins:['https://tabelog.com'],goal:{outlet:{name:'Recorded outlet'},date:date!,partySize:2,hardCriteria:[]},objective:'Read exact requested date',controlHints:tabelogQueryControlHints,completion:()=>({complete:false,reason:'Requested date cannot be selected'})});
+      const read=await executor.runSkill({taskId:'calendar',session,signal,source:'FIXTURE',stage:'AVAILABILITY',allowedOrigins:['https://tabelog.com'],goal:{outlet:{name:'Recorded outlet'},date:date!,partySize:2,hardCriteria:[]},objective:'Read exact requested date',controlHints:tabelogQueryControlHints,onObservation: ({targets})=>{otherRef=targets.find(t=>/^Date 2026-10-/.test(t.label)&&t.value!==date&&!t.disabled)?.ref;},completion:()=>({complete:false,reason:'Requested date cannot be selected'})});
       assert.equal(read.status,'NO_SAFE_ACTION');assert.equal(read.reasonCode,undefined,'a class-only party cannot complete date/party confirmation');assert.ok(calls>=1&&calls<=2);
     }finally{await executor.close();}
   }
@@ -283,7 +283,7 @@ test("C2a selectable requested date retains authoritative click and blocks an or
   const executor=new BrowserTaskExecutor(localFixture(html),{ maxAutomaticElapsedMs: 300_000, maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24, modelDecision:{async decide(value){
     const requested=value.observation.targets.find(t=>t.value==='2026-10-24')!;
     assert.ok(requested.availableActions?.includes('CLICK_AUTHORITATIVE:DATE'));
-    const other=value.observation.targets.find(t=>t.value==='2026-10-25')!;assert.deepEqual(other.availableActions,[]);
+    assert.ok(!value.observation.targets.some(t=>t.value==='2026-10-25'));
     return {type:'CLICK_AUTHORITATIVE',field:'DATE',targetRef:requested.ref,reason:'Select current requested date'};
   }}});
   const signal=new AbortController().signal;const session=await executor.acquire(signal,'FIXTURE','AVAILABILITY');

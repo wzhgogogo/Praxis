@@ -48,21 +48,21 @@ export const tabelogPublicReadNetworkPolicy: BrowserReadNetworkPolicy = {
       // Captured on a public detail page before the calendar controls hydrate.
       // This only admits the source's bootstrap read; it establishes no slot.
       origin: "https://tabelog.com",
-      pathname: "/en/booking/calendar/initial_vacancy",
+      pathnamePattern: "^/en/booking/calendar/initial_vacancy/?$",
       resourceTypes: ["fetch", "xhr"],
       methods: ["GET"],
       queryKeyRules: { required: ["rst_id"], allowed: ["plan_id", "seat_only", "exclude_unavailable_time"] },
     },
     {
       origin: "https://tabelog.com",
-      pathname: "/en/booking/calendar/find_vacancy_date_with_status/",
+      pathnamePattern: "^/en/booking/calendar/find_vacancy_date_with_status/?$",
       resourceTypes: ["fetch", "xhr"],
       methods: ["GET"],
       queryKeyRules: { required: ["rst_id"], allowed: ["plan_id", "seat_only"] },
     },
     {
       origin: "https://tabelog.com",
-      pathname: "/en/booking/calendar/find_vacancy_member_by_date/",
+      pathnamePattern: "^/en/booking/calendar/find_vacancy_member_by_date/?$",
       resourceTypes: ["fetch", "xhr"],
       methods: ["GET"],
       queryKeyRules: { required: ["rst_id", "svd"], allowed: ["plan_id", "seat_only"] },

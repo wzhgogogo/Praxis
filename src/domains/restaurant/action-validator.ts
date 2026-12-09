@@ -1,5 +1,6 @@
 import {canSettlePageQuestion} from './read-assessment.js';
 import {restaurantReadActionFits,restaurantReadClosing} from "./read-time-reserve.js";
+import { orderAvailabilityCandidates } from "./candidate-read-priority.js";
 import { observedCandidateAvailabilityPath } from "./candidate-read-observations.js";
 import type { RestaurantAgentAction } from "./agent-action.js";
 import { type AvailabilityOffer, type RestaurantTaskState } from "./contracts.js";
@@ -7,11 +8,15 @@ import { completeRestaurantIntent, completeRestaurantSearchIntent } from "./inte
 import {namedOutletCandidateResolved,namedOutletCandidateCanInvestigate,namedOutletIdentityPrefix} from "./named-outlet-resolution.js";
 import {
   assessRestaurantRead, immediateRequestWindowExpired,
-  distinctDiscoveryResultCandidateIds,
+  distinctDiscoveryResultCandidateIds, restaurantPendingBatchExcludedCandidateIds, restaurantPresentableCandidateIds,
   discoveryShortBatchDeliveryReady,
   discoveryPlanSearchBlockReason,
   type RestaurantPresentationReadiness,
 } from "./read-assessment.js";
+
+function candidateCorrection(reason: string, ids: readonly string[]): string {
+  return reason + (ids.length ? " Legal candidates: " + ids.slice(0, 3).join(", ") + "." : " There are no legal candidates for this action.");
+}
 
 export type RestaurantActionRejectionCode =
   | "TASK_TERMINAL"
@@ -211,8 +216,13 @@ export function validateRestaurantAction(
     return rejected("INTENT_INCOMPLETE", "IMMEDIATE_REQUEST_EXPIRED: End this read or ask for a new nearest-bookable-time window");
 
   if ((action.type === "INVESTIGATE_CANDIDATE_FACTS" || action.type === "CHECK_AVAILABILITY")
-    && state.pendingResultBatchTarget !== undefined && action.candidateIds.some(id => state.noVerifiedResult?.investigatedCandidateIds.includes(id)))
-    return rejected(action.type === "CHECK_AVAILABILITY" ? "AVAILABILITY_ALREADY_CHECKED" : "FACTS_ALREADY_CHECKED", "Empty-result continuation cannot reinvestigate an already investigated outlet");
+    && state.pendingResultBatchTarget !== undefined && action.candidateIds.some(id => state.noVerifiedResult?.investigatedCandidateIds.includes(id))) {
+    const assessment = assessRestaurantRead(state, now);
+    const reason = "Empty-result continuation cannot reinvestigate an already investigated outlet.";
+    return action.type === "CHECK_AVAILABILITY"
+      ? rejected("AVAILABILITY_ALREADY_CHECKED", candidateCorrection(reason, orderAvailabilityCandidates(state, assessment.checkableCandidateIds, now)))
+      : rejected("FACTS_ALREADY_CHECKED", candidateCorrection(reason, assessment.factInvestigableCandidateIds));
+  }
 
   if (action.type === "SEARCH_RESTAURANTS") {
     if (visitReuseBlocksSearch(state, now))
@@ -255,7 +265,10 @@ export function validateRestaurantAction(
       return rejected("REFRESH_TARGET_REQUIRED", "A pending recommendation refresh may only inspect its previously presented candidate targets");
     }
     const alreadyChecked = action.candidateIds.filter((candidateId) => state.factChecks?.[candidateId] !== undefined && !refreshTargets.includes(candidateId));
-    if (alreadyChecked.length) return rejected("FACTS_ALREADY_CHECKED", `Facts were already checked for ${alreadyChecked.join(", ")} in this request`);
+    if (alreadyChecked.length) return rejected("FACTS_ALREADY_CHECKED", candidateCorrection(`Facts were already checked for ${alreadyChecked.join(", ")} in this request.`, assessRestaurantRead(state, now).factInvestigableCandidateIds));
+    if (action.candidateIds.some(id => restaurantPendingBatchExcludedCandidateIds(state).includes(id))) {
+      return rejected("PRESENTATION_EVIDENCE_MISSING", candidateCorrection("This batch excludes restaurants from earlier batches.", assessRestaurantRead(state, now).factInvestigableCandidateIds));
+    }
     return { status: "ALLOWED" };
   }
 
@@ -288,11 +301,13 @@ export function validateRestaurantAction(
     const unavailable = action.candidateIds.filter((candidateId) =>
       state.availabilityChecks[candidateId] !== undefined && !recheckable.has(candidateId),
     );
-    if (unavailable.length) return rejected("AVAILABILITY_ALREADY_CHECKED", `Availability was already checked for ${unavailable.join(", ")} and no expiry or user refresh permits a recheck`);
     const allowedIds = assessRestaurantRead(state, now).checkableCandidateIds;
-    return action.candidateIds.every(id => allowedIds.includes(id))
-      ? { status: "ALLOWED" }
-      : rejected("AVAILABILITY_NOT_CHECKABLE", "Choose only IDs in the current checkable scope");
+    if (!unavailable.length && action.candidateIds.every(id => allowedIds.includes(id))) return { status: "ALLOWED" };
+    const ordered = orderAvailabilityCandidates(state, allowedIds, now);
+    if (unavailable.length) {
+      return rejected("AVAILABILITY_ALREADY_CHECKED", candidateCorrection(`Availability was already checked for ${unavailable.join(", ")} and no expiry or user refresh permits a recheck.`, ordered));
+    }
+    return rejected("AVAILABILITY_NOT_CHECKABLE", candidateCorrection("Choose only IDs in the current checkable scope.", ordered));
   }
 
   if (action.type === "PRESENT_RESULTS") {
@@ -303,7 +318,7 @@ export function validateRestaurantAction(
     }
     const delivered = state.pendingResultBatchTarget === undefined ? [] : state.selectionSession?.deliveredCandidateIds ?? [];
     if (action.candidateIds.some(candidateId => delivered.includes(candidateId))) {
-      return rejected("PRESENTATION_EVIDENCE_MISSING", "The requested next batch may contain only previously unshown restaurants");
+      return rejected("PRESENTATION_EVIDENCE_MISSING", candidateCorrection("The requested next batch may contain only previously unshown restaurants.", restaurantPresentableCandidateIds(state, now)));
     }
     if (distinctDiscoveryResultCandidateIds(state, action.candidateIds, delivered).length !== action.candidateIds.length) {
       return rejected("PRESENTATION_EVIDENCE_MISSING", "Native source records with unresolved same-outlet signals cannot count as distinct restaurants");

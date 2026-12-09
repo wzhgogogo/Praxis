@@ -96,8 +96,8 @@ for(const size of sizes){
       assert.equal(writes.length,mutationsBefore,"Let's book opens preparation without submitting any request");
       await page.locator("#departure").waitFor({state:"visible"});
       assert.equal(destinationRequests,0);await noSelection(host,plan.case.caseId);
-      assert.match(await page.locator("#handoff").innerText(),/Omakase Nigiri ¥9,800[\s\S]*Same-day cancellation costs 100%[\s\S]*Card required/);
-      assert.equal(await page.locator("#selection-hint").innerText(),"Pick Omakase Nigiri ¥9,800");
+      assert.match(await page.locator("#handoff-confirmation").innerText(),/Omakase Nigiri ¥9,800[\s\S]*Card\s*Required[\s\S]*Same-day cancellation costs 100%/);
+      assert.equal(await page.locator(".handoff-plan-note").innerText(),"Select on TableCheck");
       assert.equal(await page.locator("#verification-hint").innerText(),"Check date and guests on the website");
       assert.match(await page.locator("#request-conditions").innerText(),/Mon, Nov 2/);
       assert.equal(await page.locator("#handoff-provider").isVisible(),false);
@@ -106,8 +106,8 @@ for(const size of sizes){
       assert.equal(await page.locator("#departure-fields").innerText(),"Date, time, 2 guests filled in");
       assert.equal(await page.locator("#departure #departure-fields").count(),0);
       assert.equal(await page.locator("#verification-hint").isVisible(),false);
-      assert.doesNotMatch(departureText+" "+await page.locator("#selection-hint").innerText()+" "+await page.locator("#verification-hint").innerText(),/\bselected\b|\bbooked\b/i);
-      const quote=page.locator("#handoff-terms details").first();await quote.locator("summary").click();
+      assert.doesNotMatch(departureText+" "+await page.locator(".handoff-plan-note").innerText()+" "+await page.locator("#verification-hint").innerText(),/\bselected\b|\bbooked\b/i);
+      const quote=page.locator("#handoff-source details").first();await quote.locator("summary").click();
       assert.match(await quote.innerText(),/Checked Oct 29/);
       // A real persisted shortlist update emits SSE while the current source disclosure stays open.
       const latest=await current(page,plan.case.caseId);
@@ -255,13 +255,16 @@ for(const size of sizes)test("Workspace B1 "+size.name+": long conflict terms ke
     assert.equal(await page.locator("#handoff-provider").isVisible(),false);
     assert.equal(await page.locator("#departure").innerText(),"Continue on Tabelog ↗");
     const conflict=page.locator('[data-kind="cancellation-conflict"]');
-    assert.match(await conflict.innerText(),/English page: Same-day cancellation costs 100%[\s\S]*Confirm cancellation terms on the website/);
-    assert.doesNotMatch(await page.locator("#handoff").innerText(),/Cancellation terms differ/);
-    assert.match(await page.locator("#handoff-terms").innerText(),/Japanese page: Cancellation costs 50%[\s\S]*System usage fee: ¥440 per guest/);
-    assert.equal(await page.locator("#selection-hint").innerText(),"Pick Omakase Nigiri ¥9,800");
+    assert.match(await conflict.innerText(),/Differs by language[\s\S]*English: Same-day cancellation costs 100%[\s\S]*Japanese: Cancellation costs 50% the day before and 100% on the day\./);
+    assert.doesNotMatch(await page.locator("#handoff").innerText(),/Confirm cancellation terms on the website/);
+    const confirmation=await page.locator("#handoff-confirmation").innerText();
+    assert.doesNotMatch(confirmation,/前日キャンセル/);
+    assert.match(confirmation,/System fee[\s\S]*¥440 \/ guest/);
+    assert.equal(await page.locator(".handoff-plan-note").innerText(),"Select on Tabelog");
     assert.equal(await page.locator("#verification-hint").isVisible(),false);
-    assert.doesNotMatch(await page.locator("#selection-hint").innerText(),/cancellation|selected|booked/i);
-    for(const summary of await page.locator("#handoff-terms summary").all())await summary.click();
+    assert.doesNotMatch(await page.locator(".handoff-plan-note").innerText(),/cancellation|selected|booked/i);
+    for(const summary of await page.locator("#handoff-source summary").all())await summary.click();
+    assert.equal(await page.locator("#handoff-source blockquote").filter({hasText:"前日キャンセルは50％、当日は100％です。"}).isVisible(),true);
     await page.locator("#departure").scrollIntoViewIfNeeded();
     assert.equal(await page.locator("#direct-source").isVisible(),false);
     await aboveComposer(page,["departure"]);

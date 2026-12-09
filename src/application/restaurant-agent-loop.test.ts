@@ -209,7 +209,12 @@ test('F6 slot3 26.596 seconds blocks the original availability action and ends h
  }},decision,router,trajectories,localClock,{maxSteps:4,maxRejectedActions:3,timeoutMs:f.maxAutomaticMs,remainingModelCalls:()=>f.remainingModelCalls});
  await coordinator.run(current.id,undefined,new Date(start+f.maxAutomaticMs));
  assert.equal(sourceCalls,0,'the original slot3 CHECK_AVAILABILITY must never start with only 26.596 seconds');
- assert.deepEqual(observedContexts[0]?.legalActions.checkAvailability,[],'real code-derived context removes the unaffordable action');
+ assert.deepEqual(observedContexts,[],"the only legal END_READ needs no model call");
+ const step=(await trajectories.list(current.id)).at(-1);
+ assert.deepEqual(step?.decisionContext?.legalActions.checkAvailability,[]);
+ assert.deepEqual(step?.agentAction,{type:"END_READ"});
+ assert.equal(step?.actionValidation?.status,"ALLOWED");
+ assert.equal(step?.modelAttempt,undefined);
  assert.equal(current.domainState.phase,'NO_VERIFIED_RESULT');assert.equal(current.domainState.presentedResults,undefined);
  assert.ok(current.domainState.noVerifiedResult?.remainingGaps.some(gap=>/time|reserve|未|UNKNOWN|NOT_CHECKED/i.test(gap)));
  assert.equal(current.domainState.searchContinuation?.exhausted,f.state.searchContinuation?.exhausted,'closure cannot manufacture source exhaustion');
@@ -243,6 +248,18 @@ function qualifiedBudgetFixture(count: number): SavedState {
     },
   };
 }
+
+for (const count of [3, 4]) test("fully qualified choice set of "+count+" keeps model selection only when needed", async () => {
+  const fixture=qualifiedBudgetFixture(count);
+  fixture.state.factChecks=Object.fromEntries(fixture.state.candidates.map(({restaurant:{id}})=>
+    [id,{ status:"COMPLETED", checkedAt:fixture.now, evidenceIds:["fact-"+id] }]));
+  const chosen={type:"PRESENT_RESULTS" as const,candidateIds:["4","2","3"]};
+  const result=await stop(fixture,"NO_PROGRESS",undefined,{now:()=>new Date(fixture.now),decisions:[chosen]});
+  assert.deepEqual(result.current.domainState.presentedResults?.candidateIds,count===3?["1","2","3"]:chosen.candidateIds);
+  const step=(await result.trajectories.list(result.current.id)).at(-1);
+  assert.equal(step?.actionValidation?.status,"ALLOWED");
+  assert.equal(Boolean(step?.modelAttempt),count===4);
+});
 
 for (const count of [1,2]) test(`first short batch still delivers ${count} qualified restaurants after saving a card`,async()=>{
   const fixture = qualifiedBudgetFixture(count);
@@ -582,4 +599,53 @@ test("Phase 3e closeout: a recommendation keeps investigating the third candidat
   assert.deepEqual(factReads, [["3"]]);
   assert.deepEqual(result.events, ["CANDIDATE_FACTS_CHECKED", "RESULTS_PRESENTED"]);
   assert.deepEqual(result.current.domainState.presentedResults?.candidateIds, ["1", "2", "3"]);
+});
+
+
+test("Find more after an empty batch corrects the old outlet to ranked unread candidates", async () => {
+  const fixture = qualifiedBudgetFixture(3);
+  const state = fixture.state;
+  state.intentDraft = { ...state.intentDraft!, target: { ...state.intentDraft!.target!, goal: "AVAILABILITY" },
+    date: "2026-11-20", timeWindow: { earliest: "19:00", latest: "19:00" }, partySize: 2 };
+  state.intent = completeRestaurantSearchIntent(state.intentDraft)!;
+  state.candidates[2]!.restaurant.sourceIds.tabelogNativeDetailUri = "https://tabelog.com/en/tokyo/A1301/A130101/13123456/";
+  state.phase = "NO_VERIFIED_RESULT";
+  delete state.pendingResultBatchTarget;
+  state.availabilityChecks = { "1": { status: "UNAVAILABLE", checkedAt: fixture.now, evidenceIds: [], reasonCode: "NO_MATCHING_SLOT" } };
+  state.noVerifiedResult = {
+    endedAt: fixture.now,
+    investigatedCandidateIds: ["1"],
+    unresolvedCandidateIds: ["2", "3"],
+    remainingGaps: [],
+    termination: { type: "END_READ", initiator: "AGENT", reasonCode: "AGENT_END_READ", isSystemReason: false },
+  };
+  state.searchContinuation = { intentFingerprint: restaurantSearchIntentFingerprint(state.intent), usedPageTokens: [], pagesRead: 1, exhausted: true };
+  fixture.state = definition.transition(state, { type: "NEXT_BATCH_REPLENISHMENT_REQUESTED", targetCandidateCount: 3 },
+    { taskId: "empty-more", runId: "empty-more", now: fixture.now, createId: prefix => prefix }).state;
+  const requested: string[] = [];
+  const router = new RestaurantExecutionRouter(
+    { executionRoute: "STRUCTURED_ADAPTER", async search() { throw new Error("Unused discovery"); } },
+    { executionRoute: "STRUCTURED_ADAPTER", async check(request) {
+      requested.push(...request.candidateIds);
+      return { offers: [], evidence: [], availabilityChecks: Object.fromEntries(request.candidateIds.map(id => [
+        id, { status: "UNAVAILABLE" as const, checkedAt: fixture.now, evidenceIds: [], reasonCode: "NO_MATCHING_SLOT" },
+      ])), metadata: { provider: "FIXTURE", route: "STRUCTURED_ADAPTER", latencyMs: 0 } };
+    } },
+    { structuredReadTimeoutMs: 1000, browserReadTimeoutMs: 1000 },
+  );
+  const result = await stop(fixture, "NO_PROGRESS", undefined, {
+    now: () => new Date(fixture.now), router,
+    decisions: [{ type: "CHECK_AVAILABILITY", candidateIds: ["1"] },
+      { type: "CHECK_AVAILABILITY", candidateIds: ["3", "2"] }, { type: "END_READ" }],
+  });
+  const steps = await result.trajectories.list(result.current.id);
+  assert.deepEqual(steps[0]?.actionValidation, { status: "REJECTED", code: "AVAILABILITY_ALREADY_CHECKED",
+    reason: "Empty-result continuation cannot reinvestigate an already investigated outlet. Legal candidates: 3, 2." });
+  assert.equal(steps[1]?.actionValidation?.status, "ALLOWED");
+  assert.deepEqual(requested, ["3", "2"]);
+  assert.equal(result.current.domainState.noVerifiedResult?.termination.type, "END_READ");
+
+  const factsVerdict = validateRestaurantAction(fixture.state, { type: "INVESTIGATE_CANDIDATE_FACTS", candidateIds: ["1"] }, fixture.now);
+  assert.deepEqual(factsVerdict, { status: "REJECTED", code: "FACTS_ALREADY_CHECKED",
+    reason: "Empty-result continuation cannot reinvestigate an already investigated outlet. Legal candidates: 2, 3." });
 });
