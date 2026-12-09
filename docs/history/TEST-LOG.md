@@ -810,3 +810,34 @@ G6 子入口墙钟 40.444s → 39.874s。完整浏览器包含 G2。网页定向
 | 定向视口验证 | 6/6，完整单时段、完整多时段、精简版各三个视口 |
 
 离线真实供应商调用为 0。截图和日志在 `.eval-artifacts/local/phase-3e-3b-2-r2-20261209/`。多时段选项保留月日、时间和人数，省略星期以容纳最窄视口。
+
+
+<a id="phase-3e-3b-2-r2-live-20261209"></a>
+
+## 2026-12-09 · Phase 3e-3b-2 R2 本机 Live 验收
+
+源码 `f34fe8bc10326b138cf6f4865961c0a7c9858315`。L1 固定门店 13320527，日期 2026-12-10 18:00 JST，4 人。L2 使用进程内 PGlite、回环服务与 Fixture 鉴权，在同一 Case 执行 4 个阶段。Live 归档目录为 `.eval-artifacts/local/phase-3e-3b-2-r2-20261209/`。
+
+**L1。** 返回 UNKNOWN / REQUEST_SELECTION_UNCONFIRMED，耗时 43.551 秒。首个 SNAPSHOT 在 14.213 秒返回。无尾斜杠的 initial_vacancy 获准，未观察到 find_vacancy_member_by_date 请求或 4 人选中。CLICK_AUTHORITATIVE 在 5.662 秒后报 BROWSER_RUNTIME_FAILED。唯一 browser_read_decide 调用使用 deepseek-flash，输入 13,644 token，其中 1,152 命中缓存。Google Places 为 0，Cloudflare 会话开 1、关 1。
+
+**L2。** SEARCH 2 人、EDIT 4 人、ANOTHER_BATCH（Find more）、EDIT 改回 2 人，均以 NO_VERIFIED_RESULT 收尾。Find more 的 Case 活动记录有 6 次 AVAILABILITY_CHECKED，最终事件为 READ_ENDED_NO_VERIFIED_RESULT。四个阶段全部用完且没有可刷新的卡片，未进入 REFRESH，也没有可截取的真实 Handoff。L2 Cloudflare 会话开 56、关 56。临时服务和内存数据库随脚本退出关闭。
+
+phase_ms 为理解、发现、查位，各耗时单位为毫秒。SNAPSHOT 和 SESSION_OPEN 按次数／总时长／最大时长／失败次数列出。— 表示该字段未记录。
+
+| stage | total_s | failure_code | phase_ms 理解/发现/查位 | first_card_ms | batch_presented_ms | browser_session_ms | session_opens | session_open_ms | delivered | available | handoff_ready | google_reqs | SNAPSHOT | SESSION_OPEN | REJECTED | METHOD_INCOMPLETE |
+| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- | --- |
+| SEARCH | 480.109 | — | 3638/35585/440886 | — | — | 707243 | 14 | 88497 | 0 | 0 | 0 | 3 | 47/155242/17620/5 | 14/88497/9545/0 | OTHER 3, ACTION_TIMEOUT 7, ACTION_POST_CLICK_TIMEOUT 4 | — |
+| EDIT | 480.198 | — | 2719/—/477479 | — | — | 777038 | 11 | 72094 | 0 | 0 | 0 | 0 | 49/117252/9694/1 | 11/72094/10418/0 | OTHER 1, ACTION_TIMEOUT 11, ACTION_POST_CLICK_TIMEOUT 2 | — |
+| ANOTHER_BATCH | 453.486 | — | 4471/—/449015 | — | — | 550529 | 18 | 115251 | 0 | 0 | 0 | 0 | 30/76829/4459/1 | 18/115251/7558/0 | ACTION_TIMEOUT 17 | — |
+| EDIT（改回 2 人） | 471.832 | — | 3111/—/468721 | — | — | 710247 | 13 | 83763 | 0 | 0 | 0 | 0 | 43/121674/11902/2 | 13/83763/7511/0 | OTHER 1, ACTION_TIMEOUT 13, ACTION_POST_CLICK_TIMEOUT 4 | — |
+
+| purpose | calls | avg_ms | input_tokens | cached_tokens | cache_hit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `browser_read_decide` | 125 | 3815.7 | 2,164,289 | 528,254 | 24.4% |
+| `restaurant_agent_decide` | 26 | 4562.8 | 575,781 | 279,168 | 48.5% |
+| `restaurant_discovery_retrieval` | 1 | 1522 | 849 | 640 | 75.4% |
+| `restaurant_named_source_query` | 3 | 1814 | 1,517 | 768 | 50.6% |
+| `restaurant_semantic_interpret` | 3 | 3100.3 | 23,180 | 22,528 | 97.2% |
+| `restaurant_source_facts` | 2 | 3596.5 | 15,371 | 1,024 | 6.7% |
+
+回执为 `l1-result.json`、`l2-result.json` 和 `l2-case-activity.json`。日志同时保留来源健康细分。工具脚本 SHA-256 为 `032c85af922306b203502f2fc1ed78dbba0f993bfc8b7d03502b66b77fabf8c9`。
