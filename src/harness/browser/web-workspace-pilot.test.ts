@@ -697,7 +697,19 @@ test("Anonymous PILOT landing opens the Japan dining guides without JavaScript",
           const articleBounds=await page.locator("article").boundingBox(),ctaBounds=await cta.boundingBox();
           assert.ok(articleBounds && articleBounds.width<=640 && articleBounds.x>=16 && ctaBounds);
           assert.ok(Math.abs(articleBounds.x+articleBounds.width/2-ctaBounds.x-ctaBounds.width/2)<=2);
-          if(viewport.width===1440) assert.equal(await lineCount(page.locator(".guide h1")),2);
+          if(viewport.width===1440){
+            const heading=page.locator("article h1");
+            assert.equal(await lineCount(heading),2);
+            const lineOffsets=await heading.evaluate(node=>{
+              const range=document.createRange();
+              range.selectNodeContents(node);
+              const article=node.closest("article")!.getBoundingClientRect();
+              return Array.from(range.getClientRects(),line=>Math.abs((line.left+line.right-article.left-article.right)/2));
+            });
+            assert.ok(lineOffsets.every(offset=>offset<=1),`Desktop heading lines are offset by ${lineOffsets.join(", ")}px`);
+            assert.ok(Math.abs(articleBounds.x+articleBounds.width/2-viewport.width/2)<=1);
+            assert.equal(await page.locator("article > p").first().evaluate(node=>getComputedStyle(node).textAlign),"start");
+          }
         };
         await checkArticleLayout(page.getByRole("link",{name:"Try Keenway",exact:true}));
         await captureWorkspaceScreenshot(page,process.env.KEENWAY_GUIDE_SCREENSHOTS,"guide-"+viewport.width);
@@ -723,7 +735,7 @@ test("Anonymous PILOT landing opens the Japan dining guides without JavaScript",
           const brandLinks=page.locator("article p").getByRole("link",{name:"Keenway",exact:true});
           assert.deepEqual(await brandLinks.evaluateAll(links=>links.map(link=>link.getAttribute("href"))),
             Array(guide.brandLinks).fill("https://keenway.app/"));
-          const cta=page.getByRole("link",{name:"Try Keenway →",exact:true});
+          const cta=page.getByRole("link",{name:"Try Keenway",exact:true});
           assert.equal(await cta.getAttribute("href"),"https://keenway.app/");
           await checkArticleLayout(cta);
           await captureWorkspaceScreenshot(page,process.env.KEENWAY_GUIDE_SCREENSHOTS,guide.slug+"-"+viewport.width);

@@ -13,7 +13,6 @@ export const JAPAN_DINING_GUIDES = [
   <p>Once you finally find a spot, the real friction starts: Japanese phone number walls, strict cancellation policies, hidden course rules, and booking windows that open at odd hours in JST. Add a group or a dietary restriction, and half your trip planning is gone before you even eat.</p>
   <p><strong>That's why we built <a href="${home}">Keenway</a>.</strong></p>
   <p>Instead of clicking through five different booking sites and decoding fine print yourself, just tell <a href="${home}">Keenway</a> what you want in plain English—city, budget, vibe, group size, or dietary needs. You get curated restaurant options across Japan with verified booking details, so you can stop researching and actually enjoy dinner.</p>`,
-    cta: "Try Keenway",
   },
   {
     path: GUIDES_PATH + "/group-and-kid-friendly-restaurants-japan",
@@ -23,7 +22,6 @@ export const JAPAN_DINING_GUIDES = [
   <p>Even when a restaurant looks open online, group and family rules often hide in the fine print. Online booking forms frequently cap parties at four guests and require a Japanese phone call for larger tables. For families traveling with children, the hurdles stack up further: many upscale counters enforce minimum age policies (often 10 or 12 and up), require children to order a full adult course, or only allow kids inside a reserved private room (<em>koshitsu</em>) with an extra room fee.</p>
   <p>Splitting your group across two reservations or showing up unannounced rarely works in Tokyo, Kyoto, or Osaka, where kitchens plan seating tightly around each time slot.</p>
   <p>Instead of opening twenty listings only to get blocked at the final step, tell <a href="${home}">Keenway</a> your exact party size, kids' ages, neighborhood, and budget. <a href="${home}">Keenway</a> surfaces restaurants across Japan that genuinely welcome groups and families, complete with verified booking rules.</p>`,
-    cta: "Try Keenway →",
   },
   {
     path: GUIDES_PATH + "/gluten-free-and-vegan-restaurants-japan",
@@ -33,6 +31,5 @@ export const JAPAN_DINING_GUIDES = [
   <p>Traditional Japanese soy sauce (<em>shoyu</em>) is brewed with wheat, meaning teriyaki glazes, dipping sauces, marinades, and even simple grilled dishes frequently contain gluten. For vegans and vegetarians, the equivalent hurdle is <em>dashi</em>—the foundational soup stock made from bonito fish flakes or dried sardines that quietly goes into miso soup, simmered vegetables, noodle broths, and dressings.</p>
   <p>Because many Japanese restaurants rely on fixed prep and set courses, staff often cannot swap ingredients safely on the spot if you ask after sitting down. You need to know before booking whether a kitchen can accommodate allergies, accepts gluten-free soy sauce, or offers genuinely plant-based dishes—and domestic review sites rarely surface that clearly in English.</p>
   <p>Skip hours of translating menus and guessing from three-year-old forum posts. Tell <a href="${home}">Keenway</a> your exact dietary needs—gluten-free, celiac-safe, vegan, or vegetarian—along with your city and vibe, and get Japan restaurant options with verified dietary and booking details.</p>`,
-    cta: "Try Keenway →",
   },
 ] as const;

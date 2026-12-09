@@ -218,6 +218,7 @@ main:has(.guide) { align-content: start; }
 .guide h1 { font-size: clamp(1.75rem, 5vw, 2.5rem); margin-bottom: 1.5rem; }
 @media (min-width: 820px) {
   .guide h1 { font-size: 2rem; text-wrap: balance; }
+  article.guide h1 { text-align: center; }
 }
 .guide p { line-height: 1.65; }
 .guide p + p { margin-top: 1rem; }
@@ -351,6 +352,6 @@ export function japanDiningGuidePage(pathname: string): string | undefined {
 <article class="guide">
   <h1>${escape(guide.title)}</h1>
 ${guide.body}
-  <a class="guide-cta" href="${KEENWAY_SITE_ORIGIN}/">${escape(guide.cta)}</a>
+  <a class="guide-cta" href="${KEENWAY_SITE_ORIGIN}/">Try Keenway</a>
 </article>`, { guide: { path: guide.path, type: "article" } });
 }
