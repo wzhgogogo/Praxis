@@ -190,6 +190,43 @@ for (const entry of ["handoff", "card", "renewed"] as const) {
         assert.equal(layout.spinnerColor, "rgb(255, 255, 255)");
         assert.deepEqual(layout.spinnerSize, [14, 14]);
         assert.equal(layout.animation, "control-spin");
+        if (entry === "card") {
+          const progress=page.locator("#progress.has-card");
+          const currentStage=".stage.current[data-stage=check]:not([hidden])";
+          assert.match(await progress.locator(currentStage).innerText(), /^Checking availability · \d+ checked$/);
+          assert.equal(await progress.locator("#stop").innerText(), "Stop searching");
+          const position=await progress.evaluate(async (row,selector)=>{
+            await document.fonts.ready;
+            const stage=row.querySelector(selector)!;
+            const mark=stage.querySelector(".mark")!;
+            const label=stage.lastElementChild!;
+            const count=label.querySelector(".stage-count")!;
+            const stop=row.querySelector("#stop")!;
+            const textBaselines=[label,count,stop].map(node=>{
+              const probe=document.createElement("span");
+              probe.style.cssText="display:inline-block;width:0;height:0";
+              node.append(probe);
+              const y=probe.getBoundingClientRect().bottom;
+              probe.remove();
+              return y;
+            });
+            const cap=document.createElement("span");
+            cap.style.cssText="position:absolute;height:1cap";
+            stage.append(cap);
+            const capHeight=cap.getBoundingClientRect().height;
+            cap.remove();
+            const markBox=mark.getBoundingClientRect();
+            return {
+              baselines:[markBox.bottom,...textBaselines],
+              markWidth:markBox.width,markHeight:markBox.height,capHeight,
+              underline:getComputedStyle(stop).textUnderlineOffset,
+            };
+          },currentStage);
+          assert.ok(Math.max(...position.baselines)-Math.min(...position.baselines)<=1,JSON.stringify(position));
+          assert.equal(position.markWidth,3.5);
+          assert.ok(Math.abs(position.markHeight-position.capHeight)<=0.1,JSON.stringify(position));
+          assert.equal(position.underline,"3px");
+        }
         if (entry !== "renewed") await captureWorkspaceScreenshot(page, output, entry + "-rechecking-390");
       } finally {
         host.release();

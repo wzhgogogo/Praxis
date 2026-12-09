@@ -929,3 +929,7 @@ L2 的 390×844 真数据 Handoff 图未产出。截图脚本在移动视口尝�
 | 最终定向 Chromium | 11/11 |
 
 六张交付截图、原始门禁日志及基线比较数据保存在 `.eval-artifacts/local/phase-3e-3b-3-web-ux-20261209/`。
+
+### 进度行基线收尾
+
+390×844 单店定向刷新时，旧光标底部比进度文字、计数和停止按钮的文字基线低约 3.6px。紧凑进度行和当前阶段改用基线对齐后，四者偏差不超过 1 CSS px。Chromium 断言光标尺寸为 `3.5px × 1cap`，Stop searching 的下划线偏移为 3px。重截图和定向测试日志保存在 `.eval-artifacts/local/phase-3e-3b-3-progress-baseline-20261209/`。

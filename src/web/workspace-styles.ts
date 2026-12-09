@@ -524,19 +524,26 @@ body:has(#case-workspace:not([hidden])) {
   margin: 6px 0 0;
   padding: 6px 0;
   text-decoration: underline;
+  text-underline-offset: 3px;
   font-size: 13px;
 }
 
 #progress.has-card {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   flex-wrap: wrap;
   gap: 4px 16px;
   margin: 4px 0 18px;
 }
 
 #progress.has-card .stage.current {
+  align-items: baseline;
   font-size: 13px;
+}
+
+#progress.has-card .stage.current .mark {
+  height: 1cap;
+  width: 3.5px;
 }
 
 #progress.has-card .stage-count {
