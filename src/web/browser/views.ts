@@ -7,7 +7,7 @@ import type { ConditionKind, ConditionValue } from './actions.js';
 import { $, clearError, element, requireView, show, state, text } from "./runtime.js";
 import { availabilityExpired, bookingNeedsRefresh, bookingUnavailable, clearSlotSelection, currentHandoff, forgetSlotSelection, freshOffers, handoffs, needsSlotReselection, offerFor, reconcileSlot, selectSlot } from "./selected-slot.js";
 import { closePhotos, renderPhotos } from "./photos.js";
-import { canAskCurrentPlace, canRefresh, canShortlist, candidate, ids, questionPending, sourceFor } from "./queries.js";
+import { canAskCurrentPlace, canRefresh, canShortlist, candidate, ids, isRecheckingCandidate, questionPending, sourceFor } from "./queries.js";
 import { savePosition } from "./position.js";
 import { availabilityTime, displayDate, displayTime, displayTitle, link, money, readAt, safeLink, sourceName } from "./format.js";
 import { resizeMessage, syncComposerPlaceholder, updateComposerClearance } from "./composer.js";
@@ -115,9 +115,9 @@ function distanceLabel(distance: NonNullable<Candidate['distanceObservation']>, 
  return `${meters} m away`;
 }
 export function renderCard(){renderDelivery();const c=candidate();if(!c)return;const id=c.restaurant.id,r=requireView().restaurant,offer=offerFor(id), eligible=ids().includes(id), available=eligible&&freshOffers(id)[0],expired=availabilityExpired(id),unavailable=bookingUnavailable(id);const card=$('candidate-card'),changed=card.dataset.candidateId!==id;card.dataset.candidateId=id;text('restaurant-name',c.restaurant.outletName);text('restaurant-initial',Array.from(c.restaurant.outletName)[0]||'');const facts=[c.restaurant.address.replace(/^Japan,\s*/i,'').replace(/^(?:〒\s*)?\d{3}-?\d{4}\s*/,'')];if(c.distanceObservation)facts.push(distanceLabel(c.distanceObservation,r));if(offer&&offer.price)facts.push(money(offer.price.amount)+(offer.price.basis==='PER_PERSON'?' per guest':''));$('key-facts').replaceChildren(...facts.map((v,i)=>element('span',v,i===0?'address-line':undefined)));$('availability').dataset.status=unavailable?'unavailable':available?'available':'unknown';text('availability-status',unavailable?'No availability':available?displayDate(available.dateTime):expired?'Expired':'Not checked');text('recommendation',(c.matchReasons||[]).find(reason=>!reason.startsWith('Address explicitly matches requested area:')&&!reason.startsWith('Source coordinates within'))||'');renderSourceCategories(id);const saved=(r.shortlistCandidateIds||[]).includes(id);$('bookmark').disabled=!canShortlist();$('bookmark').setAttribute('aria-pressed',String(saved));$('bookmark').setAttribute('aria-label',saved?'Remove from saved':'Save for later');const n=ids().indexOf(id);text('card-counter',n>=0?(n+1)+' of '+ids().length:'');show('card-counter',true);$('card-counter').style.visibility=!r.progress.active&&!state.preview?'visible':'hidden';$('previous').disabled=n<=0;$('next').disabled=n<0||(n>=ids().length-1&&(r.progress.active||requireView().case.phase!=='PRESENT_RESULTS'));
- const choose=$('choose'),needsRefresh=bookingNeedsRefresh(id),refreshable=canRefresh(),rechecking=state.preparing?.id===id;
+ const choose=$('choose'),needsRefresh=bookingNeedsRefresh(id),refreshable=canRefresh(),rechecking=isRecheckingCandidate(id);
  text('choose-title',rechecking?'Rechecking':needsRefresh&&refreshable?'Check availability':"Let's book");
- choose.disabled=state.blocked||!!state.ui.reconfirmSlot||needsSlotReselection(id)||!!state.preparing||!eligible||unavailable||!!state.ui.selectedSlot&&!!available&&!offer||needsRefresh&&!refreshable;
+ choose.disabled=state.blocked||!!state.ui.reconfirmSlot||needsSlotReselection(id)||!!state.preparing||rechecking||!eligible||unavailable||!!state.ui.selectedSlot&&!!available&&!offer||needsRefresh&&!refreshable;
  choose.setAttribute('aria-busy',String(rechecking));
  if(changed&&!matchMedia('(prefers-reduced-motion: reduce)').matches)card.animate([{opacity:0},{opacity:1}],{duration:180,easing:'ease-out'});}
 interface AboutReading {
@@ -280,7 +280,7 @@ export function renderReadState(end:boolean){
 }
 export function renderHandoff(){
   const c=candidate();if(!c)return;
-  const rechecking=state.preparing?.id===c.restaurant.id;
+  const rechecking=isRecheckingCandidate(c.restaurant.id);
   const h=rechecking?undefined:currentHandoff(),source=sourceFor(c.restaurant.id);
   text('handoff-name',c.restaurant.outletName);
   const slots=handoffs(),selector=$('handoff-slot');show('handoff-confirmation',slots.length>0);selector.disabled=state.blocked||!!state.preparing||!!h&&slots.length<=1;

@@ -265,6 +265,59 @@ for (const entry of ["handoff", "card", "renewed"] as const) {
   });
 }
 
+test("Round10 UI: switching cards preserves only the active outlet's Rechecking feedback", { timeout: 30_000 }, async () => {
+  await fixture({multiSlot:true,sourceValidityMs:60_000},async(page,host)=>{
+    await signin(page);
+    const {view:created}=await createPlan(page,"Dinner with an explicit time choice");
+    const before=await host.application.getCase(userId,created.case.caseId);
+    const [first,second]=before.restaurant.presentedCandidateIds!;
+    assert.ok(first&&second);
+    const refreshes=trackRequests(page,"POST",pathFor(before)+"/refresh");
+    const card=page.locator("#candidate-card"),choose=page.locator("#choose");
+    const spinner=choose.locator(".recheck-spinner");
+    const time=page.getByRole("button",{name:"Time 19:30 on Mon, Nov 2",exact:true});
+    await time.click();
+    await expire(page,host,before,first);
+    host.hold(first);
+    try{
+      const response=page.waitForResponse(r=>r.request().method()==="POST"&&r.url().endsWith("/refresh"));
+      await choose.click();
+      const refresh=await response;
+      assert.equal(refresh.status(),200);
+      await host.waitForCheck();
+      await spinner.waitFor();
+      assert.equal(await choose.innerText(),"Rechecking");
+
+      await page.locator("#next").click();
+      assert.equal(await card.getAttribute("data-candidate-id"),second);
+      assert.notEqual(await choose.innerText(),"Rechecking");
+      assert.equal(await choose.getAttribute("aria-busy"),"false");
+      assert.equal(await spinner.isVisible(),false);
+
+      await page.locator("#previous").click();
+      assert.equal(await card.getAttribute("data-candidate-id"),first);
+      const during=await host.application.getCase(userId,before.case.caseId);
+      assert.equal(during.restaurant.progress.active,true);
+      assert.equal(during.restaurant.slotRefreshCandidateId,first);
+      assert.equal(await choose.innerText(),"Rechecking");
+      assert.equal(await choose.getAttribute("aria-busy"),"true");
+      assert.equal(await choose.isDisabled(),true);
+      assert.equal(await spinner.isVisible(),true);
+    }finally{host.release();}
+
+    await page.locator("#progress").waitFor({state:"hidden"});
+    await card.waitFor();
+    assert.equal(await card.getAttribute("data-candidate-id"),first);
+    assert.equal(await page.locator("#handoff").isVisible(),false);
+    assert.equal(await choose.innerText(),"Let's book");
+    assert.equal(await choose.getAttribute("aria-busy"),"false");
+    assert.equal(await spinner.isVisible(),false);
+    await time.click();
+    assert.equal(await choose.isEnabled(),true);
+    assert.equal(refreshes.length,1);
+  },true);
+});
+
 for (const action of ["shortlist", "questions"] as const) {
   test(`Round10 UI: a delayed ${action} response stays with the earlier plan`, { timeout: 30_000 }, async () => {
     await fixture({ questions: true }, async (page, host) => {
