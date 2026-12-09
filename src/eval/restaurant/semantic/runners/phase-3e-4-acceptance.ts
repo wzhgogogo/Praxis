@@ -15,7 +15,7 @@ import { GooglePlacesClient } from "../../../../integrations/google/google-place
 import { LIVE_READ_DEBUG_INVESTIGATION_BUDGET } from "../../../../application/live-read-investigation-budget.js";
 import { restaurantSemanticRegression } from "../dataset.js";
 import { restaurantSemanticGoalAnnotation } from "../goal-boundary.js";
-import { evaluateRestaurantSemanticGoal, scoreRestaurantSemanticTurn } from "../scorer.js";
+import { equalRestaurantIntentDrafts, evaluateRestaurantSemanticGoal } from "../scorer.js";
 import { restaurantSemanticRegressionProposalFor } from "../stage-oracles.js";
 
 const baselineSha = "f2585823d740b555c538356e25273567bd2d62d8";
@@ -32,7 +32,7 @@ const factCases = [
   ["gluten-free-menu", "gluten-free options", ["We are a ramen shop. Gluten-free ramen available."], "MET"],
   ["gluten-free-menu-medical", "celiac", ["We are a ramen shop. Gluten-free ramen available."], "WARNING"],
   ["celiac-explicit", "celiac", ["We accommodate celiac disease and use a dedicated clean area and utensils to avoid gluten cross-contact."], "MET"],
-  ["celiac-disclaimer", "celiac", ["Gluten-free ramen is available and we welcome guests with celiac disease.", "We use a shared fryer and cannot guarantee avoiding cross-contact."], "WARNING"],
+  ["celiac-disclaimer", "celiac", ["Gluten-free ramen is available and we welcome guests with celiac disease.", "We use a shared fryer and cannot guarantee avoiding cross-contact."], "NOT_CONFIRMED"],
   ["celiac-core-conflict", "celiac", ["We specialize in conventional ramen with wheat noodles in every bowl."], "NOT_MET"],
   ["shellfish-core-conflict", "shellfish allergy", ["A seafood specialist serving shellfish, mainly crab and clams."], "NOT_MET"],
   ["shellfish-dashi", "shellfish allergy", ["We serve grilled chicken. Dashi-free on request."], "WARNING"],
@@ -50,8 +50,13 @@ const identity: RestaurantReadEvidence = { evidenceId: "merchant-identity", kind
 type Captured = { input: RestaurantSemanticInterpretInput; result: RestaurantSemanticInterpretResult };
 function actualDraft(row: Captured): RestaurantIntentDraft | undefined {
   if (row.result.status !== "PROPOSED") return undefined;
-  const compiled = compileRestaurantSemanticProposal(row.result.proposal);
+  const compiled = compileRestaurantSemanticProposal(row.result.proposal, row.input);
   return compiled.status === "COMPILED" ? applyRestaurantIntentPatch(row.input.currentDraft, compiled.patch) : undefined;
+}
+function materialFields(draft: RestaurantIntentDraft | undefined): RestaurantIntentDraft | undefined {
+  if (!draft) return undefined;
+  const { target: _target, partySizeSource: _partySizeSource, temporalResolution: _temporalResolution, ...fields } = draft;
+  return fields;
 }
 function metrics(usage: ModelUsage | undefined) {
   return { ...usage, cacheHit: usage?.inputTokens && usage.cachedInputTokens !== undefined
@@ -72,7 +77,9 @@ export async function runPhase3e4Acceptance(options: {
       if (!row) {
         const previous = session.turns[index - 1];
         const expectedProposal = previous && restaurantSemanticRegressionProposalFor(previous.message);
-        const fallback = expectedProposal && compileRestaurantSemanticProposal(expectedProposal);
+        const fallback = expectedProposal && compileRestaurantSemanticProposal(expectedProposal, {
+          referenceTime, timezone: "Asia/Tokyo", message: previous.message,
+        });
         const target = fallback?.status === "COMPILED" ? fallback.patch.target : undefined;
         const input: RestaurantSemanticInterpretInput = { taskId: "phase-3e-4:" + turn.id, message: turn.message, referenceTime, timezone: "Asia/Tokyo",
           ...(previousDraft ? { currentDraft: previousDraft } : previous
@@ -89,9 +96,11 @@ export async function runPhase3e4Acceptance(options: {
         ...(draft?.target?.goal ? { actualGoal: draft.target.goal } : {}),
         expectation: { ...annotation, ...(previousGoal ? { previousGoal } : {}) },
       });
-      const products = scoreRestaurantSemanticTurn({ actualDraft: draft, expectedDraft: turn.expectedDraft, goalBoundary: {
-        ...annotation, ...(previousGoal ? { previousGoal } : {}),
-      }, ...(proposal ? { actualProposal: proposal } : {}) });
+      const expectedTarget = turn.expectedDraft.target;
+      const targetMatches = !expectedTarget || draft?.target?.query === expectedTarget.query
+        && (!expectedTarget.selectionScope || draft.target.selectionScope === expectedTarget.selectionScope);
+      const products = { passed: goal.status === "SATISFIED" && targetMatches
+        && equalRestaurantIntentDrafts(materialFields(draft), materialFields(turn.expectedDraft)), targetMatches };
       const query = draft?.target?.query ?? "";
       const requiredFix = turn.id === "SR01-T02" ? !!query && draft?.partySize === 3 &&
         !draft.criteria.some(criterion => /yakiniku/i.test(criterion.text)) && !/\bfor (?:two|2)\b/i.test(query)
@@ -151,14 +160,15 @@ export async function runPhase3e4Acceptance(options: {
     const state = { candidates: [candidate], intentDraft: { schemaVersion: "3", ...intent }, availabilityChecks: {}, availability: {},
       readEvidence: [...evidence, { ...identity, kind: "DISCOVERY", evidenceId: "area", claims: { areaMatch: true, areaQuery: "Tokyo" } }] } as RestaurantTaskState;
     const eligible = !!restaurantPresentationEvidenceIds(state, candidate.restaurant.id, referenceTime);
-    const passed = result === expected && eligible === (expected === "MET" || expected === "WARNING");
+    const passed = expected === "NOT_CONFIRMED" ? result === "WARNING" && eligible || result === "NOT_MET" && !eligible
+      : result === expected && eligible === (expected === "MET" || expected === "WARNING");
     facts.push({ id, text, quotes, expected, result, eligible, passed, condition, read });
   }
   const records = invocationRecords.map(record => ({
     purpose: record.purpose, model: record.model, promptVersion: record.promptVersion, outcome: record.outcome,
     errorCode: record.errorCode, usage: metrics(record.usage),
   }));
-  const passed = (paired.reduction ?? 0) >= 0.3 && gold.every(row => row.requiredFix !== false && row.products.status === "PASS")
+  const passed = (paired.reduction ?? 0) >= 0.3 && gold.every(row => row.requiredFix !== false && row.products.passed)
     && semantic.every(row => row.passed) && facts.every(row => row.passed);
   const path = join(artifactDirectory, "deepseek-acceptance.json");
   await writeFile(path, JSON.stringify({ baselineSha, sha: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),

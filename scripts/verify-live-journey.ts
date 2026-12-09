@@ -293,6 +293,8 @@ async function runL2() {
         const captureIfReady=async()=>{
           if (state && available()) {
             const view=project(state);
+            const stage = String(steps.at(-1)?.stage).toLowerCase();
+            await write("l2-" + stage + "-view.json", view);
             const id=view.restaurant.presentedCandidateIds?.find(candidate=>view.restaurant.bookingHandoffs?.some(handoff=>handoff.candidateId===candidate));
             if(id){
               const browser=await chromium.launch({headless:true,args:["--disable-background-networking"]});
@@ -300,11 +302,13 @@ async function runL2() {
                 const context=await browser.newContext({baseURL,storageState:await api.storageState(),viewport:{width:390,height:844},serviceWorkers:"block"});
                 await context.route("**/*",route=>{
                   const url=new URL(route.request().url());
-                  if(url.origin!==baseURL||url.pathname.includes("/photos")||route.request().method()!=="GET")return route.abort();
+                  const isPhotoRead = url.pathname.startsWith("/api/cases/") && /\/photos(?:\/|$)/.test(url.pathname);
+                  if (url.origin !== baseURL || isPhotoRead || route.request().method() !== "GET") return route.abort();
                   return route.continue();
                 });
                 const page=await context.newPage();
                 await page.goto("/");
+                await page.locator("#app").waitFor({ timeout: 8_000 });
                 await page.locator("#menu").click();
                 await page.locator(`.case-link[data-case-id="${state.case.caseId}"]`).click();
                 const card=page.locator("#candidate-card");

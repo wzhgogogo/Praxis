@@ -33,7 +33,7 @@ Phase 3e-3b-3 的前端设计 Token、刷新反馈、光标基线和切卡回到
 
 Phase 3e-1 至 3e-3b-3 已合入并发布，包括失败重试、日本范围门禁、两路查位、访次复用和 Handoff 打磨。[已发布的切片](roadmap.md#phase-3e--运行与只读质量验证)
 
-Phase 3e-4 为本地待复核切片。语义瘦身、Gold5、Round 28、饮食安全提示、发现会话复用与按需 Live 脚本的各层验收见项目记录。[Phase 3e-4 验收](history/TEST-LOG.md#phase-3e-4-20261210)
+Phase 3e-4 为本地待复核切片。冻结实测版语义输入 token 降幅 34.5%，真实 Gold5 产品口径复算 13/15，两处已收紧 Prompt 且待真实复测。Round 28 离线回放及本机 2 人搜索、4 人修改和单店刷新均完成。[Phase 3e-4 验收](history/TEST-LOG.md#phase-3e-4-20261210)
 
 后续依次是 3e-5 日期区间、3e-6 多 HARD 与模型底座提速、3e-7 浏览器执行校验、3e-8 哨兵与正式基线。容器探针、长尾只读查位和 G1 补测在 3e-8 汇总。规模化 Live Read-only 和 Controlled Live-write 仍各自验收。[后续路线图](roadmap.md#phase-3e-5--连续日期)
 

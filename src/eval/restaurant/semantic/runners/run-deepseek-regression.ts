@@ -61,12 +61,13 @@ const evaluationClassification = {
   reason:
     "The static restaurant-semantic-regression@5 labels are used for current architecture and prompt development.",
 } as const;
+const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
 const artifactDirectory = phase3e4
-  ? resolve(".eval-artifacts/local/phase-3e-4-20261209")
+  ? resolve(".eval-artifacts/local/phase-3e-4-20261209", "deepseek-" + timestamp)
   : resolve(".eval-artifacts", "restaurant-semantic");
 const artifactPath = resolve(
   artifactDirectory,
-  `${new Date().toISOString().replace(/[:.]/g, "-")}-restaurant-semantic-regression-5.json`,
+  `${timestamp}-restaurant-semantic-regression-5.json`,
 );
 await mkdir(artifactDirectory, { recursive: true });
 await writeFile(

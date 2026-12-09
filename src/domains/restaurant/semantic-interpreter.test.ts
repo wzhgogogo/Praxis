@@ -95,6 +95,8 @@ test("Semantic Interpreter sends the proposal schema and separates user data fro
   assert.match(request.messages[0]!.content, /even with missing visit inputs/);
   assert.match(request.messages[0]!.content, /Without visit date\/time or booking wording/);
   assert.match(request.messages[0]!.content, /Filling missing visit inputs keeps the existing goal/);
+  assert.match(request.messages[0]!.content, /follows a named recommendation with a requested visit at an explicit clock time and known party, emit TARGET CORRECT with AVAILABILITY/);
+  assert.match(request.messages[0]!.content, /including “nearby” or “near me”, in AREA/);
   assert.match(request.messages[0]!.content, /Preserve every relevant qualifier with no invented attributes/);
   assert.deepEqual(request.outputSchema, {
     name: "restaurant-semantic-proposal",
