@@ -162,7 +162,10 @@ test("remote CDP observes hundreds of controls with bounded requests and preserv
     await session.fill(control('Search terms').id, 'sushi');
     assert.deepEqual(await session.select!(control('Party size').id, '4'), ['4']);
     await session.click(control('Replace node').id);
+    cdp.requestCounts.clear();
     await assert.rejects(session.click(control('Same target').id), {code:'BROWSER_STALE_TARGET'});
+    assert.equal(cdp.requestCounts.get('Runtime.callFunctionOn'), 1, 'A stale target needs only one page-side preflight');
+    assert.equal(cdp.requestCounts.get('Input.dispatchMouseEvent') ?? 0, 0, 'A replaced node is never clicked');
     const next = await observe();
     assert.ok(next.controls.some(item => item.label === 'Clicked shadow'));
     assert.equal(control('Search terms', next.controls).value, 'sushi');

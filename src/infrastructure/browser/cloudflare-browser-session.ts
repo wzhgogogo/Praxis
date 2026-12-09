@@ -15,9 +15,10 @@ import type {
 import { BrowserRuntimeError } from "./browser-runtime-errors.js";
 import { PlaywrightReadNetworkGuard } from "./playwright-read-network-guard.js";
 import { PlaywrightResponseObserver } from "./playwright-response-observer.js";
+import { REMOTE_INTERACTIVE_ACTION_TIMEOUT_MS as INTERACTIVE_ACTION_TIMEOUT_MS } from "./browser-runtime.js";
 import { PlaywrightControlRegistry, waitForPageSettled, activateObservedControl, observedLinkCovered, watchClickNavigation } from "./playwright-browser-controls.js";
 
-const INTERACTIVE_ACTION_TIMEOUT_MS = 5_000;
+
 
 function actionTimeout(options: BrowserActionOptions): number {
   return options.timeoutMs ?? INTERACTIVE_ACTION_TIMEOUT_MS;
@@ -167,11 +168,11 @@ export class CloudflareBrowserSession implements BrowserSession {
     await this.run(async () => {
       const page = this.page;
       await watchClickNavigation(page, actionTimeout(options), this.networkGuard, async remaining => {
-        const locator = await this.controls.target(target);
-        if (locator) await this.networkGuard?.forms.beforeClick(page, locator);
+        const control = await this.controls.actionTarget(target);
+        if (control) await this.networkGuard?.forms.beforeClick(page, control.element);
         // The Executor passes observed refs; deterministic callers can still
         // use their code-owned selectors.
-        if (locator) await activateObservedControl(locator, remaining());
+        if (control) await activateObservedControl(control, remaining());
         else await page.locator(target).click({ timeout: remaining() });
       });
     });

@@ -280,7 +280,10 @@ export function renderHandoff(){
   const slots=handoffs(),selector=$('handoff-slot');show('handoff-confirmation',slots.length>0);selector.disabled=state.blocked||!!state.preparing||!!h&&slots.length<=1;
   selector.replaceChildren(...slots.map(slot=>{const offer=(requireView().restaurant.availability[c.restaurant.id]||[]).find(o=>o.id===slot.offerId);const option=element('option',offer?availabilityTime(offer.dateTime,slots.length===1)+' · '+offer.partySize+(offer.partySize===1?' guest':' guests'):slot.continueLabel);option.value=slot.offerId;return option;}));
   if(h)selector.value=h.offerId;else{const placeholder=element('option','Choose a time');placeholder.value='';placeholder.disabled=true;placeholder.selected=true;selector.prepend(placeholder);}
-  const selectedOffer=h&&(requireView().restaurant.availability[c.restaurant.id]||[]).find(o=>o.id===h.offerId),price=selectedOffer&&selectedOffer.price;show('handoff-price-row',!!price);text('handoff-price',price?money(price.amount)+(price.basis==='PER_PERSON'?' / guest':price.basis==='TOTAL'?' total':''):'');
+  const selectedOffer=h&&(requireView().restaurant.availability[c.restaurant.id]||[]).find(o=>o.id===h.offerId),price=selectedOffer&&selectedOffer.price;
+  const planName=h?.selectionHint?.replace(/^Pick /,''),amount=price?money(price.amount):'';
+  const priceLabel=price?amount+(price.basis==='PER_PERSON'?' / guest':price.basis==='TOTAL'?' total':''):'';
+  show('handoff-price-row',!!price&&!planName);text('handoff-price',planName?'':priceLabel);
   selector.onchange=()=>{const offer=freshOffers(c.restaurant.id).find(o=>o.id===selector.value);if(offer){selectSlot(offer);savePosition();renderHandoff();}};
   const refreshable=canRefresh(),refresh=refreshable&&bookingNeedsRefresh(c.restaurant.id);
   show('departure',!!h||refresh);show('departure-fields',!!h);show('handoff-unavailable',!h&&!refresh);
@@ -291,7 +294,7 @@ export function renderHandoff(){
     text('departure-title',parts[0]+' ↗');const fields=parts[1]||'';text('departure-fields',fields.charAt(0).toUpperCase()+fields.slice(1));
     $('departure').href=h.url;text('verification-hint',h.verificationHint==='Check date and guests'?'Check date and guests on the website':h.verificationHint||'');
   }
-  const signature=JSON.stringify([c.restaurant.id,h||null]);
+  const signature=JSON.stringify([c.restaurant.id,h||null,price||null]);
   if(signature!==state.handoffKey){
     state.handoffKey=signature;
     const confirmation=$('handoff-confirmation'),citations:SourceExcerpt[]=[];
@@ -304,25 +307,40 @@ export function renderHandoff(){
         node.append(element('span',label,'handoff-summary-label'),element('span',value,'handoff-summary-value'));
         return node;
       };
-      if(h.selectionHint){
-        const plan=row('Plan',h.selectionHint.replace(/^Pick /,''));
+      if(planName){
+        const plan=row('Plan',planName);
+        const cue=h.provider==='TABELOG'?'Select on Tabelog':'Select on TableCheck';
+        const includesAmount=!!amount&&planName.split(amount).slice(1).some(tail=>!/^(?:\d|[,.]\d)/.test(tail));
+        const notePrice=includesAmount?(price?.basis==='PER_PERSON'?'Per guest':price?.basis==='TOTAL'?'Total':''):priceLabel;
+        plan.append(element('p',[notePrice,cue].filter(Boolean).join(' · '),'handoff-plan-note'));
         terms.append(plan);
-        plan.append(element('p',h.provider==='TABELOG'?'Select on Tabelog':'Select on TableCheck','handoff-plan-note'));
       }
       const cancellation=element('div',undefined,'handoff-cancellation');
       const cardLabels=['Card required','No card needed','May require a card'];
+      const cancellationTerms:typeof h.terms=[];
       let card:string|undefined;
       for(const term of h.terms){
         if(cardLabels.includes(term.label))card=term.label;
-        else cancellation.append(element('p',term.label));
+        else cancellationTerms.push(term);
         for(const quote of term.citations)citations.push({...quote,label:term.label});
       }
       if(card)terms.append(row('Card',card==='Card required'?'Required':card==='No card needed'?'Not required':'May be required'));
-      if(cancellation.childElementCount){
-        cancellation.prepend(element('span','Cancellation','handoff-summary-label'));
-        if(h.cancellationConfirmation){
+      if(cancellationTerms.length){
+        if(h.cancellationNotice){
           cancellation.dataset.kind='cancellation-conflict';
-          cancellation.append(element('p',h.cancellationConfirmation,'muted'));
+          cancellation.append(row('Cancellation','Differs by language'));
+          for(const language of ['English','Japanese']){
+            const prefix=language+' page: ';
+            const term=cancellationTerms.find(value=>value.label.startsWith(prefix));
+            if(!term)continue;
+            const wording=language==='Japanese'
+              ? [...new Set(term.citations.map(quote=>quote.text))].join(' ')
+              : term.label.slice(prefix.length);
+            cancellation.append(element('p',language+': '+wording));
+          }
+        }else{
+          cancellation.append(element('span','Cancellation','handoff-summary-label'));
+          for(const term of cancellationTerms)cancellation.append(element('p',term.label));
         }
         terms.append(cancellation);
       }

@@ -9,6 +9,7 @@ import { performance } from "node:perf_hooks";
 import {isBrowserReadPathProhibited} from "./browser-read-policy.js";
 import {normalizedTextKey} from "../../core/text-key.js";
 import { setTimeout as wait } from "node:timers/promises";
+import { REMOTE_INTERACTIVE_ACTION_TIMEOUT_MS } from "./browser-runtime.js";
 import type { BrowserControlHint, BrowserPageControl, BrowserReadBoundary, BrowserReadNetworkPolicy, BrowserRuntime, BrowserSession, BrowserSnapshot } from "./browser-runtime.js";
 import { BrowserRuntimeError, classifyBrowserActionError, type BrowserActionabilityIssue, type BrowserDeadlineScope, type BrowserRuntimeFailureCode, type BrowserSubmitStage } from "./browser-runtime-errors.js";
 import {
@@ -1149,7 +1150,7 @@ export class BrowserTaskExecutor {
         if (obstruction && input.session.dismissTransientObstruction && !recoveredObstructions.has(target.stableKey)) {
           recoveredObstructions.add(target.stableKey);
           try {
-            const recovery = await this.operation(input, "DISMISS_TRANSIENT_OBSTRUCTION", () => input.session.dismissTransientObstruction!(target.controlId, this.actionOptions()));
+            const recovery = await this.operation(input, "DISMISS_TRANSIENT_OBSTRUCTION", () => input.session.dismissTransientObstruction!(target.controlId, this.actionOptions(input.session)));
             snapshot = await this.snapshot(input);
             verifiedObservation = await this.observe(input, snapshot);
             progress = "A visible page layer blocked the previous action. One bounded Escape/blur recovery was applied; inspect the fresh page before choosing another safe action.";
@@ -1430,6 +1431,8 @@ export class BrowserTaskExecutor {
     const requested = (field: "DATE" | "PARTY_SIZE") => matchesAuthoritativeControl(target, field, input.goal);
     const current = target.selected || target.checked || dateConfirmed || requested("DATE") || requested("PARTY_SIZE");
     if (hints.rejectionReason === "NAVIGATION_PROHIBITED" || (!current && hints.rejectionReason === "NON_REQUEST_DATE")) return [];
+    if (input.stage === "AVAILABILITY" && !current && target.kind === "LINK"
+      && hints.availableActions?.length === 1 && hints.availableActions[0] === "OPEN_LINK") return [];
 
     const {
       controlId: _controlId, stableKey: _stableKey, controlGroupKey: _groupKey,
@@ -1631,7 +1634,7 @@ export class BrowserTaskExecutor {
       if(controls.length!==1)return stop("ADVANCE_CONTROL_UNAVAILABLE");
       if(this.operationCount+4>this.options.maxOperationsPerCandidate)return stop("ADVANCE_OPERATION_BUDGET");
       const previous=current,prior=state(current),count=current.snapshot.networkRequests?.length??0;
-      await this.operation(input,"ADVANCE_CLICK",()=>input.session.click(controls[0]!.controlId,this.actionOptions()));
+      await this.operation(input,"ADVANCE_CLICK",()=>input.session.click(controls[0]!.controlId,this.actionOptions(input.session)));
       await this.waitForSettled(input,previous.snapshot);
       const page=await this.snapshot(input);current=await this.observe(input,page);
       if(page.url!==previous.snapshot.url||page.pageId!==previous.snapshot.pageId||(page.networkRequests?.slice(count)??[]).some(r=>r.resourceType==="document"||r.formSubmission||![
@@ -1651,7 +1654,7 @@ export class BrowserTaskExecutor {
     }
     if (action.type === "PRESS_ESCAPE") {
       if (!input.session.pressEscape || input.session.metadata.readNetworkBoundary !== "INSTALLED") throw new Error("Page Escape requires an installed read boundary");
-      await this.operation(input, "PRESS_ESCAPE", () => input.session.pressEscape!(this.actionOptions()));
+      await this.operation(input, "PRESS_ESCAPE", () => input.session.pressEscape!(this.actionOptions(input.session)));
       return;
     }
     if (!target) throw new Error("Action requires a current observed target");
@@ -1689,7 +1692,7 @@ export class BrowserTaskExecutor {
       }
       const clicked = input.onBeforeClick?.(observation.snapshot, target);
       const navigation = this.guardedPublicQuerySubmit(input, target);
-      await this.operation(input, navigation ? "SUBMIT_PUBLIC_QUERY" : "CLICK", () => input.session.click(target.controlId, navigation ? this.navigationOptions() : this.actionOptions()));
+      await this.operation(input, navigation ? "SUBMIT_PUBLIC_QUERY" : "CLICK", () => input.session.click(target.controlId, navigation ? this.navigationOptions() : this.actionOptions(input.session)));
       clicked?.();
       if (navigation && target.formObservation) input.onQuerySubmitted?.(target.formObservation.owner);
       return;
@@ -1703,7 +1706,7 @@ export class BrowserTaskExecutor {
         || !matchesAuthoritativeControl(target, action.field, input.goal)) {
         throw new Error("CLICK_AUTHORITATIVE target is not a visible, exact, non-submit authoritative control");
       }
-      await this.operation(input, "CLICK_AUTHORITATIVE", () => input.session.click(target.controlId, this.actionOptions()));
+      await this.operation(input, "CLICK_AUTHORITATIVE", () => input.session.click(target.controlId, this.actionOptions(input.session)));
       return;
     }
     if (action.type === "CHOOSE_OPTION") {
@@ -1718,11 +1721,11 @@ export class BrowserTaskExecutor {
         throw new Error("CHOOSE_OPTION label conflicts with the authoritative request");
       }
       if (target.optionNative) {
-        const selected = await this.operation(input, "CHOOSE_OPTION", () => input.session.select(owner.controlId, target.value ?? "", this.actionOptions()));
+        const selected = await this.operation(input, "CHOOSE_OPTION", () => input.session.select(owner.controlId, target.value ?? "", this.actionOptions(input.session)));
         if (!selected.includes(target.value ?? "")) throw new Error("Browser did not report the observed option value");
       } else {
         if (!this.safeGenericClick(target) && !this.guardedReadControl(input, target)) throw new Error("CHOOSE_OPTION has write-prohibited structure");
-        await this.operation(input, "CHOOSE_OPTION", () => input.session.click(target.controlId, this.actionOptions()));
+        await this.operation(input, "CHOOSE_OPTION", () => input.session.click(target.controlId, this.actionOptions(input.session)));
       }
       return;
     }
@@ -1734,7 +1737,7 @@ export class BrowserTaskExecutor {
         || target.kind === "RADIO" && !action.checked || !input.session.setChecked) {
         throw new Error("SET_CHECKED target is not an observed permitted checkbox or selected radio option");
       }
-      await this.operation(input, "SET_CHECKED", () => input.session.setChecked!(target.controlId, action.checked, this.actionOptions()));
+      await this.operation(input, "SET_CHECKED", () => input.session.setChecked!(target.controlId, action.checked, this.actionOptions(input.session)));
       return;
     }
     if (action.type === "ADJUST_RANGE") {
@@ -1743,14 +1746,14 @@ export class BrowserTaskExecutor {
       if (target.kind !== "RANGE" || !Number.isFinite(current) || !Number.isFinite(boundary) || (action.direction === "INCREASE" ? current >= boundary : current <= boundary) || !input.session.press) {
         throw new Error("ADJUST_RANGE target is not an observed in-range slider with a supported keyboard action");
       }
-      await this.operation(input, "ADJUST_RANGE", () => input.session.press!(target.controlId, action.direction === "INCREASE" ? "ArrowRight" : "ArrowLeft", this.actionOptions()));
+      await this.operation(input, "ADJUST_RANGE", () => input.session.press!(target.controlId, action.direction === "INCREASE" ? "ArrowRight" : "ArrowLeft", this.actionOptions(input.session)));
       return;
     }
     if (action.type === "SCROLL_REGION") {
       if (target.kind !== "REGION" || target.scrollable !== true || !input.session.scroll) {
         throw new Error("SCROLL_REGION target is not an observed scrollable region");
       }
-      await this.operation(input, "SCROLL_REGION", () => input.session.scroll!(target.controlId, action.direction === "DOWN" ? 480 : -480, this.actionOptions()));
+      await this.operation(input, "SCROLL_REGION", () => input.session.scroll!(target.controlId, action.direction === "DOWN" ? 480 : -480, this.actionOptions(input.session)));
       return;
     }
     const authoritative = action.field === "DATE" ? input.goal.date
@@ -1765,7 +1768,7 @@ export class BrowserTaskExecutor {
     const inputSource = action.field === "DATE" ? "DATE" : action.field === "PARTY_SIZE" ? "PARTY_SIZE"
       : action.field === "LOCATION" ? "AREA" : input.goal.retrievalSource;
     if (!inputSource) throw this.rejected(input.source, input.stage, "Retrieval input has no authoritative nonpersonal source");
-    await this.operation(input, "FILL_AUTHORITATIVE", () => input.session.fill(target.controlId, value, { ...this.actionOptions(), inputSource }));
+    await this.operation(input, "FILL_AUTHORITATIVE", () => input.session.fill(target.controlId, value, { ...this.actionOptions(input.session), inputSource }));
     // A new observation revision invalidates every prior reference, including this one.
     void observation;
   }
@@ -1804,8 +1807,9 @@ export class BrowserTaskExecutor {
   }
 
   /** Interactive Playwright APIs otherwise inherit their 30 second default. */
-  private actionOptions(): { timeoutMs: number } {
-    return { timeoutMs: Math.max(1, this.remaining(5_000)) };
+  private actionOptions(session: BrowserSession): { timeoutMs: number } {
+    const limit = session.metadata.runtimeProvider === "CLOUDFLARE_BROWSER_RUN" ? REMOTE_INTERACTIVE_ACTION_TIMEOUT_MS : 5_000;
+    return { timeoutMs: Math.max(1, this.remaining(limit)) };
   }
 
   /** Structural permit only: labels and a page's claimed read-only status never authorize an operation. */

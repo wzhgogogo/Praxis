@@ -41,8 +41,7 @@ export async function observedLinkCovered(element: ElementHandle<SVGElement | HT
 type ControlGroup = (typeof CONTROL_GROUPS)[number] & { hint?: BrowserControlHint };
 type PreviousControl = { index: number; nodeIdentity: string; listboxIds: string[] };
 type Inspection = {
-  node?: Element;
-  option?: Element;
+  action?: { target: { index: number; signature: string }; owner?: { index: number; signature: string } };
   groups?: readonly ControlGroup[];
   previousNodes?: Element[];
   identities?: readonly PreviousControl[];
@@ -77,6 +76,29 @@ function inspectControls(input: Inspection) {
       if (style.visibility !== "visible" || !element.checkVisibility()) return false;
       const box = element.getBoundingClientRect();
       return box.width > 0 && box.height > 0;
+    },
+    actionable(element: Element) {
+      if (!this.visible(element) || element.matches(":disabled")) return false;
+      for (let current: Element | null = element; current; ) {
+        const disabled = current.getAttribute("aria-disabled");
+        if (disabled === "true") return false;
+        if (disabled === "false") break;
+        const root = current.getRootNode();
+        current = current.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+      }
+      return true;
+    },
+    revealOption(element: Element) {
+      const list = element.closest('[role="listbox"]') as HTMLElement | null;
+      if (!list) return false;
+      const item = element.getBoundingClientRect(); const bounds = list.getBoundingClientRect();
+      // Only scroll the observed list. The document must never move as a side effect.
+      if (item.top < bounds.top) list.scrollTop += item.top - bounds.top;
+      else if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom;
+      if (item.left < bounds.left) list.scrollLeft += item.left - bounds.left;
+      else if (item.right > bounds.right) list.scrollLeft += item.right - bounds.right;
+      const viewport = this.optionViewport(element);
+      return !viewport.clipped && !viewport.covered;
     },
     optionViewport(element: Element) {
       const owner = element.closest('[role="listbox"]') as HTMLElement | null;
@@ -259,9 +281,15 @@ function inspectControls(input: Inspection) {
         controlGroupLabel: _groupLabel,
         controlGroupKey: _groupKey,
         formVisibleLines: _formVisibleLines,
+        selectionAttributes,
         ...signature
       } = projection;
-      return { projection, signature };
+      // Use the same public selection semantics as hasSelectedControlState.
+      const selected = ["aria-selected", "aria-pressed", "aria-checked"].some(name =>
+        selectionAttributes[name] === "true")
+        || ["true", "page", "step", "location", "date", "time"].includes(selectionAttributes["aria-current"] ?? "")
+        || projection.checked === true;
+      return { projection: { ...projection, selected }, signature: JSON.stringify({ ...signature, selected }) };
     },
     selection(node: Element, known: string[]) {
       const ids = [...new Set([...(node.getAttribute("aria-controls")?.split(/\s+/).filter(Boolean) ?? []), ...known])];
@@ -327,8 +355,7 @@ function inspectControls(input: Inspection) {
       return days;
     },
   };
-  const result = { snapshot: undefined as undefined | ReturnType<typeof reader.node>,
-    optionState: undefined as undefined | ReturnType<typeof geometry.optionViewport>,
+  const result = { activation: undefined as "CLICK" | "ARROW_DOWN" | undefined,
     rows: [] as Array<{
       groupIndex: number; index: number; snapshot: NonNullable<ReturnType<typeof reader.node>>;
       optionState: ReturnType<typeof geometry.optionViewport> | undefined; prior: PreviousControl | undefined;
@@ -337,13 +364,17 @@ function inspectControls(input: Inspection) {
     days: [] as ReturnType<typeof reader.calendarDays>,
   };
   const nodes: Element[] = [];
-  if (input.option) {
-    result.optionState = geometry.optionViewport(input.option);
-    return {nodes, ...result};
-  }
-
-  if (input.node) {
-    result.snapshot = reader.node(input.node);
+  if (input.action) {
+    const { target, owner } = input.action;
+    const node = input.previousNodes?.[target.index];
+    const ownerNode = owner && input.previousNodes?.[owner.index];
+    if (!node || !geometry.actionable(node) || reader.node(node)?.signature !== target.signature) return {nodes, ...result};
+    if (owner && (!ownerNode || !geometry.actionable(ownerNode) || reader.node(ownerNode)?.signature !== owner.signature)) return {nodes, ...result};
+    const role = node.getAttribute("role");
+    if (ownerNode && role === "option" && (!geometry.revealOption(node)
+      || reader.node(node)?.signature !== target.signature || reader.node(ownerNode)?.signature !== owner?.signature)) return {nodes, ...result};
+    result.activation = role === "combobox" && node.tagName === "INPUT" && node.getAttribute("aria-readonly") === "true"
+      ? "ARROW_DOWN" : "CLICK";
     return {nodes, ...result};
   }
 
@@ -384,13 +415,6 @@ type ControlElement = ElementHandle<SVGElement | HTMLElement>;
 type Target = { index: number; signature: string; ownerId?: string; nodeIdentity?: string; listboxIds?: string[] };
 type Observation = { page: Page; nodes: JSHandle<Element[]>; targets: Map<string, Target>; actions: Set<ControlElement> };
 
-function decodeSnapshot(snapshot: NonNullable<ObservedNodes["snapshot"]>) {
-  const { selectionAttributes, ...projection } = snapshot.projection;
-  const { selectionAttributes: _selectionAttributes, ...signature } = snapshot.signature;
-  const selected = hasSelectedControlState(selectionAttributes) || projection.checked === true;
-  return { projection: { ...projection, selected }, signature: JSON.stringify({ ...signature, selected }) };
-}
-
 /** The model receives opaque ids. Actions resolve the exact nodes pinned in the observation. */
 export class PlaywrightControlRegistry {
   private revision = 0;
@@ -407,11 +431,6 @@ export class PlaywrightControlRegistry {
   private async release(observation: Observation | undefined): Promise<void> {
     if (!observation) return;
     await Promise.all([observation.nodes, ...observation.actions].map(handle => handle.dispose().catch(() => undefined)));
-  }
-
-  private async actionSignature(page: Page, element: ControlElement): Promise<string | undefined> {
-    const snapshot = (await page.evaluate(inspectControls, {node: element})).snapshot;
-    return snapshot ? decodeSnapshot(snapshot).signature : undefined;
   }
 
   private async element(observation: Observation, index: number): Promise<ControlElement> {
@@ -456,7 +475,7 @@ export class PlaywrightControlRegistry {
       for (const [nodeIndex, row] of rows.entries()) {
         const group = groups[row.groupIndex]!;
         const {index, optionState, options, selectionReadback, prior} = row;
-        const {signature: initialSignature, projection} = decodeSnapshot(row.snapshot);
+        const {signature: initialSignature, projection} = row.snapshot;
         const disabled = projection.disabled === true;
         const text = projection.text ?? "";
         const role = projection.role ?? group.defaultRole;
@@ -596,44 +615,23 @@ export class PlaywrightControlRegistry {
     }
   }
 
-  async target(id: string): Promise<ElementHandle<SVGElement | HTMLElement> | undefined> {
+  async target(id: string): Promise<ControlElement | undefined> {
+    return (await this.actionTarget(id))?.element;
+  }
+
+  async actionTarget(id: string): Promise<{ element: ControlElement; activation: NonNullable<ObservedNodes["activation"]> } | undefined> {
     const observation = this.current;
     const observed = observation?.targets.get(id);
     if (!observation || !observed) return undefined;
-    const {page} = observation;
     try {
-      const element = await this.element(observation, observed.index);
-      if (await this.actionSignature(page, element) !== observed.signature
-        || !await element.isVisible() || await element.isDisabled()) {
-        throw new Error("Observed target changed, detached, hidden, or disabled");
-      }
-      if (observed.ownerId) {
-        const owner = observation.targets.get(observed.ownerId);
-        const ownerElement = owner && await this.element(observation, owner.index);
-        if (!owner || !ownerElement || await this.actionSignature(page, ownerElement) !== owner.signature
-          || !await ownerElement.isVisible() || await ownerElement.isDisabled()) {
-          throw new Error("Observed option owner changed, detached, hidden, or disabled");
-        }
-        if (await element.getAttribute("role") === "option") {
-          // Scroll this list only. Do not move the page or consume a model decision.
-          await element.evaluate(node => {
-            const list = node.closest('[role="listbox"]') as HTMLElement | null;
-            if (!list) throw new Error("Option list detached");
-            const item = node.getBoundingClientRect(); const bounds = list.getBoundingClientRect();
-            if (item.top < bounds.top) list.scrollTop += item.top - bounds.top;
-            else if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom;
-            if (item.left < bounds.left) list.scrollLeft += item.left - bounds.left;
-            else if (item.right > bounds.right) list.scrollLeft += item.right - bounds.right;
-          });
-          const {optionState: viewport} = await page.evaluate(inspectControls, {option:element});
-          if (!viewport || viewport.clipped || viewport.covered
-            || await this.actionSignature(page, element) !== observed.signature
-            || await this.actionSignature(page, ownerElement) !== owner.signature)
-            throw new Error("Revealed option changed, lost its owner, or is covered");
-        }
-      }
-      if (this.current !== observation) throw new Error("Observed target is no longer current");
-      return element;
+      const owner = observed.ownerId && observation.targets.get(observed.ownerId);
+      if (observed.ownerId && !owner) throw new Error("Observed option owner is no longer current");
+      const { activation } = await observation.page.evaluate(inspectControls, {
+        action: { target: observed, ...(owner ? { owner } : {}) },
+        previousNodes: observation.nodes,
+      });
+      if (!activation) throw new Error("Observed target changed, detached, hidden, or disabled");
+      return { element: await this.element(observation, observed.index), activation };
     } catch {
       throw new BrowserRuntimeError("BROWSER_STALE_TARGET", "Observed target changed or detached; inspect a fresh page observation before acting");
     }
@@ -775,10 +773,11 @@ export async function watchClickNavigation(
  * ArrowDown opens their native accessible choice list without force-clicking an
  * overlaid input. The Executor still validates the target and verifies new state.
  */
-export async function activateObservedControl(locator: ElementHandle<SVGElement | HTMLElement>, timeoutMs = INTERACTIVE_ACTION_TIMEOUT_MS): Promise<void> {
+export async function activateObservedControl(
+  { element, activation }: NonNullable<Awaited<ReturnType<PlaywrightControlRegistry["actionTarget"]>>>,
+  timeoutMs = INTERACTIVE_ACTION_TIMEOUT_MS,
+): Promise<void> {
   const options = { timeout: timeoutMs };
-  if (await locator.getAttribute("role") === "combobox" && await locator.getAttribute("aria-readonly") === "true"
-    && await locator.evaluate(element => element.tagName === "INPUT")) {
-    await locator.press("ArrowDown", options);
-  } else await locator.click(options);
+  if (activation === "ARROW_DOWN") await element.press("ArrowDown", options);
+  else await element.click(options);
 }

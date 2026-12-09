@@ -1866,8 +1866,8 @@ async function assertRefundSingleLine(page: Page) {
   }), true);
 }
 
-for(const width of [1440,390,375]) test(`Phase 3e-3b-2 r2 Chromium ${width}: single-slot labels and values share both axes`,{timeout:30_000},async()=>{
-  const output=process.env.KEENWAY_3E_3B_2_R2_VISUAL_OUTPUT;
+for(const width of [1440,390,375]) test(`Phase 3e-3b-2 r3 Chromium ${width}: single-slot labels and values share both axes`,{timeout:30_000},async()=>{
+  const output=process.env.KEENWAY_3E_3B_2_R3_VISUAL_OUTPUT;
   await fixture({provider:"TABELOG",cancellationConflict:true,visualHandoffPrices:true},async page=>{
     await page.setViewportSize({width,height:width===1440?900:width===390?844:812});
     await signin(page);await createPlan(page,"Dinner in Tokyo");
@@ -1880,8 +1880,8 @@ for(const width of [1440,390,375]) test(`Phase 3e-3b-2 r2 Chromium ${width}: sin
     assert.equal(await box.locator("#handoff-slot").evaluate(el=>getComputedStyle(el).backgroundColor),"rgba(0, 0, 0, 0)");
     assert.equal(await box.locator(".handoff-chevron").isVisible(),false);
     const geometry=await box.evaluate(el=>{
-      const labels=[...el.querySelectorAll(".handoff-summary-label")];
-      const values=[...el.querySelectorAll("#handoff-slot, .handoff-summary-value:not(.handoff-slot-control)")];
+      const labels=[...el.querySelectorAll(".handoff-summary-label")].filter(node=>node.getClientRects().length);
+      const values=[...el.querySelectorAll("#handoff-slot, .handoff-summary-value:not(.handoff-slot-control)")].filter(node=>node.getClientRects().length);
       const left=labels.map(node=>node.getBoundingClientRect().left);
       const right=values.map(node=>node.getBoundingClientRect().right);
       return {
@@ -1892,7 +1892,7 @@ for(const width of [1440,390,375]) test(`Phase 3e-3b-2 r2 Chromium ${width}: sin
         fits:el.scrollWidth<=el.clientWidth && document.documentElement.scrollWidth<=innerWidth,
       };
     });
-    assert.deepEqual(geometry.labels,["Reservation","Price","Plan","Card","Cancellation","System fee"]);
+    assert.deepEqual(geometry.labels,["Reservation","Plan","Card","Cancellation","System fee"]);
     assert.equal(geometry.values,5);
     assert.ok(geometry.left<=1,JSON.stringify(geometry));
     assert.ok(geometry.right<=2,JSON.stringify(geometry));
@@ -1904,7 +1904,7 @@ for(const width of [1440,390,375]) test(`Phase 3e-3b-2 r2 Chromium ${width}: sin
 
 for(const width of [1440,390,375]) test(`Phase 3e-3b-2 Chromium ${width}: confirmation, price switching and composer states`,{timeout:30_000},async()=>{
   const message="Change 2 guests to 3", semantic=latch();
-  const output=process.env.KEENWAY_3E_3B_2_R2_VISUAL_OUTPUT;
+  const output=process.env.KEENWAY_3E_3B_2_R3_VISUAL_OUTPUT;
   await fixture({provider:"TABELOG",multiSlot:true,cancellationConflict:true,visualHandoffPrices:true,
     beforeSemantic:async value=>{if(value===message)await semantic.ready;}},async page=>{
     await page.setViewportSize({width,height:width===1440?900:width===390?844:812});
@@ -1912,14 +1912,15 @@ for(const width of [1440,390,375]) test(`Phase 3e-3b-2 Chromium ${width}: confir
     await page.locator("#choose").click();
     await page.locator("#handoff-confirmation").waitFor();
     assert.equal(await page.locator("#handoff-slot-label").evaluate(el=>el.firstChild?.textContent?.trim()),"Reservation");
-    const price=page.locator("#handoff-price");
-    assert.equal(await price.innerText(),"¥9,800 / guest");
+    const price=page.locator("#handoff-price-row"),note=page.locator(".handoff-plan-note");
+    assert.equal(await price.isVisible(),false);
+    assert.equal(await note.innerText(),"Per guest · Select on Tabelog");
     await page.locator("#handoff-slot").selectOption({index:1});
-    assert.equal(await price.innerText(),"¥22,000 total");
+    assert.equal(await price.isVisible(),false);
+    assert.equal(await note.innerText(),"¥22,000 total · Select on Tabelog");
     await page.locator("#handoff-slot").selectOption({index:0});
-    assert.equal(await price.innerText(),"¥9,800 / guest");
+    assert.equal(await note.innerText(),"Per guest · Select on Tabelog");
     assert.equal(await page.getByText("Omakase Nigiri ¥9,800",{exact:true}).count(),1);
-    assert.equal(await page.locator(".handoff-plan-note").innerText(),"Select on Tabelog");
     assert.ok(await page.locator("#handoff-source summary").isVisible());
     await assertRefundSingleLine(page);
     assert.equal(await page.locator("#handoff-slot").isEnabled(),true);
@@ -2008,4 +2009,25 @@ test("3e-3a.1 EDIT first checks only the displayed next batch after A and B were
       assert.deepEqual(host.providerCalls.filter(call=>call.partySize===5).map(call=>call.candidateId),[c]);
     } finally { host.release(); }
   });
+});
+
+
+test("Phase 3e-3b-2 Chromium: ordinary cancellation and price without a plan",{timeout:30_000},async()=>{
+  await fixture({provider:"TABELOG",photoLongAddress:true,visualHandoffPrices:true},async page=>{
+    await page.setViewportSize({width:390,height:844});
+    await signin(page);await createPlan(page,"Dinner in Tokyo");
+    await page.locator("#choose").click();
+    const cancellation=page.locator(".handoff-cancellation"),price=page.locator("#handoff-price");
+    await cancellation.waitFor();
+    assert.deepEqual(await cancellation.locator("p").allTextContents(),["Same-day cancellation costs 100%."]);
+    assert.equal(await cancellation.getAttribute("data-kind"),null);
+    assert.equal(await price.isVisible(),false);
+    await captureWorkspaceScreenshot(page,process.env.KEENWAY_3E_3B_2_R3_VISUAL_OUTPUT,"handoff-monolingual-390");
+    await page.locator("#handoff-back").click();
+    await page.locator("#next").click();
+    await page.locator("#choose").click();
+    await price.waitFor();
+    assert.match(await price.innerText(),/^¥[\d,]+ \/ guest$/);
+    assert.equal(await page.locator(".handoff-plan-note").count(),0);
+  },true);
 });

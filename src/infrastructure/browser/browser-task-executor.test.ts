@@ -1329,8 +1329,13 @@ test("availability projects a compact model wire from 150+ controls without drop
   for(let index=0;index<120;index++){
     controls.push(button("link-"+index,"Booking workflow "+index,{kind:"LINK",role:"link",href:sourceUrl+"/booking/checkout?index="+index}));
   }
+  for(let index=0;index<80;index++){
+    controls.push(button("photo-"+index,"Restaurant photo "+index,{kind:"LINK",role:"link",href:sourceUrl+"/photos/"+index}));
+  }
   controls.push(button("party-2","Guests 2",{value:"2",disabled:true,controlGroupLabel:"Guests"}),
     button("expand","Available dates"),
+    button("next-month","Next month",{kind:"LINK",role:"link",href:sourceUrl+"#next-month",
+      structure:{tag:"A",name:"",classes:[],dialogLabel:"",formClass:"",sliderCount:0}}),
     button("details","Public restaurant profile",{kind:"LINK",role:"link",href:sourceUrl+"/about"}));
   session.observeControls=async()=>controls;
   let fullBytes=0;
@@ -1360,7 +1365,8 @@ test("availability projects a compact model wire from 150+ controls without drop
     assert.ok(modelTargets.some(target=>target.calendarDate==="2026-09-07"&&target.selected));
     assert.ok(modelTargets.some(target=>target.calendarDate==="2026-09-10"&&target.disabled));
     assert.ok(modelTargets.some(target=>target.label==="Guests 2"&&target.disabled));
-    assert.ok(modelTargets.some(target=>target.label==="Public restaurant profile"&&target.availableActions?.includes("OPEN_LINK")));
+    assert.ok(!modelTargets.some(target=>target.label==="Public restaurant profile"||target.label.startsWith("Restaurant photo")));
+    assert.ok(modelTargets.some(target=>target.label==="Next month"&&target.availableActions?.includes("CLICK")));
     assert.ok(modelTargets.every(target=>target.disabled!==false&&target.selected!==false&&target.availableActions?.length!==0));
     t.diagnostic("targets characters: "+fullBytes+" -> "+compactBytes);
     assert.ok(compactBytes>0 && compactBytes/fullBytes<=0.40);

@@ -66,6 +66,7 @@ html{scroll-padding-bottom:var(--composer-clearance,120px)}body:has(#case-worksp
 .handoff-summary-label{color:var(--ink-3)}.handoff-summary-value{justify-self:end;text-align:right;font-weight:600;min-width:0}
 .handoff-summary-note{grid-column:1 / -1;color:var(--ink-3)}
 .handoff-plan-note{grid-column:2;text-align:right;color:var(--ink-3)}.handoff-cancellation{display:grid;gap:4px}
+.handoff-cancellation[data-kind="cancellation-conflict"] .handoff-summary-value{color:var(--ink-3);font-size:12px;font-weight:400}
 #handoff-time-row{align-items:center}
 #handoff-slot{appearance:none;-webkit-appearance:none;font:inherit;font-weight:600;line-height:1.4;color:var(--ink);border:0;max-width:100%;cursor:pointer}
 #handoff-slot:not(:disabled){background:var(--surface);border-radius:999px;padding:5px 24px 5px 12px;box-shadow:0 1px 3px rgba(21,23,43,.06)}

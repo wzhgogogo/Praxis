@@ -255,9 +255,9 @@ for(const size of sizes)test("Workspace B1 "+size.name+": long conflict terms ke
     assert.equal(await page.locator("#handoff-provider").isVisible(),false);
     assert.equal(await page.locator("#departure").innerText(),"Continue on Tabelog ↗");
     const conflict=page.locator('[data-kind="cancellation-conflict"]');
-    assert.match(await conflict.innerText(),/English page: Same-day cancellation costs 100%[\s\S]*Confirm cancellation terms on the website/);
-    assert.doesNotMatch(await page.locator("#handoff").innerText(),/Cancellation terms differ/);
-    assert.match(await page.locator("#handoff-confirmation").innerText(),/Japanese page: Cancellation costs 50%[\s\S]*System fee[\s\S]*¥440 \/ guest/);
+    assert.match(await conflict.innerText(),/Differs by language[\s\S]*English: Same-day cancellation costs 100%[\s\S]*Japanese: 前日キャンセルは50％、当日は100％です。/);
+    assert.doesNotMatch(await page.locator("#handoff").innerText(),/Confirm cancellation terms on the website/);
+    assert.match(await page.locator("#handoff-confirmation").innerText(),/Japanese: 前日キャンセルは50％、当日は100％です。[\s\S]*System fee[\s\S]*¥440 \/ guest/);
     assert.equal(await page.locator(".handoff-plan-note").innerText(),"Select on Tabelog");
     assert.equal(await page.locator("#verification-hint").isVisible(),false);
     assert.doesNotMatch(await page.locator(".handoff-plan-note").innerText(),/cancellation|selected|booked/i);

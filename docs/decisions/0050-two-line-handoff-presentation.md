@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — Document revision 0.2, 2026-12-09 (Asia/Shanghai).
+Accepted — Document revision 0.3, 2026-12-09 (Asia/Shanghai).
 
 The initial decision was approved on 2026-10-29. Phase 3e-3b-2 moves plan selection and booking terms into a confirmation panel. ADR-0049 retains authority over the source evidence and departure action.
 
@@ -13,8 +13,8 @@ Users need to see which time they selected, what they will select on the source 
 ## Decision
 
 1. A departure button still names only fields carried by the server-checked link, using `filled in`. It does not assert source-side selection or booking.
-2. Below the outlet name, show one confirmation panel with shared label and value edges. Show a single time as plain text or multiple times in a dropdown. Put the selected meal price in its own row, preserving the per-guest or total basis as the user switches slots. Divide the reservation, restaurant terms, and system fee with hairlines when those groups exist.
-3. Show an evidenced plan name once with a source-specific selection cue. Keep the card requirement in plain text and cancellation terms full-width. For a bilingual cancellation conflict, show both page summaries and the confirmation instruction together, with original quotations and citations under Source outside the panel. Show the evidenced Tabelog system fee in its own row and the restaurant-cancellation refund condition on the next line. Center the departure button and its applicable hints below the panel.
+2. Below the outlet name, show one confirmation panel with shared label and value edges. Show a single time as plain text or multiple times in a dropdown. Show a separate Price row only when no Plan is present. Preserve the per-guest or total basis as the user switches slots. Divide the reservation, restaurant terms, and system fee with hairlines when those groups exist.
+3. Show an evidenced plan name once. Put the selected meal price and source-specific selection cue under the plan name. If the plan repeats the same amount, show just the price basis before the cue. Keep the card requirement in plain text and cancellation terms full-width. Ordinarily show the English summary. For a verified bilingual conflict, show “Differs by language” on the Cancellation row, then the English summary and the Japanese wording quoted from the source in that order. Keep original quotations and citations under Source outside the panel. Show the evidenced Tabelog system fee in its own row and the restaurant-cancellation refund condition on the next line. Center the departure button and its applicable hints below the panel.
 4. ADR-0049 continues to own current outlet/slot/source identity, freshness, both server URL checks, source-cache provenance, allowed URLs and parameters, workflow-page restrictions, card/fee evidence, explicit departure and durable once-only USER_REPORTED feedback.
 5. The Web copy omits `e.g.` from the home placeholder. Availability has its own first line, and evidence metadata reads `TableCheck, checked 14:32` on the second line only when backed by current evidence. Values remain examples and must come from the actual projection or declared fixture.
 
