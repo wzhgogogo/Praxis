@@ -255,13 +255,16 @@ for(const size of sizes)test("Workspace B1 "+size.name+": long conflict terms ke
     assert.equal(await page.locator("#handoff-provider").isVisible(),false);
     assert.equal(await page.locator("#departure").innerText(),"Continue on Tabelog ↗");
     const conflict=page.locator('[data-kind="cancellation-conflict"]');
-    assert.match(await conflict.innerText(),/Differs by language[\s\S]*English: Same-day cancellation costs 100%[\s\S]*Japanese: 前日キャンセルは50％、当日は100％です。/);
+    assert.match(await conflict.innerText(),/Differs by language[\s\S]*English: Same-day cancellation costs 100%[\s\S]*Japanese: Cancellation costs 50% the day before and 100% on the day\./);
     assert.doesNotMatch(await page.locator("#handoff").innerText(),/Confirm cancellation terms on the website/);
-    assert.match(await page.locator("#handoff-confirmation").innerText(),/Japanese: 前日キャンセルは50％、当日は100％です。[\s\S]*System fee[\s\S]*¥440 \/ guest/);
+    const confirmation=await page.locator("#handoff-confirmation").innerText();
+    assert.doesNotMatch(confirmation,/前日キャンセル/);
+    assert.match(confirmation,/System fee[\s\S]*¥440 \/ guest/);
     assert.equal(await page.locator(".handoff-plan-note").innerText(),"Select on Tabelog");
     assert.equal(await page.locator("#verification-hint").isVisible(),false);
     assert.doesNotMatch(await page.locator(".handoff-plan-note").innerText(),/cancellation|selected|booked/i);
     for(const summary of await page.locator("#handoff-source summary").all())await summary.click();
+    assert.equal(await page.locator("#handoff-source blockquote").filter({hasText:"前日キャンセルは50％、当日は100％です。"}).isVisible(),true);
     await page.locator("#departure").scrollIntoViewIfNeeded();
     assert.equal(await page.locator("#direct-source").isVisible(),false);
     await aboveComposer(page,["departure"]);

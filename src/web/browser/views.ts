@@ -333,10 +333,7 @@ export function renderHandoff(){
             const prefix=language+' page: ';
             const term=cancellationTerms.find(value=>value.label.startsWith(prefix));
             if(!term)continue;
-            const wording=language==='Japanese'
-              ? [...new Set(term.citations.map(quote=>quote.text))].join(' ')
-              : term.label.slice(prefix.length);
-            cancellation.append(element('p',language+': '+wording));
+            cancellation.append(element('p',language+': '+term.label.slice(prefix.length)));
           }
         }else{
           cancellation.append(element('span','Cancellation','handoff-summary-label'));

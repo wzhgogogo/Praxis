@@ -1905,9 +1905,14 @@ for(const width of [1440,390,375]) test(`Phase 3e-3b-2 r3 Chromium ${width}: sin
       const note=document.querySelector(".handoff-plan-note")!;
       const warning=document.querySelector(".handoff-cancellation .handoff-summary-value")!;
       const labelStyle=getComputedStyle(label),sourceStyle=getComputedStyle(summary);
+      const warningStyle=getComputedStyle(warning),amountStyle=getComputedStyle(amount);
+      const sourceLeft=summary.getBoundingClientRect().left;
       return {
-        x:summary.getBoundingClientRect().left,
-        offset:summary.getBoundingClientRect().left-label.getBoundingClientRect().left,
+        x:sourceLeft,
+        inset:sourceLeft-document.querySelector("#handoff-confirmation")!.getBoundingClientRect().left,
+        offset:sourceLeft-label.getBoundingClientRect().left,
+        warningStyle:{color:warningStyle.color,weight:warningStyle.fontWeight},
+        amountStyle:{color:amountStyle.color,weight:amountStyle.fontWeight},
         family:sourceStyle.fontFamily,
         sameFamily:[label,amount,note,warning].every(node=>getComputedStyle(node).fontFamily===sourceStyle.fontFamily),
         dmSansLoaded:[...document.fonts].some(font=>font.family==="DM Sans"&&font.status==="loaded"),
@@ -1918,6 +1923,9 @@ for(const width of [1440,390,375]) test(`Phase 3e-3b-2 r3 Chromium ${width}: sin
     });
     const collapsed=await sourceLayout();
     assert.ok(Math.abs(collapsed.offset)<=1,JSON.stringify(collapsed));
+    assert.equal(collapsed.inset,16);
+    assert.deepEqual(collapsed.warningStyle,collapsed.amountStyle);
+    assert.deepEqual(collapsed.warningStyle,{color:"rgb(21, 23, 43)",weight:"600"});
     assert.match(collapsed.family,/^"DM Sans",/);
     assert.equal(collapsed.sameFamily,true);
     assert.equal(collapsed.dmSansLoaded,true);
