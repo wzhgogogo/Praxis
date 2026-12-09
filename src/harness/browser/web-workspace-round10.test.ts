@@ -1897,6 +1897,37 @@ for(const width of [1440,390,375]) test(`Phase 3e-3b-2 r3 Chromium ${width}: sin
     assert.ok(geometry.left<=1,JSON.stringify(geometry));
     assert.ok(geometry.right<=2,JSON.stringify(geometry));
     assert.equal(geometry.fits,true);
+    const source=page.locator("#handoff-source summary");
+    const sourceLayout=()=>source.evaluate(async summary=>{
+      await document.fonts.ready;
+      const label=document.querySelector("#handoff-slot-label")!;
+      const amount=document.querySelector("#handoff-slot")!;
+      const note=document.querySelector(".handoff-plan-note")!;
+      const warning=document.querySelector(".handoff-cancellation .handoff-summary-value")!;
+      const labelStyle=getComputedStyle(label),sourceStyle=getComputedStyle(summary);
+      return {
+        x:summary.getBoundingClientRect().left,
+        offset:summary.getBoundingClientRect().left-label.getBoundingClientRect().left,
+        family:sourceStyle.fontFamily,
+        sameFamily:[label,amount,note,warning].every(node=>getComputedStyle(node).fontFamily===sourceStyle.fontFamily),
+        dmSansLoaded:[...document.fonts].some(font=>font.family==="DM Sans"&&font.status==="loaded"),
+        sizes:[summary,label,note,warning].map(node=>getComputedStyle(node).fontSize),
+        sameLineHeight:sourceStyle.lineHeight===labelStyle.lineHeight,
+        fits:document.documentElement.scrollWidth<=innerWidth,
+      };
+    });
+    const collapsed=await sourceLayout();
+    assert.ok(Math.abs(collapsed.offset)<=1,JSON.stringify(collapsed));
+    assert.match(collapsed.family,/^"DM Sans",/);
+    assert.equal(collapsed.sameFamily,true);
+    assert.equal(collapsed.dmSansLoaded,true);
+    assert.deepEqual(collapsed.sizes,["13px","13px","13px","13px"]);
+    assert.equal(collapsed.sameLineHeight,true);
+    await source.click();
+    const expanded=await sourceLayout();
+    assert.ok(Math.abs(expanded.x-collapsed.x)<=1,JSON.stringify(expanded));
+    assert.equal(expanded.fits,true);
+    await source.click();
     await assertRefundSingleLine(page);
     await captureWorkspaceScreenshot(page,output,`handoff-single-${width}`);
   },width!==1440);

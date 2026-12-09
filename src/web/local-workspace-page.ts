@@ -60,20 +60,23 @@ html{scroll-padding-bottom:var(--composer-clearance,120px)}body:has(#case-worksp
 .fact details,#question-result details,#asked-result details,.asked-answer details{font-size:13px;color:var(--ink-3)}.fact details[open],#question-result details[open],#asked-result details[open],.asked-answer details[open],#details-content details[open]{background:transparent;padding:0}summary{cursor:pointer;list-style:none;-webkit-tap-highlight-color:transparent}summary::-webkit-details-marker{display:none}.fact summary{text-decoration:underline;color:#5F6275}#refresh{display:block;font-size:13px;margin:16px auto 0;padding:8px 14px}
 .saved-row{width:100%;display:flex;text-align:left;align-items:center;justify-content:space-between;gap:12px;padding:14px 12px;border-radius:14px;background:#F5F6F9;margin-bottom:8px}
 #saved-empty{padding:24px 0;color:#5F6275;font-size:13px}
-#handoff-confirmation{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:14px 16px;border-radius:14px;background:var(--fill);color:var(--ink);font-size:13px;line-height:1.55}
+#handoff{--handoff-inset:16px}
+#handoff-confirmation,#handoff-source{font-size:13px;line-height:1.55}
+#handoff-confirmation{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:14px var(--handoff-inset);border-radius:14px;background:var(--fill);color:var(--ink)}
 .handoff-section{display:grid;gap:8px}.handoff-section + .handoff-section{border-top:.5px solid var(--line);padding-top:12px}
 .handoff-summary-row{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:baseline;gap:4px 12px}
 .handoff-summary-label{color:var(--ink-3)}.handoff-summary-value{justify-self:end;text-align:right;font-weight:600;min-width:0}
 .handoff-summary-note{grid-column:1 / -1;color:var(--ink-3)}
 .handoff-plan-note{grid-column:2;text-align:right;color:var(--ink-3)}.handoff-cancellation{display:grid;gap:4px}
-.handoff-cancellation[data-kind="cancellation-conflict"] .handoff-summary-value{color:var(--ink-3);font-size:12px;font-weight:400}
+.handoff-cancellation[data-kind="cancellation-conflict"] .handoff-summary-value{color:var(--ink-3);font-weight:400}
 #handoff-time-row{align-items:center}
 #handoff-slot{appearance:none;-webkit-appearance:none;font:inherit;font-weight:600;line-height:1.4;color:var(--ink);border:0;max-width:100%;cursor:pointer}
 #handoff-slot:not(:disabled){background:var(--surface);border-radius:999px;padding:5px 24px 5px 12px;box-shadow:0 1px 3px rgba(21,23,43,.06)}
 #handoff-slot:disabled{background:transparent;padding:0;border-radius:0;text-align:right;text-align-last:right;opacity:1;cursor:default}
 .handoff-slot-control{position:relative;display:inline-flex;max-width:100%}.handoff-chevron{position:absolute;right:8px;top:calc(50% - 6px);width:12px;height:12px;color:var(--ink-3);pointer-events:none}.handoff-slot-control:has(select:disabled) .handoff-chevron{display:none}
 #handoff-provider{font-size:13px;color:#15172B;display:flex;gap:10px;margin-bottom:8px}#handoff-recommended{color:#15172B;font-weight:600}
-#handoff-source{margin:8px 0 0;font-size:13px}#handoff-source:empty{display:none}
+#handoff-source{margin-block-start:8px;margin-inline:var(--handoff-inset)}#handoff-source:empty{display:none}
+#handoff-source summary{line-height:inherit}
 #handoff-confirmation:not([hidden])~#departure:not([hidden]){margin-top:18px}
 #departure{display:flex;align-items:center;justify-content:center;text-align:center;min-height:52px}#departure-fields{display:block;font-size:13px;color:var(--ink-3);margin-top:8px;text-align:center;line-height:1.55}.hint{font-size:13px;color:#5F6275;line-height:1.55;margin-top:8px}
 #verification-hint{text-align:center}
