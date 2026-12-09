@@ -841,3 +841,61 @@ phase_ms 为理解、发现、查位，各耗时单位为毫秒。SNAPSHOT 和 S
 | `restaurant_source_facts` | 2 | 3596.5 | 15,371 | 1,024 | 6.7% |
 
 回执为 `l1-result.json`、`l2-result.json` 和 `l2-case-activity.json`。日志同时保留来源健康细分。工具脚本 SHA-256 为 `032c85af922306b203502f2fc1ed78dbba0f993bfc8b7d03502b66b77fabf8c9`。
+
+
+<a id="phase-3e-3b-2-r3-offline-20261209"></a>
+
+## 2026-12-09 · Phase 3e-3b-2 R3 离线验收
+
+基线 `1d4c410ca`，验收源码 `4ede6f4e806e23e18b4d8d60e47e6a97b50c220f`。真实供应商调用为 0。
+
+| 范围 | 离线证据 |
+| --- | --- |
+| Handoff | 三个视口核对同一确认单的圆角、分栏、退款单行和精简卡隐藏 Source。Plan 含所选金额时只显示价格口径。切换到其他金额时副文更新，无 Plan 才显示独立 Price。双语冲突在 Cancellation 标题旁提示，下面依次显示英文摘要和日文原文。单语只展示一句英文。 |
+| 点击前置校验 | 同一页面求值验证原节点签名、可见性、禁用状态、选项所有者与激活方式。回环 CDP 验证被替换的节点用一次页面求值拒绝，鼠标事件为 0。Cloudflare 运行时和 Executor 上限为 8 秒，仍服从外层剩余预算。 |
+| 模型输入 | 查位排除至少 80 个同站跨文档链接，保留翻月锚点、所选项和请求日期及人数。夹具 targets 从 57,841 降至 1,081 字符（98.1%）。伪造被过滤链接的操作仍被 Executor 拒绝。 |
+
+| 门禁 | 结果 |
+| --- | --- |
+| `check:worktree`、`typecheck`、`arch:check`、`build`、`git diff --check` | 通过 |
+| `npm test` | 2068/2068 |
+| `npm run test:browser:fixture` | Chromium 594/594，G6 160/160 |
+
+十张离线截图和门禁原始日志保存在 `.eval-artifacts/local/phase-3e-3b-2-r3-20261209/`。初轮全量单测中，旧 advance 夹具仍向模型索取现已滤除的导航链接。调整夹具保留拒绝该动作的 Executor 回归后复跑全绿。
+
+
+<a id="phase-3e-3b-2-r3-live-20261209"></a>
+
+## 2026-12-09 · Phase 3e-3b-2 R3 本机 Live 验收
+
+Live 源码 `4ede6f4e806e23e18b4d8d60e47e6a97b50c220f`。L1 固定门店 13320527，日期 2026-12-10 18:00 JST，4 人，两种引擎各 1 个浏览器会话及 45 秒上限，Google Places 调用为 0。L2 使用 LOCAL_CHROMIUM、Fixture 登录、回环服务和进程内 PGlite。三项均为来源只读，未访问订位表单或 keenway.app，未连接远端数据库。所有供应商浏览器会话均关闭。
+
+| L1 | 结论 | 首个 SNAPSHOT | CLICK_AUTHORITATIVE | 无尾斜杠人数请求 | browser_read_decide 输入 token |
+| --- | --- | ---: | --- | --- | --- |
+| Local | AVAILABLE，13.164 秒，1 个已核实的 18:00 / 4 人时段，无 failure code | 62 ms | 83 / 43 ms，均完成 | ADMITTED，选中 4 人，find_vacancy 200 返回 members=4 | 8,057 / 8,123 |
+| Cloudflare | 45.010 秒触发 BROWSER_ABORTED，未形成 Adapter 查位结论 | 11,158 ms | 4,854 ms，日期点击完成 | ADMITTED，随后在 OBSERVE_CONTROLS 阶段到达外层截止，未选中 4 人 | 8,057 |
+
+L1 使用 `deepseek-flash`、Browser Decision Prompt 29。相比旧观察 13,644 / 17,757，当前输入约 8.1K，按对应值少 40.9% / 54.3%。云端本次日期点击通过，未复现旧的 5 秒点击失败，云端 4 人流程仍未验通。
+
+L2 同一 Case 的 SEARCH、EDIT、REFRESH 全部为 RESULTS。SEARCH 出 3 张 2 人卡，EDIT 出 3 张 4 人卡。REFRESH 定向查 1 家并保留 3 张可浏览卡。L2 共开闭本地供应商会话 6 个，Google 请求均发生在 SEARCH，共 3 次。
+
+phase_ms 为理解、发现、查位，耗时单位为毫秒。SNAPSHOT 和 SESSION_OPEN 依次列次数／总时长／最大时长／失败次数。— 表示该字段未记录。
+
+| stage | total_s | failure_code | phase_ms 理解/发现/查位 | first_card_ms | batch_presented_ms | browser_session_ms | session_opens | session_open_ms | delivered | available | handoff_ready | google_reqs | SNAPSHOT | SESSION_OPEN | REJECTED | METHOD_INCOMPLETE |
+| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- | --- |
+| SEARCH | 95.672 | — | 3330/34174/58168 | 65277 | 95648 | 140865 | 3 | 446 | 3 | 3 | 3 | 3 | 27/1475/152/0 | 3/446/210/0 | — | NO_PROGRESS 1, ASYNC_RESULT_NOT_READY 1 |
+| EDIT | 52.848 | — | 2871/—/49976 | 20289 | 52824 | 99621 | 2 | 232 | 3 | 3 | 3 | 0 | 17/643/54/0 | 2/232/117/0 | — | ASYNC_RESULT_NOT_READY 1 |
+| REFRESH | 12.057 | — | —/—/12057 | 12044 | 12044 | 11925 | 1 | 93 | 3 | 3 | 3 | 0 | 4/157/45/0 | 1/93/93/0 | — | — |
+
+| purpose | calls | avg_ms | input_tokens | cached_tokens | cache_hit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `browser_read_decide` | 25 | 2549.8 | 317,465 | 147,968 | 46.6% |
+| `restaurant_agent_decide` | 10 | 3094.6 | 223,395 | 88,576 | 39.6% |
+| `restaurant_discovery_retrieval` | 1 | 1838 | 849 | 640 | 75.4% |
+| `restaurant_fact_judgment` | 7 | 1805.7 | 13,479 | 8,960 | 66.5% |
+| `restaurant_semantic_interpret` | 2 | 3047.5 | 15,420 | 14,976 | 97.1% |
+| `restaurant_source_facts` | 2 | 3353 | 15,367 | 1,024 | 6.7% |
+
+L2 的 390×844 真数据 Handoff 图未产出。截图脚本在移动视口尝试直接点折叠侧栏中的 Case，三次均超时。原内存 Case 随服务关闭，未重跑第二个 Live Case。离线复现确认先打开 `#menu` 可进入 Handoff，见 `mobile-capture-sidebar.log`。
+
+回执为 `l1-local-result.json`、`l1-cloudflare-result.json` 和 `l2-result.json`，均保存在 `.eval-artifacts/local/phase-3e-3b-2-r3-20261209/`。本次执行的工具脚本 SHA-256 为 `4e2c53f0c596b7882faa98537ba60ac8164aca8a33275fd39faee666155b7369`。
