@@ -87,6 +87,7 @@ export interface DiscoverySourcePack {
   staticResources: readonly BrowserReadNetworkRequestRule[];
   reviewedReads: readonly BrowserReadNetworkRequestRule[];
   reviewedOnlyPaths?: NonNullable<BrowserReadNetworkPolicy["reviewedOnlyPaths"]>;
+  prohibitedPaths?: NonNullable<BrowserReadNetworkPolicy["prohibitedPaths"]>;
   /** Recording-only public SPA document projections; never network admission. */
   publicDocumentRoutes?: readonly BrowserReadNetworkRequestRule[];
   skillPath?: string;
@@ -242,6 +243,7 @@ export const tabelogDiscoveryPack: DiscoverySourcePack = {
   meta: { id: "tabelog", capabilities: ["DISCOVERY", "FACTS", "AVAILABILITY"], reservationOnly: false, supportsGroups: false, supportsSameDay: true, basePriority: 30 },
   documentOrigins: ["https://tabelog.com"], staticResources: tabelogPublicReadNetworkPolicy.staticResources, reviewedReads: tabelogPublicReadNetworkPolicy.dynamicReads,
   reviewedOnlyPaths: tabelogPublicReadNetworkPolicy.reviewedOnlyPaths ?? [],
+  prohibitedPaths: tabelogPublicReadNetworkPolicy.prohibitedPaths ?? [],
   skillPath: "web-skills/tabelog/SKILL.md",
   availability: {
     provider: "TABELOG",
@@ -296,6 +298,7 @@ export const tabelogDiscoveryPack: DiscoverySourcePack = {
 export const tableCheckDiscoveryPack: DiscoverySourcePack = {
   meta: { id: "tablecheck", capabilities: ["DISCOVERY", "FACTS", "AVAILABILITY"], reservationOnly: true, supportsGroups: true, supportsSameDay: true, basePriority: 20 },
   documentOrigins: ["https://www.tablecheck.com"], staticResources: tableCheckPublicReadNetworkPolicy.staticResources, reviewedReads: tableCheckPublicReadNetworkPolicy.dynamicReads,
+  prohibitedPaths: tableCheckPublicReadNetworkPolicy.prohibitedPaths ?? [],
   publicDocumentRoutes: [{
     origin: "https://www.tablecheck.com", resourceTypes: ["document"],
     pathnamePattern: "^/(?:en|ja)/(?![0-9-]{10,}$)(?!(?:not-found|404|error|login|signin|account|checkout|payment|purchase|cancel|delete|confirm|booking|reserve|form|submit)$)[a-z0-9]+(?:-[a-z0-9]+)*$",
@@ -385,6 +388,7 @@ export function discoveryPackNetworkPolicy(packs: readonly DiscoverySourcePack[]
     retainedResources: packs.flatMap((pack) => pack.retainedResources ?? []),
     staticResources: packs.flatMap((pack) => pack.staticResources),
     dynamicReads: packs.flatMap((pack) => pack.reviewedReads),
+    prohibitedPaths: packs.flatMap(pack => pack.prohibitedPaths ?? []),
     reviewedOnlyPaths: packs.flatMap(pack => pack.reviewedOnlyPaths ?? []),
     genericPublicRead: true,
   };

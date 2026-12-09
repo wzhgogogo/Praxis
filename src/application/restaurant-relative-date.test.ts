@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { startWorkspaceFixture } from "../harness/workspace-fixture-server.js";
 import type { RestaurantSemanticProposal } from "../domains/restaurant/semantic-proposal.js";
 
 const referenceTime = "2026-11-24T10:00:00+09:00";
 const userId = "workspace-user";
+const archivedQualifiedWeekday = new Map((JSON.parse(readFileSync(new URL(
+  "../../.eval-artifacts/3c-unified-20261117/round-28-qualified-weekday/availability-observations.json", import.meta.url,
+), "utf8")).observations as Array<{ scenario: string; phase: string; persistedDate: string; availabilityDates: string[]; availabilityTimes: string[] }>).map(row => [row.scenario, row]));
 const initialMessage = "Find a table for two in Tokyo on 2026-11-25 at 18:00";
 const initial: RestaurantSemanticProposal = { schemaVersion: "4", facts: [
   { field: "TARGET", operation: "ASSERT", value: { kind: "TARGET", goal: "AVAILABILITY", query: "dinner in Tokyo", selectionScope: "OPEN_ENDED", goalBasis: { type: "BOOKING_WORDING", reason: "Explicit fixture table request", quotes: ["Find a table"] } } },
@@ -121,6 +125,13 @@ for (const row of cases) test(`Round28 ADR-0053 actual message and availability:
     await host.application.submitMessage({ userId, conversationId: prior.case.conversationId, expectedVersion: prior.case.taskVersion, requestId: "relative-edit", message: row.message });
     const view = await settled(created.case.caseId, 2);
     const calls = host.providerCalls.slice(before);
+    const archived = archivedQualifiedWeekday.get(row.name);
+    if (archived) {
+      assert.equal(view.case.phase, archived.phase);
+      assert.equal(view.restaurant.intentDraft?.date, archived.persistedDate);
+      assert.deepEqual([...new Set(calls.map(call => call.date))], archived.availabilityDates);
+      assert.deepEqual([...new Set(calls.map(call => call.timeWindow.earliest))], archived.availabilityTimes);
+    }
     const decisions = host.requests.filter(request => request.purpose === "restaurant_agent_decide").length - decisionsBefore;
     console.info(JSON.stringify({ mode: "OFFLINE_FAKE_MODEL_PGLITE", scenario: row.name, phase: view.case.phase, persistedDate: view.restaurant.intentDraft?.date, searchCalls: host.searches.length - searchBefore, decisionCalls: decisions, readHandleIdle: !view.restaurant.sourceReadContext?.handleId, availabilityDates: [...new Set(calls.map(call => call.date))], availabilityTimes: [...new Set(calls.map(call => call.timeWindow.earliest))], availabilityCalls: calls.length }));
     if ("unchanged" in row) {

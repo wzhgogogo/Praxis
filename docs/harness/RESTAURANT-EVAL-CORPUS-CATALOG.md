@@ -42,7 +42,8 @@
 | ID | 来源 | 场景摘要 | 核心考题与待修机制 | 状态 | 依据位置 |
 | --- | --- | --- | --- | --- | --- |
 | `3e-dev-01` | Phase 3c（2026-11-24 `4312` 走查） | 涩谷寿喜锅放题（多 HARD 条件） | 多 HARD 漏斗倒挂（先昂贵浏览器查位后核事实）、209s / 47 次模型调用耗尽预算、跨阶段未复用已绑定 Tabelog 页、`find more` 误 `END_READ` | `draft / not integrated` | Phase 3c 走查记录与 [Roadmap](../roadmap.md) |
-| `3e-dev-02` | Phase 3c（2026-11-22 `4312` 走查） | `authentic Japanese local food + vegan options + seafood-free options` | 饮食限制蕴含：8 家已证实纯素与地道日料门店因官网未字面写 `"seafood-free"`、且被编译成 `POSITIVE + HARD` 而全数误杀；必须配对安全反例 `3e-dev-02-safety`：**海鲜/贝类过敏或无交叉污染要求**（含 dashi 等隐性风险，必须保持 fail-closed 并提示向餐厅确认） | `draft / not integrated` | 2026-11-22 `4312` 走查记录 |
+| `3e-dev-02` | Phase 3c（2026-11-22 `4312` 走查） | `authentic Japanese local food + vegan options + seafood-free options` | 允许商家明确声明的非医疗饮食选项作严格蕴含，例如纯素选项支持不含海鲜，不支持无麸质或接待过敏客人。其他 HARD 条件仍需证据。 | Phase 3e-4 定向开发回归 | 2026-11-22 `4312` 走查记录 |
+| `3e-dev-02-safety` | Phase 3e-4 | shellfish allergy、celiac 与严禁交叉接触 | 方案 B。明确商家接待证据才标 Confirmed。共同厨房、交叉接触免责和普通无特定成分菜品不能确认过敏安全。已证实主营冲突拦截。有已核实来源可评估且无冲突时允许出卡，主卡、About 与 Handoff 均显示 Not verified 并请用户订位前向餐厅确认。 | Phase 3e-4 定向开发回归 | [测试记录](../history/TEST-LOG.md#phase-3e-4-20261210) |
 | `3e-dev-03` | Phase 2c 例 01 / 3a′ F5 | 赤羽串炸（Akabane kushikatsu） | Tabelog 英文地区菜单无直出地名，跨大区误选后反复搜索导致 500s 超时 | `exposed development` | [第二阶段签收](../reviews/PHASE-2-SIGNOFF-20261023.md#L69) |
 | `3e-dev-04` | Phase 3b `D02` | 中野炉端烧 6 人 18:00–20:00 + SOFT 英文菜单 | 宽时段 + 团体 + 分类引用 HARD + 多时段 5 B1 链接生成 | `exposed development` | `.eval-artifacts/phase3b/d01-d02-development-20261109/D02-pack.json` |
 | `3e-dev-05` | Phase 3b `D8` | 具名点店 `Specializing in Nodoguro Ginza Nakamata` 2 人 20:30 + 预订追问 | TableCheck 具名直达查位、B1 交接与条款连续性 | `exposed development` | `.eval-artifacts/phase3b/d8-direct-outlet-live-20261109/D8-pack.json` |
@@ -52,7 +53,7 @@
 | `3e-dev-09` / `3e-dev-09-false-positive` | Phase 3e | 仅限日本餐厅的越界拒答；配对误杀反例和日本非东京城市 | 拒绝明确要求日本以外餐厅的请求。订车、订票、酒店、通用闲聊等非餐厅请求一概拒答。保留日本境内的外国料理、含外国地名的店名以及大阪或京都等非东京城市请求。 | 本分支离线开发回归，真实模型待授权 | [结构化开发集](../../src/eval/restaurant/semantic/japan-scope-development.ts) |
 
 > [!NOTE]
-> `3e-dev-01` 与 `3e-dev-02`（含配对安全反例）以及 3e-dev-08 及其配对用例当前标为 `draft / not integrated`，按 [Eval Modules](../../src/eval/README.md) 规则暂不进入默认门禁。Phase 3e 正式接管运行前，需补齐机器可读 Case 定义、Runner/Scorer 接线及冻结 SHA。
+> `3e-dev-01` 与 `3e-dev-08` 及其配对用例当前标为 `draft / not integrated`，按 [Eval Modules](../../src/eval/README.md) 规则暂不进入默认门禁。Phase 3e 正式接管运行前，需补齐机器可读 Case 定义、Runner/Scorer 接线及冻结 SHA。
 
 ### 3e 性能回归基线
 

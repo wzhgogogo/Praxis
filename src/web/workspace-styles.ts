@@ -12,6 +12,7 @@ export const WORKSPACE_STYLES = `
   --ink: #15172B;
   --ink-3: #5F6275;
   --line: #E3E5EC;
+  --warn: #B45309;
   --fill: #F5F6F9;
   --brand: #3D5AFE;
   --surface: #fff;
@@ -2177,6 +2178,18 @@ h1,h2 {
   flex: none;
   color: #5F6275;
   font-weight: 500;
+}
+
+.condition-status.safety-status, .handoff-summary-value.safety-status {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.safety-notice {
+  margin: 0;
+  color: var(--warn);
+  font-size: 13px;
+  line-height: 1.45;
 }
 
 #revision-changes.only-added summary {

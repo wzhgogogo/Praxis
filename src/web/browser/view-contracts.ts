@@ -14,7 +14,7 @@ export interface Evidence {
   listedCoursePricesYen?:{amount:number;kind:string;quote:string;sourceUrl:string}[];
  };
 }
-export interface Condition {text:string;status:'MET'|'NOT_MET'|'NOT_CHECKED';strength:string;explanation?:string;evidenceIds:string[];sources:SourceQuote[]}
+export interface Condition {text:string;status:'MET'|'NOT_MET'|'NOT_CHECKED';strength:string;explanation?:string;requiresRestaurantConfirmation?:boolean;evidenceIds:string[];sources:SourceQuote[]}
 export interface Citation {text:string;url:string;readAt:string;sourceRow?:{id:string;header:string;value:string}}
 export interface Answer {status:'ANSWERED'|'NOT_STATED'|'OUT_OF_SCOPE'|'UNVERIFIED';answer?:string|null;confirmationRequired?:boolean;citations?:Citation[];checkedPages:{url:string;readAt:string}[]}
 export interface PageQuestion {requestId:string;question:string;candidateId:string;readRunId?:string;result?:Answer}

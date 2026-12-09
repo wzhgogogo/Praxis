@@ -261,7 +261,7 @@ test("a locality-cuisine UNKNOWN remains unverified while receiving authoritativ
     evidence: [{ ...sourceEvidence[0]!, claims: { restaurantTypeFacts: ["Tokyo regional cuisine restaurant"] } }],
   });
   assert.deepEqual(result.evidence, []);
-  assert.equal(calls[0]?.promptVersion, "15");
+  assert.equal(calls[0]?.promptVersion, "16");
   assert.match(calls[0]?.messages[0]?.content ?? "", /direct textual entailment/i);
   assert.match(calls[0]?.messages[0]?.content ?? "", /destination's native culinary context/i);
   assert.match(calls[0]?.messages[0]?.content ?? "", /broader national or destination-compatible cuisine does not establish that narrower condition/i);
@@ -432,4 +432,53 @@ test("a model fact judgment keeps one cited service scope and rejects mixed scop
   const unscopedConflict = outletConflict.evidence.find(item => item.provider === "MODEL_JUDGMENT" && item.claims.violatedNegativeCriteria !== undefined);
   assert.equal(scopedPositive?.claims.serviceScopeValue, "sushi");
   assert.equal(unscopedConflict?.claims.serviceScopeValue, undefined, "outlet conflict remains an outlet-level fact");
+});
+
+test("dietary support, conflicts and safety uncertainty preserve exact source and condition scope", async () => {
+  const examples = [
+    ["seafood-free options", "Vegan options", "SUPPORTED", "OTHER", "MET", false],
+    ["milk-free options", "Made without milk or gluten", "SUPPORTED", "OTHER", "MET", false],
+    ["seafood-free options", "No seafood used", "SUPPORTED", "OTHER", "MET", false],
+    ["vegan options", "No vegan options", "SUPPORTED", "OTHER", "NOT_CHECKED", false],
+    ["gluten-free options", "Gluten-free not offered", "SUPPORTED", "OTHER", "NOT_CHECKED", false],
+    ["celiac", "Gluten-free ramen available", "UNKNOWN", "SAFETY_ALLERGY", "NOT_CHECKED", true],
+    ["celiac", "We accommodate celiac disease and use separate equipment", "SUPPORTED", "SAFETY_ALLERGY", "MET", false],
+    ["celiac", "Ordinary wheat ramen", "CONFLICT", "SAFETY_ALLERGY", "NOT_MET", false],
+    ["private room", "Italian restaurant", "UNKNOWN", "OTHER", "NOT_CHECKED", false],
+  ] as const;
+  for (const [criterion, quote, outcome, scope, status, warning] of examples) {
+    const sourceUrl = "https://restaurant.example/menu";
+    const source: RestaurantReadEvidence = { ...sourceEvidence[0]!, provider: "RESTAURANT_WEBSITE", sourceUrl,
+      claims: { restaurantTypeFacts: [quote] }, sourceFieldQuotes: [{ field: "SOURCE_TEXT", quote, sourceUrl }] };
+    const request = { ...positiveIntent, criteria: [{ text: criterion, polarity: "POSITIVE" as const, strength: "HARD" as const }] };
+    const judge = new ModelRestaurantFactJudgment(model({ judgments: [{ criterion, outcome, scope, evidenceIds: [source.evidenceId] }] }));
+    const judged = await judge.judge({ candidate, intent: request, evidence: [source] });
+    const condition = assessRestaurantConditions(request, [source, ...judged.evidence])[0]!;
+    assert.equal(condition.status, status, quote);
+    assert.equal(Boolean(condition.requiresRestaurantConfirmation), warning, quote);
+    if (warning) {
+      assert.deepEqual(judged.evidence[0]?.claims.supportingEvidenceIds, [source.evidenceId]);
+      assert.equal(assessRestaurantConditions(request, judged.evidence)[0]?.requiresRestaurantConfirmation, undefined);
+    }
+  }
+});
+
+test("selecting only an accommodation statement cannot override a disclaimer on that merchant page", async () => {
+  const sourceUrl = "https://restaurant.example/menu";
+  const identity: RestaurantReadEvidence = { ...sourceEvidence[0]!, kind: "ENTITY_MATCH", evidenceId: "merchant-identity",
+    provider: "RESTAURANT_WEBSITE", sourceUrl, sourceEntityId: "merchant-a", entityMatch: { confidence: "HIGH", matchedBy: ["EXACT_PHONE"] } };
+  const statements = [{ id: "good", text: "We accommodate celiac disease." },
+    { id: "disclaimer", text: "We use a shared kitchen and cannot guarantee allergen-free meals." }];
+  const document = { id: "merchant-doc", identityEvidenceId: identity.evidenceId, candidateId: "a", statements,
+    sourceFieldQuotes: statements.map(statement => ({ field: "SOURCE_TEXT" as const, quote: statement.text, sourceUrl })) };
+  const request = { ...positiveIntent, criteria: [{ text: "celiac", polarity: "POSITIVE" as const, strength: "HARD" as const }] };
+  const judge = new ModelRestaurantFactJudgment(model({
+    sourceSelections: [{ documentId: document.id, statementIds: ["good"] }],
+    judgments: [{ criterion: "celiac", outcome: "SUPPORTED", scope: "SAFETY_ALLERGY", evidenceIds: [document.id] }],
+  }));
+  const result = await judge.judge({ candidate, intent: request, evidence: [identity], sourceDocuments: [document] });
+  const condition = assessRestaurantConditions(request, result.evidence)[0]!;
+  assert.equal(condition.status, "NOT_CHECKED");
+  assert.equal(condition.requiresRestaurantConfirmation, true);
+  assert.ok(result.evidence.every(e => !e.claims.verifiedHardCriteria));
 });

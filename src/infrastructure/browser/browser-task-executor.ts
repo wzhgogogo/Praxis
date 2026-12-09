@@ -95,6 +95,7 @@ export interface BrowserReadLimits {
 export interface BrowserTaskExecutorOptions extends BrowserReadLimits {
   /** One read-run owner may retain an anonymous session per source. */
   reuseSourceSessions?: boolean;
+  sessionLifetimeSignal?: AbortSignal;
   modelDecision?: BrowserReadActionDecisionPort;
   /** Bounds all browser work for an outlet across source fallback. */
   maxElapsedMsPerCandidate?: number;
@@ -369,6 +370,7 @@ export class BrowserTaskExecutor {
   private sessionSource: BrowserExecutionDiagnostic["source"] | undefined;
   private readonly parkedSessions = new Map<BrowserExecutionDiagnostic["source"], {session:BrowserSession;signal:AbortSignal|undefined;cleanup:(()=>void)|undefined;unsettled:boolean; responseScope?: object | undefined}>();
   private readonly startedSessions = new WeakSet<BrowserSession>();
+  private readonly retiredSessions = new Set<Promise<void>>();
   private session: BrowserSession | undefined;
   private sessionSignal: AbortSignal | undefined;
   private sessionAbortCleanup: (() => void) | undefined;
@@ -385,13 +387,24 @@ export class BrowserTaskExecutor {
   private providerLifecycleOpen = false;
   private observationRevision = 0;
   private pageUnsettled = false;
-  private readonly startedAt = Date.now();
+  private readonly initializedAt = Date.now();
+  private readonly discoveryScope = new AsyncLocalStorage<{ options: BrowserTaskExecutorOptions; startedAt: number }>();
+  private get options() { return this.discoveryScope.getStore()?.options ?? this.runOptions; }
+  private get startedAt() { return this.discoveryScope.getStore()?.startedAt ?? this.initializedAt; }
 
-  constructor(private readonly runtime: BrowserRuntime, private readonly options: BrowserTaskExecutorOptions) {
+  constructor(private readonly runtime: BrowserRuntime, private readonly runOptions: BrowserTaskExecutorOptions) {
+    const options = runOptions;
     for (const key of ["maxModelCallsPerCandidate", "maxModelCallsTotal", "maxOperationsPerCandidate", "maxAutomaticElapsedMs"] as const) {
       if (!Number.isSafeInteger(options[key]) || options[key] <= 0) throw new TypeError(`Explicit positive browser limit required: ${key}`);
     }
     this.budget = options.budget ?? { totalModelCalls: 0 };
+  }
+
+  /** Keep discovery budgets and callbacks local without moving the live session or its Guard callbacks. */
+  withDiscoveryScope<T>(limits: BrowserTaskExecutorOptions, read: () => Promise<T>): Promise<T> {
+    const options = { ...limits, reuseSourceSessions: this.runOptions.reuseSourceSessions === true,
+      ...(this.runOptions.sessionLifetimeSignal ? { sessionLifetimeSignal: this.runOptions.sessionLifetimeSignal } : {}) };
+    return this.discoveryScope.run({ options, startedAt: Date.now() }, read);
   }
 
   /** A source fallback for the same outlet shares its budget; a new outlet starts a new bounded unit. */
@@ -492,7 +505,7 @@ export class BrowserTaskExecutor {
         const dead = parked.session;
         parked.cleanup?.();
         parked = undefined;
-        void Promise.resolve().then(() => dead.close()).catch(() => undefined);
+        void this.retireSession(dead).catch(() => undefined);
       }
       this.session=parked?.session;this.sessionSignal=parked?.signal;this.sessionAbortCleanup=parked?.cleanup;
       this.pageUnsettled=parked?.unsettled??false;
@@ -531,12 +544,13 @@ export class BrowserTaskExecutor {
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     let timedOut = false;
     let rejectAbort: ((reason: BrowserRuntimeError) => void) | undefined;
+    const lifetimeSignal = this.options.sessionLifetimeSignal ?? signal;
     const sessionStarted = performance.now();
     this.record({ source, stage, event: "SESSION_OPENING", detail: "OPEN_SESSION" });
     const scope = {};
     this.activeResponseScope = scope;
     const opening = Promise.resolve().then(() => this.runtime.openSession({
-      signal,
+      signal: lifetimeSignal,
       ...(networkPolicy ? { networkPolicy } : {}),
       ...(isRateLimitedSource(source) ? {
         onResponseHeaders: (response) => {
@@ -580,8 +594,8 @@ export class BrowserTaskExecutor {
       if (timeoutHandle) clearTimeout(timeoutHandle);
       signal.removeEventListener("abort", onAbort);
     }
-    this.sessionSignal = signal;
-    if (signal.aborted) {
+    this.sessionSignal = lifetimeSignal;
+    if (signal.aborted || lifetimeSignal.aborted) {
       await session.close();
       throw new BrowserRuntimeError("BROWSER_ABORTED", "Browser session creation was aborted");
     }
@@ -598,11 +612,11 @@ export class BrowserTaskExecutor {
       else if (this.parkedSessions.get(source)?.session === session) {
         this.parkedSessions.get(source)?.cleanup?.();
         this.parkedSessions.delete(source);
-        void session.close().catch(()=>undefined);
+        void this.retireSession(session).catch(() => undefined);
       }
     };
-    signal.addEventListener("abort", onSessionAbort, { once: true });
-    this.sessionAbortCleanup = () => signal.removeEventListener("abort", onSessionAbort);
+    lifetimeSignal.addEventListener("abort", onSessionAbort, { once: true });
+    this.sessionAbortCleanup = () => lifetimeSignal.removeEventListener("abort", onSessionAbort);
     this.record({ source, stage, event: "SESSION_OPENED", detail: session.metadata.runtimeProvider,
       operationTiming: operationTiming("SESSION_OPEN", sessionStarted) });
     return session;
@@ -1316,7 +1330,14 @@ export class BrowserTaskExecutor {
     if (dead?.isClosed?.() !== true) return;
     // Acquisition can already belong to the successor candidate and provider.
     this.detachSession();
-    void Promise.resolve().then(() => dead.close()).catch(() => undefined);
+    void this.retireSession(dead).catch(() => undefined);
+  }
+
+  private retireSession(session: BrowserSession): Promise<void> {
+    const closing = Promise.resolve().then(() => session.close());
+    this.retiredSessions.add(closing);
+    void closing.then(() => this.retiredSessions.delete(closing), () => this.retiredSessions.delete(closing));
+    return closing;
   }
 
   async close(reason: BrowserExecutionReason = "EXECUTOR_CLOSED"): Promise<void> {
@@ -1333,7 +1354,7 @@ export class BrowserTaskExecutor {
     this.finishCandidate(outcome, reason);
     // The old session is detached before cleanup starts. A stuck browser close
     // cannot delay cancellation or attach its late completion to a new candidate.
-    const closing = Promise.resolve().then(() => session.close());
+    const closing = this.retireSession(session);
     if (reason === "RUNTIME_FAILURE" || reason === "PARENT_ABORTED" || reason === "DEADLINE_EXCEEDED") {
       void closing.catch(() => undefined);
       return;
@@ -1345,7 +1366,8 @@ export class BrowserTaskExecutor {
   async closeAll():Promise<void>{
     const parked=[...this.parkedSessions.values()];this.parkedSessions.clear();
     for(const item of parked)item.cleanup?.();
-    await Promise.all([this.close(),...parked.map(item=>item.session.close())]);
+    await Promise.all([this.close(), ...parked.map(item => item.session.close()),
+      ...[...this.retiredSessions].map(closing => closing.catch(() => undefined))]);
   }
 
   private disabledRequestedParty(input: BrowserSkillReadInput, observation: Observation, useSourceDateConfirmation = false): boolean {

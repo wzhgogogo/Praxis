@@ -50,7 +50,7 @@ export class LiveBrowserAvailability {
   readonly executionRoute = "GENERIC_BROWSER" as const;
   private readonly readRuns = new AsyncLocalStorage<{
     browserBudget: BrowserExecutionBudget; tableCheckEntryLedger: TableCheckEntryLedger;
-    namedQueries: ModelNamedSourceQuery; workers: [BrowserTaskExecutor?, BrowserTaskExecutor?]; scopeId?: string;
+    namedQueries: ModelNamedSourceQuery; workers: [BrowserTaskExecutor?, BrowserTaskExecutor?]; scopeId?: string; signal?: AbortSignal;
   }>();
   private readonly legacyRun: NonNullable<ReturnType<typeof this.readRuns.getStore>>;
   private readonly networkPolicy: BrowserReadNetworkPolicy | undefined;
@@ -89,15 +89,20 @@ export class LiveBrowserAvailability {
   }
 
   /** One invocation owns its sessions/ledger, including work after the Agent loop. */
-  async withReadRun<T>(read: () => Promise<T>, scopeId?: string, sharedBudget?: BrowserExecutionBudget): Promise<T> {
+  async withReadRun<T>(read: () => Promise<T>, scopeId?: string, signal?: AbortSignal, sharedBudget?: BrowserExecutionBudget): Promise<T> {
     const active = this.readRuns.getStore();
     if (active && (scopeId === undefined || active.scopeId === scopeId) && (!sharedBudget || active.browserBudget === sharedBudget)) return read();
     const browserBudget = sharedBudget ?? { totalModelCalls: 0, maxModelCalls: this.options.maxModelCallsTotal };
-    return this.readRuns.run({ browserBudget, ...(scopeId !== undefined ? { scopeId } : {}), tableCheckEntryLedger: new TableCheckEntryLedger(),
+    return this.readRuns.run({ browserBudget, signal: signal ?? new AbortController().signal, ...(scopeId !== undefined ? { scopeId } : {}), tableCheckEntryLedger: new TableCheckEntryLedger(),
       namedQueries: new ModelNamedSourceQuery(this.trackedModel, browserBudget), workers: [] }, async () => {
       this.beginReadRun();
       try { return await read(); } finally { await this.endReadRun(); }
     });
+  }
+
+  /** Standalone discovery cannot borrow a Case's worker. */
+  discoveryWorker(): BrowserTaskExecutor | undefined {
+    return this.readRuns.getStore()?.workers[0];
   }
 
   browserModelBudgetExhausted(): boolean {
@@ -154,7 +159,7 @@ export class LiveBrowserAvailability {
   }
 
   private createExecutor(reuseSourceSessions:boolean):BrowserTaskExecutor {
-    return new BrowserTaskExecutor(this.runtime, { reuseSourceSessions, maxAutomaticElapsedMs: this.options.maxAutomaticElapsedMs,
+    return new BrowserTaskExecutor(this.runtime, { reuseSourceSessions, ...(this.run.signal ? {sessionLifetimeSignal: this.run.signal} : {}), maxAutomaticElapsedMs: this.options.maxAutomaticElapsedMs,
       maxModelCallsPerCandidate: this.options.maxModelCallsPerCandidate,
       maxModelCallsTotal: this.options.maxModelCallsTotal,
       maxOperationsPerCandidate: this.options.maxOperationsPerCandidate,

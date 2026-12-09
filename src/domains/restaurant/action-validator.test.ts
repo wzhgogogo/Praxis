@@ -282,7 +282,7 @@ test("an open-ended result target rejects an early partial batch but records a s
   assert.deepEqual(transitioned.state.selectionSession?.resultBatchTarget, { candidateCount: 3, met: false });
 });
 
-test("a cited category UNKNOWN can be eligible without creating a verified-negative claim, while violations and safety UNKNOWN remain blocked", () => {
+test("a cited category UNKNOWN can be eligible without creating a verified-negative claim, while only cited safety uncertainty can be admitted", () => {
   const candidateId = "category-unknown";
   const base: RestaurantTaskState = {
     ...incompleteState, phase: "SEARCHING",
@@ -312,7 +312,24 @@ test("a cited category UNKNOWN can be eligible without creating a verified-negat
     schemaVersion: "3", target: { goal: "RECOMMENDATION", query: "restaurants", selectionScope: "OPEN_ENDED" }, area: { query: "Tokyo" },
     addCriteria: [{ text: "peanut contamination", polarity: "NEGATIVE", strength: "HARD" }],
   });
-  assert.equal(validateRestaurantAction(safety, { type: "PRESENT_RESULTS", candidateIds: [candidateId] }, now).status, "REJECTED");
+  const present = { type: "PRESENT_RESULTS" as const, candidateIds: [candidateId] };
+  assert.equal(validateRestaurantAction(safety, present, now).status, "REJECTED");
+  const medical = structuredClone(base);
+  medical.intentDraft!.criteria = [{ text: "celiac", polarity: "POSITIVE", strength: "HARD" }];
+  medical.readEvidence[3]!.claims = { safetyUnverifiedCriteria: ["celiac"], supportingEvidenceIds: ["raw-type"] };
+  assert.equal(validateRestaurantAction(medical, present, now).status, "ALLOWED");
+  medical.intentDraft!.criteria.push({ text: "private room", polarity: "POSITIVE", strength: "HARD" });
+  assert.equal(validateRestaurantAction(medical, present, now).status, "REJECTED");
+  medical.intentDraft!.criteria.pop();
+  medical.readEvidence.push({ ...medical.readEvidence[3]!, evidenceId: "conflict", claims: {
+    violatedHardCriteria: ["celiac"], supportingEvidenceIds: ["raw-type"],
+  } });
+  assert.equal(validateRestaurantAction(medical, present, now).status, "REJECTED");
+  medical.intentDraft = applyRestaurantIntentPatch(medical.intentDraft, {
+    schemaVersion: "3", target: { goal: "AVAILABILITY", query: "restaurant", selectionScope: "OPEN_ENDED" },
+    date: "2026-08-05", partySize: 2, timeWindow: { earliest: "19:00", latest: "19:00" },
+  });
+  assert.equal(validateRestaurantAction(medical, { type: "CHECK_AVAILABILITY", candidateIds: [candidateId] }, now).status, "REJECTED");
 });
 
 test("an unscheduled recommendation can present place facts without inventing opening hours", () => {

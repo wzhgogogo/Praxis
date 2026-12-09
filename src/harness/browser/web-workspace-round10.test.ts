@@ -2249,3 +2249,65 @@ test("Phase 3e-3b-2 Chromium: ordinary cancellation and price without a plan",{t
     assert.equal(await page.locator(".handoff-plan-note").count(),0);
   },true);
 });
+
+for (const [width, height] of [[1440, 900], [390, 844], [375, 812]] as const) {
+  test(`Phase 3e-4 Chromium ${width}: first card and Handoff show the safety warning while the second check is pending`,
+    { timeout: 30_000 }, async () => {
+    const output = process.env.KEENWAY_3E_4_VISUAL_OUTPUT;
+    await fixture({ staged: true, safetyCriterion: "celiac" }, async (page, host) => {
+      await page.setViewportSize({ width, height });
+      await signin(page);
+      const { view } = await createPlan(page, "Dinner in Tokyo with celiac disease", false);
+      await host.waitForCheck();
+      const projected = await host.application.getCase(userId, view.case.caseId);
+      const [id] = projected.restaurant.readyCandidateIds;
+      assert.ok(id);
+      assert.equal(projected.restaurant.presentedCandidateIds, undefined);
+      assert.equal(projected.restaurant.conditionStates?.[id]?.[0]?.requiresRestaurantConfirmation, true);
+      const assertWarning = async (section: string, left: string, right: string, axis: string, inset = 0) => {
+        const warning = page.locator(section + " .safety-notice");
+        await warning.waitFor();
+        assert.equal(await warning.textContent(), "Limited info online — please check with the restaurant before booking.");
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
+        const layout = await page.locator(section).evaluate((root, selectors) => {
+          const notice = root.querySelector(".safety-notice")!;
+          const range = document.createRange();
+          range.selectNodeContents(notice);
+          const lines = [...range.getClientRects()];
+          const bounds = document.querySelector(selectors.axis)!.getBoundingClientRect();
+          const label = root.querySelector(selectors.left)!.getBoundingClientRect();
+          const status = root.querySelector(selectors.right)!;
+          const value = status.getBoundingClientRect();
+          return { lines: lines.length, color: getComputedStyle(notice).color, font: getComputedStyle(notice).fontSize,
+            valueColor: getComputedStyle(status).color, valueWeight: getComputedStyle(status).fontWeight, text: status.textContent,
+            left: label.left - bounds.left, right: bounds.right - value.right,
+            noteLeft: notice.getBoundingClientRect().left - label.left,
+            overflow: document.documentElement.scrollWidth > innerWidth || lines.some(line => line.left < 0 || line.right > innerWidth) };
+        }, { left, right, axis });
+        assert.equal(layout.text, "Not verified");
+        assert.equal(layout.color, "rgb(180, 83, 9)");
+        assert.equal(layout.valueColor, layout.color);
+        assert.equal(layout.valueWeight, "600");
+        assert.equal(layout.font, "13px");
+        assert.ok(layout.lines >= 1 && layout.lines <= (width === 1440 ? 1 : 2), JSON.stringify(layout));
+        assert.equal(layout.overflow, false);
+        assert.ok(Math.abs(layout.left - inset) <= 1 && Math.abs(layout.right - inset) <= 1 && Math.abs(layout.noteLeft) <= 1, JSON.stringify(layout));
+      };
+      await assertWarning("#delivery-conditions", ".condition-name", ".condition-status", "#delivery-conditions");
+      await captureWorkspaceScreenshot(page, output, "safety-first-card-" + width);
+      await page.locator("#details-button").click();
+      await page.locator("#details .safety-notice").waitFor();
+      await page.locator("#details-back").click();
+      const caseResponse = await page.request.get(pathFor(view));
+      const visible: RestaurantCaseView = (await caseResponse.json()).view;
+      assert.ok(visible.restaurant.bookingHandoffs?.some(handoff => handoff.candidateId === id),
+        JSON.stringify({ phase: visible.case.phase, check: visible.restaurant.availabilityChecks[id], handoffs: visible.restaurant.bookingHandoffs }));
+      await page.locator("#choose").click();
+      assert.equal(await page.locator("#handoff").isVisible(), true, await page.locator("#error").textContent() ?? "");
+      await assertWarning("#handoff-safety", ".handoff-summary-label", ".handoff-summary-value", "#handoff-confirmation", 16);
+      assert.equal(await page.locator("#handoff-safety .safety-notice").count(), 1);
+      assert.ok(host.providerCalls.some(call => !call.completed), "second candidate remains pending through Handoff");
+      await captureWorkspaceScreenshot(page, output, "safety-handoff-" + width);
+    }, width < 820);
+  });
+}

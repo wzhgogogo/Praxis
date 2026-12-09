@@ -10,6 +10,11 @@ description: 为Praxis改动从合同和失效机制推导必要的功能与安�
 
 Test负责跨阶段行为覆盖、验证方法、检错有效性和故障关闭。质量维度、评分单位和验收门槛属于[Eval](../eval/SKILL.md)；当前产品合同、已运行证据和未覆盖项分别以链接的权威文档、[STATUS](../../STATUS.md)和[TEST-LOG](../../history/TEST-LOG.md)为准。
 
+
+## 离线与按需 Live
+
+日常改动使用离线门禁，包括纯 UI、文案和文档。涉及查位、会话、Prompt 或浏览器执行器时，只有取得用户明确授权后才可运行 `npm run verify:live:journey`。该脚本不进入默认测试或部署门禁。显式设置 `KEENWAY_ALLOW_LIVE_RESTAURANT_READ=1` 和 `KEENWAY_ALLOW_BROWSER_RUN=1`。默认 `--mode=all --engine=LOCAL_CHROMIUM`，可分跑 `l1` 或 `l2`。L2 使用回环 FIXTURE 鉴权、内存 PGlite 及下一东京日的只读查位。真实结果与离线检查分别归档。
+
 ## 验证投入与停止
 
 测试服务当前交付，长期遵循最小充分验证：先复用已有覆盖，只为当前承诺、可信的失效机制或关键安全不变量补缺口。优先在最早、成本最低且能区分对错的层验证；已有证据充分且相关实现未变时直接复用。没有具体失败依据，不因“可能更安全”、模块新增或总纲列有某维度就增加测试、排列组合或Eval轮次。

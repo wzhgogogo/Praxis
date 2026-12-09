@@ -31,6 +31,7 @@ import type {
   RestaurantReadExecutionMetadata,
   RestaurantTaskState,
 } from "../domains/restaurant/contracts.js";
+import { assessRestaurantConditions } from "../domains/restaurant/condition-states.js";
 import { distinctDiscoveryResultCandidateIds, restaurantCurrentFactEvidence, restaurantPresentationEvidenceIds } from "../domains/restaurant/read-assessment.js";
 import { restaurantIntentPatchHasChanges } from "../domains/restaurant/semantic-compiler.js";
 import { restaurantBookingTaskDefinition } from "../domains/restaurant/task-definition.js";
@@ -1464,7 +1465,7 @@ export class PersistentRestaurantAgentApplication {
       let summary: PilotProperties | undefined;
       let failureCode: string | undefined;
       try {
-        const result = await (questionDeadline ? read() : this.agentLoop.withReadRun(read, record.rootTaskId));
+        const result = await (questionDeadline ? read() : this.agentLoop.withReadRun(read, record.rootTaskId, runDeadlineSignal ?? handle.controller.signal));
         await this.notifyReadFinished(record.rootTaskId, result);
         failureCode = await this.appendAssistant(record, requestId);
         if (capture) summary = await this.project(record).then(capture).catch(() => undefined);
@@ -1519,7 +1520,7 @@ export class PersistentRestaurantAgentApplication {
       try {
         // The read callback publishes and meters the final view before the
         // enclosing browser scope closes. Completion still owns that cleanup.
-        await (questionDeadline ? read() : this.agentLoop.withReadRun(read, record.rootTaskId));
+        await (questionDeadline ? read() : this.agentLoop.withReadRun(read, record.rootTaskId, runDeadlineSignal ?? handle.controller.signal));
       } finally {
         this.readCompletions.delete(completion);
         try { handle.finish(); } finally { releaseBudget?.(); }
@@ -1706,8 +1707,14 @@ export class PersistentRestaurantAgentApplication {
       || item.event.type === "SEMANTIC_PROPOSAL_COMPILED" && restaurantIntentPatchHasChanges(item.event.patch));
     const requestEvents = events.slice(Math.max(0, requestStart));
     const checked = new Set(requestEvents.flatMap(item => item.event.type === "AVAILABILITY_CHECKED" ? item.event.request.candidateIds : []));
-    const qualifiedCandidateIds = state.candidates.filter(candidate => restaurantPresentationEvidenceIds(state, candidate.restaurant.id, this.clock.now().toISOString()) !== undefined).map(candidate => candidate.restaurant.id);
-    const readyCandidateIds=restaurantReadyCandidateIds(state,this.clock.now().toISOString(),qualifiedCandidateIds);
+    const now = this.clock.now().toISOString();
+    const qualifiedEvidence = new Map(state.candidates.flatMap(candidate => {
+      const id = candidate.restaurant.id;
+      const evidence = restaurantPresentationEvidenceIds(state, id, now);
+      return evidence ? [[id, evidence] as const] : [];
+    }));
+    const qualifiedCandidateIds = [...qualifiedEvidence.keys()];
+    const readyCandidateIds = restaurantReadyCandidateIds(state, now, qualifiedCandidateIds);
     const presentedCandidateIds=state.presentedResults?.candidateIds.filter(id=>namedOutletCandidateResolved(state,id));
     const readHandle=this.currentRead(record.rootTaskId);
     const semanticStart=readHandle?.semanticRequestId?events.findIndex(e=>e.id===this.userEventId(record.rootTaskId,readHandle.semanticRequestId!)):-1;
@@ -1723,6 +1730,14 @@ export class PersistentRestaurantAgentApplication {
       active: reading, now: this.clock.now().toISOString() });
     const canDisplayCandidates = state.phase !== "FAILED" || state.failure?.code !== "SEMANTIC_INTERPRETATION_FAILED";
     const draft = state.intentDraft;
+    const visibleIds = canDisplayCandidates && state.phase !== "NO_VERIFIED_RESULT"
+      ? [...new Set([...readyCandidateIds, ...presentedCandidateIds ?? []])] : [];
+    const conditionStates = draft && visibleIds.length ? Object.fromEntries(visibleIds.map(id => {
+      const saved = state.presentedResults?.conditionStates[id];
+      if (saved) return [id, structuredClone(saved)];
+      const admitted = qualifiedEvidence.get(id);
+      return [id, admitted ? assessRestaurantConditions(draft, restaurantCurrentFactEvidence(state, id), now, admitted) : []];
+    })) : undefined;
     const revisedTitle = workspaceRead.requirementRevision > 1 && draft ? [
       ...draft.criteria.map(criterion => `${criterion.polarity === "NEGATIVE" ? "No " : ""}${criterion.text}`),
       draft.area?.query, draft.date,
@@ -1808,7 +1823,8 @@ export class PersistentRestaurantAgentApplication {
         availabilityChecks: structuredClone(state.availabilityChecks),
         readEvidence: structuredClone(state.readEvidence),
         currentFactEvidence: state.candidates.flatMap(candidate => structuredClone(restaurantCurrentFactEvidence(state, candidate.restaurant.id))),
-        ...(canDisplayCandidates && state.phase !== "NO_VERIFIED_RESULT" && state.presentedResults ? { presentedCandidateIds: [...presentedCandidateIds!], conditionStates: structuredClone(Object.fromEntries(Object.entries(state.presentedResults.conditionStates).filter(([id])=>presentedCandidateIds!.includes(id)))) } : {}),
+        ...(canDisplayCandidates && state.phase !== "NO_VERIFIED_RESULT" && presentedCandidateIds ? { presentedCandidateIds } : {}),
+        ...(conditionStates ? { conditionStates } : {}),
         ...(state.selectionSession ? {
           viewedCandidateIds: [...state.selectionSession.viewedCandidateIds],
           shortlistCandidateIds: [...state.selectionSession.shortlistCandidateIds],

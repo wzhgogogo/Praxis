@@ -55,7 +55,7 @@ type PilotFixtureOptions = {
 };
 
 /** Uses the existing B1 source fixture and restaurant fixture candidates. No external transport exists. */
-export async function startWorkspaceFixture(options:{pilot?:boolean | PilotFixtureOptions;semanticProposal?:(message:string)=>RestaurantSemanticProposal|undefined;photoHttp?:PhotoHttpPort;photoGoogle?:GooglePhotoTransport;photoLongAddress?:boolean;revisionCuisine?:boolean;questionCitations?:boolean;naturalRecommendation?:boolean;matchReasons?:string[];staged?:boolean;multiSlot?:boolean|string[];visualHandoffPrices?:boolean;offerRevision?:string;cuisineDisagreement?:boolean|string;provider?:"TABELOG"|"TABLECHECK";cancellationConflict?:boolean;questions?:boolean|{beforeAnswer:(input:RestaurantPageQuestionRequest,signal:AbortSignal)=>Promise<void>;answer?:(input:RestaurantPageQuestionRequest)=>Promise<RestaurantPageAnswer>};inferredParty?:boolean;extraCandidates?:boolean;checkWholePool?:boolean;laterBatchFirstOnRevision?:boolean;cachedCrossSourceDuplicate?:boolean|{newCandidates:number;beforeDecision?:()=>Promise<void>};sourceValidityMs?:number;revisionScenario?:"structured"|"missing";outcome?:"empty"|"all-sources-failed"|"partial";continuation?:"pool"|"search";beerDiscoveryQuery?:string;discoveryCriterion?:string;beforeSemantic?:(message:string)=>Promise<void>;beforeSearch?:(signal:AbortSignal)=>Promise<void>;beforeReadCleanup?:()=>Promise<void>;semanticFailureMessage?:string;beforeAgentDecision?:()=>void;retryCheckedOnFindMore?:boolean;visitRefill?:boolean;visitPriority?:"single"|"pair"|"history"|"fallback";refreshOutcome?:"empty"|"failed"|"unsupported"}={}) {
+export async function startWorkspaceFixture(options:{pilot?:boolean | PilotFixtureOptions;semanticProposal?:(message:string)=>RestaurantSemanticProposal|undefined;photoHttp?:PhotoHttpPort;photoGoogle?:GooglePhotoTransport;photoLongAddress?:boolean;revisionCuisine?:boolean;questionCitations?:boolean;naturalRecommendation?:boolean;matchReasons?:string[];staged?:boolean;safetyCriterion?:string;multiSlot?:boolean|string[];visualHandoffPrices?:boolean;offerRevision?:string;cuisineDisagreement?:boolean|string;provider?:"TABELOG"|"TABLECHECK";cancellationConflict?:boolean;questions?:boolean|{beforeAnswer:(input:RestaurantPageQuestionRequest,signal:AbortSignal)=>Promise<void>;answer?:(input:RestaurantPageQuestionRequest)=>Promise<RestaurantPageAnswer>};inferredParty?:boolean;extraCandidates?:boolean;checkWholePool?:boolean;laterBatchFirstOnRevision?:boolean;cachedCrossSourceDuplicate?:boolean|{newCandidates:number;beforeDecision?:()=>Promise<void>};sourceValidityMs?:number;revisionScenario?:"structured"|"missing";outcome?:"empty"|"all-sources-failed"|"partial";continuation?:"pool"|"search";beerDiscoveryQuery?:string;discoveryCriterion?:string;beforeSemantic?:(message:string)=>Promise<void>;beforeSearch?:(signal:AbortSignal)=>Promise<void>;beforeReadCleanup?:()=>Promise<void>;semanticFailureMessage?:string;beforeAgentDecision?:()=>void;retryCheckedOnFindMore?:boolean;visitRefill?:boolean;visitPriority?:"single"|"pair"|"history"|"fallback";refreshOutcome?:"empty"|"failed"|"unsupported"}={}) {
   const raw=JSON.parse(await readFile(new URL("../domains/restaurant/fixtures/booking-handoff/source.json",import.meta.url),"utf8")) as {context:BookingHandoffContext;source:BookingHandoffSource};
   const pglite=await createMigratedTestDatabase(),database=new Database(pglite),clock=new FakeClock(raw.context.now);
   let held=options.staged??false,release:()=>void=()=>{},gate=Promise.resolve(),checkStarted:()=>void=()=>{};
@@ -134,6 +134,8 @@ export async function startWorkspaceFixture(options:{pilot?:boolean | PilotFixtu
         {field:"TIME_WINDOW",operation:"ASSERT",value:{kind:"TIME_WINDOW",earliest:"19:00",latest:"19:30",raw:"19:00"}},
         {field:"PARTY_SIZE",operation:"ASSERT",value:{kind:"PARTY_SIZE",value:options.inferredParty||options.visitRefill?4:2,source:options.inferredParty?"INFERRED_CLOSED_PARTY":"EXPLICIT"}},
         {field:"AREA",operation:"ASSERT",value:{kind:"AREA",query:"Tokyo"}},
+        ...(options.safetyCriterion ? [{field:"CRITERION" as const,operation:"ASSERT" as const,
+          value:{kind:"CRITERION" as const,text:options.safetyCriterion,polarity:"POSITIVE" as const,strength:"HARD" as const}}] : []),
       ]);
       body=options.semanticProposal?.(text)??{schemaVersion:"4",facts};
     } else if(request.purpose==="restaurant_agent_decide"){
@@ -237,13 +239,21 @@ export async function startWorkspaceFixture(options:{pilot?:boolean | PilotFixtu
         ...(priorityFailure?{failureCode:reasonCode}:unsupported?{failureCode:"ONLINE_AVAILABILITY_UNSUPPORTED"}:{}),entityMatch:priorityFailure
           ? {confidence:"LOW",matchedBy:[]} : {confidence:"HIGH",matchedBy:["SYNTHETIC_SAME_OUTLET"]},
         ...(options.revisionScenario||options.photoLongAddress?{priceFacts:{schemaVersion:"restaurant-price-facts@1" as const,listedCoursePricesYen:[{amount,kind:"MEAL" as const,meal:"DINNER" as const,tax:"INCLUDED" as const,quote:"Dinner course ¥"+amount,sourceUrl}]}}:{})},clock.now().toISOString());
+      if (options.safetyCriterion && result.offers.length) {
+        const fact = { evidenceId: "fixture-menu:"+id, kind:"RESTAURANT_FACT" as const, provider, candidateId:id,
+          sourceEntityId, sourceUrl, observedAt:clock.now().toISOString(), requestFingerprint:"workspace-fixture",
+          claims:{restaurantTypeFacts:["Sushi restaurant"]},
+          sourceFieldQuotes:[{field:"CATEGORY" as const,quote:"Sushi restaurant",sourceUrl}] };
+        result.evidence.push(fact, {...fact,evidenceId:"fixture-safety:"+id,provider:"MODEL_JUDGMENT",
+          claims:{safetyUnverifiedCriteria:[options.safetyCriterion],supportingEvidenceIds:[fact.evidenceId]}});
+      }
       if(options.cuisineDisagreement){
         const at=clock.now().toISOString(),placeId='fixture-place:'+id;
         result.evidence.push({evidenceId:'google-identity:'+id,kind:'ENTITY_MATCH',provider:'GOOGLE_PLACES',candidateId:id,sourceEntityId:placeId,observedAt:at,requestFingerprint:'fixture',claims:{},entityMatch:{confidence:'HIGH',matchedBy:['SYNTHETIC_SAME_OUTLET']}},
           {evidenceId:'google-category:'+id,kind:'RESTAURANT_FACT',provider:'GOOGLE_PLACES',candidateId:id,sourceEntityId:placeId,sourceUrl:'https://maps.google.com/?cid=123',observedAt:at,requestFingerprint:'fixture',claims:{restaurantTypeFacts:['cantonese restaurant','dim sum restaurant']}},
           {evidenceId:'source-category:'+id,kind:'RESTAURANT_FACT',provider,candidateId:id,sourceEntityId,sourceUrl,observedAt:at,requestFingerprint:'fixture',claims:{},sourceFieldQuotes:[{field:'CATEGORY',quote:typeof options.cuisineDisagreement==='string'?options.cuisineDisagreement:'Chinese, Dumpling, Izakaya',sourceUrl}]});
       }
-      const check={...result.check,sourceProvider:provider,requestFingerprint:restaurantAvailabilityRequestFingerprint(request),...(failed?{
+      const check={...result.check,...(options.safetyCriterion?{evidenceIds:result.evidence.map(e=>e.evidenceId)}:{}),sourceProvider:provider,requestFingerprint:restaurantAvailabilityRequestFingerprint(request),...(failed?{
         sourceAttempts:[{source:provider,outcome:"FAILED" as const,reasonCode}],
       }:{})};
       if(!result.offers.length){if(reserve){reserveUsed=true;clock.advance(readLimits.maxAutomaticBrowserMs-19_000);}call.completed=true;return {...result,availabilityChecks:{[id]:check},metadata:{provider:"FIXTURE" as const,route:"STRUCTURED_ADAPTER" as const,latencyMs:0}};}

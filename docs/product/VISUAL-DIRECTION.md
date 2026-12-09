@@ -18,8 +18,9 @@ Use this table as the design baseline for every Web view. Apply existing, explic
 | --- | --- |
 | Typography | Use locally served DM Sans via `--ui-font`. Body text is `15px`. Helper text, confirmation panels and capsules are `13px`. Main headings are `24px` and card titles are `20px`. |
 | Color | Surface `#fff`, secondary surface `--fill: #F5F6F9`, primary text `--ink: #15172B`, secondary text `--ink-3: #5F6275`, dividers `--line: #E3E5EC` and brand `--brand: #3D5AFE`. |
+| Safety warning | Use `--warn: #B45309` only for the unverified allergy or medical safety status and reminder. Keep the wording at `13px` with `1.45` line height. Use text color only, with no colored surface or border. |
 | Radius and spacing | White cards use `24px` radius and `padding: 16px`. Secondary pale-gray panels use `14px` radius and `padding: 14px 16px`. Divide groups with `.5px solid var(--line)`. |
-| Key-value tables | Use a single pair of alignment axes per card. Left labels use `var(--ink-3)` and weight `400`. Right values use `var(--ink)` and weight `600`. A single row must use the same value styling as its neighbors. |
+| Key-value tables | Use a single pair of alignment axes per card. Left labels use `var(--ink-3)` and weight `400`. Right values use `var(--ink)` and weight `600`. An unverified allergy or medical safety status uses the registered warning color and keeps weight `600`. |
 | Language | Translate foreign-language source text for the English-facing main card and confirmation panel. Keep untranslated source wording, such as Japanese cancellation text, inside the collapsed Source disclosure. |
 | Prohibitions | Approval is required for a new color, corner radius or font-weight exception. White capsules are reserved for interactive controls. |
 

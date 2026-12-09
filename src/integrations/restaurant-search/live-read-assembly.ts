@@ -19,7 +19,7 @@ import { GooglePlacesClient } from "../google/google-places-client.js";
 import { GooglePlacesRestaurantSearch } from "../google/google-places-restaurant-search.js";
 import { LiveBrowserAvailability, type LiveBrowserAvailabilityOptions } from "../restaurant-availability/live-browser-availability.js";
 import { composeNativeRestaurantRead } from "./native-read-composition.js";
-import { candidateAvailabilityPath, restaurantDiscoveryPacks, type DiscoverySourcePack } from "./source-packs.js";
+import { candidateAvailabilityPath, discoveryPackNetworkPolicy, restaurantDiscoveryPacks, type DiscoverySourcePack } from "./source-packs.js";
 import { TabelogBookingHandoffReader } from "../tabelog/tabelog-booking-handoff-reader.js";
 import { TableCheckBookingHandoffReader } from "../tablecheck/tablecheck-booking-handoff-reader.js";
 import { RestaurantBookingTerms } from "../restaurant-facts/booking-terms.js";
@@ -58,6 +58,12 @@ export function createLiveReadAssembly(config: LiveReadAssemblyConfig, transport
   const taskId = transports.currentTaskId ?? (() => undefined);
   const photos=new RestaurantDisplayPhotos(transports.googlePhotos,transports.photoHttp,now,taskId);
   const availabilityPacks = packs?.some(pack => pack.availability) ? packs : restaurantDiscoveryPacks;
+  const discoveryPacks = packs ?? restaurantDiscoveryPacks;
+  // Both phases use the same installed policy and dynamic-read rule ordering.
+  const guardedPacks = [...discoveryPacks, ...availabilityPacks.filter(pack =>
+    !discoveryPacks.some(discovery => discovery.meta.id === pack.meta.id))];
+  const sharedPolicy = transports.browser.readNetworkBoundaryCapability === "ISOLATED_CONTEXT"
+    ? discoveryPackNetworkPolicy(guardedPacks) : undefined;
   const sourceNames=new ObservedOutletNames(transports.browser,now);
   const tabelogHandoffs = new TabelogBookingHandoffReader(sourceNames.runtime, taskId, now);
   const tablecheckHandoffs = new TableCheckBookingHandoffReader(tabelogHandoffs.runtime, taskId, now);
@@ -78,7 +84,7 @@ export function createLiveReadAssembly(config: LiveReadAssemblyConfig, transport
     set maxModelCalls(value: number) { (runBudgets.getStore()?.budget ?? standaloneBudget).maxModelCalls = value; },
   };
   const google = new GooglePlacesRestaurantSearch(transports.google, now, config.maxDiscoveryCandidates, { maxRequests: config.maxGoogleRequests });
-  const native = composeNativeRestaurantRead(google, sourceNames.runtime, transports.model, browserBudget,
+  const native = composeNativeRestaurantRead(google, bookingLinks.runtime, transports.model, browserBudget,
     transports.onBrowserDiagnostic, evaluationLocation, now, {
       maxModelCallsPerCandidate: config.maxBrowserModelCallsPerCandidate,
       maxModelCallsTotal: config.maxBrowserModelCallsTotal,
@@ -91,7 +97,7 @@ export function createLiveReadAssembly(config: LiveReadAssemblyConfig, transport
       maxAutomaticElapsedMs: config.maxFactBrowserMs,
       maxElapsedMsPerCandidate: config.maxFactBrowserMs,
       maxElapsedMsPerProvider: config.maxFactProviderMs,
-    }, packs,sourceNames.categoryQuotes.bind(sourceNames),photos.observe);
+    }, packs,sourceNames.categoryQuotes.bind(sourceNames),photos.observe, () => sourceAvailability.discoveryWorker(), sharedPolicy);
   const terms = new RestaurantBookingTerms(native.questions, bookingLinks.readPrepared, taskId,
     transports.remainingModelCalls ?? (()=>undefined), now, config.maxAutomaticBrowserMs);
   const bookingHandoffs = {...bookingLinks,readPrepared:terms.readPrepared};
@@ -108,6 +114,7 @@ export function createLiveReadAssembly(config: LiveReadAssemblyConfig, transport
     maxElapsedMsPerProvider: config.maxProviderBrowserMs,
     maxAutomaticElapsedMs: config.maxAutomaticBrowserMs,
     packs: availabilityPacks,
+    ...(sharedPolicy ? { networkPolicy: sharedPolicy } : {}),
     ...(transports.onBrowserDiagnostic ? { onBrowserDiagnostic: transports.onBrowserDiagnostic } : {}),
     ...(transports.onTableCheckIdentityDiagnostic ? { onTableCheckIdentityDiagnostic: transports.onTableCheckIdentityDiagnostic } : {}),
     ...(transports.onTabelogIdentityDiagnostic ? { onTabelogIdentityDiagnostic: transports.onTabelogIdentityDiagnostic } : {}),
@@ -115,11 +122,11 @@ export function createLiveReadAssembly(config: LiveReadAssemblyConfig, transport
   });
   const availability = {
     executionRoute: sourceAvailability.executionRoute,
-    withReadRun: <T>(read: () => Promise<T>, scopeId?: string): Promise<T> => {
+    withReadRun: <T>(read: () => Promise<T>, scopeId?: string, signal?: AbortSignal): Promise<T> => {
       const active = runBudgets.getStore();
       if (active && (scopeId === undefined || active.scopeId === scopeId)) return read();
       const budget = newBudget();
-      return runBudgets.run({ budget, ...(scopeId !== undefined ? { scopeId } : {}) }, () => sourceAvailability.withReadRun(read, scopeId, budget));
+      return runBudgets.run({ budget, ...(scopeId !== undefined ? { scopeId } : {}) }, () => sourceAvailability.withReadRun(read, scopeId, signal, budget));
     },
     beginReadRun: () => sourceAvailability.beginReadRun(),
     endReadRun: () => sourceAvailability.endReadRun(),

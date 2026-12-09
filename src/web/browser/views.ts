@@ -92,7 +92,21 @@ export function renderSourceCategories(id:string){
  if(disagreement)for(const [label,source]of sources){const row=element('p',undefined,'source-category-row');row.append(link(label+' ↗',source.url),document.createTextNode(' '),element('span',[...source.terms.values()].slice(0,3).join(', ')));target.append(row);}
  target.hidden=!disagreement;
 }
-export function conditionRow(item:Condition){const row=element('div',undefined,'condition-row');row.append(element('span',displayTitle(item.text),'condition-name'),document.createTextNode(' '),element('span',({MET:'Confirmed',NOT_MET:'Not a match',NOT_CHECKED:'Unverified'})[item.status],'condition-status'+(item.status==='MET'?' confirmed':'')));return row;}
+const safetyNotice = 'Limited info online — please check with the restaurant before booking.';
+const needsRestaurantConfirmation = (condition: Condition) =>
+  condition.requiresRestaurantConfirmation === true && condition.status === 'NOT_CHECKED';
+
+export function conditionRow(item: Condition) {
+  const warning = needsRestaurantConfirmation(item);
+  const row = element('div', undefined, 'condition-row');
+  const status = warning ? 'Not verified' : { MET: 'Confirmed', NOT_MET: 'Not a match', NOT_CHECKED: 'Unverified' }[item.status];
+  row.append(element('span', displayTitle(item.text), 'condition-name'), document.createTextNode(' '),
+    element('span', status, 'condition-status' + (warning ? ' safety-status' : item.status === 'MET' ? ' confirmed' : '')));
+  if (!warning) return row;
+  const condition = element('div');
+  condition.append(row, element('p', safetyNotice, 'safety-notice'));
+  return condition;
+}
 export function renderDelivery(){
  const r=requireView().restaurant,id=state.ui.candidateId;
  const offers=freshOffers(id);
@@ -303,11 +317,14 @@ export function renderHandoff(){
     text('departure-title',parts[0]+' ↗');const fields=parts[1]||'';text('departure-fields',fields.charAt(0).toUpperCase()+fields.slice(1));
     $('departure').href=h.url;text('verification-hint',h.verificationHint==='Check date and guests'?'Check date and guests on the website':h.verificationHint||'');
   }
-  const signature=JSON.stringify([c.restaurant.id,h||null,price||null]);
+  const safety = (requireView().restaurant.conditionStates?.[c.restaurant.id] ?? [])
+    .filter(needsRestaurantConfirmation).map(item => displayTitle(item.text));
+  const signature=JSON.stringify([c.restaurant.id,h||null,price||null,safety]);
   if(signature!==state.handoffKey){
     state.handoffKey=signature;
     const confirmation=$('handoff-confirmation'),citations:SourceExcerpt[]=[];
     confirmation.querySelector('#handoff-terms')?.remove();
+    confirmation.querySelector('#handoff-safety')?.remove();
     confirmation.querySelector('#handoff-system-fee')?.remove();
     if(h){
       const terms=element('div',undefined,'handoff-section');terms.id='handoff-terms';
@@ -351,6 +368,17 @@ export function renderHandoff(){
         terms.append(cancellation);
       }
       if(terms.childElementCount)confirmation.append(terms);
+      if (safety.length) {
+        const section = element('div', undefined, 'handoff-section');
+        section.id = 'handoff-safety';
+        for (const label of safety) {
+          const status = row(label, 'Not verified');
+          status.lastElementChild?.classList.add('safety-status');
+          section.append(status);
+        }
+        section.append(element('p', safetyNotice, 'safety-notice'));
+        confirmation.append(section);
+      }
       if(h.platformFee){
         const fee=element('div',undefined,'handoff-section');fee.id='handoff-system-fee';
         const note=element('p','Refunded only if the restaurant cancels.','handoff-summary-note');

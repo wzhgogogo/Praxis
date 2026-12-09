@@ -1,10 +1,9 @@
-import { assessRestaurantConditions, priceCondition } from "./condition-states.js";
+import { assessRestaurantConditions, priceCondition, unverifiedSafetyEvidence } from "./condition-states.js";
 import { restaurantAvailabilityRequestFingerprint, type RestaurantTaskState } from "./contracts.js";
 import { completeRestaurantIntent, completeRestaurantSearchIntent } from "./intent-state.js";
 import { isDisplayFresh } from "./availability-freshness.js";
 import {namedOutletCandidateResolved,namedOutletCandidateCanInvestigate,namedOutletIdentityPrefix} from "./named-outlet-resolution.js";
 import type { RestaurantPageQuestionState } from "./page-question.js";
-import { acceptedPositiveHardEvidence } from "./positive-hard-evidence.js";
 
 /**
  * A pure, Domain-owned view of what the current read evidence proves and
@@ -76,11 +75,15 @@ export function restaurantCurrentFactEvidence(state: Readonly<RestaurantTaskStat
   });
 }
 
+function hardCriterionConflict(intent: NonNullable<ReturnType<typeof completeRestaurantSearchIntent>>,
+  facts: readonly RestaurantTaskState["readEvidence"][number][]) {
+  return intent.criteria.find(criterion => criterion.strength === "HARD" && facts.some(evidence =>
+    stringListClaim(evidence, criterion.polarity === "NEGATIVE" ? "violatedNegativeCriteria" : "violatedHardCriteria")
+      .some(value => normalized(value) === normalized(criterion.text))));
+}
+
 function hasCurrentHardConflict(state: Readonly<RestaurantTaskState>, candidateId: string, intent: NonNullable<ReturnType<typeof completeRestaurantSearchIntent>>): boolean {
-  const excluded = intent.criteria.filter((item) => item.polarity === "NEGATIVE" && item.strength === "HARD");
-  if (excluded.length === 0) return false;
-  return restaurantCurrentFactEvidence(state, candidateId).some((evidence) =>
-    stringListClaim(evidence, "violatedNegativeCriteria").some((value) => excluded.some((criterion) => normalized(value) === normalized(criterion.text))));
+  return hardCriterionConflict(intent, restaurantCurrentFactEvidence(state, candidateId)) !== undefined;
 }
 
 function presentationEvidenceIds(
@@ -129,38 +132,31 @@ function presentationEvidenceIds(
     state.availabilityChecks[candidateId]?.requestFingerprint === restaurantAvailabilityRequestFingerprint(currentBookingIntent);
   if (currentNoSlot) return { valid: false, reason: `Candidate ${candidateId} has an explicit no-matching-slot observation for the current request` };
   const verifyHardCriteria = (facts: RestaurantTaskState["readEvidence"]) => {
-    for (const criterion of assessRestaurantConditions(intent, facts).filter((item) => item.polarity === "POSITIVE" && item.strength === "HARD")) {
-      if (priceCondition(criterion.text, intent.budgetPerPerson)) {
-        if (criterion.status !== "MET") return `Candidate ${candidateId} lacks source-supported HARD price condition ${criterion.text}`;
-        continue;
+    // A verified outlet-level conflict cannot be erased by selecting a slot
+    // on a narrower public service range.
+    const conflict = hardCriterionConflict(intent, groundedCurrentFacts);
+    if (conflict) return conflict.polarity === "NEGATIVE"
+      ? `Candidate ${candidateId} violates negative criterion ${conflict.text}`
+      : `Candidate ${candidateId} violates HARD criterion ${conflict.text}`;
+    for (const criterion of assessRestaurantConditions(intent, facts, now).filter(item => item.strength === "HARD")) {
+      if (criterion.requiresRestaurantConfirmation) continue;
+      if (criterion.polarity === "POSITIVE") {
+        if (criterion.status === "MET") continue;
+        return priceCondition(criterion.text, intent.budgetPerPerson)
+          ? `Candidate ${candidateId} lacks source-supported HARD price condition ${criterion.text}`
+          : `Candidate ${candidateId} has no evidence for HARD criterion ${criterion.text}`;
       }
-      const meal = intent.timeWindow?.earliest && intent.timeWindow.earliest >= "17:00" ? "DINNER"
-        : intent.timeWindow?.latest && intent.timeWindow.latest <= "15:00" ? "LUNCH" : undefined;
-      const supported = acceptedPositiveHardEvidence(criterion.text, facts, now, meal);
-      if (!supported) return `Candidate ${candidateId} has no evidence for HARD criterion ${criterion.text}`;
-    }
-    for (const criterion of intent.criteria.filter((item) => item.polarity === "NEGATIVE" && item.strength === "HARD")) {
-    // A confirmed negative HARD conflict describes the outlet itself. A
-    // service-category selection can scope menu/slot support, but cannot
-    // erase that already evidenced restaurant-level exclusion.
-    const violated = groundedCurrentFacts.some((evidence) =>
-      stringListClaim(evidence, "violatedNegativeCriteria").some((value) => normalized(value) === normalized(criterion.text)),
-    );
-    if (violated) return `Candidate ${candidateId} violates negative criterion ${criterion.text}`;
-    const supported = facts.some((evidence) =>
-      stringListClaim(evidence, "verifiedNegativeCriteria").some((value) => normalized(value) === normalized(criterion.text)),
-    );
-    if (supported) continue;
-    // A cited category/type judgment may establish only that no violation is
-    // known. It is deliberately not a verified-negative claim, and every
-    // other negative HARD condition retains the original fail-closed gate.
-    const categoryUnknown = facts.some((evidence) =>
-      evidence.provider === "MODEL_JUDGMENT"
-      && stringListClaim(evidence, "supportingEvidenceIds").length > 0
-      && stringListClaim(evidence, "supportingEvidenceIds").every((id) => facts.some((source) => source.provider !== "MODEL_JUDGMENT" && source.evidenceId === id && stringListClaim(source, "restaurantTypeFacts").some((value) => value.trim().length > 0)))
-      && stringListClaim(evidence, "categoryUnknownNegativeCriteria").some((value) => normalized(value) === normalized(criterion.text)),
-    );
-    if (!categoryUnknown) return `Candidate ${candidateId} has no source fact supporting negative criterion ${criterion.text}`;
+      const supported = facts.some(evidence =>
+        stringListClaim(evidence, "verifiedNegativeCriteria").some(value => normalized(value) === normalized(criterion.text)));
+      if (supported) continue;
+      // A category UNKNOWN may establish that no violation was found, but
+      // cannot confirm the exclusion or relax another type of requirement.
+      const categoryUnknown = facts.some(evidence => evidence.provider === "MODEL_JUDGMENT"
+        && stringListClaim(evidence, "supportingEvidenceIds").length > 0
+        && stringListClaim(evidence, "supportingEvidenceIds").every(id => facts.some(source =>
+          source.provider !== "MODEL_JUDGMENT" && source.evidenceId === id && stringListClaim(source, "restaurantTypeFacts").some(value => value.trim().length > 0)))
+        && stringListClaim(evidence, "categoryUnknownNegativeCriteria").some(value => normalized(value) === normalized(criterion.text)));
+      if (!categoryUnknown) return `Candidate ${candidateId} has no source fact supporting negative criterion ${criterion.text}`;
     }
     return undefined;
   };
@@ -355,8 +351,8 @@ function discoveryBatchInvestigationBlockReason(state: Readonly<RestaurantTaskSt
     if (facts.status !== "COMPLETED" || !intent || !restaurantGoalRequiresAvailability(intent)) continue;
     const currentFacts = restaurantCurrentFactEvidence(state, candidateId);
     const positiveSupported = intent.criteria.filter((criterion) => criterion.polarity === "POSITIVE" && criterion.strength === "HARD")
-      .every((criterion) => currentFacts.some((evidence) => stringListClaim(evidence, "verifiedHardCriteria")
-        .some((value) => normalized(value) === normalized(criterion.text))));
+      .every(criterion => currentFacts.some(evidence => stringListClaim(evidence, "verifiedHardCriteria")
+        .some(value => normalized(value) === normalized(criterion.text))) || unverifiedSafetyEvidence(criterion.text, currentFacts).length > 0);
     if (positiveSupported && !hasCurrentHardConflict(state, candidateId, intent) && !state.availabilityChecks[candidateId]) {
       return `Discovery source ${sourceId} candidate ${candidateId} still needs its availability read before batch completion`;
     }
@@ -404,8 +400,8 @@ function currentDiscoveryBatchInvestigationBlockReason(state: Readonly<Restauran
     if (facts.status !== "COMPLETED" || !intent || !restaurantGoalRequiresAvailability(intent)) continue;
     const currentFacts = restaurantCurrentFactEvidence(state, candidateId);
     const positiveSupported = intent.criteria.filter((criterion) => criterion.polarity === "POSITIVE" && criterion.strength === "HARD")
-      .every((criterion) => currentFacts.some((evidence) => stringListClaim(evidence, "verifiedHardCriteria")
-        .some((value) => normalized(value) === normalized(criterion.text))));
+      .every(criterion => currentFacts.some(evidence => stringListClaim(evidence, "verifiedHardCriteria")
+        .some(value => normalized(value) === normalized(criterion.text))) || unverifiedSafetyEvidence(criterion.text, currentFacts).length > 0);
     if (positiveSupported && !hasCurrentHardConflict(state, candidateId, intent) && !state.availabilityChecks[candidateId]) {
       return `Discovery source ${currentBatch.sourceId} candidate ${candidateId} still needs its availability read before current-batch delivery`;
     }

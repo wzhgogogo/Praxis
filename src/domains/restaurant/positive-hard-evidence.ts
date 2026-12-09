@@ -9,6 +9,16 @@ export function outletNameSupportsHardCriterion(name: string, criterion: string)
   return Boolean(key) && (` ${normalize(name)} `).includes(` ${key} `);
 }
 
+/** An absence in a dish can support a restriction. An absent offering cannot. */
+export function deniesRestaurantOffering(text: string): boolean {
+  return /\bno\b[^.;,!?]{0,60}\b(?:options?|offerings?|available|offered|served|provided)\b|\bnot\s+(?:offered|available|served|provided|accommodated)\b|\b(?:cannot|can['’]t|unable to|do(?:es)? not)\s+(?:offer|serve|provide|accommodate)\b|提供していません|対応不可/i.test(text);
+}
+
+/** Default-order instructions are operational context rather than a direct offering citation. */
+export function isDefaultOrderInstruction(quote: RestaurantSourceFieldQuote): boolean {
+  return quote.field === "COURSE_DESCRIPTION" && /\bif no (?:choice|selection) is (?:specified|made)\b/i.test(quote.quote);
+}
+
 export interface PositiveHardSupport {
   evidenceIds: string[];
   sources: RestaurantSourceFieldQuote[];
@@ -48,7 +58,8 @@ export function positiveHardSourceSupport(criterion: string, source: RestaurantR
     && (q.field !== "NAME" || outletNameSupportsHardCriterion(q.quote, criterion))
     && (!["CATEGORY", "GOOGLE_TYPE"].includes(q.field) || categorySupports(criterion, q.quote))
     && (semanticJudgment || outletNameSupportsHardCriterion(q.quote, criterion))
-    && (q.field === "NAME" || !/\bno\b|\bnot\b|without|not offered|提供していません/i.test(q.quote))
+    && (q.field === "NAME" || !deniesRestaurantOffering(q.quote))
+    && !isDefaultOrderInstruction(q)
     && (!/course|menu|套餐|コース/i.test(criterion) || !meal || !q.meal || q.meal === "UNSPECIFIED" || q.meal === meal));
   // A selected prose record needs its observed field/region. In contrast,
   // structured provider type claims already passed the existing source rule;

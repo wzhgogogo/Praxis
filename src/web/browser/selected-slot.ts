@@ -45,8 +45,13 @@ export function reconcileSlot(){
  state.ui.reconfirmSlot=selected?.kind==='RECONFIRM';
  if(!state.ui.candidateId)return;
  state.ui.selectedSlot=selected?.kind==='SELECTED'?{dateTime:selected.dateTime,partySize:selected.partySize}:undefined;
- if(requireView().restaurant.progress.active&&!state.ui.reconfirmSlot)return;
  const id=state.ui.candidateId,fresh=freshOffers(id);
+ if(requireView().restaurant.progress.active&&!state.ui.reconfirmSlot){
+   // An already verified card can open while the remaining candidates are read.
+   const current = selected?.kind === 'SELECTED' ? projectSelection(selected, fresh) : undefined;
+   if(current?.offerId){state.ui.offerId=current.offerId;state.ui.reselectSlot=false;}
+   return;
+ }
  const chooseRefreshedTime=!selected&&fresh.length>0&&requireView().restaurant.availabilityChecks[id]?.slotRefresh===true;
  const choice=chooseRefreshedTime?{offerId:undefined,reselect:true}:projectSelection(selected,fresh);
  state.ui.offerId=choice.offerId??null;

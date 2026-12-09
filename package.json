@@ -26,6 +26,7 @@
     "test:probes": "KEENWAY_RUN_FROZEN_PROBES=1 node --import tsx --test src/infrastructure/postgres/postgres-runtime.test.ts",
     "dev": "node --env-file-if-exists=.env --import tsx src/server/local-web-server.ts",
     "eval:restaurant:semantic:deepseek": "node --env-file-if-exists=.env --import tsx src/eval/restaurant/semantic/runners/run-deepseek-regression.ts",
+    "verify:live:journey": "node --env-file-if-exists=.env --import tsx scripts/verify-live-journey.ts",
     "eval:restaurant:semantic:fixture": "node --import tsx src/eval/restaurant/semantic/runners/run-fixture.ts",
     "eval:restaurant:semantic:holdout:preflight": "node --import tsx src/eval/restaurant/semantic/runners/run-holdout-preflight.ts",
     "eval:restaurant:semantic:holdout:preflight:complete": "node --import tsx src/eval/restaurant/semantic/runners/run-holdout-preflight.ts --require-complete",

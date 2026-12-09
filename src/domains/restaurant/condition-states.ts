@@ -2,7 +2,7 @@ import { quotedPriceApplicability } from "./quoted-price-applicability.js";
 import policy from "./condition-policy.json" with { type: "json" };
 import type { RestaurantReadEvidence, RestaurantSearchIntent, RestaurantSourceFieldQuote } from "./contracts.js";
 import type { RestaurantQuotedCoursePrice } from "./price-facts.js";
-import { acceptedPositiveHardEvidence } from "./positive-hard-evidence.js";
+import { acceptedPositiveHardEvidence, deniesRestaurantOffering, isDefaultOrderInstruction } from "./positive-hard-evidence.js";
 
 export type RestaurantConditionStatus = "MET" | "NOT_MET" | "NOT_CHECKED";
 export interface RestaurantConditionState {
@@ -14,9 +14,24 @@ export interface RestaurantConditionState {
   explanation: string;
   evidenceIds: string[];
   sources: RestaurantSourceFieldQuote[];
+  requiresRestaurantConfirmation?: boolean;
 }
 export const RESTAURANT_CONDITION_STATES_SCHEMA = "restaurant-condition-states@3";
 const normalize = (value: string) => value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+
+export function unverifiedSafetyEvidence(criterion: string, facts: readonly RestaurantReadEvidence[], now?: string): RestaurantReadEvidence[] {
+  const current = (fact: RestaurantReadEvidence) => !now || [fact.expiresAt, fact.displayExpiresAt, fact.sourceExpiresAt]
+    .every(until => until === undefined || Date.parse(until) > Date.parse(now));
+  return facts.filter(fact => {
+    const names = fact.claims.safetyUnverifiedCriteria;
+    const ids = fact.claims.supportingEvidenceIds;
+    return fact.provider === "MODEL_JUDGMENT" && current(fact)
+      && Array.isArray(names) && names.some(name => typeof name === "string" && normalize(name) === normalize(criterion))
+      && Array.isArray(ids) && ids.length > 0 && ids.every(id => facts.some(source =>
+        source.evidenceId === id && source.candidateId === fact.candidateId && source.kind === "RESTAURANT_FACT"
+        && source.provider !== "MODEL_JUDGMENT" && current(source)));
+  });
+}
 
 /** No semantic strength inference: compare only a recognized numeric price condition. */
 export function priceCondition(text: string, budget?: RestaurantSearchIntent["budgetPerPerson"]): { amount: number; around: boolean } | undefined {
@@ -67,16 +82,18 @@ export function assessRestaurantConditions(intent: Pick<RestaurantSearchIntent, 
     const hardFacts = admittedFactIds ? facts.filter(f => admittedFactIds.includes(f.evidenceId)) : facts;
     const hardSupport = criterion.strength === "HARD" && criterion.polarity === "POSITIVE"
       ? acceptedPositiveHardEvidence(criterion.text, hardFacts, now, meal) : undefined;
-    if (criterion.strength === "HARD" && criterion.polarity === "POSITIVE" && !hardSupport) return base;
+
     const displayFacts = hardSupport ? hardFacts : facts;
     const matches = (key: string) => displayFacts.filter(fact => Array.isArray(fact.claims[key]) && (fact.claims[key] as string[]).some(text => normalize(text) === normalize(criterion.text)));
     const positive = matches("verifiedHardCriteria");
     const negative = matches("verifiedNegativeCriteria");
-    const conflicts = matches("violatedNegativeCriteria");
+    const conflicts = matches(criterion.polarity === "NEGATIVE" ? "violatedNegativeCriteria" : "violatedHardCriteria");
     const literal = matches("restaurantTypeFacts");
     const supported = criterion.polarity === "NEGATIVE" ? negative : [...positive, ...literal];
-    const contradicted = criterion.polarity === "NEGATIVE" ? [...conflicts, ...literal] : [];
-    const applicable = contradicted.length ? contradicted : supported;
+    const contradicted = criterion.polarity === "NEGATIVE" ? [...conflicts, ...literal] : conflicts;
+    const safety = criterion.strength === "HARD" ? unverifiedSafetyEvidence(criterion.text, hardFacts, now) : [];
+    if (criterion.strength === "HARD" && criterion.polarity === "POSITIVE" && !hardSupport && !contradicted.length && !safety.length) return base;
+    const applicable = contradicted.length ? contradicted : [...supported, ...safety];
     const sourceFacts = [...new Map(applicable.flatMap(fact => fact.provider === "MODEL_JUDGMENT"
       ? displayFacts.filter(source => source.provider !== "MODEL_JUDGMENT" && source.candidateId === fact.candidateId && Array.isArray(fact.claims.supportingEvidenceIds) && fact.claims.supportingEvidenceIds.includes(source.evidenceId)) : [fact]).map(fact => [fact.evidenceId, fact])).values()];
     const fieldQuotes: Array<RestaurantSourceFieldQuote & { evidenceId: string }> = sourceFacts.flatMap(fact => [
@@ -91,16 +108,21 @@ export function assessRestaurantConditions(intent: Pick<RestaurantSearchIntent, 
     const requestedCourseMeal = /course|menu|套餐|コース/i.test(criterion.text) ? meal : undefined;
     const accepted = fieldQuotes.filter(q => ["CATEGORY", "COURSE_TITLE", "COURSE_DESCRIPTION", "GOOGLE_TYPE"].includes(q.field)
       && (` ${literalText(q.quote)} `).includes(` ${key} `)
-      && !(criterion.polarity === "POSITIVE" && /\bno\b|\bnot\b|without|not offered|提供していません/i.test(q.quote))
+      && !(criterion.polarity === "POSITIVE" && (deniesRestaurantOffering(q.quote) || isDefaultOrderInstruction(q)))
       && (!requestedCourseMeal || !q.meal || q.meal === "UNSPECIFIED" || q.meal === requestedCourseMeal));
     const sources = accepted;
-    if (accepted.length) {
+    if (accepted.length && (!safety.length || contradicted.length || hardSupport || negative.length)) {
       const meals = [...new Set(accepted.map(q => q.meal).filter(q => q && q !== "UNSPECIFIED"))];
       return { ...base, status: contradicted.length ? "NOT_MET" : "MET", evidenceIds: [...new Set([...applicable.map(e => e.evidenceId), ...accepted.map(q => q.evidenceId)])], sources,
         explanation: `Merchant source fields support this restaurant offering${meals.length ? `, limited to ${meals.join("/")} where stated` : ""}. Requested-time course availability has not been verified.` };
     }
+    if (conflicts.length) return { ...base, status: "NOT_MET", evidenceIds: conflicts.map(fact => fact.evidenceId), sources: fieldQuotes,
+      explanation: "Current source evidence contradicts this condition." };
     if (hardSupport) return { ...base, status: "MET", evidenceIds: hardSupport.evidenceIds, sources: hardSupport.sources,
       explanation: `Based on ${hardSupport.basis.join("; ")}. Requested-time course availability has not been verified.` };
+    if (safety.length) return { ...base, requiresRestaurantConfirmation: true,
+      evidenceIds: [...new Set(safety.flatMap(fact => [fact.evidenceId, ...(fact.claims.supportingEvidenceIds as string[])]))],
+      sources: fieldQuotes, explanation: "The assessed sources do not verify that the restaurant can accommodate this safety requirement." };
     const weak: RestaurantSourceFieldQuote[] = fieldQuotes.length ? fieldQuotes : sourceFacts.flatMap(fact => fact.sourceUrl && Array.isArray(fact.claims.restaurantTypeFacts)
       ? (fact.claims.restaurantTypeFacts as string[]).map(quote => ({ field: "SOURCE_TEXT" as const, quote, sourceUrl: fact.sourceUrl!, evidenceId: fact.evidenceId })) : []);
     return { ...base, evidenceIds: [...new Set([...applicable.map(e => e.evidenceId), ...weak.slice(0, 3).flatMap(q => q.evidenceId ? [q.evidenceId] : [])])], sources: weak.slice(0, 3).map(({ field, quote, sourceUrl, meal, evidenceId }) => ({ field, quote, sourceUrl, ...(evidenceId ? { evidenceId } : {}), ...(meal ? { meal } : {}) })),

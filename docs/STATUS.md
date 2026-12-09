@@ -1,8 +1,8 @@
 # Praxis 当前状态
 
 - Status: Accepted
-- Last updated: 2026-12-08
-- 当前基线：Phase 3d 收尾完成，检查点 `checkpoint/phase3d-closeout-20261201`，代码验收基线 `877f2f84e`。
+- Last updated: 2026-12-10
+- 当前发布基线：`main@f2585823d`，已包含 Phase 3e-3b-3 与三篇公开攻略。
 - 阅读入口：[文档索引](INDEX.md) · [路线图](roadmap.md) · [用户流程](product/USER-FLOWS.md)
 
 ## 交付范围
@@ -19,7 +19,11 @@
 
 ### Live Cloud 部署与手工实测
 
-日本餐厅预约攻略已上线。匿名首页底部链接到攻略，sitemap 包含首页、隐私政策和攻略，robots.txt 公布 sitemap。发布源码 `96a023156`。[公开攻略](https://keenway.app/guides/book-restaurants-in-japan) · [验收记录](history/TEST-LOG.md#japan-dining-guide-20261208)
+公开 Guides 目录已上线，收录日本餐厅订位、团体亲子、无麸质与纯素三篇。首页入口、三篇攻略和公开抓取在对应发布批次通过验证。[Guides](https://keenway.app/guides) · [验收记录](history/TEST-LOG.md#japan-dining-guides-20261209)
+
+Phase 3e-3b-2 的任务验收基线记录了约 162 秒的云端观察。本仓库 R3 的本机 Chromium 同类记录为 SEARCH 95.672 秒、EDIT 52.848 秒、REFRESH 12.057 秒，合计 160.577 秒。云端观察的逐阶段原始遥测未附在本次任务单中。[R3 分层记录](history/TEST-LOG.md#phase-3e-3b-2-r3-live-20261209)
+
+Phase 3e-3b-3 的前端设计 Token、刷新反馈、光标基线和切卡回到刷新态已经发布。[Web 验收](history/TEST-LOG.md#phase-3e-3b-3-web-ux-20261209)
 
 2026-12-01 用户在 Keenway 线上确认 Google OAuth 和邮箱验证码 + Turnstile 登录通过，端到端只读搜索可交付卡片，桌面滚动与距离标签显示符合预期。[Keenway](https://keenway.app)
 
@@ -27,19 +31,11 @@
 
 ## 下一阶段
 
-**Phase 3e · 运行与只读质量验证**。[路线图](roadmap.md)
+Phase 3e-1 至 3e-3b-3 已合入并发布，包括失败重试、日本范围门禁、两路查位、访次复用和 Handoff 打磨。[已发布的切片](roadmap.md#phase-3e--运行与只读质量验证)
 
-- Phase 3e-1 分支已实现两卡止损、原生发现上限、回环 CDP 采样合并、首卡就绪打点和失败恢复。离线结果见 [Phase 3e-1 验证](history/TEST-LOG.md#phase-3e-1-20261207)。主线及线上验收仍以本页上文的已部署检查点为准。
-- Phase 3e-1.1 热修已通过离线验证，待独立审查。覆盖 TableCheck B1、语义失败后的恢复和致谢、读取计量及 DeepSeek 外部取消。[热修验证](history/TEST-LOG.md#phase-3e-1-1-20261207)
-- Phase 3e-2 日本餐厅范围门禁和 47 都道府县目录已完成离线与 DeepSeek 验收，用户确认合入发布。来源线上可用性留待独立验收。[验证记录](history/TEST-LOG.md#phase-3e-2-20261207)
-- Phase 3e-3a 分支实现两路并行查位、过期卡单店刷新和访次 EDIT 复用。复审收口覆盖卡片重试、模型补搜条件、条款新鲜度和 worker 会话复用。[初次验证](history/TEST-LOG.md#phase-3e-3a-20261208) · [收口验证](history/TEST-LOG.md#phase-3e-3a-followup-20261208)
-- Phase 3e-3a.1 热修增加 Tabelog 已核实门店页直达，将原生发现单源预算提高到 60 秒，并优化访次修改首批和工作区显示。已合入 main，30 秒目标待上线后验证。[热修验证](history/TEST-LOG.md#phase-3e-3a-1-20261208) · [当前批、来源与登录页复审](history/TEST-LOG.md#phase-3e-3a-1-review-20261208)
-- Phase 3e-3b.1 分支调整跨批会话、Tabelog 发现时限及刷新收尾，稳定三个模型请求的缓存前缀，并收口 Guide、追加条件和 Handoff 排版。线上耗时与缓存命中率待独立验收。[开发记录](history/DEVLOG.md#phase-3e-3b-1-20261208)
-- Phase 3e-4 在 Prompt 瘦身时处理 Gold5 中既有的禁烟条件和两处检索描述残留。[路线图](roadmap.md#phase-3e-4)
-- 独立容器内入口探针 `source-connectivity-probe.js 3` 尚未单独执行和归档。
-- 端到端延迟优化覆盖 `source: OTHER` 的 91 秒超时、已有 2 张可交付卡时继续查第 3 张的止损策略，以及跨洋 CDP 的观察密度。渐进交付的首卡耗时 `firstCardMs` 埋点随之验证。
-- 补齐 `FAILED`（`OTHER_FAILURE`）的重试入口与模型瞬时网络故障处理。
-- 规模化 Live Read-only 和 Controlled Live-write 仍待独立验收。
+Phase 3e-4 为本地待复核切片。语义瘦身、Gold5、Round 28、饮食安全提示、发现会话复用与按需 Live 脚本的各层验收见项目记录。[Phase 3e-4 验收](history/TEST-LOG.md#phase-3e-4-20261210)
+
+后续依次是 3e-5 日期区间、3e-6 多 HARD 与模型底座提速、3e-7 浏览器执行校验、3e-8 哨兵与正式基线。容器探针、长尾只读查位和 G1 补测在 3e-8 汇总。规模化 Live Read-only 和 Controlled Live-write 仍各自验收。[后续路线图](roadmap.md#phase-3e-5--连续日期)
 
 ## 历史
 

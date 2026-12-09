@@ -197,10 +197,10 @@ export class RestaurantAgentLoopCoordinator {
   async run(taskId: string, signal?: AbortSignal, readDeadlineAt?: Date, userSelection?: UserBookingSelectionRequest): Promise<RestaurantAgentLoopResult> {
     const initial = await this.runtime.snapshot(taskId);
     if (initial.domainState.pageQuestion && !initial.domainState.pageQuestion.result) return this.runPageQuestion(initial, signal, readDeadlineAt);
-    return this.withReadRun(() => this.runWithinReadBudget(initial, signal, readDeadlineAt, userSelection), taskId);
+    return this.withReadRun(() => this.runWithinReadBudget(initial, signal, readDeadlineAt, userSelection), taskId, signal);
   }
 
-  withReadRun<T>(read: () => Promise<T>, taskId?: string): Promise<T> { return this.router.withReadRun(read, taskId); }
+  withReadRun<T>(read: () => Promise<T>, taskId?: string, signal?: AbortSignal): Promise<T> { return this.router.withReadRun(read, taskId, signal); }
 
   /** One ordinary validated action for a code-bound displayed-outlet question. */
   private async runPageQuestion(initial: TaskSnapshot<RestaurantTaskState, RestaurantOutcome>, parentSignal?: AbortSignal, readDeadlineAt?: Date): Promise<RestaurantAgentLoopResult> {

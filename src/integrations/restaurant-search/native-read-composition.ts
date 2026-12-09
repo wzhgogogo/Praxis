@@ -2,10 +2,10 @@ import type { RestaurantFactPageObserver } from "../restaurant-facts/fact-source
 import { RestaurantPageQuestionReader } from "../restaurant-facts/page-question-reader.js";
 import { pageQuestionRuntime } from "../restaurant-facts/page-question-read-budget.js";
 import {ModelDiscoveryRetrievalPlanner} from "./discovery-retrieval-planner.js";
-import type { BrowserTaskExecutorOptions } from "../../infrastructure/browser/browser-task-executor.js";
+import type { BrowserTaskExecutor, BrowserTaskExecutorOptions } from "../../infrastructure/browser/browser-task-executor.js";
 import type { ModelGateway } from "../../core/model/contracts.js";
 import type { BrowserExecutionBudget, BrowserExecutionDiagnostic } from "../../infrastructure/browser/browser-task-executor.js";
-import type { BrowserRuntime } from "../../infrastructure/browser/browser-runtime.js";
+import type { BrowserReadNetworkPolicy, BrowserRuntime } from "../../infrastructure/browser/browser-runtime.js";
 import { ModelBrowserReadActionDecision } from "../../infrastructure/browser/browser-action-decision.js";
 import { GooglePlacesRestaurantSearch } from "../google/google-places-restaurant-search.js";
 import { composeLiveRestaurantFactRead } from "../restaurant-facts/live-restaurant-facts.js";
@@ -28,9 +28,12 @@ export function composeNativeRestaurantRead(
   packs?: readonly DiscoverySourcePack[],
   categoryQuotes?: (e: import("../../domains/restaurant/contracts.js").RestaurantReadEvidence)=>string[],
   onSourcePage?: RestaurantFactPageObserver,
+  discoveryWorker?: () => BrowserTaskExecutor | undefined,
+  sharedPolicy?: BrowserReadNetworkPolicy,
 ) {
   const selectedPacks = packs ?? restaurantDiscoveryPacks;
   const networkPolicy = runtime.readNetworkBoundaryCapability === "ISOLATED_CONTEXT" ? discoveryPackNetworkPolicy(selectedPacks) : undefined;
+  const factJudgment = new ModelRestaurantFactJudgment(model, now, categoryQuotes);
   const questions = new RestaurantPageQuestionReader(model, (observe, scopedBudget, scopedModel = model, visits, beforeRead) => {
     const observed:RestaurantFactPageObserver=page=>{observe(page);onSourcePage?.(page);};
     const browser = visits||beforeRead ? pageQuestionRuntime(runtime, visits, beforeRead) : runtime;
@@ -41,8 +44,8 @@ export function composeNativeRestaurantRead(
     );
   }, now, nativeDiscoveryLimits.maxAutomaticElapsedMs ?? 500_000, browserBudget);
   return {
-    questions,
-    search: new NativeRestaurantSearch(runtime, google, new ModelDiscoveryRetrievalPlanner(model,browserBudget), now, evaluationLocation, new ModelBrowserReadActionDecision(model), browserBudget, onBrowserDiagnostic, nativeDiscoveryLimits, networkPolicy, selectedPacks),
+    questions, factJudgment,
+    search: new NativeRestaurantSearch(runtime, google, new ModelDiscoveryRetrievalPlanner(model,browserBudget), now, evaluationLocation, new ModelBrowserReadActionDecision(model), browserBudget, onBrowserDiagnostic, nativeDiscoveryLimits, networkPolicy, selectedPacks, discoveryWorker, sharedPolicy),
     facts: questions.facts,
   };
 }

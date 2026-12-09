@@ -40,7 +40,7 @@ export interface RestaurantAvailabilityPort {
   browserModelBudgetExhausted?(): boolean;
   beginReadRun?(): void;
   endReadRun?(): void | Promise<void>;
-  withReadRun?<T>(read: () => Promise<T>, scopeId?: string): Promise<T>;
+  withReadRun?<T>(read: () => Promise<T>, scopeId?: string, signal?: AbortSignal): Promise<T>;
   withReadWorker?<T>(index: 0 | 1, read: () => Promise<T>): Promise<T>;
   check(request: RestaurantAvailabilityRequest, signal: AbortSignal, readRunId?: string): Promise<RestaurantAvailabilityRead>;
 }
@@ -310,11 +310,11 @@ export class RestaurantExecutionRouter {
 
   async endReadRun(): Promise<void> { await this.availability.endReadRun?.(); }
 
-  async withReadRun<T>(read: () => Promise<T>, scopeId?: string): Promise<T> {
+  async withReadRun<T>(read: () => Promise<T>, scopeId?: string, signal?: AbortSignal): Promise<T> {
     const active = this.readScopes.getStore();
     if (active && (scopeId === undefined || active === scopeId)) return read();
     return this.readScopes.run(scopeId ?? Symbol("restaurant-read"), async () => {
-      if (this.availability.withReadRun) return this.availability.withReadRun(read, scopeId);
+      if (this.availability.withReadRun) return this.availability.withReadRun(read, scopeId, signal);
       this.beginReadRun();
       try { return await read(); } finally { await this.endReadRun(); }
     });

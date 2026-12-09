@@ -10,6 +10,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
 
+import type { BrowserExecutionDiagnostic } from "../../../infrastructure/browser/browser-task-executor.js";
 import type { BrowserReadNetworkObservation } from "../../../infrastructure/browser/browser-runtime.js";
 import type { ModelGateway, ModelRequest, ModelResponse } from "../../../core/model/contracts.js";
 import { RestaurantExecutionRouter } from "../../../application/restaurant-execution-router.js";
@@ -194,7 +195,7 @@ class H001NativeModel implements ModelGateway {
   }
 }
 
-async function runScenario(scenario: SourceScenario, options: { postAvailabilityDiscovery?: boolean; availabilityFirst?: boolean; bareReserveLink?: boolean; guardedDiscoverySubmit?: boolean; packs?: readonly DiscoverySourcePack[]; areaQuery?: string; decisionCapture?: ReturnType<typeof createHybridDecisionCapture>; failSecondBrowserCall?: boolean; repeatCheckedAvailability?: boolean; unresolvedLocation?: boolean; advancingClock?: boolean;
+async function runScenario(scenario: SourceScenario, options: { postAvailabilityDiscovery?: boolean; availabilityFirst?: boolean; bareReserveLink?: boolean; guardedDiscoverySubmit?: boolean; packs?: readonly DiscoverySourcePack[]; areaQuery?: string; decisionCapture?: ReturnType<typeof createHybridDecisionCapture>; failSecondBrowserCall?: boolean; repeatCheckedAvailability?: boolean; unresolvedLocation?: boolean; advancingClock?: boolean; captureReuseHandoff?: boolean;
   regionalFixture?: { region: string; city: string; point: typeof center; address: string } } = {}) {
   const startedAt = Date.now();
   const frozen = (await loadFrozenLiveCases(RESTAURANT_READ_DEVELOPMENT_CASE_PATH)).find((item) => item.id === "h001")!;
@@ -264,6 +265,11 @@ async function runScenario(scenario: SourceScenario, options: { postAvailability
             const courses = page.text.split("\n").filter(line => /\bcourse\b/iu.test(line) && !page.html.includes(line));
             return { ...page, html: page.html + courses.map(line => `<p>${line.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</p>`).join("") };
           }
+          if (options.captureReuseHandoff && /\/100\/$/.test(page.url)) {
+            return { ...page, responses: [{ url: "https://tabelog.com/en/booking/calendar/find_vacancy?rst_id=100&svd=20260819&svps=2", status: 200,
+              observedAt: reference.toISOString(), sequence: 1, body: { base_date: { year: 2026, month: 8, day: 19 }, members: 2,
+                selection: [{ time: "19:00", url: "/en/booking/form_course/new?rcd=100&member=2&visit_date=20260819&visit_time=1900" }] } }] };
+          }
           if (scenario !== "TABELOG_CONTINUES" && scenario !== "TABELOG_NEUTRAL_REGION_RECOVERS") return page;
           if (page.url !== "https://tabelog.com/tokyo/A1304/A130401/100/") return page;
           return { ...page, responses: [{ url: "https://tabelog.com/en/booking/calendar/find_vacancy?rst_id=100&svd=20260819&svps=2", status: 200,
@@ -283,10 +289,12 @@ async function runScenario(scenario: SourceScenario, options: { postAvailability
       return sequence;
     }, options.decisionCapture?.snapshotSink,
   ) };
+  const taskId = `native-h001:${scenario}`;
   const native = createLiveReadAssembly({ ...LIVE_READ_DEBUG_INVESTIGATION_BUDGET,
     ...(scenario === "F5_PENDING_CORRECTION" ? {maxAgentSteps: 6} : {}),
     packs: options.packs ?? [tabelogDiscoveryPack, tableCheckDiscoveryPack] }, {
     google: googleClient, browser, model: gateway, clock: { now: () => reference },
+    currentTaskId: () => taskId,
     onBrowserDiagnostic: diagnostic => { browserTrace.push({ sequence: ++browserTraceSequence, at: reference.toISOString(), kind: "EXECUTOR_DIAGNOSTIC", detail: diagnostic }); },
   });
   const { availability, browserBudget, google } = native;
@@ -304,7 +312,6 @@ async function runScenario(scenario: SourceScenario, options: { postAvailability
     }
     return result;
   };
-  const taskId = `native-h001:${scenario}`;
   let clockTicks = 0;
   const composition = createHybridReadComposition({ taskId, runId: `run:${taskId}`, clock: { now: () => options.advancingClock ? new Date(reference.valueOf() + clockTicks++) : reference },
     model: gateway, ...native,
@@ -314,7 +321,14 @@ async function runScenario(scenario: SourceScenario, options: { postAvailability
     referenceTime: frozen.reference_time, timezone: "Asia/Tokyo" });
   const loop = await composition.coordinator.run(taskId);
   const snapshot = composition.runtime.snapshot(taskId);
-  const readRunId = `${snapshot.runId}:investigation:${snapshot.domainState.investigationRevision}`;
+  const state = snapshot.domainState;
+  const readRunId = `${snapshot.runId}:investigation:${state.investigationRevision}`;
+  const handoffView = { case: { rootTaskId: taskId }, restaurant: {
+    intentDraft: state.intentDraft, readEvidence: state.readEvidence, candidates: state.candidates,
+    availability: state.availability, availabilityChecks: state.availabilityChecks,
+  } } as RestaurantCaseView;
+  const preparedHandoffs = options.captureReuseHandoff ? native.bookingHandoffs.readPrepared(handoffView) : [];
+
   const decisionCaptureResult = await options.decisionCapture?.finish();
   const artifact = {
     schemaVersion: "1", mode: "SYNTHETIC_CONTROL", status: "SUCCEEDED", stage: "AGENT_LOOP", caseId: "h001", runId: snapshot.runId,
@@ -343,11 +357,11 @@ async function runScenario(scenario: SourceScenario, options: { postAvailability
     const directory = resolve(".eval-artifacts", process.env.KEENWAY_NATIVE_STAGE2_ARTIFACT_DIR ?? "h001-native-stage2-20260929-review2-final");
     await writeFile(resolve(directory, executionPath.replace(".execution.json", ".evaluation.json")), JSON.stringify(evaluation, null, 2), { flag: "wx" });
   }
-  return { regionalSearch:native.search, postAvailabilityDiscovery, callsBeforeDiscovery, networkRequests, semantic, loop, state: snapshot.domainState, navigations, sessionsOpened, navigationSessionIds, closedSessionIds, googleCalls, model, evaluation, trajectories: composition.trajectories.steps, elapsedMs: Date.now() - startedAt, artifact };
+  return { regionalSearch:native.search, postAvailabilityDiscovery, callsBeforeDiscovery, networkRequests, preparedHandoffs, semantic, loop, state: snapshot.domainState, navigations, sessionsOpened, navigationSessionIds, closedSessionIds, googleCalls, model, evaluation, trajectories: composition.trajectories.steps, elapsedMs: Date.now() - startedAt, artifact };
 }
 
 test("H001 native first batch presents three source-bound Tabelog results without TableCheck", async () => {
-  const result = await runScenario("TABELOG_DELIVERS", { packs: restaurantDiscoveryPacks });
+  const result = await runScenario("TABELOG_DELIVERS", { packs: restaurantDiscoveryPacks, captureReuseHandoff: true });
   assert.equal(result.semantic.status, "PROPOSED");
   assert.equal(result.state.presentedResults?.candidateIds.length, 3, JSON.stringify({ phase: result.state.phase, failure: result.state.failure,
     candidates: result.state.candidates.map((item) => item.restaurant.id), checks: result.state.availabilityChecks,
@@ -357,6 +371,18 @@ test("H001 native first batch presents three source-bound Tabelog results withou
   assert.deepEqual(result.state.searchContinuation?.discoveryPlan?.entries.map((entry) => entry.sourceId), ["tabelog", "google-places", "tablecheck"], "the production composition retains the full three-pack plan while the first pack delivers");
   assert.equal(new Set(result.navigations.slice(0, 4).map((_url, index) => result.navigationSessionIds[index])).size, 1,
     "a healthy Tabelog list and its three details share one browser session");
+  const trace = result.artifact.sourceTrace.browserTrace.filter(row => row.kind === "EXECUTOR_DIAGNOSTIC")
+    .map(row => row.detail as BrowserExecutionDiagnostic);
+  const discovery = trace.find(row => row.stage === "DISCOVERY" && row.event === "SESSION_OPENED");
+  const firstAvailabilityNavigation = result.navigations.findLastIndex(url => url.endsWith("/100/"));
+  assert.ok(firstAvailabilityNavigation >= 4, JSON.stringify(result.navigations));
+  assert.ok(discovery?.sessionRef);
+  assert.equal(result.navigationSessionIds[firstAvailabilityNavigation], result.navigationSessionIds[0],
+    "first availability worker reuses the healthy discovery context");
+  assert.equal(trace.filter(row => row.event === "SESSION_OPENED" && row.sessionRef === discovery.sessionRef).length, 1);
+  assert.deepEqual([...new Set(result.closedSessionIds)].sort(), [...new Set(result.sessionsOpened)].sort());
+  const handoff = result.preparedHandoffs.find(item => item.source.candidateId.endsWith("/100"));
+  assert.match(handoff?.source.url ?? "", /rcd=100&member=2&visit_date=20260819&visit_time=1900/);
   assert.deepEqual(result.googleCalls.map((item) => item.query), ["Shibuya", "omakase Shibuya"]);
   assert.ok(result.state.readEvidence.some(item => item.kind === "DISCOVERY" && item.provider === "TABELOG" && Array.isArray(item.claims.sourceCategories) && item.claims.sourceCategories.includes("Sushi")));
   const observed = result.trajectories.find(step => step.decisionContext?.candidates.length)?.decisionContext;

@@ -35,9 +35,9 @@ test("Semantic requests share exact system bytes across drafts, dates, viewing c
   const requests = gateway.calls.map(request => request.messages);
   const system = buildRestaurantSemanticInterpreterSystemPrompt();
   for (const messages of requests) assert.deepEqual(Buffer.from(messages[0]!.content),Buffer.from(system));
-  assert.match(system,/Viewing context identifies/);
-  assert.match(system,/relativeOffsetDays 2/);
-  assert.match(system,/relative-date correction must include DATE/);
+  assert.match(system,/Viewing context resolves/);
+  assert.match(system,/"relativeOffsetDays":2/);
+  assert.match(system,/Emit DATE when determined by the message/);
   assert.doesNotMatch(system,/2026-08-06|Current outlet|prior completion was invalid/);
   assert.notEqual(requests[0]![1]!.content, requests[1]![1]!.content);
   assert.match(requests[1]![1]!.content, /2026-08-06T12:00:00\+09:00/);
@@ -91,11 +91,11 @@ test("Semantic Interpreter sends the proposal schema and separates user data fro
   assert.equal(gateway.calls.length, 1);
   const request = gateway.calls[0]!;
   assert.equal(request.purpose, "restaurant_semantic_interpret");
-  assert.equal(request.promptVersion, "v31");
-  assert.match(request.messages[0]!.content, /even when no visit date or time is given/);
-  assert.match(request.messages[0]!.content, /neither a visit date\/time nor booking wording/);
-  assert.match(request.messages[0]!.content, /keep its AVAILABILITY goal without re-emitting TARGET/);
-  assert.match(request.messages[0]!.content, /Every descriptive qualifier in a condition must correspond to words the user actually supplied/);
+  assert.equal(request.promptVersion, "v32");
+  assert.match(request.messages[0]!.content, /even with missing visit inputs/);
+  assert.match(request.messages[0]!.content, /Without visit date\/time or booking wording/);
+  assert.match(request.messages[0]!.content, /Filling missing visit inputs keeps the existing goal/);
+  assert.match(request.messages[0]!.content, /Preserve every relevant qualifier with no invented attributes/);
   assert.deepEqual(request.outputSchema, {
     name: "restaurant-semantic-proposal",
     version: "5",
@@ -107,14 +107,14 @@ test("Semantic Interpreter sends the proposal schema and separates user data fro
   assert.equal(request.maxOutputTokens, 5_000);
   assert.deepEqual(request.messages.map((message) => message.role), ["system", "user"]);
   assert.ok(request.messages[1]!.content.includes("2026-08-05T09:00:00+09:00"));
-  assert.match(request.messages[0]!.content, /code, not you, materializes relative dates and times/);
-  assert.match(request.messages[0]!.content, /Flexibility does not\s+erase the preference it qualifies/i);
-  assert.match(request.messages[0]!.content, /retain the condition with SOFT strength/i);
-  assert.match(request.messages[0]!.content, /Preserve numeric direction and strictness independently of strength/);
-  assert.match(request.messages[0]!.content, /Do not turn a negative exclusion into an unstated positive prerequisite/);
-  assert.match(request.messages[0]!.content, /Do not add implementation details or associated amenities/);
-  assert.match(request.messages[0]!.content, /\{"kind":"DATE","value":"YYYY-MM-DD","raw":"the user expression"\}/);
-  assert.match(request.messages[0]!.content, /\{"kind":"TIME_WINDOW","earliest":"HH:mm","latest":"HH:mm","raw":"7 PM"\}/);
+  assert.match(request.messages[0]!.content, /Code resolves relative dates and times/);
+  assert.match(request.messages[0]!.content, /SOFT for negotiable, preferred or approximate conditions/i);
+  assert.match(request.messages[0]!.content, /Apply modifiers locally/i);
+  assert.match(request.messages[0]!.content, /A soft ceiling is still a ceiling/);
+  assert.match(request.messages[0]!.content, /Use NEGATIVE for an exclusion/);
+  assert.match(request.messages[0]!.content, /no invented attributes, categories, amenities/);
+  assert.match(request.messages[0]!.content, /\{"kind":"DATE","value":"YYYY-MM-DD","raw":"..."\}/);
+  assert.match(request.messages[0]!.content, /Exact time has equal earliest\/latest HH:mm/);
   assert.match(request.messages[0]!.content, /\{"kind":"TIME_WINDOW","daypart":"AFTERNOON","relativeDay":"TODAY","raw":"this afternoon"\}/);
   assert.ok(request.messages[1]!.content.includes(JSON.stringify({ partySize: 2 })));
   assert.ok(!request.messages[0]!.content.includes("Make it three."));
@@ -188,8 +188,8 @@ test("named outlet survives supplemental visit inputs and goal changes while exp
     }
   }
   // Fixture transport proves these instructions reach the model; model compliance is a later real-model eval.
-  assert.match(gateway.calls[1]!.messages[0]!.content, /A delivery-goal change alone must not replace the named outlet/);
-  assert.match(gateway.calls[1]!.messages[0]!.content, /replace or withdraw it only when the current user message explicitly requests that change/);
+  assert.match(gateway.calls[1]!.messages[0]!.content, /Keep an existing SPECIFIC_OUTLET name and scope across edits/);
+  assert.match(gateway.calls[1]!.messages[0]!.content, /unless the user requests a different outlet or other options/);
 });
 
 test("Semantic Interpreter rejects a structurally valid-looking state patch", async () => {
@@ -229,13 +229,13 @@ test("closed-party and open-group proposals stay distinct through the semantic b
     assert.deepEqual(compileRestaurantSemanticProposal(closed.proposal), { status: "COMPILED", patch: { schemaVersion: "3", partySize: 2, partySizeSource: "INFERRED_CLOSED_PARTY" } });
   }
   const prompt = closedGateway.calls[0]?.messages[0]?.content ?? "";
-  assert.match(prompt, /closed participant set/i);
-  assert.match(prompt, /singular counterpart contributes one/i);
-  assert.match(prompt, /open social group/i);
-  assert.match(prompt, /Do not substitute\s+an average or customary group size/i);
+  assert.match(prompt, /exactly identified participants/i);
+  assert.match(prompt, /including speaker and singular counterpart/i);
+  assert.match(prompt, /Omit for open groups/i);
+  assert.match(prompt, /customary sizes or unspecified additional attendees/i);
   assert.doesNotMatch(prompt, /first-date request is a clear two-person/i);
-  assert.match(prompt, /do not add\s+"suitable for"/i);
-  assert.match(prompt, /paraphrase cannot change the strength determined from the\s+original user meaning/i);
+  assert.match(prompt, /“suitable for” framing/i);
+  assert.match(prompt, /Apply modifiers locally/i);
 
   const openGateway = new QueuedGateway([response(JSON.stringify({ schemaVersion: "5", scope: "IN_SCOPE", scopeReason: null, facts: [] }))]);
   const open = await new RestaurantSemanticInterpreter(openGateway).interpret({
