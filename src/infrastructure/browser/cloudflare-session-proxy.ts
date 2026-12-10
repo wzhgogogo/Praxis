@@ -6,7 +6,8 @@ type Methods=Required<Pick<BrowserSession,RemoteMethod>>;
 /** One remote CDP connection per worker. Fatal Playwright assertions never enter the HTTP host. */
 export class IsolatedCloudflareSession implements BrowserSession {
  private readonly worker:Worker;private sequence=0;private failure:BrowserRuntimeError|undefined;private state:RemoteState={closed:false,entries:[]};
- private closing: Promise<void> | undefined;
+ private cleanup: Promise<void> | undefined;
+ private shutdownFinished: (() => void) | undefined;
  private latestClickId: number | undefined;
  private submitFailureStage: RemoteState['submitFailureStage'];
  private readonly pending=new Map<number,{resolve:(value:unknown)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}>();
@@ -17,32 +18,71 @@ export class IsolatedCloudflareSession implements BrowserSession {
   this.worker=new Worker(bootstrap,{eval:true,execArgv:[],workerData:{...config,record:!!record,observeResponseHeaders:!!onResponseHeaders,source,module:new URL(source?'./cloudflare-browser-worker.ts':'./cloudflare-browser-worker.js',import.meta.url).href,...(source?{tsx:import.meta.resolve('tsx/esm/api')}:{})}});
   this.ready=new Promise<void>((resolve,reject)=>{const timer=setTimeout(()=>this.fail(new BrowserRuntimeError('BROWSER_TIMEOUT','Remote browser initialization timed out')),config.timeoutMs+5000);this.worker.once('error',error=>{clearTimeout(timer);reject(new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser worker failed',browserTransportError(error)));});this.worker.once('exit',()=>{clearTimeout(timer);if(!this.metadata)reject(this.failure??new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser worker exited'));});
    this.worker.on('message',(message:Reply)=>{
+    if (message.kind === 'shutdown-complete') { this.shutdownFinished?.(); return; }
+    if (message.kind === 'record') {
+      void Promise.resolve().then(() => record?.(message.value)).then(
+        () => this.worker.postMessage({kind:'recorded',id:message.id}),
+        () => this.worker.postMessage({kind:'recorded',id:message.id,failed:true}),
+      );
+      return;
+    }
     if(this.failure)return;
+    if (message.kind === 'closed') {
+      this.state = {...message.state,closed:true};
+      this.submitFailureStage = this.state.submitFailureStage;
+      void this.fail(new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser session closed'),1000);
+      return;
+    }
     if(message.kind==='ready'){clearTimeout(timer);this.metadata=message.metadata;resolve();return;}
     if(message.kind==='response-headers'){
       try { onResponseHeaders?.(message.value); } catch { /* Passive observation cannot interrupt browser work. */ }
       return;
     }
-    if(message.kind==='record'){void Promise.resolve().then(()=>record?.(message.value)).then(()=>this.worker.postMessage({kind:'recorded',id:message.id}),()=>this.worker.postMessage({kind:'recorded',id:message.id,failed:true}));return;}
     this.state=message.state;const pending=this.pending.get(message.id);if(!pending)return;
     if(message.id===this.latestClickId)this.submitFailureStage=message.state.submitFailureStage;
     this.pending.delete(message.id);clearTimeout(pending.timer);if(message.error)pending.reject(new BrowserRuntimeError(message.error.code as BrowserRuntimeFailureCode,message.error.message,message.error.detail));else pending.resolve(message.value);
    });
   });
-  this.worker.on('error',error=>this.fail(new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser worker failed',browserTransportError(error))));this.worker.on('exit',()=>{if(!this.state.closed)this.fail(new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser worker exited'));});
-  this.abort=()=>this.fail(new BrowserRuntimeError('BROWSER_ABORTED','Remote browser session aborted'));signal.addEventListener('abort',this.abort,{once:true});if(signal.aborted)this.abort();
+  this.worker.on('error',error=>this.fail(new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser worker failed',browserTransportError(error))));
+  this.worker.on('exit',()=>{this.shutdownFinished?.();if(!this.state.closed)this.fail(new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser worker exited'));});
+  this.abort=()=>{void this.fail(new BrowserRuntimeError('BROWSER_ABORTED','Remote browser session aborted'),1000);};signal.addEventListener('abort',this.abort,{once:true});if(signal.aborted)this.abort();
  }
  static async open(config:RemoteStart,signal:AbortSignal,record?:Recording,onResponseHeaders?:(response:BrowserResponseHeaders)=>void){const session=new IsolatedCloudflareSession(config,signal,record,onResponseHeaders);try{await session.ready;return session;}catch(error){await session.close();throw error;}}
- private fail(error:BrowserRuntimeError){if(this.failure)return;this.failure=error;this.state.closed=true;this.signal.removeEventListener('abort',this.abort);for(const request of this.pending.values()){clearTimeout(request.timer);request.reject(error);}this.pending.clear();void this.worker.terminate();}
- private async call<K extends RemoteMethod>(method:K,args:Parameters<Methods[K]>):Promise<Awaited<ReturnType<Methods[K]>>>{if(this.failure)throw this.failure;const id=++this.sequence;const timeout=args.find(arg=>typeof arg==='object'&&arg!==null&&'timeoutMs'in arg) as {timeoutMs?:number}|undefined;return new Promise<Awaited<ReturnType<Methods[K]>>>((resolve,reject)=>{const timer=setTimeout(()=>this.fail(new BrowserRuntimeError('BROWSER_TIMEOUT','Remote browser operation timed out')),(timeout?.timeoutMs??30000)+5000);this.pending.set(id,{resolve:value=>resolve(value as Awaited<ReturnType<Methods[K]>>),reject,timer});this.worker.postMessage({kind:'call',id,method,args});});}
+ private fail(error: BrowserRuntimeError, graceMs = 0): Promise<void> {
+  if (this.cleanup) return this.cleanup;
+  this.failure = error;
+  this.state.closed = true;
+  this.signal.removeEventListener('abort',this.abort);
+  for (const request of this.pending.values()) {
+   clearTimeout(request.timer);
+   request.reject(error);
+  }
+  this.pending.clear();
+  return this.cleanup = this.closeWorker(this.metadata ? graceMs : 0);
+ }
+
+ private async closeWorker(graceMs: number): Promise<void> {
+  if (graceMs) {
+   await new Promise<void>(resolve => {
+    const timer = setTimeout(() => this.shutdownFinished?.(), graceMs);
+    timer.unref();
+    this.shutdownFinished = () => {
+     clearTimeout(timer);
+     this.shutdownFinished = undefined;
+     resolve();
+    };
+    this.worker.postMessage({kind:'shutdown'});
+   });
+  }
+  await this.worker.terminate();
+ }
+ private async call<K extends RemoteMethod>(method:K,args:Parameters<Methods[K]>):Promise<Awaited<ReturnType<Methods[K]>>>{if(this.failure)throw this.failure;const id=++this.sequence;const timeout=args.find(arg=>typeof arg==='object'&&arg!==null&&'timeoutMs'in arg) as {timeoutMs?:number}|undefined;return new Promise<Awaited<ReturnType<Methods[K]>>>((resolve,reject)=>{const timer=setTimeout(()=>this.fail(new BrowserRuntimeError('BROWSER_TIMEOUT','Remote browser operation timed out'),1000),(timeout?.timeoutMs??30000)+5000);this.pending.set(id,{resolve:value=>resolve(value as Awaited<ReturnType<Methods[K]>>),reject,timer});this.worker.postMessage({kind:'call',id,method,args});});}
  entryNavigationEvents(){return this.state.entries;}
  settlementDiagnostics(){return this.state.settlement;}
  lastSubmitFailureStage(){return this.submitFailureStage;}
  isClosed(){return this.state.closed || this.failure !== undefined;}
  beginReadScope(){void this.call('beginReadScope',[]).catch(error=>this.fail(error as BrowserRuntimeError));}
- close():Promise<void>{return this.closing??=this.closeWorker();}
- // A Guard-retired context is unusable, but its worker still owns the browser connection.
- private async closeWorker(){if(!this.failure){try{await Promise.race([this.call('close',[]),new Promise<void>(resolve=>{const timer=setTimeout(resolve,1500);timer.unref();})]);}catch{/* damaged worker already retired */}}this.fail(new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser session closed'));await this.worker.terminate();}
+ close():Promise<void>{return this.fail(new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser session closed'),1500);}
  navigate(...args:Parameters<Methods['navigate']>){return this.call('navigate',args);}
  prepareNavigation(...args:Parameters<Methods['prepareNavigation']>){return this.call('prepareNavigation',args);}
  prepareObservedNavigation(...args:Parameters<Methods['prepareObservedNavigation']>){return this.call('prepareObservedNavigation',args);}

@@ -11,7 +11,7 @@ import {normalizedTextKey} from "../../core/text-key.js";
 import { setTimeout as wait } from "node:timers/promises";
 import { REMOTE_INTERACTIVE_ACTION_TIMEOUT_MS } from "./browser-runtime.js";
 import type { BrowserControlHint, BrowserPageControl, BrowserReadBoundary, BrowserReadNetworkPolicy, BrowserRuntime, BrowserSession, BrowserSnapshot } from "./browser-runtime.js";
-import { BrowserRuntimeError, browserTransportError, classifyBrowserActionError, type BrowserActionabilityIssue, type BrowserDeadlineScope, type BrowserRuntimeFailureCode, type BrowserSubmitStage } from "./browser-runtime-errors.js";
+import { BrowserRuntimeError, browserTransportError, classifyBrowserActionError, type BrowserActionabilityIssue, type BrowserDeadlineScope, type BrowserRuntimeFailureCode, type BrowserSubmitStage, type BrowserTransportError } from "./browser-runtime-errors.js";
 import {
   type BrowserReadAction,
   type BrowserReadActionDecisionPort,
@@ -64,6 +64,7 @@ export interface BrowserExecutionDiagnostic {
   detail?: string;
   /** Monotonic duration of a matched start and terminal event, with a code-owned label. */
   operationTiming?: BrowserOperationTiming;
+  operationError?: BrowserTransportError;
   submitStage?: BrowserSubmitStage;
   /** Failure evidence from the installed source Guard, not matching/availability evidence. */
   networkFailures?: import("./browser-runtime.js").BrowserReadNetworkObservation[];
@@ -369,7 +370,7 @@ export function browserTraceSessionRef(sessionId: string): string {
 
 export class BrowserTaskExecutor {
   private sessionSource: BrowserExecutionDiagnostic["source"] | undefined;
-  private readonly parkedSessions = new Map<BrowserExecutionDiagnostic["source"], {session:BrowserSession;signal:AbortSignal|undefined;cleanup:(()=>void)|undefined;unsettled:boolean; responseScope?: object | undefined}>();
+  private readonly parkedSessions = new Map<BrowserExecutionDiagnostic["source"], {session:BrowserSession;signal:AbortSignal|undefined;cleanup:(()=>void)|undefined;unsettled:boolean;parkedAt:number; responseScope?: object | undefined}>();
   private readonly startedSessions = new WeakSet<BrowserSession>();
   private readonly retiredSessions = new Set<Promise<void>>();
   private session: BrowserSession | undefined;
@@ -500,11 +501,12 @@ export class BrowserTaskExecutor {
     this.detachClosedSession();
     if (this.options.reuseSourceSessions && this.sessionSource !== source) {
       if (this.session && this.sessionSource) this.parkedSessions.set(this.sessionSource, {
-        session:this.session,signal:this.sessionSignal,cleanup:this.sessionAbortCleanup,unsettled:this.pageUnsettled,responseScope:this.activeResponseScope,
+        session:this.session,signal:this.sessionSignal,cleanup:this.sessionAbortCleanup,unsettled:this.pageUnsettled,parkedAt:Date.now(),responseScope:this.activeResponseScope,
       });
       let parked=this.parkedSessions.get(source);
       this.parkedSessions.delete(source);
-      if (parked?.session.isClosed?.() === true) {
+      if (parked && (parked.session.isClosed?.() === true
+        || (parked.session.metadata.runtimeProvider === "CLOUDFLARE_BROWSER_RUN" && Date.now() - parked.parkedAt >= 45_000))) {
         const dead = parked.session;
         parked.cleanup?.();
         parked = undefined;
@@ -2141,6 +2143,7 @@ export class BrowserTaskExecutor {
       event,
       detail: safeErrorDetail(error),
       ...(timing ? { operationTiming: timing } : {}),
+      ...(event === "OPERATION_FAILED" ? { operationError: browserTransportError(error) } : {}),
       ...(submitStage ? { submitStage } : {}),
       ...(runtime?.networkFailures?.length ? { networkFailures: runtime.networkFailures } : {}),
       lifecycle: {

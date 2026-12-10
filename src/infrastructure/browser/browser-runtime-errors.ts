@@ -28,6 +28,7 @@ export interface BrowserTransportError {
   message: string;
   code?: string;
   cause?: BrowserTransportError;
+  callLogStages?: BrowserCallLogStage[];
   timeout?: boolean;
   actionability?: BrowserActionabilityIssue;
   clickPhase?: BrowserClickPhase;
@@ -45,8 +46,17 @@ const actionabilityReasons: Record<string, BrowserActionabilityIssue> = {
 };
 const dispatchPattern = /performing click action|click action done|waiting for scheduled navigations/i;
 
+// Project fixed Playwright stages without retaining calls, selectors or input values.
+const callLogPatterns = {
+  WAITING_FOR_EDITABLE: /waiting for element to be visible, enabled and editable/i,
+  ATTEMPTING_FILL: /attempting fill action/i,
+  RETRYING_FILL: /retrying fill action/i,
+} as const;
+type BrowserCallLogStage = keyof typeof callLogPatterns;
+const callLogStageNames = Object.keys(callLogPatterns) as BrowserCallLogStage[];
+
 type ErrorFields = { name?: unknown; message?: unknown; code?: unknown; cause?: unknown;
-  timeout?: unknown; actionability?: unknown; clickPhase?: unknown; submitStage?: unknown };
+  callLogStages?: unknown; timeout?: unknown; actionability?: unknown; clickPhase?: unknown; submitStage?: unknown };
 
 function errorFields(value: unknown): ErrorFields {
   return value && typeof value === "object" ? value as ErrorFields : {};
@@ -93,11 +103,14 @@ export function browserTransportError(value: unknown, depth = 0, seen = new Set<
     .replace(/\b(?:authorization|proxy-authorization|cookie|set-cookie|headers?|body|postData|payload|password|secret|token|api[_-]?key)\b\s*[:=].*/gi, "[REDACTED]")
     .replace(/\bBearer\s+\S+|\bsk-[A-Za-z0-9_-]{8,}/gi, "[REDACTED]")
     .slice(0, 360);
+  const carriedStages = Array.isArray(item.callLogStages) ? item.callLogStages : [];
+  const callLog = typeof item.message === "string" ? item.message.split(/\r?\n\s*Call log:\s*/i, 2)[1] ?? "" : "";
+  const callLogStages = callLogStageNames.filter(stage => carriedStages.includes(stage) || callLogPatterns[stage].test(callLog));
   seen.add(value);
   const cause = depth < 3 && item.cause !== undefined && !seen.has(item.cause) ? browserTransportError(item.cause, depth + 1, seen) : undefined;
   return { name: typeof item.name === "string" && /^[A-Za-z][A-Za-z0-9_.]{0,63}$/.test(item.name) ? item.name : "Error", message,
     ...(typeof item.code === "string" && /^(?:E[A-Z0-9_]{1,50}|ERR_[A-Z0-9_]{1,50})$/.test(item.code) ? { code: item.code } : {}),
-    ...classification, ...(cause ? { cause } : {}) };
+    ...classification, ...(callLogStages.length ? { callLogStages } : {}), ...(cause ? { cause } : {}) };
 }
 
 export type BrowserRuntimeFailureCode =

@@ -197,3 +197,21 @@ test("Browser Run sends CDP Browser.close before disconnecting and still closes 
   );
   assert.deepEqual(events, ["newBrowserCDPSession", "Browser.close", "browser.close"]);
 });
+
+test("Browser Run does not grant a fresh FILL timeout after target resolution", async t => {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const session = await CloudflareBrowserSession.create(fakeBrowser(() => {}) as never, "CHROMIUM");
+  const {controls} = session as unknown as {controls: {target: (ref: string) => Promise<unknown>}};
+  const receivedTimeouts: number[] = [];
+  controls.target = async () => {
+    now += 3_000;
+    return {fill: async (_: string, options: {timeout: number}) => { receivedTimeouts.push(options.timeout); }};
+  };
+  try {
+    await session.fill("observed-input", "Ginza", {timeoutMs:8_000});
+    assert.deepEqual(receivedTimeouts, [5_000]);
+    await assert.rejects(session.fill("observed-input", "Ginza", {timeoutMs:2_000}), {code:"BROWSER_TIMEOUT"});
+    assert.deepEqual(receivedTimeouts, [5_000]);
+  } finally { await session.close(); }
+});

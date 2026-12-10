@@ -574,6 +574,14 @@ test("worker RPC preserves the inner action deadline plus five seconds before re
   const runtime = new CloudflareBrowserRun({accountId:"fixture",apiToken:"fixture",engineMode:"CHROMIUM_ONLY",cdpEndpoint:cdp.endpoint});
   const session = await runtime.openSession({signal:new AbortController().signal});
   try {
+    const {worker} = session as unknown as {worker: import("node:worker_threads").Worker};
+    const send = worker.postMessage.bind(worker);
+    const shutdowns: unknown[] = [];
+    worker.postMessage = message => {
+      if (message.kind === "call" && message.method === "fill") return; // Simulate a lost RPC.
+      if (message.kind === "shutdown") shutdowns.push(message);
+      send(message);
+    };
     t.mock.timers.enable({apis:["setTimeout"]});
     const error = session.fill("unobserved fixture input", "query", {timeoutMs: 8_000}).catch(value => value);
     // Keep execution on this turn so the worker cannot deliver any reply.
@@ -582,8 +590,41 @@ test("worker RPC preserves the inner action deadline plus five seconds before re
     t.mock.timers.tick(1);
     assert.equal(session.isClosed?.(), true);
     assert.match(String(await error), /Remote browser operation timed out/);
+    assert.equal(shutdowns.length, 1);
+    t.mock.timers.reset();
+    await session.close();
+    assert.equal(cdp.requestCounts.get("Browser.close"), 1);
   } finally {
     t.mock.timers.reset();
+    await session.close();
+    await cdp.close();
+  }
+});
+
+test("worker proactively closes the proxy when its current popup closes", {timeout: 20_000}, async () => {
+  const cdp = await loopbackCdp('<a href="/popup" target="_blank" rel="opener">Open</a>', (request, response) => {
+    if (request.url !== "/popup") return false;
+    response.setHeader("content-type", "text/html");
+    response.end('<title>Popup</title><script>setTimeout(() => window.close(), 900)</script>');
+    return true;
+  });
+  const runtime = new CloudflareBrowserRun({accountId:"fixture",apiToken:"fixture",engineMode:"CHROMIUM_ONLY",cdpEndpoint:cdp.endpoint});
+  const session = await runtime.openSession({signal:new AbortController().signal});
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await session.navigate(cdp.page);
+    const {worker} = session as unknown as {worker: import("node:worker_threads").Worker};
+    const notice = new Promise<boolean>(resolve => {
+      timer = setTimeout(() => resolve(false), 2_500);
+      worker.on("message", message => { if (message.kind === "closed") resolve(true); });
+    });
+    const link = (await session.observeControls!()).find(control => control.label === "Open");
+    assert.ok(link);
+    await session.openLink!(link.id, link.href);
+    assert.equal(await notice, true);
+    assert.equal(session.isClosed?.(), true);
+  } finally {
+    clearTimeout(timer);
     await session.close();
     await cdp.close();
   }

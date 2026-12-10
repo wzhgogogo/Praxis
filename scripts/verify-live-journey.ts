@@ -45,8 +45,8 @@ const { values } = parseArgs({ options: {
   case: { type: "string", default: "sukiyaki" },
 } });
 const { mode, engine, case: journey } = values;
-assert.ok(journey === "sukiyaki" || mode === "l2" && engine === "CHROMIUM"
-  && (journey === "shellfish-allergy" || journey === "seafood-free"), "Unknown journey or unsupported engine/mode for the dietary journeys");
+assert.ok(journey === "sukiyaki" || mode === "l2"
+  && (journey === "shellfish-allergy" || journey === "seafood-free"), "Unknown journey or dietary journey requested outside --mode=l2");
 assert.ok(mode === "l1" || mode === "l2" || mode === "all", "Use --mode=l1|l2|all");
 assert.ok(engine === "LOCAL_CHROMIUM" || engine === "CHROMIUM", "Use --engine=LOCAL_CHROMIUM|CHROMIUM");
 

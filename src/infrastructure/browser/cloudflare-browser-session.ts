@@ -1,5 +1,5 @@
 import { observePlaywrightPage, type PlaywrightPageSample } from "./observe-page-images.js";
-import { chromium, type Browser, type BrowserContext, type Page, type ConnectOverCDPOptions } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type Page, type ConnectOverCDPOptions, type CDPSession } from "playwright-core";
 
 import type {
   BrowserEngine,
@@ -28,21 +28,22 @@ async function closeQuietly(value: { close(): Promise<void> } | undefined): Prom
   try { await value?.close(); } catch { /* remote browser may already be closed */ }
 }
 
-async function closeRemoteBrowser(browser: Browser): Promise<void> {
-  try {
-    if (browser.isConnected() && typeof browser.newBrowserCDPSession === "function") {
+async function closeRemoteBrowser(browser: Browser, preparedSession?: Promise<CDPSession | undefined>): Promise<void> {
+  if (browser.isConnected() && typeof browser.newBrowserCDPSession === "function") {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
       await Promise.race([
         (async () => {
-          const cdp = await browser.newBrowserCDPSession();
-          await cdp.send("Browser.close");
+          const cdp = preparedSession ? await preparedSession : await browser.newBrowserCDPSession();
+          await cdp?.send("Browser.close");
         })().catch(() => undefined),
-        new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, 1_000);
+        new Promise<void>(resolve => {
+          timer = setTimeout(resolve, 1_000);
           timer.unref();
         }),
       ]);
-    }
-  } catch { /* remote browser may already be closed */ }
+    } finally { clearTimeout(timer); }
+  }
   await closeQuietly(browser);
 }
 
@@ -55,15 +56,30 @@ export class CloudflareBrowserSession implements BrowserSession {
   private readonly responses = new PlaywrightResponseObserver();
   private readonly pageIds = new Map<Page, string>();
   private pageSequence = 0;
+  private readonly closingCdp: Promise<CDPSession | undefined> | undefined;
+  private pageClosedListener?: () => void;
+  private readonly notifyPageClosed = () => {
+    // The Guard's timeout reply owns its retirement and carries form evidence.
+    if (!this.networkGuard?.submitContextRetired()) this.pageClosedListener?.();
+  };
   readonly metadata: BrowserSessionMetadata;
 
   private constructor(private readonly browser: Browser, engine: BrowserEngine, private page: Page, private readonly networkGuard?: PlaywrightReadNetworkGuard) {
+    // Attach while the browser is healthy so cleanup can send Browser.close
+    // immediately, even when a later page operation is stuck.
+    this.closingCdp = typeof browser.newBrowserCDPSession === "function"
+      ? browser.newBrowserCDPSession().catch(() => undefined) : undefined;
     this.metadata = {
       runtimeProvider: "CLOUDFLARE_BROWSER_RUN",
       engine,
       startedAt: new Date().toISOString(),
       ...(networkGuard ? { readNetworkBoundary: "INSTALLED" } : {}),
     };
+  }
+
+  onCurrentPageClosed(listener: () => void): void {
+    if (!this.pageClosedListener) this.page.on("close", this.notifyPageClosed);
+    this.pageClosedListener = listener;
   }
 
   private pageId(page: Page): string {
@@ -196,18 +212,37 @@ export class CloudflareBrowserSession implements BrowserSession {
       await locator.click({ timeout });
       const next = await popup;
       if (!next) return;
+      if (this.pageClosedListener) opener.off("close", this.notifyPageClosed);
       this.page = next;
+      if (this.pageClosedListener) {
+        next.on("close", this.notifyPageClosed);
+        if (next.isClosed()) this.notifyPageClosed();
+      }
       this.pageId(next);
       await next.waitForLoadState("domcontentloaded", { timeout: Math.min(2_500, timeout) }).catch(() => undefined);
     });
   }
   async fill(target: string, value: string, options: BrowserActionOptions = {}): Promise<void> {
-    this.networkGuard?.entryInteraction(this.page); await this.run(async () => {
-    const element=await this.controls.target(target)??await this.page.locator(target).elementHandle();
-    if(!element)throw new Error("Observed input is no longer available");
-    if(this.networkGuard)await this.networkGuard.forms.fill(this.page,element,value,options.inputSource!,()=>element.fill(value,{timeout:actionTimeout(options)}));
-    else await element.fill(value,{timeout:actionTimeout(options)});
-  }); }
+    const page = this.page;
+    const deadline = performance.now() + actionTimeout(options);
+    const remaining = () => {
+      const timeout = Math.floor(deadline - performance.now());
+      if (timeout <= 0) throw new BrowserRuntimeError("BROWSER_TIMEOUT", "Browser fill budget expired");
+      return timeout;
+    };
+    this.networkGuard?.entryInteraction(page);
+    await this.run(async () => {
+      const observed = await this.controls.target(target);
+      const element = observed ?? await page.locator(target).elementHandle({timeout:remaining()});
+      const perform = async () => {
+        await element.fill(value, {timeout:remaining()});
+        remaining(); // Do not approve a value inserted outside the action deadline.
+      };
+      remaining();
+      if (this.networkGuard) await this.networkGuard.forms.fill(page, element, value, options.inputSource!, perform);
+      else await perform();
+    });
+  }
   async select(target: string, value: string, options: BrowserActionOptions = {}): Promise<string[]> {
     this.networkGuard?.entryInteraction(this.page); return this.run(async () => (await this.controls.target(target) ?? this.page.locator(target)).selectOption(value, { timeout: actionTimeout(options) })); }
   async setChecked(target: string, checked: boolean, options: BrowserActionOptions = {}): Promise<void> {
@@ -267,8 +302,10 @@ export class CloudflareBrowserSession implements BrowserSession {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    await this.controls.dispose();
-    await closeRemoteBrowser(this.browser);
+    await Promise.all([
+      closeRemoteBrowser(this.browser, this.closingCdp),
+      this.controls.dispose(),
+    ]);
     await this.networkGuard?.flushRecordedResponses();
   }
 

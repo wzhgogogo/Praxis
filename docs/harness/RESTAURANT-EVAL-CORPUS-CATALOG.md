@@ -1,8 +1,8 @@
 # Restaurant Eval Corpus Catalog
 
 - Status: Accepted
-- Document revision: 1.1
-- Last updated: 2026-12-07
+- Document revision: 1.2
+- Last updated: 2026-12-10
 - Source of truth for: Phase 2–3c 已暴露餐厅开发集、回归集与线上哨兵候选的分层目录与使用边界
 - Related ADRs: [ADR-0020](../decisions/0020-goal-driven-restaurant-read-path.md), [ADR-0030](../decisions/0030-restaurant-category-negative-eligibility.md), [ADR-0039](../decisions/0039-immediate-thirty-minute-window.md), [ADR-0044](../decisions/0044-recommendation-availability-boundary.md), [ADR-0049](../decisions/0049-source-bound-b1-booking-handoff.md), [ADR-0053](../decisions/0053-structured-date-edit-and-raw-consistency-guard.md)
 - Related documents: [Eval Skill](../skills/eval/SKILL.md), [Test Skill](../skills/test/SKILL.md), [Eval Modules](../../src/eval/README.md), [H001–H005 Contract](../../src/eval/restaurant/agent-loop/cases/README.md), [Restaurant Semantic Holdout](RESTAURANT-SEMANTIC-HOLDOUT.md), [Phase 2 Signoff](../reviews/PHASE-2-SIGNOFF-20261023.md)
@@ -21,6 +21,19 @@
 > [!IMPORTANT]
 > 本文件列出的所有 Phase 2–3c 样本均属于 **已暴露开发/回归证据（`EXPOSED`，`baselineEligible: false`）**，不得用来宣称 Clean Baseline。私有 Clean Holdout 原文只保留在 Git 忽略的 `.eval-private/` 中；Phase 3b 的私有 R2 留出集继续保持隔离，不写入本目录。后续新的 Clean Holdout 应从 Phase 3d 内测启动后的未见过真实用户需求中抽取脱敏封存。Mock、Offline Replay、Live Read-only 与 Controlled Live-write 结果仍须分开汇报。
 
+## 测试集调度表
+
+| 改动或节点 | 运行哪套测试集 |
+| --- | --- |
+| 日常代码改动 | 用抽屉 1 的离线回归验证受影响路径。发布相关收口跑六门禁：`check:worktree`、`typecheck`、`arch:check`、`build`、`npm test`、`test:browser:fixture`。 |
+| 语义 Prompt | 跑 Gold5 和受影响语义开发集，先跑离线夹具。授权运行真模型时沿同会话传递真实编译草稿，分别报告严格评分与产品结果。 |
+| 检索规划或事实判断 Prompt | 跑双 Prompt 防误杀矩阵。冻结输入和判分，授权后仅调用真实 DeepSeek，0 网站 GET、0 Google、0 浏览器。分别核对检索种子、事实判定和引文。孤立的旧 `Prompt@14` 事实矩阵仅作历史参考，已过时。 |
+| 浏览器或 Agent 决策 Prompt、`web-skills/` | 先离线，再用录制帧抽检决策并跑固定源。覆盖受影响的来源、阶段与动作，分开报告 Schema、动作和结果。 |
+| 浏览器执行器或 Guard | 跑离线相关源夹具与 G2（`npm run test:dom-change`），用授权的最低次数 Live 验证离线不能回答的外部问题。 |
+| 上线前验收 | 跑离线六门禁和合入 diff 检查，按风险跑最小授权实盘。部署后单独做只读冒烟并核对发布 SHA。 |
+| 大阶段收口 | 按 Holdout 协议对 `.eval-private/` Clean Holdout 做一次闭卷评分，记录冻结 SHA 和结果。 |
+| 上线后 | 走抽屉 3 的每日哨兵，独立记录来源可用性、失败原因和延迟。 |
+
 ## 抽屉 1：离线免费回归集（0 API 成本）
 
 日常修改代码后优先运行，不触发真实模型或外部网站请求：
@@ -33,7 +46,7 @@
 | 语义结构与边界回归 | `current executable` | 10 个多轮语义会话 [gold5](../../src/eval/restaurant/semantic/cases/restaurant-semantic-regression.gold5.json) + 15 轮目标边界标注 [现役标注 @3](../../src/eval/restaurant/semantic/cases/goal-boundary-annotations.json) | `npm run eval:restaurant:semantic:fixture` |
 | G1 单店问答证据集 | `frozen regression` | 8 个真实保存页 / 34 题英文问答与敏感类别规则（含 Q28/Q30，位于 `.eval-artifacts/phase3b/g1-qa/questions.json`） | `fact-qa-runner.test.ts`（已包含在 `test:browser:fixture`） |
 | G4 具名店身份基准 | `frozen regression` | 37 家真实东京餐厅与 4 家日文名定向核对录制品（位于 `.eval-artifacts/phase3b/g4-e2e/`） | 对应 G4 回放脚本 |
-| Round 28 DeepSeek 日期 10 句回包 | `frozen regression` | 真实 DeepSeek `v4-flash` 十句原回包（含 D04「下周五」错配与修复后 10/10 离线回放，位于 `.eval-artifacts/3c-unified-20261117/round-28-deepseek-date-spotcheck/` 与 `round-28-qualified-weekday/`） | Round 28 日期回放检查（建议 3e 并入默认 `npm test`） |
+| Round 28 DeepSeek 日期 10 句回包 | `frozen regression` | 真实 DeepSeek `v4-flash` 十句原回包（含 D04「下周五」错配与修复后 10/10 离线回放，位于 `.eval-artifacts/3c-unified-20261117/round-28-deepseek-date-spotcheck/` 与 `round-28-qualified-weekday/`） | Round 28 日期回放检查（已并入默认 `npm test`） |
 
 ## 抽屉 2：Phase 3e 专项开发集
 
@@ -54,6 +67,11 @@
 
 > [!NOTE]
 > `3e-dev-01` 与 `3e-dev-08` 及其配对用例当前标为 `draft / not integrated`，按 [Eval Modules](../../src/eval/README.md) 规则暂不进入默认门禁。Phase 3e 正式接管运行前，需补齐机器可读 Case 定义、Runner/Scorer 接线及冻结 SHA。
+
+### 授权实盘与 Phase 3e-5 样本
+
+- `npm run verify:live:journey -- --mode=l2 --engine=LOCAL_CHROMIUM|CHROMIUM` 用本机临时服务和内存 PGlite 跑已暴露的只读旅程。记录引擎、冻结 SHA、每阶段结果、B1 绑定及浏览器开关数。仅在显式授权后设置 Live 相关环境变量。按实际引擎分开归档。
+- Phase 3e-5 计划把 40 条 Reddit 真实需求分成 25 条开发回归和 15 条私有闭卷留出。仅登记分层，私有原文留在 `.eval-private/`。见 [Roadmap](../roadmap.md)。
 
 ### 3e 性能回归基线
 

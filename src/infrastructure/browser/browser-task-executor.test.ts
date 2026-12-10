@@ -517,7 +517,10 @@ for (const reuseSourceSessions of [false,true]) test(`a page-control failure pre
 test("BrowserTaskExecutor records a failed runtime operation with its local cause", async () => {
   const diagnostics: import("./browser-task-executor.js").BrowserExecutionDiagnostic[] = [];
   const session = new FixtureSession([{ url: "https://www.tablecheck.com/en/japan", title: "search", text: "", html: "" }]);
-  session.snapshot = async () => { throw new BrowserRuntimeError("BROWSER_RUNTIME_FAILED", "socket reset"); };
+  session.snapshot = async () => { throw new BrowserRuntimeError("BROWSER_RUNTIME_FAILED", "Remote browser operation failed", browserTransportError({
+      name: "TimeoutError", message: "elementHandle.fill: Timeout 8000ms exceeded. token=secret-value\nCall log:\n"
+        + "  - waiting for element to be visible, enabled and editable\n  - fill(hidden-credential)",
+    })); };
   const executor = new BrowserTaskExecutor({ openSession: async () => session }, { maxAutomaticElapsedMs: 300_000, maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24,  onDiagnostic: (diagnostic) => diagnostics.push(diagnostic) });
   executor.beginProvider("candidate-1", "TABLECHECK");
   const acquired = await executor.acquire(new AbortController().signal, "TABLECHECK", "DISCOVERY");
@@ -525,6 +528,9 @@ test("BrowserTaskExecutor records a failed runtime operation with its local caus
   const failure = diagnostics.find(item => item.event === "OPERATION_FAILED");
   assert.equal(failure?.lifecycle.reason, "RUNTIME_FAILURE");
   assert.equal(failure?.lifecycle.failureCode, "BROWSER_RUNTIME_FAILED");
+  assert.equal(failure?.operationError?.cause?.message, "elementHandle.fill: Timeout 8000ms exceeded. [REDACTED]");
+  assert.deepEqual(failure?.operationError?.cause?.callLogStages, ["WAITING_FOR_EDITABLE"]);
+  assert.doesNotMatch(JSON.stringify(failure), /secret-value|hidden-credential/);
   await executor.close();
 });
 
@@ -618,6 +624,35 @@ test("closed browser session: direct settlement retires the session and clears p
     const recovered = await executor.acquire(signal,"TABLECHECK","DISCOVERY");
     assert.equal(recovered,next);
     assert.equal((await executor.snapshot(input(recovered,signal))).settlement,"SETTLED");
+  } finally { await executor.closeAll(); }
+});
+
+test("parked remote sessions expire at 45 seconds; local sessions stay reusable", async t => {
+  t.mock.timers.enable({apis:["Date"],now:0});
+  const fixtures = Array.from({length:3}, () => new FixtureSession([settledPage]));
+  const [remote, local, replacement] = fixtures;
+  remote!.metadata.runtimeProvider = "CLOUDFLARE_BROWSER_RUN";
+  let opens = 0;
+  const executor = new BrowserTaskExecutor({openSession: async () => fixtures[opens++]!}, {
+    ...reuseLimits, maxAutomaticElapsedMs:180_000, reuseSourceSessions:true,
+  });
+  const signal = new AbortController().signal;
+  const acquire = (source: "TABELOG" | "TABLECHECK") => {
+    executor.beginProvider("candidate",source);
+    return executor.acquire(signal,source,"DISCOVERY");
+  };
+  try {
+    assert.equal(await acquire("TABELOG"),remote);
+    assert.equal(await acquire("TABLECHECK"),local);
+    t.mock.timers.tick(44_999);
+    assert.equal(await acquire("TABELOG"),remote);
+    assert.equal(await acquire("TABLECHECK"),local);
+    t.mock.timers.tick(45_000);
+    assert.equal(await acquire("TABELOG"),replacement);
+    assert.equal(remote!.closed,1);
+    t.mock.timers.tick(45_000);
+    assert.equal(await acquire("TABLECHECK"),local);
+    assert.equal(opens,3);
   } finally { await executor.closeAll(); }
 });
 

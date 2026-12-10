@@ -23,6 +23,8 @@ Test负责跨阶段行为覆盖、验证方法、检错有效性和故障关闭�
 
 ## 验证矩阵
 
+测试集入口和阶段调度见 [Restaurant Eval Corpus Catalog](../../harness/RESTAURANT-EVAL-CORPUS-CATALOG.md#测试集调度表)。
+
 | 改动 | 必要验证 |
 |---|---|
 | 工作树创建/恢复入口 | `npm run test:worktree`；从冻结提交真实创建新树，核对首次样本、默认本地main选择、旧树精确补样本及暂存/未暂存保护、全量展开拒绝、既有树/共享配置保护；typecheck、arch:check、npm test、build |
@@ -34,6 +36,8 @@ Test负责跨阶段行为覆盖、验证方法、检错有效性和故障关闭�
 | 仅修改确定性执行器、Adapter 或 Domain，Prompt、Skill 及 Wire Schema 均未变化 | 复用适用的真实模型录制证据，用本地 Chromium 回放验证执行结果，新增模型调用为 0。 |
 | Search/排序 | Unit与Search Harness；真实响应兼容性变化时Replay或明确缺口 |
 | Web交互 | 纯Web开发期用typecheck、arch:check、相关单测及`npm run test:browser:web`；按改动核对HTTP/API与关键交互。首屏可点控件在自动滚动前验命中，需滚动可达的控件经真实滚动后验命中。涉及登录页、布局或视觉样式时验证轻量视觉不变量与真实截图。客户端观测在服务端验白名单、Case归属与去重，在浏览器验真实收件及上报失败隔离。 |
+| 检索规划 Prompt（`discovery-retrieval-planner`） | 离线校验语法拒绝、过敏词剥离和正向标签。授权后跑双 Prompt 固定矩阵中的检索组，含 `GENERAL`、正向 `KEYWORD` 和真实 `current` / `attemptedRetrievals` 条件下的稀疏列表 `CATEGORY`。 |
+| 事实判断 Prompt（`model-fact-judgment`） | 离线核对医疗、负面品类和引文守底。授权后跑双 Prompt 固定矩阵中的事实组，覆盖医学冲突与未知、非医疗排除、负面品类与地域证据。使用现役 Prompt，评分按冻结的结果类别。两组真模型验证均使用固定材料，不访问外部网页、Google 或浏览器。 |
 | 语义Prompt/Contract/Scorer | 对应Unit、固定开发Regression及Eval协议要求；不自动运行或读取私有Holdout |
 | Holdout纯标注数据 | 仅在任务允许修改数据时按Holdout协议做Preflight；完成后才做严格Preflight |
 | PostgreSQL持久化 | PGlite集成；另经测试数据库写入授权运行真实PostgreSQL smoke |
