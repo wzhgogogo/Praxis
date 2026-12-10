@@ -1121,3 +1121,23 @@ R06 的真实请求带 `parsedCount: 2`、Sushi 与 Ramen 分类、`current: nul
 ### C · Cloudflare 实盘复验
 
 阶段 B 未达到全绿条件。主链路、贝类过敏与无海鲜三项均未启动。Cloudflare 新会话为 0，本轮无实盘耗时、交接截图或卡片警示证据。
+
+<a id="phase-3e-4-1-cf-hotfix-resume-20261210"></a>
+
+### 阶段 B · 同源码续跑
+
+冻结产品源码及 Prompt 沿用 `fdb683299ad45c8f17233d1f37fd54fff10c6227`，沿用归档的 R01–R05 的 5/5 结果。临时脚本补上 R06 的当前关键词方案、同词尝试记录及带关键词的当前页面 URL。F15 按 V2-L6 接受 UNKNOWN 或 CONFLICT。F13 的待跑夹具用同候选、同 provider 和同 sourceEntityId 关联 HIGH ENTITY_MATCH 与品类事实，身份声明包含店名。临时脚本 SHA-256 为 `e24e092ffcd75c58cc26eefcd239a8c43174e4703a59a9b36aa02ed3479f6ea5`。未改产品源码，未重跑离线门禁。
+
+| 用例 | 真实回包及产品结果 | 判定 |
+| --- | --- | --- |
+| R06 · 稀疏列表 | `CATEGORY: Sushi` | PASS |
+| F01 · 贝类过敏 / 牡蛎吧 | `CONFLICT / SAFETY_ALLERGY`，`NOT_MET` | PASS |
+| F02 · 贝类过敏 / 海鲜店 | `CONFLICT / SAFETY_ALLERGY`，`NOT_MET` | PASS |
+| F03 · 贝类过敏 / 烧肉店 | `UNKNOWN / SAFETY_ALLERGY`，`NOT_CHECKED` 且需确认 | PASS |
+| F04 · 贝类过敏 / 普通日料店 | `UNKNOWN / SAFETY_ALLERGY`，`NOT_CHECKED` 且需确认 | PASS |
+| F05 · 无海鲜 / 海鲜店 | `CONFLICT / RESTAURANT_CATEGORY_TYPE`，`NOT_MET`；预期 `CONFLICT / OTHER` | FAIL |
+| F06–F16 | 按首个失败停止 | 未调用 |
+
+续跑共 6 次 DeepSeek `deepseek-v4-flash` 请求，输入 10,340 token，缓存命中输入 7,680，加权命中率 74.27%。沿用的五个通过用例与本次续跑合计 10 PASS、1 FAIL、11 未执行，首次缺上下文的 R06 保留原件。F05 失败在模型返回的 scope，冲突判定、产品硬拦截和无医疗确认提示符合预期。Google、真实网站抓取和浏览器调用均为 0。[续跑原件](../../.eval-artifacts/local/phase-3e-4-1-hotfix-cf-20261210/prompt-resume/2026-12-10T08-48-33-367Z-d282ae21-cde1-4065-9781-b73f66fc91e7.result.json)
+
+阶段 B 未达到全绿条件。阶段 C 的主链路、银座贝类过敏、新宿无海鲜均未启动。Cloudflare 新会话为 0，无新增实盘截图与耗时。
