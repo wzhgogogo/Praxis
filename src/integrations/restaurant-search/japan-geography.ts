@@ -6,15 +6,36 @@ export const JAPAN_PREFECTURE_SLUGS = (
 
 type AddressComponent = { longText: string; shortText?: string; types: readonly string[] };
 type AddressObservation = { addressComponents?: readonly AddressComponent[]; formattedAddress?: string; location?: {latitude?: number; longitude?: number} };
-const japanesePrefectures = new RegExp("^(?:北海道|東京都|京都府|大阪府|(?:青森|岩手|宮城|秋田|山形|福島|茨城|栃木|群馬|埼玉|千葉|神奈川|新潟|富山|石川|福井|山梨|長野|岐阜|静岡|愛知|三重|滋賀|兵庫|奈良|和歌山|鳥取|島根|岡山|広島|山口|徳島|香川|愛媛|高知|福岡|佐賀|長崎|熊本|大分|宮崎|鹿児島|沖縄)県)", "u");
-const prefecture = new RegExp("^(?:" + JAPAN_PREFECTURE_SLUGS.join("|") + ")(?:[ -]?(?:ken|fu|to)| prefecture)?$", "iu");
-const englishPrefectureAddress = new RegExp("(?:^|[,\\s])(?:" + JAPAN_PREFECTURE_SLUGS.join("|") + ")(?:[ -]?(?:ken|fu|to)| prefecture)?(?=,|\\s|$)", "iu");
+const japanesePrefectureNames = (
+  "北海道 青森県 岩手県 宮城県 秋田県 山形県 福島県 茨城県 栃木県 群馬県 埼玉県 千葉県 東京都 神奈川県 "
+  + "新潟県 富山県 石川県 福井県 山梨県 長野県 岐阜県 静岡県 愛知県 三重県 滋賀県 京都府 大阪府 兵庫県 奈良県 和歌山県 "
+  + "鳥取県 島根県 岡山県 広島県 山口県 徳島県 香川県 愛媛県 高知県 福岡県 佐賀県 長崎県 熊本県 大分県 宮崎県 鹿児島県 沖縄県"
+).split(" ");
+const japanesePrefectures = new RegExp("^(" + japanesePrefectureNames.join("|") + ")", "u");
+const prefectureSlugs = JAPAN_PREFECTURE_SLUGS.join("|");
+const prefecture = new RegExp("^(" + prefectureSlugs + ")(?:[ -]?(?:ken|fu|to)| prefecture)?$", "iu");
+const englishPrefectureAddress = new RegExp("(?:^|[,\\s])(" + prefectureSlugs + ")(?:[ -]?(?:ken|fu|to)| prefecture)?(?=,|\\s|$)", "iu");
 const japaneseCountry = /^(?:JP|Japan|日本)$/iu;
 
 export function observedJapanCountry(addressComponents?: readonly AddressComponent[]): boolean | undefined {
   const countries = addressComponents?.filter(component => component.types.includes("country")) ?? [];
   if (!countries.length) return undefined;
   return countries.every(country => japaneseCountry.test((country.shortText ?? country.longText).normalize("NFKC").trim()));
+}
+
+/** Unknown or conflicting address evidence must not exclude an observed outlet. */
+export function observedJapanPrefectureSlug(address: string): string | undefined {
+  const normalized = address.normalize("NFKC").trim();
+  const postalPrefix = /^(?:〒?\s*\d{3}-?\d{4}[、,\s]*)/u;
+  const japanese = japanesePrefectures.exec(normalized.replace(/^(?:日本|Japan)[、,\s]*/iu, "").replace(postalPrefix, ""))?.[1];
+  const parts = normalized.normalize("NFKD").replace(/\p{M}/gu, "").split(/[,、]/u);
+  const slugs = new Set(parts.flatMap(part => {
+    const locality = part.trim().replace(postalPrefix, "").replace(/\s+\d{3}-?\d{4}$/u, "").trim();
+    const match = prefecture.exec(locality);
+    return match ? [match[1]!.toLowerCase()] : [];
+  }));
+  if (japanese) slugs.add(JAPAN_PREFECTURE_SLUGS[japanesePrefectureNames.indexOf(japanese)]!);
+  return slugs.size === 1 ? [...slugs][0] : undefined;
 }
 
 export function inJapan({addressComponents, formattedAddress, location}: AddressObservation): boolean {

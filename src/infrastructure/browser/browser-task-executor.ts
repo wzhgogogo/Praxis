@@ -969,6 +969,11 @@ export class BrowserTaskExecutor {
       if (this.disabledRequestedParty(input, observation)) return {status: "NO_SAFE_ACTION", reasonCode: "PARTY_SIZE_NOT_SELECTABLE", snapshot, controls: observation.controls};
       completion = await assess(snapshot, observation.controls);
       if (completion.complete && !pendingOption && !pendingRadio && !pendingParty) return { status: "COMPLETED", snapshot, controls: observation.controls };
+      const month = displayedCalendarMonth(observation.controls);
+      if (this.requestedDateUnavailable(input, observation, completion, month)) {
+        this.record({source:input.source,stage:input.stage,event:"METHOD_INCOMPLETE",url:snapshot.url,detail:"DATE_NOT_SELECTABLE"});
+        return {status:"NO_SAFE_ACTION",reasonCode:"DATE_NOT_SELECTABLE",snapshot,controls:observation.controls};
+      }
       if (!this.options.modelDecision) return { status: "NO_SAFE_ACTION", snapshot, controls: observation.controls };
       if (!postAction) {
         this.record({
@@ -1002,7 +1007,6 @@ export class BrowserTaskExecutor {
           && !(target.role === "combobox" && observation.controls.some(control => control.id === target.controlId && control.expanded === true))));
       if (pendingParty) progress = "PARTY_SIZE_NOT_CONFIRMED: no unique selected value in the clicked control group confirms the requested guest count. Read the current selected values; unrelated page changes are not confirmation.";
       let action: BrowserReadAction;
-      const month = displayedCalendarMonth(observation.controls);
       const pageActions = awaitingModelConfirmation ? ["COMPLETE"] : ["WAIT"];
       if (input.session.pressEscape && input.session.metadata.readNetworkBoundary === "INSTALLED") pageActions.push("PRESS_ESCAPE");
       // Another candidate can consume the shared slot during observation.
@@ -1076,14 +1080,6 @@ export class BrowserTaskExecutor {
         // reconstruct the executor path without retaining source/user content.
         detail: `MODEL_${action.type}`,
       });
-      const unavailable = input.stage === "AVAILABILITY" && input.goal.date && [...observation.targets.values()].some(target =>
-        this.targetDate(target) === input.goal.date && target.disabled && !target.selected)
-        && (input.goal.partySize === undefined || observation.controls.some(control =>
-          matchesAuthoritativeControl(control, "PARTY_SIZE", input.goal) && (control.selected || control.kind === "SELECT" || control.kind === "INPUT")));
-      if (unavailable) {
-        this.record({source:input.source,stage:input.stage,event:"METHOD_INCOMPLETE",url:snapshot.url,detail:"DATE_NOT_SELECTABLE"});
-        return {status:"NO_SAFE_ACTION",reasonCode:"DATE_NOT_SELECTABLE",snapshot,controls:observation.controls};
-      }
       if (action.type === "COMPLETE") {
         modelConfirmed = true;
         if (this.disabledRequestedParty(input, observation)) return {status: "NO_SAFE_ACTION", reasonCode: "PARTY_SIZE_NOT_SELECTABLE", snapshot, controls: observation.controls};
@@ -1580,6 +1576,28 @@ export class BrowserTaskExecutor {
         }
       }
     return { availableActions, ...(rejectionReason ? { rejectionReason } : {}) };
+  }
+
+  private requestedDateUnavailable(input: BrowserSkillReadInput, observation: Observation,
+    completion: BrowserCompletionAssessment, month: ReturnType<typeof displayedCalendarMonth>): boolean {
+    const {date, partySize} = input.goal;
+    if (input.stage !== "AVAILABILITY" || !date || completion.resultBusy || observation.snapshot.settlement === "PENDING") return false;
+    const partyConfirmed = completion.confirmedFields?.includes("PARTY_SIZE") || observation.controls.some(control =>
+      control.visible && !control.blockedByActiveLayer && matchesAuthoritativeControl(control, "PARTY_SIZE", input.goal)
+      && (control.selected || control.kind === "SELECT" || control.kind === "INPUT"));
+    const dates = [...observation.targets.values()].filter(target => this.targetDate(target) === date);
+    if (dates.length) return (partySize === undefined || partyConfirmed) && dates.some(target => target.disabled && !target.selected);
+
+    const displayedMonth = month && `${month.year}-${String(month.month).padStart(2, "0")}`;
+    if (!partyConfirmed || completion.confirmedFields?.includes("DATE") || displayedMonth !== date.slice(0, 7)) return false;
+    const calendar = observation.controls.filter(control => control.visible && !control.blockedByActiveLayer
+      && control.controlGroupLabel === "Calendar");
+    const days = calendar.map(control => this.targetDate(control)).filter(day => day?.startsWith(displayedMonth + "-")).sort();
+    const first = days[0], last = days.at(-1);
+    if (!first || !last) return false;
+    if (date > first && date < last) return true;
+    const direction = date < first ? /\b(?:previous|prev|back)\b/iu : /\b(?:next|forward)\b/iu;
+    return !calendar.some(control => !control.disabled && !control.observationOnly && direction.test(control.label));
   }
 
   private targetDate(target: Pick<BrowserReadActionTarget, "kind" | "value" | "label" | "calendarDate">): string | undefined {

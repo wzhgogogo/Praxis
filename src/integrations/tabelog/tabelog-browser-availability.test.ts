@@ -1187,6 +1187,35 @@ test('recorded disabled-party executor result retains the specific adapter failu
  try{const result=await new ProductionTabelogBrowserAvailability(executor).check({candidateIds:[outlet.restaurant.id],candidates:[outlet],date:meta.goal.date,partySize:meta.goal.partySize,timeWindow:meta.goal.timeWindow,hardCriteria:[]},new AbortController().signal);assert.equal(queries,1,JSON.stringify({metadata:result.metadata,checks:result.availabilityChecks}));assert.equal(result.metadata.failureCode,'PARTY_SIZE_NOT_SELECTABLE');assert.equal(result.availabilityChecks[outlet.restaurant.id]?.reasonCode,'PARTY_SIZE_NOT_SELECTABLE');assert.equal(result.availabilityChecks[outlet.restaurant.id]?.status,'UNKNOWN');assert.equal(records.filter(e=>e.event==='PROVIDER_STARTED').length,1,'direct path has no search-window reset');}finally{await executor.closeAll();}
 });
 
+test("Tabelog name resolution opens only matching-prefecture search cards when the prefecture is observed", async t => {
+  for (const [address,expected] of [["1-1 Ginza, Tokyo, Japan",["tokyo"]],["東京都中央区銀座1-1",["tokyo"]],
+    ["1-1 Ginza",["osaka","hyogo","okayama","gunma","tokyo"]]] as const) await t.test(address,async () => {
+    const subject = structuredClone(candidate);
+    subject.restaurant.address = address;
+    subject.restaurant.sourceIds = {googlePlaces:"original",phone:"03-1111-2222"};
+    const slugs = ["osaka","hyogo","okayama","gunma","tokyo"];
+    const urls = slugs.map((slug,i)=>`https://tabelog.com/en/${slug}/A1304/A130401/${9100+i}/`);
+    const search = {url:"https://tabelog.com/en/rstLst/?sw=Restaurant%201",title:"Search",text:"Restaurants",
+      html:urls.map(url=>`<article><a class="list-rst__rst-name-target" href="${url}">${subject.restaurant.outletName}</a></article>`).join("")};
+    const session = new FixtureBrowserSession([]);
+    let current: BrowserSnapshot = search;
+    session.navigate = async url => {
+      session.navigated.push(url);
+      current = url.includes("rstLst") || url==="https://tabelog.com/en/" ? search : {url,title:"Detail",text:"Public restaurant identity",
+        html:`<script type="application/ld+json">${JSON.stringify({"@type":"Restaurant",name:subject.restaurant.outletName,
+          telephone:url.includes("/tokyo/")?"03-1111-2222":"06-9999-8888",address:url.includes("/tokyo/")?address:"1-1 Other Place"})}</script>`};
+    };
+    session.snapshot = async () => current;
+    const result = await new TabelogBrowserAvailability({openSession:async()=>session},undefined,5,{identityOnly:true}).check(
+      {candidateIds:[subject.restaurant.id],candidates:[subject],date:fixtureIntent.date,timeWindow:fixtureIntent.timeWindow,partySize:2,hardCriteria:[]},
+      new AbortController().signal,
+    );
+    const details = session.navigated.filter(url=>url.includes("/A1304/")).map(url=>new URL(url).pathname.split("/").filter(Boolean).find(word=>slugs.includes(word)));
+    assert.deepEqual(details,expected);
+    assert.ok(result.evidence.some(row=>row.entityMatch?.confidence==="HIGH"));
+  });
+});
+
 for (const surface of ["document", "json"] as const) {
   test("Tabelog reports a " + surface + " 429 as rate limited", async (t) => {
     const realNow = Date.now.bind(Date);

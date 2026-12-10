@@ -1,3 +1,4 @@
+import { observedJapanPrefectureSlug } from "../restaurant-search/japan-geography.js";
 import type { ModelGateway } from "../../core/model/contracts.js";
 import type { GooglePlacesSourceName } from "../google/google-places-contracts.js";
 import { readQuotedRestaurantSourceFacts } from "../restaurant-facts/model-source-facts.js";
@@ -12,7 +13,7 @@ import { BrowserRuntimeError } from "../../infrastructure/browser/browser-runtim
 import { BrowserTaskExecutor, type BrowserCompletionAssessment } from "../../infrastructure/browser/browser-task-executor.js";
 import { inspectNativeOutletContinuity, sameNativeOutletUrl } from "../restaurant-availability/native-outlet-continuity.js";
 import { normalizeTabelogOutletUrl, tabelogDiscoveryPack } from "../restaurant-search/source-packs.js";
-import { inspectTabelogEntity, prioritizeTabelogOutlets } from "./tabelog-entity-resolver.js";
+import { inspectTabelogEntity, prioritizeTabelogOutlets, tabelogOutletInObservedPrefecture } from "./tabelog-entity-resolver.js";
 import {
   detectExternalReservationRedirect,
   hasBotChallenge,
@@ -440,9 +441,10 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
         queries:[{kind:"ORIGINAL",query:searchName}], detailLimit:this.maxCandidateMatches,
       };
       const identitySession = session;
+      const prefecture = observedJapanPrefectureSlug(candidate.restaurant.address);
       const inspectOutlets = async (batch: ReturnType<typeof parseTabelogSearchOutlets>, limit: number) => {
         for (const outlet of batch) {
-          if (inspected.has(outlet.sourceUrl)) continue;
+          if (inspected.has(outlet.sourceUrl) || !tabelogOutletInObservedPrefecture(outlet.sourceUrl, prefecture)) continue;
           if (inspected.size >= limit) break;
           inspected.add(outlet.sourceUrl);
           await this.executor.navigate({
@@ -714,6 +716,10 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
         page = await this.retryBusyPage(candidate.restaurant.id, session, signal, page, "AVAILABILITY");
         page = await this.executor.settledSnapshot({ source: "TABELOG", stage: "AVAILABILITY", signal, session }, page);
         if (!followsBoundOutlet(page)) return this.unconfirmedOutlet(candidate, request, observedAt, browser);
+        if (this.vacancyStructureChanged(page, request)) return finish({
+          candidate, observedAt: this.now(), ...activeSource(), sourceUrl: page.url, entityMatch: activeIdentity,
+          pageState: "EXTRACTION_FAILED", failureCode: "SOURCE_STRUCTURE_CHANGED", excerpt: pageExcerpt(page),
+        });
         if (!settledTabelogEmptyQuery(page, request)) {
           const visibleQueryControls = await session.observeControls?.(tabelogQueryControlHints(page)) ?? [];
           if (tabelogQueryControlsRestricted(page, visibleQueryControls, request.partySize)) {

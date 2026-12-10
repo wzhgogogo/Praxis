@@ -1,3 +1,4 @@
+import { JAPAN_PREFECTURE_SLUGS, observedJapanPrefectureSlug } from "../restaurant-search/japan-geography.js";
 import type { RestaurantCandidate } from "../../domains/restaurant/contracts.js";
 import { compareCompleteOutletAddress, outletAddressLocalities } from "../restaurant-availability/outlet-identity.js";
 import { detailPhones, plainOutlet, type WithDetailIdentity } from "../restaurant-identity/detail-identity-fields.js";
@@ -30,6 +31,14 @@ function nameSimilarity(left: string, right: string): number {
   return overlap(new Set(a), new Set(b)) + overlap(grams(a), grams(b));
 }
 
+export function tabelogOutletInObservedPrefecture(sourceUrl: string, prefecture: string | undefined): boolean {
+  if (!prefecture) return true;
+  const url = URL.parse(sourceUrl);
+  if (!url || url.hostname.replace(/^www\./u, "") !== "tabelog.com") return true;
+  const slug = url.pathname.match(/^\/(?:en\/)?([a-z]+)\/A\d+\/A\d+\/\d+\/?$/u)?.[1];
+  return !slug || !JAPAN_PREFECTURE_SLUGS.includes(slug) || slug === prefecture;
+}
+
 /** Reading order only: every selected detail still passes the unchanged identity gate. */
 export function prioritizeTabelogOutlets<T extends TabelogOutletObservation & { coordinates?: { lat: number; lng: number } }>(candidate: RestaurantCandidate, outlets: T[]): T[] {
   const google = candidate.restaurant, localities = new Set(outletAddressLocalities(google.address));
@@ -39,7 +48,8 @@ export function prioritizeTabelogOutlets<T extends TabelogOutletObservation & { 
     const latitude = (point.lat + origin.lat) * Math.PI / 360;
     return Math.hypot(point.lat - origin.lat, (point.lng - origin.lng) * Math.cos(latitude));
   };
-  return outlets.map((outlet, index) => ({ outlet, index, name: nameSimilarity(google.outletName, outlet.outletName),
+  const prefecture = observedJapanPrefectureSlug(google.address);
+  return outlets.filter(outlet => tabelogOutletInObservedPrefecture(outlet.sourceUrl, prefecture)).map((outlet, index) => ({ outlet, index, name: nameSimilarity(google.outletName, outlet.outletName),
     locality: overlap(localities, new Set(outletAddressLocalities(outlet.address ?? ""))), distance: distance(outlet.coordinates) }))
     .sort((a, b) => b.name - a.name || b.locality - a.locality || (a.distance === b.distance ? 0 : a.distance - b.distance) || a.index - b.index)
     .map(value => value.outlet);

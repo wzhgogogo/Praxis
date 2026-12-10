@@ -248,6 +248,14 @@ async function prepareL2() {
         quota.observeSource(event);
         tracking.push({ ...event, at: clock.now().toISOString() });
       },
+      onTabelogIdentityDiagnostic: diagnostic => {
+        if (!diagnostic.nameRetrieval) return;
+        tracking.push({
+          at:clock.now().toISOString(),event:"TABELOG_NAME_RESOLUTION_DETAILS",candidateId:diagnostic.candidateId,
+          candidateAddress:diagnostic.google.address.value,
+          detailPaths:diagnostic.details.map(detail=>URL.parse(detail.requestedUrl)?.pathname),
+        });
+      },
       remainingModelCalls:id=>modelBudget.remainingCalls(id),currentTaskId:()=>modelBudget.currentTaskId(),
     });
     const project=(view:RestaurantCaseView)=>withBookingHandoffs(view,live.bookingHandoffs.readPrepared(view),live.bookingHandoffs.now());

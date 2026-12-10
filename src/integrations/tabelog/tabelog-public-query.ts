@@ -46,7 +46,7 @@ export const tabelogPublicReadNetworkPolicy: BrowserReadNetworkPolicy = {
     },
     {
       // Captured on a public detail page before the calendar controls hydrate.
-      // This only admits the source's bootstrap read; it establishes no slot.
+      // Admission alone establishes no slot. The adapter verifies vacancy binding.
       origin: "https://tabelog.com",
       pathnamePattern: "^/en/booking/calendar/initial_vacancy/?$",
       resourceTypes: ["fetch", "xhr"],

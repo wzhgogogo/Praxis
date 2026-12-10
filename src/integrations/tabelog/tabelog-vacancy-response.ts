@@ -1,13 +1,15 @@
-import type { BrowserSnapshot } from "../../infrastructure/browser/browser-runtime.js";
+import type { BrowserCapturedResponse, BrowserSnapshot } from "../../infrastructure/browser/browser-runtime.js";
 import { observedTabelogQuerySelections, type TabelogQuerySelections } from "./tabelog-query-controls.js";
 
 export const TABELOG_VACANCY_RESPONSES = [
+  { origin: "https://tabelog.com", pathname: "/en/booking/calendar/initial_vacancy/" },
+  { origin: "https://tabelog.com", pathname: "/en/booking/calendar/initial_vacancy" },
   { origin: "https://tabelog.com", pathname: "/en/booking/calendar/find_vacancy/" },
   { origin: "https://tabelog.com", pathname: "/en/booking/calendar/find_vacancy" },
 ] as const;
 
 export interface TabelogVacancyStructureIssue {
-  field: "body" | "base_date" | "members" | "selection" | "selection.row" | "selection.row.url" | "selection.row.time";
+  field: "body" | "vacancy" | "base_date" | "members" | "selection" | "selection.row" | "selection.row.url" | "selection.row.time";
   expected: string;
   actual: string;
 }
@@ -22,6 +24,15 @@ export type TabelogVacancyObservation =
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const type = (value: unknown): string => value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
+
+function isInitialVacancy(url: URL): boolean {
+  return /^\/en\/booking\/calendar\/initial_vacancy\/?$/u.test(url.pathname);
+}
+
+function vacancyBody(response: BrowserCapturedResponse | undefined): Record<string, unknown> | undefined {
+  const body = object(response?.body);
+  return response && isInitialVacancy(new URL(response.url)) ? object(body?.vacancy) : body;
+}
 
 type BoundVacancyQuery = Exclude<TabelogVacancyObservation, {status:"OBSERVED"}> | {
   status: "BOUND_QUERY";
@@ -40,6 +51,8 @@ function inspectBoundVacancyQuery(snapshot: BrowserSnapshot, date: string, party
   const response = latestVacancyResponse(snapshot);
   if (!response || response.status !== 200) return unknown;
   const requestUrl = new URL(response.url);
+  const initial = isInitialVacancy(requestUrl);
+  if (initial && !requestUrl.searchParams.has("rst_id")) return unknown;
   for (const [field, expected] of [["rst_id", outletId], ["svps", String(partySize)]] as const) {
     if (requestUrl.searchParams.has(field) && (requestUrl.searchParams.getAll(field).length !== 1 || requestUrl.searchParams.get(field) !== expected)) return unknown;
   }
@@ -51,8 +64,10 @@ function inspectBoundVacancyQuery(snapshot: BrowserSnapshot, date: string, party
   }
   const changed = (field: TabelogVacancyStructureIssue["field"], expected: string, actual: unknown): Extract<TabelogVacancyObservation, {status:"SOURCE_STRUCTURE_CHANGED"}> =>
     ({ status: "SOURCE_STRUCTURE_CHANGED", observedAt: response.observedAt, issue: { field, expected, actual: type(actual) } });
-  const body = object(response.body);
-  if (!body) return changed("body", "object", response.body);
+  const envelope = object(response.body);
+  if (!envelope) return changed("body", "object", response.body);
+  const body = vacancyBody(response);
+  if (!body) return changed("vacancy", "object", envelope.vacancy);
   const day = object(body.base_date);
   if (!day || ![day.year, day.month, day.day].every(Number.isSafeInteger)) return changed("base_date", "year/month/day integers", body.base_date);
   if (!Number.isSafeInteger(body.members) || Number(body.members) <= 0) return changed("members", "positive integer", body.members);
@@ -68,8 +83,9 @@ function inspectBoundVacancyQuery(snapshot: BrowserSnapshot, date: string, party
     if (typeof value.url !== "string") return changed("selection.row.url", "string", value.url);
     const link = URL.parse(value.url, snapshot.url);
     if (!link || link.origin !== "https://tabelog.com" || link.pathname !== "/en/booking/form_course/new"
-      || link.searchParams.get("rcd") !== outletId || link.searchParams.get("member") !== String(partySize)
-      || link.searchParams.get("visit_date") !== date.replaceAll("-", "")) return unknown;
+      || !([["rcd", outletId], ["member", String(partySize)], ["visit_date", date.replaceAll("-", "")]] as const)
+        .every(([key, expected]) => link.searchParams.getAll(key).length === 1 && link.searchParams.get(key) === expected)
+      || link.searchParams.getAll("visit_time").length !== 1) return unknown;
     if (typeof value.time !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/u.test(value.time)) {
       // Existing observed alternatives after 24:00 are unsupported clocks,
       // not proof of a requested slot or of day-wide unavailability.
@@ -81,7 +97,7 @@ function inspectBoundVacancyQuery(snapshot: BrowserSnapshot, date: string, party
     formCourseLinks.push({ time: value.time, url: value.url });
   }
   const explicitlyEmpty = selection.length === 0
-    && ["rst_id", "svd", "svps"].every(field => requestUrl.searchParams.has(field));
+    && (initial || ["rst_id", "svd", "svps"].every(field => requestUrl.searchParams.has(field)));
   return { status: "BOUND_QUERY", explicitlyEmpty, value: { availableSlots: [...slots].sort(),
     formCourseLinks: formCourseLinks.sort((a, b) => a.time.localeCompare(b.time)),
     sourceResponse: { sequence: response.sequence, url: response.url, observedAt: response.observedAt } } };
@@ -109,9 +125,12 @@ function latestVacancyResponse(snapshot: BrowserSnapshot) {
 
 /** Response-observed day only; it is not inventory for another party or time. */
 export function observedTabelogResponseDate(snapshot: BrowserSnapshot, date: string): "SELECTABLE" | "UNOBSERVED" {
-  const body = object(latestVacancyResponse(snapshot)?.body);
-  if (!body || !Number.isSafeInteger(body.members) || Number(body.members) <= 0) return "UNOBSERVED";
-  return inspectTabelogVacancyResponse(snapshot, date, Number(body.members)).status === "OBSERVED" ? "SELECTABLE" : "UNOBSERVED";
+  const response = latestVacancyResponse(snapshot);
+  const body = vacancyBody(response);
+  if (!response || !body || !Number.isSafeInteger(body.members) || Number(body.members) <= 0) return "UNOBSERVED";
+  const query = inspectBoundVacancyQuery(snapshot, date, Number(body.members));
+  return query.status === "BOUND_QUERY" && (isInitialVacancy(new URL(response.url)) || query.value.availableSlots.length > 0)
+    ? "SELECTABLE" : "UNOBSERVED";
 }
 
 /** Query-setting progress only, never stock or confirmation of another field. */
@@ -122,7 +141,7 @@ export function observedTabelogResponsePartySize(snapshot: BrowserSnapshot, part
 export function observedTabelogResponsePartySizeWithSelections(
   snapshot: BrowserSnapshot, partySize: number, selections: TabelogQuerySelections | undefined,
 ): ReturnType<typeof observedTabelogResponsePartySize> {
-  const body = object(latestVacancyResponse(snapshot)?.body), day = object(body?.base_date);
+  const body = vacancyBody(latestVacancyResponse(snapshot)), day = object(body?.base_date);
   if (!Number.isSafeInteger(partySize) || partySize <= 0 || body?.members !== partySize
     || !day || ![day.year,day.month,day.day].every(Number.isSafeInteger) || Number(day.year) <= 0) return "UNOBSERVED";
   const calendar = new Date(0);

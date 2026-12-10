@@ -24,14 +24,23 @@ function page(value: unknown = body(), responseUrl = endpoint, status = 200): Br
       <div class="p-booking-calendar"><button aria-selected="true" data-year="2026" data-month="11" data-day="3">3</button><fieldset><legend>Guests</legend><button aria-pressed="true">2</button></fieldset></div>`,
     responses: [{ url: responseUrl, status, sequence: 1, observedAt: now, body: value }] };
 }
-async function read(snapshot: BrowserSnapshot, controls: BrowserPageControl[] = []) {
+async function read(snapshot: BrowserSnapshot, controls: BrowserPageControl[] = [], interaction?: {
+  request: RestaurantAvailabilityRequest;
+  decide: import("../../infrastructure/browser/browser-action-decision.js").BrowserReadActionDecisionPort;
+  click: (target: string) => {snapshot: BrowserSnapshot; controls: BrowserPageControl[]};
+}) {
   const diagnostics: BrowserExecutionDiagnostic[] = [];
   const session: BrowserSession = { metadata: { runtimeProvider: "LOCAL_PLAYWRIGHT_CHROMIUM", engine: "CHROMIUM", startedAt: now },
-    async navigate() {}, async snapshot() { return snapshot; }, async observeControls() {return controls;}, async click() { assert.fail("no booking or slot click"); }, async fill() {},
+    async navigate() {}, async snapshot() { return snapshot; }, async observeControls() {return controls;},
+    async click(target) {
+      if (!interaction || !target) assert.fail("no booking or slot click");
+      ({snapshot, controls} = interaction.click(target));
+    }, async fill() {},
     async select(_selector, value) { return [value]; }, async waitFor() {}, async waitForSettled() { return true; }, async screenshot() { return new Uint8Array(); }, async close() {} };
   const executor = new BrowserTaskExecutor({ openSession: async () => session }, { maxAutomaticElapsedMs: 30_000, maxOperationsPerCandidate: 24,
-    maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, onDiagnostic: row => diagnostics.push(row) });
-  try { return { result: await new TabelogBrowserAvailability(executor, () => now).check(request, new AbortController().signal), diagnostics }; }
+    maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, onDiagnostic: row => diagnostics.push(row),
+    ...(interaction ? {modelDecision: interaction.decide} : {}) });
+  try { return { result: await new TabelogBrowserAvailability(executor, () => now).check(interaction?.request ?? request, new AbortController().signal), diagnostics }; }
   finally { await executor.close(); }
 }
 
@@ -161,5 +170,69 @@ test("Bound empty Tabelog results stop without a model; only explicit no-seat ev
     assert.equal(result.availabilityChecks[candidate.restaurant.id]?.status,status);
     assert.deepEqual(result.offers,[]);
     if(early) assert.ok(!diagnostics.some(row=>row.event==="SKILL_STARTED"||row.event==="MODEL_ACTION"));
+  }
+});
+
+const initialUrl = "https://tabelog.com/en/booking/calendar/initial_vacancy?rst_id=13123456&exclude_unavailable_time=true";
+function initial(vacancy: unknown = body(), url = initialUrl): BrowserSnapshot {
+  return page({date_with_status:{dateList:[]},member_by_date:{svpsOpts:[]},vacancy}, url);
+}
+
+test("Tabelog initial vacancy confirms the default query and ends without a model", async () => {
+  for (const slash of ["", "/"]) {
+    const source = initial(body(),initialUrl.replace("vacancy?", "vacancy" + slash + "?"));
+    const {result, diagnostics} = await read({...source, html:source.html.replace(/<select[\s\S]*?<div class="p-booking-calendar">/u,'<div class="p-booking-calendar">').replaceAll('aria-selected="true"', '').replaceAll('aria-pressed="true"', '')});
+    assert.equal(result.availabilityChecks[candidate.restaurant.id]?.status,"AVAILABLE");
+    assert.equal(result.offers[0]?.dateTime,"2026-11-03T19:00:00+09:00");
+    assert.equal(diagnostics.some(row=>row.event==="MODEL_DECISION_STARTED"),false);
+  }
+});
+
+test("Tabelog initial vacancy confirms date for a changed party; a newer response owns inventory", async () => {
+  const start = initial();
+  const guest = (n: number, selected: boolean): BrowserPageControl => ({
+    id:"guest-"+n,stableKey:"guest-"+n,kind:"BUTTON",role:"button",label:"Guests "+n,value:String(n),type:"button",
+    controlGroupLabel:"Guests",controlGroupKey:"guest-group",visible:true,disabled:false,selected,
+  });
+  const updated = page({...body(),members:4,selection:[{...body().selection[0],url:body().selection[0].url.replace("member=2", "member=4")}]},
+    endpoint.replace("svps=2","svps=4"));
+  updated.html = updated.html.replaceAll('value="2"', 'value="4"').replace("2 guests", "4 guests").replace(">2</button>", ">4</button>");
+  updated.responses![0]!.sequence = 2;
+  updated.responses!.push(start.responses![0]!);
+  let calls = 0, clicks = 0;
+  const {result} = await read(start,[guest(2,true),guest(4,false)],{
+    request:{...request,partySize:4},
+    decide:{async decide(input) {
+      calls++;
+      assert.match(input.progress, /confirms date 2026-11-03; 4 guests are not yet confirmed/);
+      const option = input.observation.targets.find(row=>row.label==="Guests 4")!;
+      return {type:"CLICK_AUTHORITATIVE",targetRef:option.ref,field:"PARTY_SIZE",reason:"Select requested guest count"};
+    }},
+    click(target) { assert.equal(target,"guest-4"); clicks++; return {snapshot:updated,controls:[guest(2,false),guest(4,true)]}; },
+  });
+  assert.equal(calls,1);
+  assert.equal(clicks,1);
+  assert.equal(result.availabilityChecks[candidate.restaurant.id]?.status,"AVAILABLE");
+  assert.equal(result.offers[0]?.partySize,4);
+  assert.equal(inspectTabelogVacancyResponse(updated, request.date, 2).status,"UNKNOWN","newer find_vacancy supersedes the default");
+});
+
+test("Tabelog bound initial vacancy can stop on empty but requires visible copy to declare no seats", async () => {
+  for (const explicit of [false,true]) {
+    const source = initial({...body(),selection:{}});
+    if (explicit) source.text = "Availability\nNo available seats for 2 guests.";
+    const {result,diagnostics} = await read(source);
+    assert.equal(result.availabilityChecks[candidate.restaurant.id]?.status,explicit ? "UNAVAILABLE" : "UNKNOWN");
+    assert.equal(diagnostics.some(row=>row.event==="SKILL_STARTED"||row.event==="MODEL_DECISION_STARTED"),false);
+  }
+});
+
+test("Tabelog initial vacancy distinguishes a default mismatch, an unbound outlet, and malformed shape", () => {
+  assert.equal(inspectTabelogVacancyResponse(initial(), "2026-11-04",2).status,"UNKNOWN");
+  for (const url of [initialUrl.replace("13123456","999"),initialUrl.replace("rst_id=13123456&","")]) {
+    assert.equal(inspectTabelogVacancyResponse(initial(body(),url),request.date,2).status,"UNKNOWN");
+  }
+  for (const vacancy of [null,{...body(),members:"2"},{...body(),selection:[{...body().selection[0],url:null}]}]) {
+    assert.equal(inspectTabelogVacancyResponse(initial(vacancy),request.date,2).status,"SOURCE_STRUCTURE_CHANGED");
   }
 });

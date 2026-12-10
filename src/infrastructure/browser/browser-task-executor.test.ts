@@ -1719,3 +1719,44 @@ test("new candidate diagnostics reset previous provider baselines and expose a s
     assert.doesNotMatch(detail, /fake-secret|private-key/);
   } finally { await executor.closeAll(); }
 });
+
+test("missing dates stop only for a confirmed party in the displayed month without an earlier route", async t => {
+  for (const scenario of [
+    {name:"past missing day",date:"2026-12-11",partySize:2,confirmParty:true,stop:true},
+    {name:"response-confirmed party",date:"2026-12-11",partySize:4,confirmParty:true,stop:true},
+    {name:"unconfirmed party can change",date:"2026-12-11",partySize:4,confirmParty:false,stop:false},
+    {name:"next month can advance",date:"2027-01-05",partySize:2,confirmParty:true,stop:false},
+    {name:"earlier calendar navigation exists",date:"2026-12-11",partySize:2,confirmParty:true,stop:false,previous:true},
+    {name:"omitted interior day",date:"2026-12-13",partySize:2,confirmParty:true,stop:true,previous:true},
+  ]) await t.test(scenario.name, async () => {
+    const session = new FixtureSession([{url:"https://www.tablecheck.com/en/outlet",title:"Calendar",text:"December 2026",html:""}],false,true);
+    const month = {year:2026,month:12,caption:"December 2026",source:"DOM caption" as const};
+    const button = (id: string,label: string,extra: Partial<BrowserPageControl>={}): BrowserPageControl =>
+      ({id,stableKey:id,label,kind:"BUTTON",role:"button",type:"button",visible:true,disabled:false,...extra});
+    session.observeControls = async () => [
+      ...["2026-12-12","2026-12-14"].map(date=>button(date,"Date "+date,{calendarDate:date,calendarMonth:month,controlGroupLabel:"Calendar"})),
+      button("previous","Previous month",{calendarMonth:month,controlGroupLabel:"Calendar",disabled:!scenario.previous}),
+      button("next","Next month",{calendarMonth:month,controlGroupLabel:"Calendar"}),
+      button("two","Guests 2",{selected:true,value:"2",controlGroupLabel:"Guests"}),
+      button("four","Guests 4",{value:"4",controlGroupLabel:"Guests"}),
+    ];
+    let calls = 0;
+    const executor = new BrowserTaskExecutor({openSession:async()=>session},{
+      maxAutomaticElapsedMs:30_000,maxModelCallsPerCandidate:3,maxModelCallsTotal:3,maxOperationsPerCandidate:24,
+      modelDecision:{async decide(input) {
+        calls++;
+        if (!scenario.confirmParty) assert.ok(input.observation.targets.some(target=>target.label==="Guests 4"&&target.availableActions?.includes("CLICK_AUTHORITATIVE:PARTY_SIZE")));
+        if (scenario.date.startsWith("2027")) assert.ok(input.observation.targets.some(target=>target.label==="Next month"&&target.availableActions?.includes("CLICK")));
+        return {type:"REQUEST_HUMAN_HELP",reason:"Fixture confirms the decision is reachable"};
+      }},
+    });
+    try {
+      const result = await executor.runSkill({...input(session),stage:"AVAILABILITY",
+        goal:{outlet:{name:"Fixture restaurant"},date:scenario.date,partySize:scenario.partySize,hardCriteria:[]},
+        completion:()=>({complete:false,reason:"Still awaiting exact query",...(scenario.confirmParty&&scenario.partySize===4 ? {confirmedFields:["PARTY_SIZE" as const]} : {})}),
+      });
+      assert.equal(calls,scenario.stop ? 0 : 1);
+      if (scenario.stop) assert.deepEqual([result.status,result.reasonCode],["NO_SAFE_ACTION","DATE_NOT_SELECTABLE"]);
+    } finally {await executor.close();}
+  });
+});

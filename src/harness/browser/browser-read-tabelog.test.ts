@@ -404,3 +404,46 @@ test("guarded Tabelog date change repopulates guests from the slashless endpoint
       request.pathname==="/en/booking/calendar/find_vacancy_member_by_date"));
   }finally{await executor.closeAll();await fixture.close();}
 });
+
+test("guarded Chromium reads an initial vacancy and preserves its original source link without a model", async () => {
+  const {inspectTabelogVacancyResponse} = await import("../../integrations/tabelog/tabelog-vacancy-response.js");
+  const {TabelogBrowserAvailability} = await import("../../integrations/tabelog/tabelog-browser-availability.js");
+  const {tabelogPublicReadNetworkPolicy} = await import("../../integrations/tabelog/tabelog-public-query.js");
+  const {fixtureCandidates} = await import("../restaurant-fixtures.js");
+  const outlet = "https://tabelog.com/en/tokyo/A1301/A130101/13199825/";
+  const initial = "/en/booking/calendar/initial_vacancy?rst_id=13199825&exclude_unavailable_time=true";
+  const booking = "/en/booking/form_course/new?rcd=13199825&member=2&visit_date=20261211&visit_time=1800";
+  const candidate = structuredClone(fixtureCandidates[0]!);
+  candidate.restaurant.sourceIds.phone = "03-1111-2222";
+  const id = candidate.restaurant.id;
+  const fixture = await guardedPages({
+    [outlet]: `<h1 class="restaurant-name">${candidate.restaurant.outletName}</h1>
+      <p class="restaurant-address">${candidate.restaurant.address}</p><a href="tel:03-1111-2222">Phone</a>
+      <div class="p-booking-calendar" aria-busy="true">Reserve guests</div>
+      <script>fetch(${JSON.stringify(initial)}).then(r=>r.json()).then(()=>document.querySelector(".p-booking-calendar").setAttribute("aria-busy","false"))</script>`,
+    ["https://tabelog.com"+initial]: JSON.stringify({date_with_status:{dateList:[]},member_by_date:{svpsOpts:[]},
+      vacancy:{base_date:{year:2026,month:12,day:11},members:2,selection:{0:{time:"18:00",url:booking}}}}),
+  },tabelogPublicReadNetworkPolicy);
+  let calls = 0;
+  const executor = new BrowserTaskExecutor(fixture.runtime,{
+    maxAutomaticElapsedMs:30_000,maxModelCallsPerCandidate:3,maxModelCallsTotal:3,maxOperationsPerCandidate:24,
+    modelDecision:{async decide() {calls++;return {type:"REQUEST_HUMAN_HELP",reason:"Unexpected model call for a confirmed default"};}},
+  });
+  const signal = AbortSignal.timeout(30_000);
+  try {
+    const result = await new TabelogBrowserAvailability(executor,()=> "2026-12-10T03:00:00Z",5,{networkPolicy:tabelogPublicReadNetworkPolicy}).check({
+      candidates:[candidate],candidateIds:[id],date:"2026-12-11",partySize:2,timeWindow:{earliest:"18:00",latest:"18:00"},hardCriteria:[],
+      verifiedOutletPages:[{candidateId:id,provider:"TABELOG",sourceEntityId:"en/tokyo/A1301/A130101/13199825",sourceUrl:outlet}],
+    },signal);
+    assert.equal(calls,0);
+    assert.equal(result.availabilityChecks[id]?.status,"AVAILABLE");
+    assert.equal(result.offers[0]?.dateTime,"2026-12-11T18:00:00+09:00");
+    const session = await executor.acquire(signal,"TABELOG","AVAILABILITY");
+    const snapshot = await session.snapshot();
+    const observation = inspectTabelogVacancyResponse(snapshot,"2026-12-11",2);
+    assert.equal(observation.status,"OBSERVED");
+    if (observation.status === "OBSERVED") assert.deepEqual(observation.formCourseLinks,[{time:"18:00",url:booking}]);
+    assert.ok(snapshot.networkRequests?.some(request=>request.outcome==="ADMITTED"&&request.pathname==="/en/booking/calendar/initial_vacancy"));
+    assert.ok(!snapshot.networkRequests?.some(request=>request.pathname.includes("/booking/form_course")));
+  } finally {await executor.closeAll();await fixture.close();}
+});
