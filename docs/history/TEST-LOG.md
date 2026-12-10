@@ -1153,3 +1153,33 @@ R06 的真实请求带 `parsedCount: 2`、Sushi 与 Ramen 分类、`current: nul
 - F05 的产品拦截符合预期。失败是非医疗条件的模型 scope 偏差，`RESTAURANT_CATEGORY_TYPE` 对比 `OTHER`。
 - F08 在商家同时声称可接待乳糜泻及声明不能保证无交叉接触时返回 `CONFLICT`。产品输出 `NOT_MET` 并记录 HARD 冲突。期望 `UNKNOWN`、`NOT_CHECKED` 与订位前向餐厅确认。两种结果均未给出安全确认。
 - 阶段 C 未启动。源码及 Prompt 保持 `fdb683299`，本批未重跑离线门禁，未合入、推送或部署。
+
+<a id="phase-3e-4-1-cf-hotfix-live-20261210"></a>
+
+### 阶段 C · Cloudflare Chromium 上线前复验
+
+用户单独授权在阶段 B 20/22 的情况下继续实盘。产品代码和 Prompt 对齐冻结源码 `fdb683299ad45c8f17233d1f37fd54fff10c6227`，执行工作树 HEAD `21b3b43e1cc464fccf4667ef01222a57552f4500`。用本机回环服务与内存 PGlite，截图由本机 Chromium 读取回环页面。三组各执行一次。未接生产数据库，未打开供应商订位表单或发起订位写操作。守卫准入的一条 TableCheck POST 是审核过的公开库存读取。
+
+| 核验 | 终态 | 总耗时 ms | `phase_ms` | 首卡 / 出批 ms | 会话开启 |
+| --- | --- | ---: | --- | --- | ---: |
+| 银座寿喜烧 SEARCH 2 人 | `PRESENT_RESULTS`，3 张 | 192,549 | UNDERSTANDING 3,320 / FINDING 46,754 / CHECKING 142,474 | 118,191 / 192,526 | 5 |
+| 银座寿喜烧 EDIT 4 人 | `NO_VERIFIED_RESULT`，0 张 | 439,231 | UNDERSTANDING 1,511 / CHECKING 437,720 | — | 12 |
+| 4 人单店 REFRESH | 没有可刷新 4 人卡，未触发 | — | — | — | 0 |
+| 银座贝类过敏 | `NO_VERIFIED_RESULT / NO_QUALIFIED_RESULTS`，0 张 | 120,173 | UNDERSTANDING 3,237 / FINDING 116,936 | — | 2 |
+| 新宿 seafood-free | `NO_VERIFIED_RESULT / ALL_SOURCES_FAILED`，0 张 | 257,422 | UNDERSTANDING 3,359 / FINDING 42,166 / CHECKING 211,897 | — | 9 |
+
+- 主链路 SEARCH 实际打开 GINZA syabuki Handoff，绑定本店和同一 offer，Tabelog B1 为 12 月 11 日 18:00 JST、2 人。对照前次同请求的 480,148 ms，本轮 SEARCH 用时下降 59.9%。EDIT 的 17 个检查均为 UNKNOWN，其中 7 个 `BROWSER_TIMEOUT`、4 个 `ENTITY_MATCH_UNCERTAIN`、3 个 `REQUEST_SELECTION_UNCONFIRMED`。本轮缺少 4 人新库存和刷新后 B1。SEARCH 中五家带 Google Tabelog 网址的候选每家只导航一次身份页后进入查位。同一店重复身份导航 0 次。
+- 银座贝类过敏走无关键词 GENERAL。Google 发现分支记录 `GOOGLE_NETWORK_FAILED`，Tabelog 与 TableCheck 均未准入候选。发生了从 Tabelog 到 TableCheck 的切换，无实盘品类冲突、主卡或 Handoff 警示证据。
+- 新宿 seafood-free 走无关键词 GENERAL，Google `nearby:restaurant` 返回 8 家。八次查位均 UNKNOWN，随后继续尝试 TableCheck，仍无结果。无 2 卡止损、原生事实复用及主卡或 Handoff 截图证据。
+
+| 核验 | `browser_read_decide` 调用 | 输入 token | 加权缓存命中 | Tabelog 未带查询首页调用 / 输入 token / 加权命中 | 实际 FILL 失败 / 尝试 |
+| --- | ---: | ---: | ---: | --- | --- |
+| 主链路 | 37 | 398,711 | 30.92% | 19 / 275,091 / 22.01% | 5/12 |
+| 银座贝类过敏 | 4 | 59,921 | 27.77% | 2 / 49,963 / 17.42% | 0/1 |
+| 新宿 seafood-free | 21 | 264,400 | 25.03% | 15 / 199,803 / 22.87% | 6/10 |
+
+上轮没有同口径首页逐调用用量，不能计算首页 token 降幅。此次 Tabelog 原生发现分别耗时 37.013、37.391、33.007 秒，准入均为 0。主链路原生列表在来源累计 34 秒时仍运行，符合首页启动后再计列表时限的行为。没有证据签收原生候选进入查位时的会话复用。
+
+11 次 FILL 失败中有 8 次发生在约 13 秒的代理截止附近，两次在 12.271 与 12.704 秒记为 `BROWSER_RUNTIME_FAILED`，一次在 2.865 秒撞上外层来源截止。这几次均归类为 `ACTION_TIMEOUT`，无更细的 Playwright 原因。4 人 EDIT 另有两次点击在来源累计约 45 秒时被截断。记录确认截止层级，未证实本机公网 CDP 是根因。
+
+本机临时服务和 PGlite 均关闭，浏览器累计开关 17/17、2/2、9/9。Cloudflare 账户级只读审计逐组确认 `remaining=0`。主链路有一条远端会话在应用清理后短暂存留，后续审计归零。阶段 C 三组未达发布验收，未合入、推送或部署。[实盘汇总与原始索引](../../.eval-artifacts/local/phase-3e-4-1-hotfix-cf-20261210/cloudflare/review-summary.json)
