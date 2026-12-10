@@ -1090,3 +1090,34 @@ L2 一个 Case，三个阶段均得出结果，会话 7 开 7 关，Google 5 次
 - `TABLECHECK_SCOPED_MENU_DELIVERS`。发现已到达目标店。事实补读先返回 `SOURCE_UNSUPPORTED`，没有读成带服务范围的菜单，后续查位返回 `TABLECHECK_ENTITY_MATCH_UNCERTAIN`，0 空位。
 
 日志、输入 SHA、目标列表复算和逐项原始产物索引位于 `.eval-artifacts/local/phase-3e-4-1-20261210/`。Gold5 原件位于 `.eval-artifacts/local/phase-3e-4-gold5-followup-20261210/`。本批次只提交本地复核分支。
+
+<a id="phase-3e-4-1-cf-hotfix-20261210"></a>
+
+## 2026-12-10 · Phase 3e-4.1 合入前热修验证
+
+冻结源码 `fdb683299ad45c8f17233d1f37fd54fff10c6227`。检索与事实矩阵、用例期望和实盘入口均在冻结提交中。原工作树继续使用。尚未合入、推送或部署。
+
+### A · 离线门禁
+
+`check:worktree`、`typecheck`、`arch:check`、`build`、`git diff --check 33a2d6fd7 HEAD` 通过。默认测试 2,101/2,101，Chromium 600/600（含 G2 5/5），G6 160/160，语义夹具 15/15。离线真实供应商调用为 0。
+
+基线复现了直达页重复导航、死店阻塞后续读取、搜名重复采样、候选切换统计和跨 worker 诊断问题，以及列表计时和代理余量问题。最终夹具补验 Google 不匹配时搜名、两卡交付和待重查边界。重试夹具在合法下一页之前注入故障，继续验证 FAILED 可重试。TableCheck 假模型从可见列表正文识别结果。既有身份、空位与请求绑定断言保留。[离线日志目录](../../.eval-artifacts/local/phase-3e-4-1-hotfix-cf-20261210/offline-frozen/)
+
+### B · 仅 DeepSeek 的固定输入组件校准
+
+实际 `deepseek-v4-flash`，检索 Prompt `restaurant-discovery-retrieval-prompt@7`。共调用 6 次，5 PASS、1 FAIL，输入 5,645 token，缓存命中 3,200，按输入量加权命中率 56.69%。Google、浏览器和外站抓取均为 0。
+
+| 用例 | 实际 | 判定 |
+| --- | --- | --- |
+| R01 · Ginza 贝类过敏 | `GENERAL`，空关键词 | PASS |
+| R02 · Ginza 花生过敏 | `GENERAL`，空关键词 | PASS |
+| R03 · Ginza 寿司 omakase + 贝类过敏 | `KEYWORD: sushi omakase` | PASS |
+| R04 · Shibuya 纯素 | `KEYWORD: vegan` | PASS |
+| R05 · Shinjuku 无麸质 | `KEYWORD: gluten-free` | PASS |
+| R06 · 银座稀疏列表 | `KEYWORD: sushi omakase`，预期选择已观察 `CATEGORY: Sushi` | FAIL |
+
+R06 的真实请求带 `parsedCount: 2`、Sushi 与 Ramen 分类、`current: null`、空尝试历史、`rewrites: 0`。模型把请求描述成初次检索，选择了关键词。产品格式校验接受该方案，首次偏离发生在模型选择。这个输入是组件开发样本，结果未覆盖真实页面编排。收到首个失败即停，保留原回包，事实判断 Prompt 17 的 F01–F16 均未调用。[首轮原件](../../.eval-artifacts/local/phase-3e-4-1-hotfix-cf-20261210/prompt-check/2026-12-10T08-04-58-847Z-5d2a84c4-27e6-49b8-901e-b397f6fae63e.result.json)
+
+### C · Cloudflare 实盘复验
+
+阶段 B 未达到全绿条件。主链路、贝类过敏与无海鲜三项均未启动。Cloudflare 新会话为 0，本轮无实盘耗时、交接截图或卡片警示证据。
