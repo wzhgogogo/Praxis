@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Last updated: 2026-12-10
-- 当前发布基线：`main@33a2d6fd7`（Phase 3e-4，含三篇公开攻略）。Phase 3e-4.1 在独立分支本地待审。
+- 当前发布基线为 Phase 3e-4.1。发布代码 `8cc21c3f9` 已合入 `main`，冻结源码为 `787c28078`。实际运行的 `KEENWAY_APP_SHA` 与上线时的 `origin/main` 见[生产发布归档](../.eval-artifacts/local/phase-3e-4-1-release-20261210/release.json)。
 - 阅读入口：[文档索引](INDEX.md) · [路线图](roadmap.md) · [用户流程](product/USER-FLOWS.md)
 
 ## 交付范围
@@ -37,7 +37,7 @@ Phase 3e-4 已随 `main@33a2d6fd7` 发布，冻结源码为 `d1053329d`。发布
 
 Phase 3e-4.1 的首轮评审使用冻结源码 `094c25429`。离线通过 2,096 条单测、599 条 Chromium、160 条 G6 和 15 轮语义夹具。真 DeepSeek Gold5 为 14/15，同输入降幅 32.59%。固定源原判分 4 PASS、14 FAIL。H002 实际输出 `AVAILABILITY` 并推断 2 人，动态 Tabelog 已走通列表确认并出卡，两项仍有独立评分缺口。11 项原生场景的资源维度通过。S0 错误声明 12 项确认为 0，6 项未评。[验收和失败归因](history/TEST-LOG.md#phase-3e-4-1-20261210)
 
-Phase 3e-4.1 最新待审冻结源码为 `787c28078`。默认测试 2,118/2,118、Chromium 602/602（含 G2 5/5）、G6 160/160、语义夹具 15/15，离线真实外部调用为 0。本机 Chromium 主链路通过，2 人 SEARCH 与 4 人 EDIT 各交付 3 张卡，单店 REFRESH 保留同店同 offer 的 B1。贝类过敏和无海鲜两组均未交付，缺少实盘卡片证据。本轮未重复 Cloudflare 实盘。[最新收尾验收](history/TEST-LOG.md#phase-3e-4-1-final-20261210)
+Phase 3e-4.1 已发布，验收冻结源码为 `787c28078`。默认测试 2,118/2,118、Chromium 602/602（含 G2 5/5）、G6 160/160、语义夹具 15/15，离线真实外部调用为 0。本机 Chromium 主链路通过，2 人 SEARCH 与 4 人 EDIT 各交付 3 张卡，单店 REFRESH 保留同店同 offer 的 B1。贝类过敏和无海鲜两组均未交付，缺少实盘卡片证据。本轮未重复 Cloudflare 实盘。[最新收尾验收](history/TEST-LOG.md#phase-3e-4-1-final-20261210)
 
 后续切片按以下顺序推进。
 
