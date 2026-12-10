@@ -39,7 +39,7 @@ requiredValue("DEEPSEEK_API_KEY");
 const caseId = selectedCaseId();
 const maxModelCalls = boundedOption("--max-model-calls", 30, 50);
 const maxSteps = boundedOption("--max-steps", 12, 50);
-const timeoutMs = boundedOption("--timeout-ms", 30_000, 300_000);
+const timeoutMs = boundedOption("--timeout-ms", 180_000, 300_000);
 const preflight = await runLivePreflight({
   runner: "FIXED_SOURCE_MODEL",
   targets: ["DEEPSEEK"],

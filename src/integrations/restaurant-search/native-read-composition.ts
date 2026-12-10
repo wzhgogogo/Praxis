@@ -34,13 +34,13 @@ export function composeNativeRestaurantRead(
   const selectedPacks = packs ?? restaurantDiscoveryPacks;
   const networkPolicy = runtime.readNetworkBoundaryCapability === "ISOLATED_CONTEXT" ? discoveryPackNetworkPolicy(selectedPacks) : undefined;
   const factJudgment = new ModelRestaurantFactJudgment(model, now, categoryQuotes);
-  const questions = new RestaurantPageQuestionReader(model, (observe, scopedBudget, scopedModel = model, visits, beforeRead) => {
+  const questions: RestaurantPageQuestionReader = new RestaurantPageQuestionReader(model, (observe, scopedBudget, scopedModel = model, visits, beforeRead) => {
     const observed:RestaurantFactPageObserver=page=>{observe(page);onSourcePage?.(page);};
     const browser = visits||beforeRead ? pageQuestionRuntime(runtime, visits, beforeRead) : runtime;
     return new SourceAwareFactRead(
-      new NativeSourceFactRead(factLimits, browser, new ModelRestaurantFactJudgment(scopedModel, now,categoryQuotes), now, new ModelBrowserReadActionDecision(scopedModel), scopedBudget, onBrowserDiagnostic, networkPolicy, observed, scopedModel),
+      new NativeSourceFactRead(factLimits, browser, new ModelRestaurantFactJudgment(scopedModel, now,categoryQuotes), now, new ModelBrowserReadActionDecision(scopedModel), scopedBudget, onBrowserDiagnostic, networkPolicy, observed, scopedModel, (runId, candidateId) => questions.currentFactPages(runId, candidateId)),
       composeLiveRestaurantFactRead(factLimits, google, browser, scopedModel, scopedBudget, now, onBrowserDiagnostic, observed,categoryQuotes),
-      new ModelRestaurantFactJudgment(scopedModel,now,categoryQuotes),
+      new ModelRestaurantFactJudgment(scopedModel,now,categoryQuotes), now,
     );
   }, now, nativeDiscoveryLimits.maxAutomaticElapsedMs ?? 500_000, browserBudget);
   return {

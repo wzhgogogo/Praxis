@@ -153,7 +153,7 @@ try {
     return provider.complete({ ...request, timeoutMs: Math.min(request.timeoutMs, Math.max(1, timeoutMs - (Date.now() - startedAt))) });
   } };
   const clock = { now: () => new Date(reference.valueOf() + Date.now() - startedAt) };
-  const rawBrowser = dynamicSource ? dynamicTabelogSourcePages() : sourcePages(scenario, navigations);
+  const rawBrowser = dynamicSource ? dynamicTabelogSourcePages() : sourcePages(scenario, navigations, undefined, undefined, undefined, { guardedReadBoundary: true });
   // Source usage is evidence of both a navigation attempt and a page that was
   // actually observed. A fixture URL alone cannot satisfy a source scenario.
   const browser: BrowserRuntime = traceBrowserRuntime(rawBrowser, "TABELOG", recordBrowserTrace, undefined, {remainingBudgetMs:()=>Math.max(0,timeoutMs-(Date.now()-startedAt))});
@@ -175,6 +175,7 @@ try {
   const presentedCandidateIds = snapshot.domainState.presentedResults?.candidateIds ?? [];
   const result = { schemaVersion: "1", mode: "FIXED_SOURCE_REAL_MODEL", status, stage: "AGENT_LOOP", caseId: "h001", runId: snapshot.runId,
     materializedCase: frozen, semantic, finalSnapshot: snapshot, trajectories: composition.trajectories.steps, events: composition.runtime.eventLog, loop,
+    diagnostics: { browserExecution: browserDiagnostics },
     modelInvocations: invocations, sourceEnvironment: { network: "OFFLINE_FIXED_TRANSPORT", browser: dynamicSource ? "LOCAL_CHROMIUM_DYNAMIC_FIXED_PAGE" : "OFFLINE_FIXED_PAGES", scenario },
     sourceTrace: { navigations, googleQueries, browserDiagnostics, browserTrace }, runCeilings: native.runCeilings,
     resourceUsage: { elapsedMs: Date.now() - startedAt, modelCallsStarted: modelCalls, browserModelCalls: invocations.filter((item) => item.purpose === "browser_read_decide").length,

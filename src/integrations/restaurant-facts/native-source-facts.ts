@@ -1,30 +1,38 @@
 import {requestedCommercialFields} from "./google-listed-website-facts.js";
 import type { ModelGateway } from "../../core/model/contracts.js";
 import { readQuotedRestaurantSourceFacts, quotedRestaurantSourceEvidence, type QuotedRestaurantSourceFacts } from "./model-source-facts.js";
-import { createRestaurantFactSourceDocument as sourceDocument, bindRestaurantFactSourceRoles, type RestaurantFactPageObserver } from "./fact-source-document.js";
+import { createRestaurantFactSourceDocument as sourceDocument, bindRestaurantFactSourceRoles, type RestaurantFactPageObserver, type RestaurantFactPageObservation } from "./fact-source-document.js";
 import {isBrowserReadPathProhibited} from "../../infrastructure/browser/browser-read-policy.js";
 import type { BrowserReadLimits } from "../../infrastructure/browser/browser-task-executor.js";
 import { createHash } from "node:crypto";
 
+import { uniqueVerifiedAvailabilityOutletPages } from "../../domains/restaurant/named-outlet-resolution.js";
 import { groundRestaurantWebsiteFacts } from "../../domains/restaurant/read-grounding.js";
 import type { RestaurantCandidateFactPort } from "../../application/restaurant-execution-router.js";
 import type { RestaurantCandidateFactRead, RestaurantCandidateFactRequest, RestaurantCandidate, RestaurantReadEvidence, RestaurantFactSourceDocument } from "../../domains/restaurant/contracts.js";
 import type { BrowserReadNetworkPolicy, BrowserRuntime, BrowserSnapshot, BrowserPageControl } from "../../infrastructure/browser/browser-runtime.js";
 import { BrowserTaskExecutor, type BrowserExecutionBudget, type BrowserExecutionDiagnostic } from "../../infrastructure/browser/browser-task-executor.js";
 import type { BrowserReadActionDecisionPort } from "../../infrastructure/browser/browser-action-decision.js";
-import { inspectNativeOutletContinuity, sameNativeOutletUrl } from "../restaurant-availability/native-outlet-continuity.js";
+import { inspectNativeOutletContinuity, sameNativeOutletUrl, type NativeOutletRef } from "../restaurant-availability/native-outlet-continuity.js";
 import { parseTabelogOutletIdentityWithEvidence, parseTabelogSourceFieldQuotes } from "../tabelog/tabelog-page-parser.js";
 import { hasTableCheckBotChallenge, hasTableCheckPageUnavailable, parseTableCheckOutletIdentityWithEvidence, parseTableCheckScopedMenuSourcePartition, resolveTableCheckReservationTarget, sameReservationOutlet, type TableCheckReservationTarget } from "../tablecheck/tablecheck-page-parser.js";
 import { candidateStructuredObservation, candidateVisibleObservation } from "./google-listed-website-facts.js";
 import type { RestaurantFactJudgmentPort } from "./model-fact-judgment.js";
 
-function key(value: string): string | undefined {
-  try {
-    const url = new URL(value);
-    return `${url.origin}${url.pathname.replace(/\/$/, "")}`;
-  } catch { return undefined; }
+function nativeFactOutlet(candidate: RestaurantCandidate, evidence: readonly RestaurantReadEvidence[], now: string): NativeOutletRef | undefined {
+  const verified = uniqueVerifiedAvailabilityOutletPages(evidence.filter(item =>
+    [item.expiresAt, item.displayExpiresAt, item.sourceExpiresAt].every(at => !at || Date.parse(at) > Date.parse(now)),
+  ), candidate.restaurant.id, now).find(page => sameNativeOutletUrl(page.provider, page.sourceUrl, page.sourceUrl));
+  if (verified) return verified;
+  const ids = candidate.restaurant.sourceIds;
+  if (ids.tabelog && ids.tabelogNativeDetailUri) {
+    return { provider: "TABELOG", sourceEntityId: ids.tabelog, sourceUrl: ids.tabelogNativeDetailUri };
+  }
+  if (ids.tablecheck && ids.tablecheckNativeGuideUri) {
+    return { provider: "TABLECHECK", sourceEntityId: ids.tablecheck, sourceUrl: ids.tablecheckNativeGuideUri };
+  }
+  return undefined;
 }
-
 
 /** A menu/course page may be one child path below the observed native outlet. */
 function sameNativeOutletSubpath(provider: "TABELOG" | "TABLECHECK", sourceUrl: string, pageUrl: string, canonicalUrl: string | undefined): boolean {
@@ -79,6 +87,7 @@ export class NativeSourceFactRead implements RestaurantCandidateFactPort {
     private readonly networkPolicy?: BrowserReadNetworkPolicy,
     private readonly onSourcePage?: RestaurantFactPageObserver,
     private readonly sourceFactsModel?: ModelGateway,
+    private readonly currentPages?: (readRunId: string, candidateId: string) => RestaurantFactPageObservation[],
   ) {}
 
   async inspectFacts(request: RestaurantCandidateFactRequest, signal: AbortSignal): Promise<RestaurantCandidateFactRead> {
@@ -88,17 +97,16 @@ export class NativeSourceFactRead implements RestaurantCandidateFactPort {
     const factChecks: RestaurantCandidateFactRead["factChecks"] = {};
     const nativeContinuity: NonNullable<RestaurantCandidateFactRead["metadata"]["nativeContinuity"]> = [];
     let modelCalls = 0;
+    const providers = new Set<NativeOutletRef["provider"]>();
     for (const candidate of request.candidates) {
-      const ids = candidate.restaurant.sourceIds;
-      const provider = ids.tabelogNativeDetailUri && ids.tabelog ? "TABELOG" as const
-        : ids.tablecheckNativeGuideUri && ids.tablecheck ? "TABLECHECK" as const : undefined;
-      const sourceUrl = provider === "TABELOG" ? ids.tabelogNativeDetailUri : provider === "TABLECHECK" ? ids.tablecheckNativeGuideUri : undefined;
-      const sourceEntityId = provider === "TABELOG" ? ids.tabelog : provider === "TABLECHECK" ? ids.tablecheck : undefined;
       const checkedAt = this.now();
-      if (!provider || !sourceUrl || !sourceEntityId || !key(sourceUrl)) {
+      const outlet = nativeFactOutlet(candidate, request.sourceEvidence ?? [], checkedAt);
+      if (!outlet) {
         factChecks[candidate.restaurant.id] = { status: "UNKNOWN", checkedAt, evidenceIds: [], reasonCode: "NATIVE_SOURCE_ID_MISSING" };
         continue;
       }
+      const { provider, sourceUrl, sourceEntityId } = outlet;
+      providers.add(provider);
       if (isBrowserReadPathProhibited(this.networkPolicy, sourceUrl)) {
         factChecks[candidate.restaurant.id] = {status: "UNKNOWN", checkedAt, evidenceIds: [], reasonCode: "SOURCE_UNSUPPORTED"};
         continue;
@@ -112,11 +120,6 @@ export class NativeSourceFactRead implements RestaurantCandidateFactPort {
       try {
         executor.beginCandidate(candidate.restaurant.id);
         executor.beginProvider(candidate.restaurant.id, provider, "FACTS");
-        const session = await executor.acquire(signal, provider, "FACTS", this.networkPolicy);
-        const current=request.reobservePageOnce?await executor.snapshot({source:provider,stage:"FACTS",signal,session}):undefined;
-        // A newly acquired session may already hold this exact bound page. Do
-        // not reload it; otherwise only the source-bound URL may be opened.
-        if(!current||current.url!==sourceUrl)await executor.navigate({ source: provider, stage: "FACTS", signal, allowedOrigins: [new URL(sourceUrl).origin], session, url: sourceUrl, observed:true });
         const documents: RestaurantFactSourceDocument[] = [];
         const retained = new Map<string, {page: BrowserSnapshot; identity: RestaurantReadEvidence; readAt: string; frames: Array<{document: RestaurantFactSourceDocument; text: string}>; processed: boolean}>();
         const identities: RestaurantReadEvidence[] = [];
@@ -138,6 +141,7 @@ export class NativeSourceFactRead implements RestaurantCandidateFactPort {
           page: BrowserSnapshot,
           identity: RestaurantReadEvidence,
           controls: readonly BrowserPageControl[] = tableCheckServiceControls,
+          observedAt?: string,
         ): boolean => {
           const scopedMenu = provider === "TABLECHECK" ? parseTableCheckScopedMenuSourcePartition(page, controls) : undefined;
           // When public markup partitions menu text by category, retain the
@@ -149,8 +153,8 @@ export class NativeSourceFactRead implements RestaurantCandidateFactPort {
           const frames = parts.map(part=>({text:part.text,document:bindRestaurantFactSourceRoles(sourceDocument(candidate.restaurant.id,identity.evidenceId,part.text,part.scope,provider==="TABELOG"?parseTabelogSourceFieldQuotes(page):undefined),page,typeof identity.claims.outletName === "string" ? [identity.claims.outletName] : [])}));
           const additions=frames.filter(frame=>!documents.some(item=>item.id===frame.document.id));
           documents.push(...additions.map(frame=>frame.document));
-          if(additions.length)retained.set(createHash("sha256").update(identity.evidenceId+page.text).digest("hex"),{page:structuredClone(page),identity:structuredClone(identity),readAt:this.now(),frames:frames.map(frame=>({...frame,document:documents.find(d=>d.id===frame.document.id)!})),processed:false});
-          this.onSourcePage?.(structuredClone({ candidateId: candidate.restaurant.id, readRunId: request.readRunId, requestedSourceUrl: sourceUrl, identity, snapshot: page, observedAt: this.now() }));
+          if(additions.length)retained.set(createHash("sha256").update(identity.evidenceId+page.text).digest("hex"),{page:structuredClone(page),identity:structuredClone(identity),readAt:observedAt ?? this.now(),frames:frames.map(frame=>({...frame,document:documents.find(d=>d.id===frame.document.id)!})),processed:false});
+          if (!observedAt) this.onSourcePage?.(structuredClone({ candidateId: candidate.restaurant.id, readRunId: request.readRunId, requestedSourceUrl: sourceUrl, identity, snapshot: page, observedAt: this.now(), controls }));
           return additions.length > 0;
         };
         const retainPageHours = (page: BrowserSnapshot): void => {
@@ -300,6 +304,36 @@ export class NativeSourceFactRead implements RestaurantCandidateFactPort {
             }
           }
         };
+        if (request.readRunId && !request.capturePagesOnly && !request.recheck
+          && !requestedCommercialFields(request.intent).length && request.intent.criteria.some(criterion => criterion.strength === "HARD")) {
+          const cached = this.currentPages?.(request.readRunId, candidate.restaurant.id)
+            .filter(page => page.identity.provider === provider && page.identity.sourceEntityId === sourceEntityId
+              && sameNativeOutletUrl(provider, sourceUrl, page.snapshot.url))
+            .sort((left, right) => Date.parse(right.observedAt) - Date.parse(left.observedAt))[0];
+          if (cached && cached.snapshot.settlement !== "PENDING" && (provider === "TABELOG" || cached.controls)) {
+            signal.throwIfAborted();
+            retainDocuments(cached.snapshot, cached.identity, cached.controls, cached.observedAt);
+            await enrichQuotations();
+            const judged = await this.judgment.judge({ candidate, intent: request.intent, evidence: [cached.identity, ...identities], sourceDocuments: documents });
+            modelCalls += judged.modelUsage?.calls ?? 0;
+            signal.throwIfAborted();
+            if (hardFactsResolved(request.intent, judged.evidence)) {
+              const cited = [cached.identity, ...identities, ...judged.evidence];
+              evidence.push(...cited);
+              sourceDocuments.push(...documents);
+              factChecks[candidate.restaurant.id] = { status: "COMPLETED", checkedAt, evidenceIds: cited.map(item => item.evidenceId), sourceProvider: provider };
+              continue;
+            }
+            documents.length = 0;
+            identities.length = 0;
+            retained.clear();
+          }
+        }
+        const session = await executor.acquire(signal, provider, "FACTS", this.networkPolicy);
+        const current=request.reobservePageOnce?await executor.snapshot({source:provider,stage:"FACTS",signal,session}):undefined;
+        // A newly acquired session may already hold this exact bound page. Do
+        // not reload it; otherwise only the source-bound URL may be opened.
+        if(!current||current.url!==sourceUrl)await executor.navigate({ source: provider, stage: "FACTS", signal, allowedOrigins: [new URL(sourceUrl).origin], session, url: sourceUrl, observed:true });
         const capturePage = async () => {
           const context = {source:provider,stage:"FACTS" as const,signal,session};
           const page = request.reobservePageOnce ? await executor.reobservePageOnce(context, current?.url === sourceUrl ? current : undefined) : await executor.snapshot(context);
@@ -431,7 +465,6 @@ export class NativeSourceFactRead implements RestaurantCandidateFactPort {
         await executor.close();
       }
     }
-    const providers = new Set(request.candidates.map((candidate) => candidate.restaurant.sourceIds.tabelogNativeDetailUri ? "TABELOG" : "TABLECHECK"));
     return { evidence, factChecks, sourceDocuments,
       metadata: { provider: providers.size === 1 ? [...providers][0]! : "RESTAURANT_WEBSITE",
         route: this.executionRoute, latencyMs: Date.now() - startedAt,
@@ -444,7 +477,7 @@ export class NativeSourceFactRead implements RestaurantCandidateFactPort {
 /** One fact port for a mixed candidate pool; each candidate keeps its source. */
 export class SourceAwareFactRead implements RestaurantCandidateFactPort {
   readonly executionRoute = "GENERIC_BROWSER" as const;
-  constructor(private readonly native: RestaurantCandidateFactPort, private readonly google: RestaurantCandidateFactPort,private readonly judgment:RestaurantFactJudgmentPort) {}
+  constructor(private readonly native: RestaurantCandidateFactPort, private readonly google: RestaurantCandidateFactPort,private readonly judgment:RestaurantFactJudgmentPort, private readonly now = () => new Date().toISOString()) {}
   googleRequestUsage(readRunId: string | undefined) { return this.google.googleRequestUsage?.(readRunId) ?? { limit: 0, total: 0, namedPlaceResolution: 0, discovery: 0, placeDetails: 0, reverseAddressObservation: 0 }; }
   async inspectFacts(request: RestaurantCandidateFactRequest, signal: AbortSignal): Promise<RestaurantCandidateFactRead> {
     let earlyCalls=0;
@@ -466,8 +499,13 @@ export class SourceAwareFactRead implements RestaurantCandidateFactPort {
       remaining.push(candidate);
     }
     request={...request,candidates:remaining,candidateIds:remaining.map(c=>c.restaurant.id)};
-    const nativeCandidates = request.candidates.filter((item) => item.restaurant.sourceIds.tabelogNativeDetailUri || item.restaurant.sourceIds.tablecheckNativeGuideUri);
-    const googleCandidates = request.candidates.filter((item) => !nativeCandidates.includes(item));
+    const nativeCandidates: RestaurantCandidate[] = [];
+    const googleCandidates: RestaurantCandidate[] = [];
+    const now = this.now();
+    for (const candidate of request.candidates) {
+      const group = nativeFactOutlet(candidate, request.sourceEvidence ?? [], now) ? nativeCandidates : googleCandidates;
+      group.push(candidate);
+    }
     const startedAt = Date.now();
     const reads: RestaurantCandidateFactRead[] = [...fast];
     if (nativeCandidates.length) reads.push(await this.native.inspectFacts({ ...request, candidates: nativeCandidates, candidateIds: nativeCandidates.map((item) => item.restaurant.id) }, signal));

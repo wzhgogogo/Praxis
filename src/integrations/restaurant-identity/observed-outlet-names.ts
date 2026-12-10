@@ -2,7 +2,7 @@ import type {RestaurantFactPageObserver} from "../restaurant-facts/fact-source-d
 import {publicPriceText} from "../restaurant-availability/source-price-facts.js";
 import {AsyncLocalStorage} from "node:async_hooks";
 import type {RestaurantReadEvidence} from "../../domains/restaurant/contracts.js";
-import type {BrowserRuntime,BrowserSnapshot} from "../../infrastructure/browser/browser-runtime.js";
+import type {BrowserRuntime,BrowserSnapshot,BrowserPageControl} from "../../infrastructure/browser/browser-runtime.js";
 import {parseTabelogOutletIdentityWithEvidence} from "../tabelog/tabelog-page-parser.js";
 import {parseTableCheckOutletIdentityWithEvidence} from "../tablecheck/tablecheck-page-parser.js";
 
@@ -10,15 +10,24 @@ import {parseTableCheckOutletIdentityWithEvidence} from "../tablecheck/tablechec
 export class ObservedOutletNames {
   readonly runtime:BrowserRuntime;
   private readonly pages=new AsyncLocalStorage<Map<string,BrowserSnapshot>>();
+  private readonly controls = new WeakMap<BrowserSnapshot, BrowserPageControl[]>();
   private readonly categoryProofs=new Map<string,{candidateId:string;provider:string;sourceEntityId:string;sourceUrl:string;observedAt:string;quotes:string[]}>();
   constructor(runtime:BrowserRuntime,private readonly now:()=>string=()=>new Date().toISOString()){
     this.runtime={...(runtime.readNetworkBoundaryCapability?{readNetworkBoundaryCapability:runtime.readNetworkBoundaryCapability}:{}),openSession:async input=>{
       const session=await runtime.openSession(input);
+      let latest: BrowserSnapshot | undefined;
       return new Proxy(session,{get:(target,key)=>{
-        if(key==="snapshot")return async()=>{const page=await target.snapshot();this.pages.getStore()?.set(page.url,page);return page;};
+        if(key==="snapshot")return async()=>{const page=await target.snapshot();latest=page;this.pages.getStore()?.set(page.url,page);return page;};
         if(key==="snapshotAndControls"&&target.snapshotAndControls)return async()=>{
-          const observation=await target.snapshotAndControls!();this.pages.getStore()?.set(observation.snapshot.url,observation.snapshot);
+          const observation=await target.snapshotAndControls!();latest=observation.snapshot;this.pages.getStore()?.set(observation.snapshot.url,observation.snapshot);
+          this.controls.set(observation.snapshot, observation.controls);
           return observation;
+        };
+        if(key==="observeControls"&&target.observeControls)return async(...args: Parameters<NonNullable<typeof target.observeControls>>)=>{
+          const page=latest;
+          const controls=await target.observeControls!(...args);
+          if(page && page===latest)this.controls.set(page, controls);
+          return controls;
         };
         const value=Reflect.get(target,key,target) as unknown;return typeof value==="function"?value.bind(target):value;
       }});
@@ -65,9 +74,10 @@ export class ObservedOutletNames {
       const {parsed}=bound;
       const name=parsed?.fields.outletName;
       if(!parsed||!name||name.source==="ABSENT"||name.source==="SEARCH_RESULT"||!parsed.outlet.outletName.trim())return e;
-      const enriched={...e,claims:{...e.claims,observedOutletName:parsed.outlet.outletName},sourceFieldQuotes:[...e.sourceFieldQuotes??[],{field:"NAME" as const,quote:parsed.outlet.outletName,sourceUrl:e.sourceUrl}]};
+      const enriched={...e,claims:{...e.claims,outletName: e.claims.outletName ?? parsed.outlet.outletName, observedOutletName:parsed.outlet.outletName},sourceFieldQuotes:[...e.sourceFieldQuotes??[],{field:"NAME" as const,quote:parsed.outlet.outletName,sourceUrl:e.sourceUrl}]};
       const identities=new Set(result.evidence.filter(i=>i.kind==="ENTITY_MATCH"&&i.candidateId===e.candidateId&&i.provider===e.provider&&i.entityMatch?.confidence==="HIGH").map(i=>i.sourceEntityId));
-      if(boundPages?.readRunId&&identities.size===1&&bound.page.url===e.sourceUrl)boundPages.observe(structuredClone({readRunId:boundPages.readRunId,candidateId:e.candidateId,requestedSourceUrl:e.sourceUrl,identity:enriched,snapshot:bound.page,observedAt:this.now()}));
+      const controls = this.controls.get(bound.page);
+      if(boundPages?.readRunId&&identities.size===1&&bound.page.url===e.sourceUrl)boundPages.observe(structuredClone({readRunId:boundPages.readRunId,candidateId:e.candidateId,requestedSourceUrl:e.sourceUrl,identity:enriched,snapshot:bound.page,observedAt:this.now(),...(controls ? { controls } : {})}));
       return enriched;
     })};
   }

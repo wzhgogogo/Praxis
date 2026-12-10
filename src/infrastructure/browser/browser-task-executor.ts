@@ -846,18 +846,25 @@ export class BrowserTaskExecutor {
   async runSkill(input: BrowserSkillReadInput): Promise<BrowserGenericReadResult> {
     input.session.beginReadScope?.();
     let modelConfirmed = false;
+    let awaitingModelConfirmation = false;
+    const requireConfirmation = (assessment: BrowserCompletionAssessment): BrowserCompletionAssessment => {
+      awaitingModelConfirmation = assessment.complete && input.requireModelConfirmation === true && !modelConfirmed;
+      return awaitingModelConfirmation
+        ? { ...assessment, complete: false, reason: "The observed result is settled and satisfies the source checks. Choose COMPLETE to confirm that it answers the objective; waiting will not establish more evidence." }
+        : assessment;
+    };
     const assess = async (current: BrowserSnapshot, controls: BrowserPageControl[], options: { skipControlObserve?: boolean } = {}): Promise<BrowserCompletionAssessment> => {
+      awaitingModelConfirmation = false;
       if (!options.skipControlObserve && this.disabledRequestedParty(input, {snapshot: current, controls, targets: toObservedTargets(controls, 0), revision: 0})) return {complete: false as const, reason: "PARTY_SIZE_NOT_SELECTABLE"};
       const pending: BrowserCompletionAssessment = { complete: false, reason: "Page is still loading after its bounded settlement wait; old results are not usable." };
       // Only the adapter's existing predicate can establish a bound result.
       // Readiness itself never establishes identity, request binding or inventory.
       const first = input.completion({ ...current, settlement: "SETTLED" }, controls);
-      if (first.complete && input.requireModelConfirmation && !modelConfirmed) return { ...first, complete: false, reason: "Observe the current source results and choose COMPLETE only when they answer this search objective." };
       if (first.resultBusy) {
         this.record({ source: input.source, stage: input.stage, event: "REJECTED", url: current.url, detail: "COMPLETION_RESULT_BUSY" });
         return pending;
       }
-      if (current.settlement !== "PENDING") return first;
+      if (current.settlement !== "PENDING") return requireConfirmation(first);
       if (!first.complete || !first.resultKey) return pending;
       await this.operation(input, "VERIFY_RESULT_STABILITY", () => new Promise<void>(resolve => setTimeout(resolve, 500)));
       const pair = options.skipControlObserve ? {snapshot: await this.snapshot(input)} : await this.snapshotWithControls(input);
@@ -873,7 +880,7 @@ export class BrowserTaskExecutor {
       this.pageUnsettled = false;
       Object.assign(current, next, { settlement: "SETTLED" });
       this.record({ source: input.source, stage: input.stage, event: "POST_ACTION_VERIFIED", url: next.url, detail: "BOUND_RESULT_STABLE" });
-      return second;
+      return requireConfirmation(second);
     };
     const initial = !this.pageUnsettled && input.initialObservation?.snapshot.settlement !== "PENDING" ? input.initialObservation : undefined;
     const first = initial ?? (!this.pageUnsettled && input.session.snapshotAndControls && !input.controlHints
@@ -986,6 +993,8 @@ export class BrowserTaskExecutor {
       if (pendingParty) progress = "PARTY_SIZE_NOT_CONFIRMED: no unique selected value in the clicked control group confirms the requested guest count. Read the current selected values; unrelated page changes are not confirmation.";
       let action: BrowserReadAction;
       const month = displayedCalendarMonth(observation.controls);
+      const pageActions = awaitingModelConfirmation ? ["COMPLETE"] : ["WAIT"];
+      if (input.session.pressEscape && input.session.metadata.readNetworkBoundary === "INSTALLED") pageActions.push("PRESS_ESCAPE");
       // Another candidate can consume the shared slot during observation.
       // Recheck and charge synchronously before any model invocation.
       this.assertActive(input.signal);
@@ -1001,7 +1010,7 @@ export class BrowserTaskExecutor {
           source: input.source,
           stage: input.stage,
           objective: typeof input.objective === "string" ? input.objective : input.objective(actionTargets),
-          progress: `${progress}${alreadySelected.length ? ` Already selected (do not repeat): ${alreadySelected.map(target => target.label).join(", ")}.` : ""}`,
+          progress: `${awaitingModelConfirmation ? completion.reason : progress}${alreadySelected.length ? ` Already selected (do not repeat): ${alreadySelected.map(target => target.label).join(", ")}.` : ""}`,
           skills: loadBrowserReadSkills(input.source, input.sourceSkillPath),
           goal: input.goal,
           observation: {
@@ -1011,10 +1020,7 @@ export class BrowserTaskExecutor {
             visibleText: safeText(observation.snapshot.text),
             ...(month ? { displayedCalendarMonth: month } : {}),
             controlGroups: observedControlGroups(observation),
-            pageActions: input.session.pressEscape && input.session.metadata.readNetworkBoundary === "INSTALLED" ? [
-        "WAIT",
-        "PRESS_ESCAPE",
-      ] : ["WAIT"],
+            pageActions,
             targets: actionTargets.flatMap(target => this.modelTarget(input, observation, target,
               pendingOption !== undefined || pendingRadio !== undefined, !!confirmedDate(target))),
           },

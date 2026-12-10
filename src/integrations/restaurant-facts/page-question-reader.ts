@@ -73,12 +73,16 @@ export class RestaurantPageQuestionReader implements RestaurantPageQuestionPort 
   }
 
   private boundPages(pages: ReadonlyMap<string, RestaurantFactPageObservation>,
-    context:{runId:string;startedAt:string}, candidateId:string): RestaurantFactPageObservation[] {
+    context:{runId:string;startedAt?:string}, candidateId:string): RestaurantFactPageObservation[] {
     this.expire();
     const now = this.now();
     return structuredClone([...pages.values()].filter(page => isRestaurantFactPageBound(page, {
-      candidateId, sourceUrl:page.requestedSourceUrl, readRunId:context.runId, startedAt:context.startedAt,
+      candidateId, sourceUrl:page.requestedSourceUrl, readRunId:context.runId, startedAt:context.startedAt ?? page.identity.observedAt,
     }, now)));
+  }
+
+  currentFactPages(readRunId: string, candidateId: string): RestaurantFactPageObservation[] {
+    return this.boundPages(this.pages, { runId: readRunId }, candidateId);
   }
 
   /** Reuse only an answer actually admitted into the current authoritative view. */

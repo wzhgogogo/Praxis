@@ -29,3 +29,30 @@ test('D01 recorded native and Google batches coexist; conservative dedup and cit
  const one=structuredClone(merged.candidates[0]!);one.restaurant.sourceIds.phone='0312345678';const same=structuredClone(one);same.restaurant.id='other-source';
  assert.equal(mergeDiscoveryCandidates([one],[same],[]).candidates.length,2,"Matching contact/name text alone is not verified source identity");same.restaurant.address+=' different floor';assert.equal(mergeDiscoveryCandidates([one],[same],[]).candidates.length,2);
 });
+
+test("settled discovery offers model confirmation instead of waiting again", async () => {
+  const snapshot = { url: "https://tabelog.com/en/tokyo/rstLst/?sw=omakase", title: "Omakase in Tokyo",
+    text: "Omakase in Tokyo", html: "<h1>Omakase in Tokyo</h1>", settlement: "SETTLED" as const };
+  const session = { metadata: { runtimeProvider: "LOCAL_PLAYWRIGHT_CHROMIUM" as const, engine: "CHROMIUM" as const,
+    startedAt: "2026-12-10T00:00:00Z" }, async snapshot() { return snapshot; }, async observeControls() { return []; },
+    async navigate() {}, async click() {}, async fill() {}, async select() { return []; }, async waitFor() {},
+    async waitForSettled() { return true; }, async screenshot() { return new Uint8Array(); }, async close() {} };
+  let confirmations = 0;
+  const executor = new BrowserTaskExecutor({ openSession: async () => session }, {
+    maxAutomaticElapsedMs: 30000, maxOperationsPerCandidate: 24, maxModelCallsPerCandidate: 4, maxModelCallsTotal: 4,
+    modelDecision: { async decide(input) {
+      if (!input.observation.pageActions?.includes("COMPLETE")) return { type: "WAIT", reason: "Only wait is offered" };
+      confirmations++;
+      assert.doesNotMatch(input.observation.pageActions.join(" "), /WAIT/);
+      assert.match(input.progress, /observed result is settled.*Choose COMPLETE/);
+      return { type: "COMPLETE", reason: "I confirm the current result" };
+    } },
+  });
+  const result = await executor.runSkill({ taskId: "settled-scope", source: "TABELOG", stage: "DISCOVERY", session,
+    signal: AbortSignal.timeout(5000), allowedOrigins: ["https://tabelog.com"], goal: { outlet: { name: "Search" }, hardCriteria: [] },
+    objective: "Read the current omakase list", requireModelConfirmation: true,
+    completion: current => ({ complete: true, reason: "Relevant current list", resultKey: current.url, resultBusy: false }),
+  });
+  assert.equal(result.status, "COMPLETED");
+  assert.equal(confirmations, 1, "a ready observation still requires an actual model COMPLETE");
+});

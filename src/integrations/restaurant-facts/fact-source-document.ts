@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { BrowserSnapshot } from "../../infrastructure/browser/browser-runtime.js";
+import type { BrowserPageControl, BrowserSnapshot } from "../../infrastructure/browser/browser-runtime.js";
 import type { RestaurantFactSourceDocument, RestaurantReadEvidence, RestaurantServiceScope } from "../../domains/restaurant/contracts.js";
 import { reviewStatementIndices } from "./page-review-sections.js";
 import { publicPriceText, sourcePriceElements } from "../restaurant-availability/source-price-facts.js";
@@ -10,6 +10,7 @@ export interface RestaurantFactPageObservation {
   requestedSourceUrl: string;
   candidateId: string;
   snapshot: BrowserSnapshot;
+  controls?: readonly BrowserPageControl[];
   identity: RestaurantReadEvidence;
   observedAt: string;
 }
