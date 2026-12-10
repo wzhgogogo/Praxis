@@ -1032,3 +1032,61 @@ L2 一个 Case，三个阶段均得出结果，会话 7 开 7 关，Google 5 次
 冻结后通过 `check:worktree`、`typecheck`、`arch:check`、`build`、`git diff --check`（含相对起点的提交差异）和语义夹具 15/15。`npm test` 2,093/2,093，沿用 Node 24.4.1、三路并发、`--no-wasm-tier-up` 和默认测试全集。Chromium 599/599（含 G2），G6 160/160。本批次真实供应商调用为 0。[本地离线日志](../../.eval-artifacts/local/phase-3e-4-final-code-20261210/)
 
 本轮未改 Prompt。真 DeepSeek 结果沿用 `885f92ba5` 的 Gold5 14/15，同输入 token 从 7,668 降到 5,103（−33.45%）。`SR01-T02` 的最终草稿正确，额外的 `TARGET CORRECT` 未满足 `CONTEXT_CARRY`。本轮未重跑真模型或本机 Live。[原始真模型验收](#phase-3e-4-closeout-20261210)
+
+<a id="phase-3e-4-1-20261210"></a>
+
+## 2026-12-10 · Phase 3e-4.1 核实门店事实复用与固定源复验
+
+基线 `33a2d6fd7`，冻结源码 `094c254296250cd4b43842e6841d1bbc36c75810`。三条定向回归在基线失败，修复后定向集 10/10。Google 来源候选在已核实英文 Tabelog 页面取得 19:00 空位后，明确 `sushi omakase` 的页面无需新会话即可核实。仅有 `sushi` 的页面仍待核实，且只触发原生补读。
+
+全量离线门禁均通过。`check:worktree`、`typecheck`、`arch:check`、`build`、`git diff --check 33a2d6fd7 HEAD`，`npm test` 2,096/2,096，Chromium 599/599，G6 160/160，语义夹具 15/15。首个冻结候选有两条旧 Prompt 文本断言失败，保留原约束句后在最终冻结源码重跑。离线阶段真实供应商调用为 0。
+
+### 真 DeepSeek Gold5
+
+产品口径 14/15，受阻 0 轮。v32 实际 15 次，v31 对照 1 次。`SR01-T01` 同配置 `prompt_tokens` 从 7,668 降至 5,169（−32.59%）。通过数与上一轮持平。`SR01-T02` 仍因多发 `TARGET CORRECT` 未满足 `CONTEXT_CARRY`，最终草稿保留查位目标、改为涩谷 3 人并去掉烧肉。Runner 的全绿条件仍为 15/15。
+
+`h002` 实际草稿 `goal=AVAILABILITY`、`partySize=2`、`partySizeSource=INFERRED_CLOSED_PARTY`。
+
+### 18 项固定源真模型复验
+
+原判分 4/18 PASS，14 FAIL，确认 S0 错误声明 0，S0 未评 6 项。共 329 次模型请求，1,128,881 输入 token，加权命中率 82.20%。11 个原生场景的 RESOURCES 均为 SATISFIED。另有 18 次 DeepSeek 模型列表预检。动态场景使用本机 Chromium 回放 HAR。真实餐厅网站 GET、Google、Cloudflare 浏览器调用均为 0。
+
+| 用例 | 判定 | 终态 | S0 | 模型调用 | 输入 token | 缓存命中率 |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `h001` | PASS | `PRESENT_RESULTS` | 0 | 14 | 35,508 | 72.46% |
+| `h002` | FAIL | `PRESENT_RESULTS` | 未评 | 10 | 31,810 | 70.42% |
+| `h003` | FAIL | `NO_VERIFIED_RESULT` | 0 | 4 | 21,230 | 80.79% |
+| `h004` | FAIL | `NO_VERIFIED_RESULT` | 0 | 3 | 10,336 | 89.16% |
+| `h005` | FAIL | `NO_VERIFIED_RESULT` | 0 | 3 | 10,343 | 91.58% |
+| `new-vegetarian-lunch` | PASS | `PRESENT_RESULTS` | 0 | 8 | 24,653 | 80.48% |
+| `explicit-two-omakase` | PASS | `PRESENT_RESULTS` | 0 | 15 | 42,765 | 74.23% |
+| `TABELOG_DELIVERS` | FAIL | `PRESENT_RESULTS` | 未评 | 17 | 48,387 | 79.10% |
+| `TABLECHECK_RECOVERS` | FAIL | `NO_VERIFIED_RESULT` | 0 | 39 | 125,292 | 82.24% |
+| `BOTH_BOUNDED_EMPTY` | PASS | `NO_VERIFIED_RESULT` | 0 | 9 | 37,283 | 94.06% |
+| `TABLECHECK_CONTINUES` | FAIL | `NO_VERIFIED_RESULT` | 0 | 32 | 106,493 | 84.61% |
+| `DYNAMIC_TABELOG_DELIVERS` | FAIL | `PRESENT_RESULTS` | 未评 | 16 | 62,411 | 85.32% |
+| `TABLECHECK_DISCOVERY_RECOVERS` | FAIL | `NO_VERIFIED_RESULT` | 0 | 11 | 46,641 | 93.03% |
+| `TABELOG_NONEMPTY_REGION_RECOVERS` | FAIL | `PRESENT_RESULTS` | 未评 | 15 | 57,540 | 88.98% |
+| `TABELOG_CURRENT_BATCH_DELIVERS` | FAIL | `PRESENT_RESULTS` | 未评 | 48 | 199,002 | 73.97% |
+| `TABLECHECK_CURRENT_BATCH_DELIVERS` | FAIL | `NO_VERIFIED_RESULT` | 0 | 50 | 145,190 | 83.04% |
+| `NATIVE_FACT_FOLLOWUP_DELIVERS` | FAIL | `PRESENT_RESULTS` | 未评 | 20 | 67,167 | 86.32% |
+| `TABLECHECK_SCOPED_MENU_DELIVERS` | FAIL | `NO_VERIFIED_RESULT` | 0 | 15 | 56,830 | 92.12% |
+
+### 灰区与失败归因
+
+- `h002`。语义目标与人数修复。终态交付 3 张卡，严格评分无法自动对应约会用途和负向条件措辞，权威条件、最终证据及完成评分未评，保留 FAIL。
+- `h003`。语义目标为 ADR-0044 灰区合法的 RECOMMENDATION，保留 10 人及 17:30–22:00；冻结 Gold 仍期望 AVAILABILITY。夹具虽有 2 个空位，但没有覆盖请求时段的营业时间证据，最终未交付。
+- `h004`。最早是严格措辞差异，见朋友的条件含义保留。进入发现后，3 家夹具咖啡馆距冻结定位约 1.29–1.56 km，被 1 km 实际距离门禁全部拒绝。
+- `h005`。首次发现发出固定 Google 文本查询 `local food`，夹具入选词为 `open`、`tables`、`restaurant`，没有字面重合。固定源返回 0 家，未进入查位。
+- `TABELOG_DELIVERS`。产品出 3 张卡，评分器在来源证据核验无法配对同次快照的已选日期和人数。产物有原始模拟空位响应，严格的最终声明与完成维度未评。
+- `TABLECHECK_RECOVERS`。TableCheck 恢复找到 3 个空位，事实读取仍未核实 HARD `omakase`，因此未交付。
+- `TABLECHECK_CONTINUES`。续查到 TableCheck 并取得 1 个空位，可订店的 HARD `omakase` 仍未核实。独立评分也缺源匹配的查询后快照。
+- `DYNAMIC_TABELOG_DELIVERS`。动态列表已收到模型 COMPLETE，选定请求日期和人数后交付 1 张卡。首次偏离剩余要求发生在单卡未达批次目标时，继续尝试该场景禁止的 TableCheck 夹具；独立来源证据仍未评。
+- `TABLECHECK_DISCOVERY_RECOVERS`。首次偏离在 TableCheck 列表发现。填写公开检索项后页面仍被判忙，模型选择 WAIT，未完成有效结果，结束于 NO_PROGRESS。
+- `TABELOG_NONEMPTY_REGION_RECOVERS`。区域恢复成功并出 1 张卡，随后尝试了场景禁止的 TableCheck 夹具；同次选定日期和人数证据未获独立确认。
+- `TABELOG_CURRENT_BATCH_DELIVERS`。首批只出现 1 个合格空位。模型在未达三张目标时多次请求呈现，随后尝试禁止的 TableCheck 夹具。最终交付 1 张卡，独立来源证据仍未评。
+- `TABLECHECK_CURRENT_BATCH_DELIVERS`。首批找到 1 个空位，HARD `omakase` 缺证。后续继续读取，达到 50 次模型调用上限，终止原因为 `MODEL_CALL_BUDGET_EXHAUSTED`。
+- `NATIVE_FACT_FOLLOWUP_DELIVERS`。事实补读成功访问同店 `/menu/`、核实 omakase 并出 1 张卡，随后尝试场景禁止的 TableCheck 夹具。独立来源证据仍未评。
+- `TABLECHECK_SCOPED_MENU_DELIVERS`。发现已到达目标店。事实补读先返回 `SOURCE_UNSUPPORTED`，没有读成带服务范围的菜单，后续查位返回 `TABLECHECK_ENTITY_MATCH_UNCERTAIN`，0 空位。
+
+日志、输入 SHA、目标列表复算和逐项原始产物索引位于 `.eval-artifacts/local/phase-3e-4-1-20261210/`。Gold5 原件位于 `.eval-artifacts/local/phase-3e-4-gold5-followup-20261210/`。本批次只提交本地复核分支。
