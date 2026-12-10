@@ -1235,3 +1235,35 @@ R06 的真实请求带 `parsedCount: 2`、Sushi 与 Ramen 分类、`current: nul
 - 新宿无海鲜也走通通用检索。两次查位批次均无 offer，随后进入交付预留。没有可以核对非医疗提示、两卡止损与事实复用的展示卡片。[原件](../../.eval-artifacts/local/phase-3e-4-1-closeout-20261210/local-live/seafood-free/l2-result.json)
 
 实盘三条命令均因验收目标未全部达到而退出 1，没有进程级超时。按三组聚合的 DeepSeek 调用分别为 78、46、46 次，Google 分别为 4、5、3 次。[逐阶段报告](../../.eval-artifacts/local/phase-3e-4-1-closeout-20261210/local-live/review-summary.json) · [进程清理核对](../../.eval-artifacts/local/phase-3e-4-1-closeout-20261210/local-live/process-audit.ndjson)
+
+<a id="phase-3e-4-1-final-20261210"></a>
+
+## 2026-12-10 · Phase 3e-4.1 最终收尾验收
+
+冻结源码 `787c28078f9d37e1da3055b101dbc395f490a2e0`，基线 `68629ee83`。后续提交只更新验收文档。
+
+### 本机单店只读探针
+
+门店 `13199825` 的无尾斜杠 `GET /en/booking/calendar/initial_vacancy` 返回 200，请求带 `rst_id` 与 `exclude_unavailable_time`。首次探针保存了嵌套结构，链接检查只扫了顶层。经授权再次读取同店，验证 `vacancy.base_date` 为对象、`members` 为数字、`selection` 为对象。补跑捕获的 10 条时段记录均带同源 `/en/booking/form_course/new` 链接。两次探针均为 0 Google、0 模型、0 外站写入，浏览器已关闭。[脱敏原件](../../.eval-artifacts/local/phase-3e-4-1-final-20261210/step0-nested-link-confirmation/result.json)
+
+### 离线门禁
+
+三项修复先红后绿，定向用例 15/15，受影响单测 221/221。真实 Chromium 离线夹具证实默认响应可零模型产出空位并保留原始链接。冻结源码上 `check:worktree`、`typecheck`、`arch:check`、`build`、`git diff --check 33a2d6fd7 HEAD` 均通过，默认测试 2,118/2,118，Chromium 602/602（含 G2 5/5），G6 160/160，语义夹具 15/15。真实外部调用为 0。[门禁原件](../../.eval-artifacts/local/phase-3e-4-1-final-20261210/offline/)
+
+### 本机 Chromium 只读实盘
+
+三组使用 `LOCAL_CHROMIUM`、`deepseek-v4-flash`、本机服务和内存 PGlite，实际请求用餐日期为 2026-12-11 JST。对应浏览器分别开关 8/8、2/2、3/3，三个临时服务和数据库已关闭，未发现残留 Chromium 进程。0 Cloudflare 会话、0 外站写入、0 订位表单进入。
+
+| 场景和阶段 | 终态 | 交付 | 总计 s | 理解 / 发现 / 查位 s | 首卡 / 出批 s |
+| --- | --- | ---: | ---: | --- | --- |
+| 银座寿喜烧 2 人 SEARCH | `PRESENT_RESULTS` | 3 | 138.171 | 3.190 / 57.771 / 77.210 | 120.454 / 138.145 |
+| 银座寿喜烧 4 人 EDIT | `PRESENT_RESULTS` | 3 | 130.814 | 1.357 / — / 129.457 | 25.351 / 130.788 |
+| 银座寿喜烧单店 REFRESH | `PRESENT_RESULTS` | 保留 3 | 12.624 | — / — / 12.624 | 12.608 / 12.608 |
+| 银座贝类过敏 SEARCH | `NO_VERIFIED_RESULT` | 0 | 162.491 | 3.366 / 36.419 / 122.706 | — |
+| 新宿无海鲜 SEARCH | `NO_VERIFIED_RESULT` | 0 | 176.729 | 3.239 / 36.570 / 136.920 | — |
+
+- **主链路通过。** 2 人 SEARCH 的 3 家 Tabelog 空位均在零次浏览器查位决策下确认。4 人 EDIT 的 3 家各调用一次浏览器查位决策。单店 REFRESH 保留门店 `13264590`、12 月 11 日 18:00 JST、4 人和同一 offer/B1，目标查位时间更新。浏览器从本机 UI 打开 Handoff，未跟进外站订位页。[2 人截图](../../.eval-artifacts/local/phase-3e-4-1-final-20261210/local-live/l2/l2-handoff-search-390.png) · [4 人截图](../../.eval-artifacts/local/phase-3e-4-1-final-20261210/local-live/l2/l2-handoff-edit-390.png) · [刷新截图](../../.eval-artifacts/local/phase-3e-4-1-final-20261210/local-live/l2/l2-handoff-refresh-390.png)
+- **贝类过敏未交付。** 检索规划为 `GENERAL`，实际检索上下文为 `nearby:restaurant`。两个可核验的搜名详情页都在东京。无合格空位，未获得主卡与 Handoff 橙色提示的实盘截图。[原件](../../.eval-artifacts/local/phase-3e-4-1-final-20261210/local-live/shellfish-allergy/l2-result.json)
+- **无海鲜未交付。** 五个可核验的搜名详情页都在东京。两家在 `DATE_NOT_SELECTABLE` 提前结束，收尾前查位决策调用分别为 0 和 0，没有出现缺日期后连续七次的模型循环。未获得实盘卡片截图。[原件](../../.eval-artifacts/local/phase-3e-4-1-final-20261210/local-live/seafood-free/l2-result.json)
+
+三组 DeepSeek 调用分别为 64、46、46 次，总输入分别为 806,765、519,651、484,251 token，输入加权缓存命中率分别为 40.09%、64.07%、40.23%。主链路退出 0，两组饮食旅程因未交付退出 1，三组均无进程级超时。[结构化汇总](../../.eval-artifacts/local/phase-3e-4-1-final-20261210/local-live/review-summary.json) · [浏览器进程核对](../../.eval-artifacts/local/phase-3e-4-1-final-20261210/local-live/process-audit.ndjson)

@@ -375,3 +375,11 @@ Cloudflare 首页探针复现了隔离世界 DOM 绑定与 Playwright 填写各�
 远端 worker 在浏览器断连或当前页面关闭时主动通知代理。停放的 Cloudflare 会话达到 45 秒时从复用池退休。代理看门狗触发时立即让调用方收到失败，同时绕开 RPC 队列通知 worker 发送 `Browser.close`。清理使用预先接好的浏览器级 CDP 会话，调用方显式 `close()` 时等待 worker 退出。
 
 评测目录补记改动类型、上线节点与相应的离线、实盘、哨兵和闭卷入口。本机只读旅程脚本复用 Cloudflare 已有的饮食验收路径。Prompt、Domain、Web UI 与 Guard 读写规则沿用原冻结版本。[分层验收记录](TEST-LOG.md#phase-3e-4-1-browser-closeout-20261210)
+
+<a id="phase-3e-4-1-final-20261210"></a>
+
+## 2026-12-10 · Phase 3e-4.1 Tabelog 默认查位与搜名收敛
+
+本机只读探针证实 `initial_vacancy` 把日期、人数、时段和来源链接放在 `vacancy` 下。适配器将该响应纳入既有最新响应排序，用真实门店 ID、日期、人数和每条链接的路径及参数核对。默认人数不符时，已绑定的日期仍可指导选人。绑定的空响应只有在有明确无座文案时才报告无位。
+
+执行器在当前月份确实缺少目标日期、请求人数已确认且无可用日期导航时提前结束，结果保留未知。Tabelog 搜名只跳过地理证据明确冲突的详情页，保留既有同店身份核验。固定夹具验证默认时段和源链接确实来自 Chromium 捕获的响应。未调整搜名表单、Google 召回、TableCheck 骨架或 Cloudflare 运行机制。[分层验收](TEST-LOG.md#phase-3e-4-1-final-20261210)

@@ -1,7 +1,7 @@
 # Praxis Roadmap
 
 - Status: Accepted
-- Document revision: 4.3
+- Document revision: 4.4
 - Last updated: 2026-12-10
 - Source of truth for: 产品纵向阶段、进入条件、范围和退出标准。
 - Related documents: [STATUS](STATUS.md) · [MVP PRD](product/MVP-PRD.md) · [ADR 索引](decisions/README.md) · [历史路线图](superseded/ROADMAP-BEFORE-REPOSITORY-REVIEW.md)
@@ -33,7 +33,7 @@
 | 3e-3b-3 | 前端硬规范、样式拆分、输入框和过期卡刷新反馈。 |
 | 公开攻略 | 日本餐厅订位、团体与亲子、无麸质与纯素三篇和 Guides 目录。 |
 | [3e-4](#phase-3e-4) | 已发布于 `main@33a2d6fd7`。语义 Prompt 瘦身、饮食安全方案 B、发现会话复用与单店刷新绑定。 |
-| 3e-4.1 | 本地待审。复用已核实门店页、补强明确钟点与推断人数的语义、修正列表确认反馈及固定源评测入口。[验收记录](history/TEST-LOG.md#phase-3e-4-1-20261210) |
+| 3e-4.1 | 本地待审。复用已核实门店页、补强明确钟点与推断人数的语义、修正列表确认反馈及固定源评测入口。补齐 Tabelog 默认查位响应、缺日期早停与搜名跨县跳过。[收尾验收](history/TEST-LOG.md#phase-3e-4-1-final-20261210) |
 
 <a id="phase-3e-4"></a>
 
@@ -57,6 +57,8 @@
 - **A2 · 多地点简化处理**。跨城市请求沿用现有澄清流程，询问先查哪座城市。一个任务按确认的城市执行。同城多个商圈取检索并集，多菜系 `OR` 均衡召回各菜系。
 - **A3 · 现成店规抽取**。从已打开的 Tabelog / TableCheck 门店页摘取儿童政策、桌席与包间、吸烟政策、营业时间和 L.O.（最后点单时间），额外浏览器会话为 0。沿用 3e-4 方案 B 准入。明确冲突时拦截，明文支持时标 `Confirmed`，未写明时标 `Not verified` 并提示订前确认。
 
+补齐开放式无关键词召回与搜名收敛。没有正向菜系词时，`nearby:restaurant` 容易召回不接受在线预约的快餐和排队连锁。Tabelog 首页搜名缺少区域条件时会消耗多轮预算。随本切片的召回优化验证并收敛。
+
 验收使用 40 条真实 Reddit 用例，其中 25 条为开发回归集，15 条封存于 `.eval-private/` 用于闭卷验收。结合种子朋友内测的真实数据确定最终优先级。
 
 <a id="phase-3e-6"></a>
@@ -76,6 +78,9 @@
 ### Phase 3e-8 · 浏览器执行与校验
 
 分批 A、B 去除浏览器执行和校验硬编码。两批均须通过 Fixture 与 G2 DOM 变异。
+
+- TableCheck 日文页显示「選択した時間帯に空きがありません」时，无关区域的 `.SkeletonCell` 阻塞了无位早停。补验已绑定请求的明确无位证据。
+- Cloudflare 远端 CDP 的 `PlaywrightObservedGetForms.withNode` 曾观察到 `DOM.describeNode` 约 3–10 秒抖动，可能耗尽共享填词预算。上轮远端 FILL 仅成功 1/3，直达门店页点选不经过该填词路径。[远端探针](history/TEST-LOG.md#phase-3e-4-1-browser-closeout-20261210)
 
 <a id="phase-3e-9"></a>
 

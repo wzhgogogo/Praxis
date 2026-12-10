@@ -35,7 +35,9 @@ Phase 3e-1 至 3e-3b-3 已合入并发布，包括失败重试、日本范围门
 
 Phase 3e-4 已随 `main@33a2d6fd7` 发布，冻结源码为 `d1053329d`。发布后 `/healthz`、`/readyz`、匿名首页和 `/guides` 返回 200，未登录的 `/api/session` 返回 401。医疗条件确认、分餐期推荐和刷新后选时截图均通过定向回归，全量单测 2,093/2,093，Chromium 599/599，G6 160/160，语义夹具 15/15。该版最终收口的真 DeepSeek Gold5 沿用 `885f92ba5` 的 14/15，0 轮受阻。同输入 v31 → v32 的输入 token 从 7,668 降至 5,103，下降 33.45%。具名查位和附近地点用例通过。`SR01-T02` 的最终草稿满足改人数、去烧肉和清理旧描述要求，但模型多发了 `TARGET CORRECT`，未满足 `CONTEXT_CARRY`。Round 28 回放及前一版的一次本机 2 人搜索、4 人修改和单店刷新已归档。[最终离线验收](history/TEST-LOG.md#phase-3e-4-final-code-20261210) · [真模型复验](history/TEST-LOG.md#phase-3e-4-closeout-20261210) · [原验收](history/TEST-LOG.md#phase-3e-4-20261210)
 
-Phase 3e-4.1 在本地待审，冻结源码 `094c25429`。离线通过 2,096 条单测、599 条 Chromium、160 条 G6 和 15 轮语义夹具。真 DeepSeek Gold5 为 14/15，同输入降幅 32.59%。固定源原判分 4 PASS、14 FAIL。H002 实际输出 `AVAILABILITY` 并推断 2 人，动态 Tabelog 已走通列表确认并出卡，两项仍有独立评分缺口。11 项原生场景的资源维度通过。S0 错误声明 12 项确认为 0，6 项未评。[验收和失败归因](history/TEST-LOG.md#phase-3e-4-1-20261210)
+Phase 3e-4.1 的首轮评审使用冻结源码 `094c25429`。离线通过 2,096 条单测、599 条 Chromium、160 条 G6 和 15 轮语义夹具。真 DeepSeek Gold5 为 14/15，同输入降幅 32.59%。固定源原判分 4 PASS、14 FAIL。H002 实际输出 `AVAILABILITY` 并推断 2 人，动态 Tabelog 已走通列表确认并出卡，两项仍有独立评分缺口。11 项原生场景的资源维度通过。S0 错误声明 12 项确认为 0，6 项未评。[验收和失败归因](history/TEST-LOG.md#phase-3e-4-1-20261210)
+
+Phase 3e-4.1 最新待审冻结源码为 `787c28078`。默认测试 2,118/2,118、Chromium 602/602（含 G2 5/5）、G6 160/160、语义夹具 15/15，离线真实外部调用为 0。本机 Chromium 主链路通过，2 人 SEARCH 与 4 人 EDIT 各交付 3 张卡，单店 REFRESH 保留同店同 offer 的 B1。贝类过敏和无海鲜两组均未交付，缺少实盘卡片证据。本轮未重复 Cloudflare 实盘。[最新收尾验收](history/TEST-LOG.md#phase-3e-4-1-final-20261210)
 
 后续切片按以下顺序推进。
 
