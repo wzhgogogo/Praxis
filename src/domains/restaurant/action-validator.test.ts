@@ -351,6 +351,39 @@ test("an unscheduled recommendation can present place facts without inventing op
   assert.deepEqual(validateRestaurantAction(state, { type: "PRESENT_RESULTS", candidateIds: [candidateId] }, now), { status: "ALLOWED" });
 });
 
+test("recommendation admission and card conditions use the requested meal's facts", () => {
+  const candidate = fixtureCandidates[0]!;
+  const candidateId = candidate.restaurant.id;
+  const criterion = "gluten-free options";
+  const source = { provider: "TABLECHECK" as const, candidateId, sourceEntityId: "shop", observedAt: now, requestFingerprint: "fixture" };
+  const scope = (label: string) => ({ serviceScopeField: "service", serviceScopeGroup: "menu", serviceScopeValue: label });
+  const state: RestaurantTaskState = {
+    ...incompleteState, phase: "SEARCHING", candidates: [candidate],
+    intentDraft: applyRestaurantIntentPatch(undefined, { schemaVersion: "3", target: { goal: "RECOMMENDATION", query: "restaurant" },
+      area: { query: "Tokyo" }, date: "2026-08-05", timeWindow: { earliest: "19:00", latest: "19:30" },
+      addCriteria: [{ text: criterion, polarity: "POSITIVE", strength: "HARD" }] }),
+    readEvidence: [
+      { ...source, kind: "DISCOVERY", evidenceId: "area", claims: { areaQuery: "Tokyo", areaMatch: true } },
+      { ...source, kind: "ENTITY_MATCH", evidenceId: "identity", claims: {}, entityMatch: { confidence: "HIGH", matchedBy: ["EXACT_PHONE"] } },
+      { ...source, kind: "RESTAURANT_FACT", evidenceId: "hours", claims: { openingHoursMatch: true } },
+      { ...source, kind: "RESTAURANT_FACT", evidenceId: "lunch", claims: { ...scope("ランチ"), verifiedHardCriteria: [criterion] } },
+      { ...source, kind: "RESTAURANT_FACT", evidenceId: "dinner", claims: { ...scope("dinner"), violatedHardCriteria: [criterion] } },
+    ],
+  };
+  assert.equal(restaurantPresentationEvidenceIds(state, candidateId, now), undefined);
+  const noon = { ...state, intentDraft: { ...state.intentDraft!, timeWindow: { earliest: "12:00", latest: "12:30" } } };
+  const admitted = restaurantPresentationEvidenceIds(noon, candidateId, now);
+  assert.ok(admitted);
+  assert.ok(admitted.includes("lunch") && admitted.includes("hours"));
+  assert.ok(!admitted.includes("dinner"));
+  const card = restaurantBookingTaskDefinition.transition(noon, { type: "RESULTS_PRESENTED", candidateIds: [candidateId], evidenceIds: admitted },
+    { taskId: "task", runId: "run", now, createId: prefix => prefix });
+  assert.equal(card.state.presentedResults?.conditionStates?.[candidateId]?.[0]?.status, "MET");
+  const anyMeal = { ...state, intentDraft: { ...state.intentDraft! } };
+  delete anyMeal.intentDraft.timeWindow;
+  assert.equal(restaurantPresentationEvidenceIds(anyMeal, candidateId, now), undefined);
+});
+
 test("The requested goal, not party size, determines whether availability evidence is required", () => {
   const candidateId = "cafe-a";
   const common = {

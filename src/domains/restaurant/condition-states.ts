@@ -44,11 +44,18 @@ export function priceCondition(text: string, budget?: RestaurantSearchIntent["bu
   return { amount, around: /around|about|approximately|approx\.?|約/.test(value) };
 }
 
-export function assessRestaurantConditions(intent: Pick<RestaurantSearchIntent, "criteria" | "budgetPerPerson" | "timeWindow" | "date" | "partySize">,
-  facts: readonly RestaurantReadEvidence[], now?: string, admittedFactIds?: readonly string[]): RestaurantConditionState[] {
+export function requestedMeal(window: RestaurantSearchIntent["timeWindow"]) {
+  if (window && window.earliest >= "17:00") return "DINNER";
+  if (window && window.latest <= "15:00") return "LUNCH";
+  return undefined;
+}
+
+export function assessRestaurantConditions(intent: Pick<RestaurantSearchIntent, "criteria" | "budgetPerPerson" | "timeWindow" | "date" | "partySize" | "target">,
+  currentFacts: readonly RestaurantReadEvidence[], now?: string, admittedFactIds?: readonly string[]): RestaurantConditionState[] {
   if (policy.status !== "USER_APPROVED" || !(policy.aroundPriceTolerance >= 0 && policy.aroundPriceTolerance < 1)) throw Error("Unapproved restaurant price policy");
-  const meal = intent.timeWindow?.earliest && intent.timeWindow.earliest >= "17:00" ? "DINNER"
-    : intent.timeWindow?.latest && intent.timeWindow.latest <= "15:00" ? "LUNCH" : undefined;
+  const meal = requestedMeal(intent.timeWindow);
+  const hardFacts = admittedFactIds ? currentFacts.filter(f => admittedFactIds.includes(f.evidenceId)) : currentFacts;
+  const facts = intent.target?.goal === "RECOMMENDATION" ? hardFacts : currentFacts;
   // BUDGET_PER_PERSON is the semantic contract's explicit firm cap. Append its
   // condition so existing criterion references remain stable; soft targets stay
   // separate criteria and retain their approved comparison policy.
@@ -79,7 +86,6 @@ export function assessRestaurantConditions(intent: Pick<RestaurantSearchIntent, 
       return { ...base, status, evidenceIds: [...new Set(observations.map(item => item.evidenceId))], sources: observations.map(({ sourceUrl, quote, evidenceId }) => ({ sourceUrl, quote, evidenceId, field: "PRICE" as const })),
         explanation: `Listed ${meal?.toLowerCase() ?? "meal"} prices ${status === "MET" ? "support" : "do not support"} this budget. ${mixedTax ? "Prices mix tax included and excluded; compared as listed without conversion." : "Tax treatment is retained as quoted; no conversion."} Listed-plan availability has not been verified.` };
     }
-    const hardFacts = admittedFactIds ? facts.filter(f => admittedFactIds.includes(f.evidenceId)) : facts;
     const hardSupport = criterion.strength === "HARD" && criterion.polarity === "POSITIVE"
       ? acceptedPositiveHardEvidence(criterion.text, hardFacts, now, meal) : undefined;
 

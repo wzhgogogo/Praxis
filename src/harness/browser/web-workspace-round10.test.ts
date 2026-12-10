@@ -3,6 +3,7 @@ import test from "node:test";
 import { type Page, type Route } from "playwright-core";
 import type { RestaurantCaseView } from "../../application/agent-workspace.js";
 import { LIVE_READ_DEBUG_INVESTIGATION_BUDGET } from "../../application/live-read-investigation-budget.js";
+import { openJourneyHandoff } from "../live-journey-refresh.js";
 import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixture-server.js";
 import { createFixtureBrowser, captureWorkspaceScreenshot, collectWorkspacePageErrors, postWorkspaceCase, submitWorkspaceAccessToken, createOriginWorkspaceContext } from "./workspace-browser-fixture.js";
 
@@ -1769,6 +1770,37 @@ test('Desktop search transport retains unedited clauses after inline edits',{tim
  });
 });
 
+
+test("the journey opens the refreshed offer from a fresh browser context", { timeout: 30_000 }, async () => {
+  await fixture({ multiSlot: true, sourceValidityMs: 60_000 }, async (page, host) => {
+    await signin(page);
+    const { view } = await createPlan(page, "Dinner in Tokyo");
+    const before = await host.application.getCase(userId, view.case.caseId);
+    const id = before.restaurant.presentedCandidateIds![0]!;
+    await expire(page, host, before, id);
+    await page.locator("#choose").click();
+    await page.locator("#handoff-confirmation").waitFor();
+    const refreshed: RestaurantCaseView = (await (await page.request.get(pathFor(view))).json()).view;
+    assert.equal(refreshed.restaurant.availabilityChecks[id]?.slotRefresh, true);
+    const choices = refreshed.restaurant.bookingHandoffs!.filter(item => item.candidateId === id);
+    assert.equal(choices.length, 2);
+    const selected = choices[1]!;
+    const context = await createOriginWorkspaceContext(page.context().browser()!, host.baseUrl, {
+      storageState: await page.context().storageState(), viewport: { width: 390, height: 844 },
+    });
+    try {
+      const fresh = await context.newPage();
+      fresh.setDefaultTimeout(3000);
+      await fresh.clock.install({ time: host.clock.now() });
+      await fresh.goto("/");
+      await ready(fresh);
+      assert.equal(await fresh.locator("#choose").isDisabled(), true);
+      await openJourneyHandoff(fresh, selected);
+      assert.equal(await fresh.locator("#handoff-slot").inputValue(), selected.offerId);
+      assert.equal(await fresh.locator("#departure").getAttribute("href"), selected.url);
+    } finally { await context.close(); }
+  });
+});
 
 test("3e-3a a refreshed card expiring in a new tab still requires an explicit slot choice", { timeout: 30_000 }, async () => {
   await fixture({ multiSlot: true, sourceValidityMs: 60_000 }, async (page, host) => {

@@ -34,7 +34,7 @@ import { createLiveReadAssembly } from "../src/integrations/restaurant-search/li
 import type { BrowserExecutionDiagnostic } from "../src/infrastructure/browser/browser-task-executor.js";
 import type { BrowserSnapshot, BrowserRuntime, BrowserSession, BrowserReadNetworkObservation } from "../src/infrastructure/browser/browser-runtime.js";
 import type { ModelInvocationRecord } from "../src/core/model/contracts.js";
-import { refreshedJourneyHandoff } from "../src/harness/live-journey-refresh.js";
+import { openJourneyHandoff, refreshedJourneyHandoff } from "../src/harness/live-journey-refresh.js";
 import type { BookingHandoffView } from "../src/domains/restaurant/booking-handoff.js";
 import type { RestaurantCaseView } from "../src/application/agent-workspace.js";
 import type { SqlExecutor, SqlDatabase, SqlQueryResult } from "../src/infrastructure/postgres/sql-database.js";
@@ -321,13 +321,7 @@ async function runL2() {
                 for(let i=0;i<(view.restaurant.presentedCandidateIds?.length??0)&&await card.getAttribute("data-candidate-id")!==id;i++)
                   await page.locator("#next").click();
                 assert.equal(await card.getAttribute("data-candidate-id"),id);
-                await page.locator("#choose").click();
-                await page.locator("#handoff-confirmation").waitFor({timeout:8_000});
-                if (refreshSelection) {
-                  const slot = page.locator("#handoff-slot");
-                  if (await slot.inputValue() !== refreshSelection.offerId) await slot.selectOption(refreshSelection.offerId);
-                  assert.equal(await page.locator("#departure").getAttribute("href"), refreshSelection.url);
-                }
+                await openJourneyHandoff(page, refreshSelection);
                 await page.evaluate(()=>document.fonts.ready.then(()=>undefined));
                 const file="l2-handoff-"+String(steps.at(-1)?.stage).toLowerCase()+"-390.png";
                 await page.screenshot({path:new URL(file,out).pathname,animations:"disabled"});

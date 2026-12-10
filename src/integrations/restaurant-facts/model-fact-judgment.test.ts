@@ -485,6 +485,22 @@ test("selecting only an accommodation statement cannot override a disclaimer on 
   assert.ok(result.evidence.every(e => !e.claims.verifiedHardCriteria));
 });
 
+test("a mislabeled celiac requirement backed only by a Google category needs confirmation", async () => {
+  const criterion = "celiac";
+  const source = { ...sourceEvidence[0]!, claims: { restaurantTypeFacts: ["Vegan restaurant"] } };
+  const request = { ...positiveIntent, criteria: [{ text: criterion, polarity: "POSITIVE" as const, strength: "HARD" as const }] };
+  const judge = new ModelRestaurantFactJudgment(model({
+    judgments: [{ criterion, outcome: "SUPPORTED", scope: "OTHER", evidenceIds: [source.evidenceId] }],
+  }));
+  const { evidence } = await judge.judge({ candidate, intent: request, evidence: [source] });
+  const condition = assessRestaurantConditions(request, [source, ...evidence])[0]!;
+  assert.equal(condition.status, "NOT_CHECKED");
+  assert.equal(condition.requiresRestaurantConfirmation, true);
+  assert.deepEqual(evidence[0]?.claims.safetyUnverifiedCriteria, [criterion]);
+  assert.deepEqual(evidence[0]?.claims.supportingEvidenceIds, [source.evidenceId]);
+  assert.equal(evidence[0]?.claims.verifiedHardCriteria, undefined);
+});
+
 test("same-page allergy safety checks collected merchant statements independently of selection and scope", async t => {
   const sourceUrl = "https://restaurant.example/menu";
   const identity: RestaurantReadEvidence = { ...sourceEvidence[0]!, kind: "ENTITY_MATCH", evidenceId: "merchant-identity",

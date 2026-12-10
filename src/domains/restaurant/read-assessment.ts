@@ -1,4 +1,4 @@
-import { assessRestaurantConditions, priceCondition, unverifiedSafetyEvidence } from "./condition-states.js";
+import { assessRestaurantConditions, priceCondition, requestedMeal, unverifiedSafetyEvidence } from "./condition-states.js";
 import { restaurantAvailabilityRequestFingerprint, type RestaurantTaskState } from "./contracts.js";
 import { completeRestaurantIntent, completeRestaurantSearchIntent } from "./intent-state.js";
 import { isDisplayFresh } from "./availability-freshness.js";
@@ -82,6 +82,23 @@ function scopeFor(evidence: RestaurantTaskState["readEvidence"][number]) {
   return field && group && value ? { field, group, value } : undefined;
 }
 
+function recommendationFacts(intent: NonNullable<ReturnType<typeof completeRestaurantSearchIntent>>, facts: RestaurantTaskState["readEvidence"]) {
+  const meal = requestedMeal(intent.timeWindow);
+  if (!meal) return facts;
+  const matchesMeal = (fact: typeof facts[number]) => {
+    const scope = scopeFor(fact);
+    if (!scope) return true;
+    const label = [scope.value, stringClaim(fact, "serviceScopeLabel")].join(" ").replaceAll("_", " ");
+    const lunch = /\blunch\b|ランチ|昼食/iu.test(label);
+    const dinner = /\bdinner\b|ディナー|夕食/iu.test(label);
+    return lunch === dinner || (meal === "LUNCH" ? lunch : dinner);
+  };
+  const relevant = facts.filter(matchesMeal);
+  const relevantIds = new Set(relevant.map(fact => fact.evidenceId));
+  return relevant.filter(fact => fact.provider !== "MODEL_JUDGMENT"
+    || stringListClaim(fact, "supportingEvidenceIds").every(id => relevantIds.has(id)));
+}
+
 function hardCriterionConflict(intent: NonNullable<ReturnType<typeof completeRestaurantSearchIntent>>,
   facts: readonly RestaurantTaskState["readEvidence"][number][],
   applicableFacts: readonly RestaurantTaskState["readEvidence"][number][] = []) {
@@ -92,7 +109,10 @@ function hardCriterionConflict(intent: NonNullable<ReturnType<typeof completeRes
 }
 
 function hasCurrentHardConflict(state: Readonly<RestaurantTaskState>, candidateId: string, intent: NonNullable<ReturnType<typeof completeRestaurantSearchIntent>>): boolean {
-  return hardCriterionConflict(intent, restaurantCurrentFactEvidence(state, candidateId)) !== undefined;
+  const facts = restaurantCurrentFactEvidence(state, candidateId);
+  if (restaurantGoalRequiresAvailability(intent)) return hardCriterionConflict(intent, facts) !== undefined;
+  const relevant = recommendationFacts(intent, facts);
+  return hardCriterionConflict(intent, relevant, relevant) !== undefined;
 }
 
 function presentationEvidenceIds(
@@ -134,19 +154,14 @@ function presentationEvidenceIds(
   const currentNoSlot = !restaurantGoalRequiresAvailability(intent) && currentBookingIntent && state.availabilityChecks[candidateId]?.status === "UNAVAILABLE" &&
     state.availabilityChecks[candidateId]?.requestFingerprint === restaurantAvailabilityRequestFingerprint(currentBookingIntent);
   if (currentNoSlot) return { valid: false, reason: `Candidate ${candidateId} has an explicit no-matching-slot observation for the current request` };
-  const verifyHardCriteria = (facts: RestaurantTaskState["readEvidence"], verifyServiceScope = false) => {
+  const verifyHardCriteria = (facts: RestaurantTaskState["readEvidence"], conflictFacts = facts) => {
     // A verified outlet-level conflict cannot be erased by selecting a slot
     // on a narrower public service range.
-    const conflict = hardCriterionConflict(intent, groundedCurrentFacts, verifyServiceScope ? facts : undefined);
+    const conflict = hardCriterionConflict(intent, conflictFacts, facts);
     if (conflict) return conflict.polarity === "NEGATIVE"
       ? `Candidate ${candidateId} violates negative criterion ${conflict.text}`
       : `Candidate ${candidateId} violates HARD criterion ${conflict.text}`;
-    const conditionFacts = verifyServiceScope ? facts : facts.map(fact => {
-      if (!scopeFor(fact) || !fact.claims.violatedHardCriteria) return fact;
-      const { violatedHardCriteria: _scopedConflict, ...claims } = fact.claims;
-      return { ...fact, claims };
-    });
-    for (const criterion of assessRestaurantConditions(intent, conditionFacts, now).filter(item => item.strength === "HARD")) {
+    for (const criterion of assessRestaurantConditions(intent, facts, now).filter(item => item.strength === "HARD")) {
       if (criterion.requiresRestaurantConfirmation) continue;
       if (criterion.polarity === "POSITIVE") {
         if (criterion.status === "MET") continue;
@@ -154,6 +169,7 @@ function presentationEvidenceIds(
           ? `Candidate ${candidateId} lacks source-supported HARD price condition ${criterion.text}`
           : `Candidate ${candidateId} has no evidence for HARD criterion ${criterion.text}`;
       }
+      if (!restaurantGoalRequiresAvailability(intent) && criterion.status === "NOT_MET") return `Candidate ${candidateId} violates negative criterion ${criterion.text}`;
       const supported = facts.some(evidence =>
         stringListClaim(evidence, "verifiedNegativeCriteria").some(value => normalized(value) === normalized(criterion.text)));
       if (supported) continue;
@@ -169,13 +185,13 @@ function presentationEvidenceIds(
     return undefined;
   };
   if (!restaurantGoalRequiresAvailability(intent)) {
-    const hardFailure = verifyHardCriteria(groundedCurrentFacts);
+    const relevantFacts = recommendationFacts(intent, groundedCurrentFacts);
+    const hardFailure = verifyHardCriteria(relevantFacts);
     if (hardFailure) return { valid: false, reason: hardFailure };
     const openingHours = intent.date && intent.timeWindow
-      ? groundedCurrentFacts.find((evidence) => evidence.claims.openingHoursMatch === true)
+      ? relevantFacts.find((evidence) => evidence.claims.openingHoursMatch === true)
       : undefined;
     if (intent.date && intent.timeWindow && !openingHours) return { valid: false, reason: `Candidate ${candidateId} has no opening-hours evidence for the requested visit window` };
-    const relevantFacts = [...new Set([...groundedCurrentFacts, ...(openingHours ? [openingHours] : [])])];
     const identityEvidenceIds = relevantFacts.flatMap((fact) => sourceFactsFor(fact)
       .map((source) => identityFor(source)?.evidenceId)
       .filter((evidenceId): evidenceId is string => Boolean(evidenceId)));
@@ -195,7 +211,7 @@ function presentationEvidenceIds(
   if (!offer || state.availabilityChecks[candidateId]?.status !== "AVAILABLE" || !availability) return { valid: false, reason: `Candidate ${candidateId} lacks fresh evidenced availability for the authoritative request` };
   const applicableFacts = groundedCurrentFacts.filter((fact) => scopeMatchesOffer(fact, offer)
     && (fact.provider !== "MODEL_JUDGMENT" || sourceFactsFor(fact).every((source) => scopeMatchesOffer(source, offer))));
-  const hardFailure = verifyHardCriteria(applicableFacts, true);
+  const hardFailure = verifyHardCriteria(applicableFacts, groundedCurrentFacts);
   if (hardFailure) return { valid: false, reason: hardFailure };
   const entity = entities.find((item) => item.provider === availability.provider && item.sourceEntityId === availability.sourceEntityId);
   if (!entity) return { valid: false, reason: `Candidate ${candidateId} has no HIGH outlet identity evidence associated with its availability source` };

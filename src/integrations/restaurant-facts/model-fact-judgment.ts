@@ -234,20 +234,20 @@ export class ModelRestaurantFactJudgment implements RestaurantFactJudgmentPort {
           ];
         }),
       ].some(disclaimsCrossContact);
-      if (outcome === "SUPPORTED" && !contradictoryMerchantText && (scope !== "SAFETY_ALLERGY" || citedMerchantQuotes.length)) {
-        if (requestedCriterion.polarity === "POSITIVE" && (citedConcreteTypeFacts || scope === "SAFETY_ALLERGY")
+      if (outcome === "SUPPORTED" && !contradictoryMerchantText && (!safetyCriterion || citedMerchantQuotes.length)) {
+        if (requestedCriterion.polarity === "POSITIVE" && (citedConcreteTypeFacts || safetyCriterion)
           && (priceCondition(criterion, input.intent.budgetPerPerson) || evidenceIds.some(id => {
             const source = positiveSourcesById.get(id);
             return source && positiveHardSourceSupport(criterion, source);
           }))) kind = "POSITIVE";
-        if (requestedCriterion.polarity === "NEGATIVE" && (citedConcreteTypeFacts || scope === "SAFETY_ALLERGY")) kind = "NEGATIVE";
+        if (requestedCriterion.polarity === "NEGATIVE" && (citedConcreteTypeFacts || safetyCriterion)) kind = "NEGATIVE";
       }
       if (outcome === "CONFLICT" && (requestedCriterion.polarity === "NEGATIVE" || scope !== "UNKNOWN_SCOPE")
         && (citedConcreteTypeFacts || (scope === "RESTAURANT_CATEGORY_TYPE" && citedGroundedEntities))) {
         kind = requestedCriterion.polarity === "NEGATIVE" ? "NEGATIVE_CONFLICT" : "POSITIVE_CONFLICT";
       }
-      if (contradictoryMerchantText || (scope === "SAFETY_ALLERGY" && outcome === "UNKNOWN")) kind = "SAFETY_UNKNOWN";
-      if (outcome === "UNKNOWN" && requestedCriterion.polarity === "NEGATIVE" && scope === "RESTAURANT_CATEGORY_TYPE") kind = "CATEGORY_UNKNOWN";
+      if (safetyCriterion && !kind && outcome !== "CONFLICT") kind = "SAFETY_UNKNOWN";
+      if (!safetyCriterion && outcome === "UNKNOWN" && requestedCriterion.polarity === "NEGATIVE" && scope === "RESTAURANT_CATEGORY_TYPE") kind = "CATEGORY_UNKNOWN";
       if (!kind) continue;
       seen.add(normalized(criterion));
       acceptedJudgments.push({ ...(citedScopes[0] ? { scope: citedScopes[0] } : {}), scopeKey: [...citedScopeKeys][0]!, criterion, kind, evidenceIds });
