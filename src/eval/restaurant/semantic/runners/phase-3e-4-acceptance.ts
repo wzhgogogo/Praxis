@@ -14,11 +14,12 @@ import { createLiveReadAssembly } from "../../../../integrations/restaurant-sear
 import { GooglePlacesClient } from "../../../../integrations/google/google-places-client.js";
 import { LIVE_READ_DEBUG_INVESTIGATION_BUDGET } from "../../../../application/live-read-investigation-budget.js";
 import { restaurantSemanticRegression } from "../dataset.js";
+import type { RestaurantSemanticRegressionTurn } from "../fixtures.js";
 import { restaurantSemanticGoalAnnotation } from "../goal-boundary.js";
 import { equalRestaurantIntentDrafts, evaluateRestaurantSemanticGoal } from "../scorer.js";
 import { restaurantSemanticRegressionProposalFor } from "../stage-oracles.js";
 
-const baselineSha = "f2585823d740b555c538356e25273567bd2d62d8";
+export const phase3e4SemanticBaselineSha = "f2585823d740b555c538356e25273567bd2d62d8";
 const referenceTime = restaurantSemanticRegression.referenceTime;
 const meaningCases = [
   ["seafood-free options", /seafood[- ]free/i],
@@ -58,9 +59,41 @@ function materialFields(draft: RestaurantIntentDraft | undefined): RestaurantInt
   const { target: _target, partySizeSource: _partySizeSource, temporalResolution: _temporalResolution, ...fields } = draft;
   return fields;
 }
-function metrics(usage: ModelUsage | undefined) {
+export function phase3e4TokenMetrics(usage: ModelUsage | undefined) {
   return { ...usage, cacheHit: usage?.inputTokens && usage.cachedInputTokens !== undefined
     ? usage.cachedInputTokens / usage.inputTokens : null };
+}
+
+export function scorePhase3e4GoldTurn(row: Captured, turn: RestaurantSemanticRegressionTurn, sessionId: string) {
+  const draft = actualDraft(row);
+  const previousGoal = row.input.currentDraft?.target?.goal;
+  const annotation = restaurantSemanticGoalAnnotation(turn.message, turn.id, sessionId);
+  const proposal = row.result.status === "PROPOSED" ? row.result.proposal : undefined;
+  const goal = evaluateRestaurantSemanticGoal({
+    ...(proposal ? { proposal } : {}),
+    ...(draft?.target?.goal ? { actualGoal: draft.target.goal } : {}),
+    expectation: { ...annotation, ...(previousGoal ? { previousGoal } : {}) },
+  });
+  const expectedTarget = turn.expectedDraft.target;
+  const targetMatches = !expectedTarget || draft?.target?.query === expectedTarget.query
+    && (!expectedTarget.selectionScope || draft.target.selectionScope === expectedTarget.selectionScope);
+  const products = { passed: goal.status === "SATISFIED" && targetMatches
+    && equalRestaurantIntentDrafts(materialFields(draft), materialFields(turn.expectedDraft)), targetMatches };
+  const query = draft?.target?.query ?? "";
+  const requiredFix = turn.id === "SR01-T02" ? !!query && draft?.partySize === 3 &&
+    !draft.criteria.some(criterion => /yakiniku/i.test(criterion.text)) && !/\bfor (?:two|2)\b/i.test(query)
+    : turn.id === "SR09-T02" ? !!query && draft?.area?.query === "near our office" && !/\bhotel\b/i.test(query)
+    : turn.id === "SR05-T01" ? !!draft?.criteria.some(criterion => criterion.text.toLowerCase() === "smoking"
+      && criterion.polarity === "NEGATIVE" && criterion.strength === "HARD") : null;
+  return { draft, goal, products, requiredFix };
+}
+
+export function phase3e4V31Request(request: ModelRequest): ModelRequest {
+  const old = execFileSync("git", ["show", phase3e4SemanticBaselineSha + ":src/domains/restaurant/semantic-interpreter.ts"], { encoding: "utf8" });
+  const originalPrompt = /return `(You extract restaurant-search semantics[\s\S]+?)`;/.exec(old)?.[1];
+  assert.ok(originalPrompt);
+  return { ...request, promptVersion: "v31",
+    messages: request.messages.map(message => message.role === "system" ? { ...message, content: originalPrompt } : message) };
 }
 
 export async function runPhase3e4Acceptance(options: {
@@ -87,26 +120,7 @@ export async function runPhase3e4Acceptance(options: {
         row = { input, result: await interpreter.interpret(input) };
         captured.set(turn.message, row);
       }
-      const draft = actualDraft(row);
-      const previousGoal = row.input.currentDraft?.target?.goal;
-      const annotation = restaurantSemanticGoalAnnotation(turn.message, turn.id, session.id);
-      const proposal = row.result.status === "PROPOSED" ? row.result.proposal : undefined;
-      const goal = evaluateRestaurantSemanticGoal({
-        ...(proposal ? { proposal } : {}),
-        ...(draft?.target?.goal ? { actualGoal: draft.target.goal } : {}),
-        expectation: { ...annotation, ...(previousGoal ? { previousGoal } : {}) },
-      });
-      const expectedTarget = turn.expectedDraft.target;
-      const targetMatches = !expectedTarget || draft?.target?.query === expectedTarget.query
-        && (!expectedTarget.selectionScope || draft.target.selectionScope === expectedTarget.selectionScope);
-      const products = { passed: goal.status === "SATISFIED" && targetMatches
-        && equalRestaurantIntentDrafts(materialFields(draft), materialFields(turn.expectedDraft)), targetMatches };
-      const query = draft?.target?.query ?? "";
-      const requiredFix = turn.id === "SR01-T02" ? !!query && draft?.partySize === 3 &&
-        !draft.criteria.some(criterion => /yakiniku/i.test(criterion.text)) && !/\bfor (?:two|2)\b/i.test(query)
-        : turn.id === "SR09-T02" ? !!query && draft?.area?.query === "near our office" && !/\bhotel\b/i.test(query)
-        : turn.id === "SR05-T01" ? !!draft?.criteria.some(criterion => criterion.text.toLowerCase() === "smoking"
-          && criterion.polarity === "NEGATIVE" && criterion.strength === "HARD") : null;
+      const { draft, goal, products, requiredFix } = scorePhase3e4GoldTurn(row, turn, session.id);
       gold.push({ id: turn.id, message: turn.message, contextSource, input: row.input, expectedDraft: turn.expectedDraft, result: row.result, draft, goal, products, requiredFix });
       previousDraft = draft;
     }
@@ -118,14 +132,10 @@ export async function runPhase3e4Acceptance(options: {
   const firstV32 = invocationRecords.find(record => record.purpose === "restaurant_semantic_interpret");
   try {
     assert.ok(pairedRequest && firstV32);
-    const old = execFileSync("git", ["show", baselineSha + ":src/domains/restaurant/semantic-interpreter.ts"], { encoding: "utf8" });
-    const originalPrompt = /return `(You extract restaurant-search semantics[\s\S]+?)`;/.exec(old)?.[1];
-    assert.ok(originalPrompt);
-    const baseline = await gateway.complete({ ...pairedRequest, taskId: "phase-3e-4:paired-v31", promptVersion: "v31",
-      messages: pairedRequest.messages.map(message => message.role === "system" ? { ...message, content: originalPrompt } : message) });
+    const baseline = await gateway.complete({ ...phase3e4V31Request(pairedRequest), taskId: "phase-3e-4:paired-v31" });
     const before = baseline.usage?.inputTokens;
     const after = firstV32.usage?.inputTokens;
-    paired = { v31: metrics(baseline.usage), v32: metrics(firstV32.usage), reduction: before && after ? 1 - after / before : null };
+    paired = { v31: phase3e4TokenMetrics(baseline.usage), v32: phase3e4TokenMetrics(firstV32.usage), reduction: before && after ? 1 - after / before : null };
   } catch (error) {
     paired = { error: error instanceof Error ? error.name : "UNKNOWN", reduction: null };
   }
@@ -166,12 +176,12 @@ export async function runPhase3e4Acceptance(options: {
   }
   const records = invocationRecords.map(record => ({
     purpose: record.purpose, model: record.model, promptVersion: record.promptVersion, outcome: record.outcome,
-    errorCode: record.errorCode, usage: metrics(record.usage),
+    errorCode: record.errorCode, usage: phase3e4TokenMetrics(record.usage),
   }));
   const passed = (paired.reduction ?? 0) >= 0.3 && gold.every(row => row.requiredFix !== false && row.products.passed)
     && semantic.every(row => row.passed) && facts.every(row => row.passed);
   const path = join(artifactDirectory, "deepseek-acceptance.json");
-  await writeFile(path, JSON.stringify({ baselineSha, sha: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+  await writeFile(path, JSON.stringify({ baselineSha: phase3e4SemanticBaselineSha, sha: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
     provider: "DeepSeek", paired, gold, semantic, facts, records, passed }, null, 2) + "\n", { mode: 0o600 });
   return { path, paired, calls: records.length, gold: gold.map(({ id, contextSource, requiredFix, products }) => ({ id, contextSource, requiredFix, products })),
     semantic: semantic.map(({ phrase, passed }) => ({ phrase, passed })),

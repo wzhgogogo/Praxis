@@ -551,6 +551,28 @@ test("PRESENT_RESULTS fails closed until area, HARD criterion, identity, and ava
     intentDraft: applyRestaurantIntentPatch(scopedMatchingFact.intentDraft, { schemaVersion: "3", addCriteria: [{ text: "hot pot restaurant", polarity: "NEGATIVE", strength: "HARD" }] }),
   };
   assert.equal(validateRestaurantAction(outletConflictInOtherScope, { type: "PRESENT_RESULTS", candidateIds: ["a"] }, now).status, "REJECTED", "a restaurant-level negative conflict cannot be hidden by choosing a different service category");
+  const glutenFree = "gluten-free options";
+  const dinner = { ...serviceScope, value: "dinner", label: "Dinner" };
+  const glutenFreeDinner: RestaurantTaskState = {
+    ...scopedMatchingFact,
+    intentDraft: applyRestaurantIntentPatch(draft, { schemaVersion: "3", replaceCriteria: [{ text: glutenFree, polarity: "POSITIVE", strength: "HARD" }] }),
+    availability: { a: [{ ...grounded.availability.a![0]!, serviceScope: dinner }] },
+    readEvidence: scopedMatchingFact.readEvidence.map(evidence => evidence.evidenceId === "availability" || evidence.evidenceId === "fact"
+      ? { ...evidence, claims: { ...evidence.claims, serviceScopeValue: dinner.value, serviceScopeLabel: dinner.label,
+        ...(evidence.evidenceId === "fact" ? { verifiedHardCriteria: [glutenFree] } : {}) } } : evidence),
+  };
+  const scopedConflict = (meal: "lunch" | "dinner") => ({ ...glutenFreeDinner, readEvidence: [...glutenFreeDinner.readEvidence,
+    { ...grounded.readEvidence[2]!, evidenceId: "gluten-free-conflict",
+      claims: { violatedHardCriteria: [glutenFree], serviceScopeField: dinner.field, serviceScopeGroup: dinner.group, serviceScopeValue: meal } }] });
+  const presentDinner = { type: "PRESENT_RESULTS" as const, candidateIds: ["a"] };
+  const lunchConflict = scopedConflict("lunch");
+  assert.equal(validateRestaurantAction(lunchConflict, presentDinner, now).status, "ALLOWED");
+  assert.equal(validateRestaurantAction({ ...lunchConflict, availability: {}, availabilityChecks: {} },
+    { type: "CHECK_AVAILABILITY", candidateIds: ["a"] }, now).status, "ALLOWED");
+  assert.equal(validateRestaurantAction(scopedConflict("dinner"), presentDinner, now).status, "REJECTED");
+  const outletConflict = { ...glutenFreeDinner, readEvidence: [...glutenFreeDinner.readEvidence,
+    { ...grounded.readEvidence[2]!, evidenceId: "outlet-gluten-free-conflict", claims: { violatedHardCriteria: [glutenFree] } }] };
+  assert.equal(validateRestaurantAction(outletConflict, presentDinner, now).status, "REJECTED");
   const defaultBatch: RestaurantTaskState = {
     ...grounded, intentDraft: applyRestaurantIntentPatch(grounded.intentDraft, { schemaVersion: "3", target: { goal: "AVAILABILITY", query: "find a table", selectionScope: "OPEN_ENDED" } }),
     pendingResultBatchTarget: 3,

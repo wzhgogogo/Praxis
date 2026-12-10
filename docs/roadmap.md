@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Document revision: 4.2
-- Last updated: 2026-12-01
+- Last updated: 2026-12-10
 - Source of truth for: 产品纵向阶段、进入条件、范围和退出标准。
 - Related documents: [STATUS](STATUS.md) · [MVP PRD](product/MVP-PRD.md) · [ADR 索引](decisions/README.md) · [历史路线图](superseded/ROADMAP-BEFORE-REPOSITORY-REVIEW.md)
 

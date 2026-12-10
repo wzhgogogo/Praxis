@@ -15,7 +15,17 @@ export interface RestaurantFactJudgmentResult {
 }
 
 const merchantText = (field: string) => field === "SOURCE_TEXT" || field === "COURSE_DESCRIPTION";
-const explicitCrossContactDisclaimer = /\bshared (?:fryer|kitchen)\b|\b(?:cannot|can['’]t|unable to) (?:guarantee|avoid|prevent)[^.!?\n]{0,90}(?:allergen|cross[- ]?(?:contact|contamination))|(?:交差接触|交差汚染|アレルゲンの混入)[^。]{0,36}(?:防げません|保証できません|防止できません)/iu;
+const explicitSafetyCriterion = /allerg|celiac|coeliac|anaphylax|cross[- ]?(?:contact|contamination)|过敏|アレルギー|アナフィラキシー/iu;
+const explicitCrossContactDisclaimer = /\b(?:cannot|can['’]t|unable to) (?:guarantee|avoid|prevent)[^.!?\n]{0,90}(?:allergen|cross[- ]?(?:contact|contamination))|(?:交差接触|交差汚染|アレルゲンの混入)[^。]{0,36}(?:防げません|保証できません|防止できません)/iu;
+
+function disclaimsCrossContact(text: string): boolean {
+  if (explicitCrossContactDisclaimer.test(text)) return true;
+  // Look at the words governing each mention, so denying a shared appliance
+  // cannot cancel an affirmative disclaimer elsewhere on the same page.
+  return [...text.matchAll(/\bshared (?:fryer|kitchen)\b/giu)].some(match =>
+    !/\b(?:no|without|never|not|(?:do|does|did)n['’]t)\s+(?:(?:use|uses|using|have|has|having|in|on|cook|prepare|with|a|an|any|our|the)\s+)*$/iu
+      .test(text.slice(0, match.index)));
+}
 
 type JudgmentOutcome = "SUPPORTED" | "CONFLICT" | "UNKNOWN";
 
@@ -203,22 +213,27 @@ export class ModelRestaurantFactJudgment implements RestaurantFactJudgmentPort {
       const citedConcreteTypeFacts = evidenceIds.every((id) => sourceById.get(id)?.concreteTypeFacts === true);
       const citedGroundedEntities = evidenceIds.every((id) => typeof sourceById.get(id)?.groundedEntity === "string");
       let kind: AcceptedJudgment["kind"] | undefined;
-      const citedMerchantQuotes = evidenceIds.flatMap(id => {
-        const source = positiveSourcesById.get(id);
-        return source && source.provider !== "GOOGLE_PLACES" ? (source.sourceFieldQuotes ?? []).filter(quote =>
-          quote.sourceUrl === source.sourceUrl && quote.quote.trim() && merchantText(quote.field)) : [];
-      });
-      const citedMerchantPages = new Set(citedMerchantQuotes.map(quote => quote.sourceUrl));
-      // Check the whole cited merchant page. A model selecting only the
-      // accommodation sentence cannot detach it from an explicit disclaimer.
-      const contradictoryMerchantText = scope === "SAFETY_ALLERGY" && outcome === "SUPPORTED" && [
-        ...input.evidence.flatMap(source => (source.sourceFieldQuotes ?? []).filter(quote =>
-          source.candidateId === input.candidate.restaurant.id && source.sourceUrl === quote.sourceUrl && citedMerchantPages.has(quote.sourceUrl))),
-        ...documents.filter(document => {
+      const citedMerchantSources = evidenceIds.map(id => positiveSourcesById.get(id))
+        .filter((source): source is RestaurantReadEvidence => !!source && source.provider !== "GOOGLE_PLACES");
+      const citedMerchantQuotes = citedMerchantSources.flatMap(source => (source.sourceFieldQuotes ?? []).filter(quote =>
+        quote.sourceUrl === source.sourceUrl && quote.quote.trim() && merchantText(quote.field)));
+      const citedMerchantPages = new Set(citedMerchantSources.flatMap(source => source.sourceUrl ? [source.sourceUrl] : []));
+      const safetyCriterion = scope === "SAFETY_ALLERGY" || explicitSafetyCriterion.test(requestedCriterion.text);
+      // Check all collected merchant text on the cited pages, including
+      // statements the model did not select or that have no field quotation.
+      const contradictoryMerchantText = outcome === "SUPPORTED" && safetyCriterion && [
+        ...input.evidence.flatMap(source => source.candidateId === input.candidate.restaurant.id
+          && source.provider !== "GOOGLE_PLACES" && source.sourceUrl && citedMerchantPages.has(source.sourceUrl)
+          ? (source.sourceFieldQuotes ?? []).filter(quote => quote.sourceUrl === source.sourceUrl && merchantText(quote.field)).map(quote => quote.quote) : []),
+        ...documents.flatMap(document => {
           const identity = input.evidence.find(source => source.evidenceId === document.identityEvidenceId);
-          return identity?.sourceUrl && citedMerchantPages.has(identity.sourceUrl);
-        }).flatMap(document => document.sourceFieldQuotes ?? []),
-      ].some(quote => merchantText(quote.field) && explicitCrossContactDisclaimer.test(quote.quote));
+          if (!identity?.sourceUrl || !citedMerchantPages.has(identity.sourceUrl)) return [];
+          return [
+            ...(document.sourceFieldQuotes ?? []).filter(quote => quote.sourceUrl === identity.sourceUrl && merchantText(quote.field)).map(quote => quote.quote),
+            ...document.statements.filter(statement => document.statementSourceFields?.[statement.id] === "SOURCE_TEXT").map(statement => statement.text),
+          ];
+        }),
+      ].some(disclaimsCrossContact);
       if (outcome === "SUPPORTED" && !contradictoryMerchantText && (scope !== "SAFETY_ALLERGY" || citedMerchantQuotes.length)) {
         if (requestedCriterion.polarity === "POSITIVE" && (citedConcreteTypeFacts || scope === "SAFETY_ALLERGY")
           && (priceCondition(criterion, input.intent.budgetPerPerson) || evidenceIds.some(id => {
@@ -231,7 +246,7 @@ export class ModelRestaurantFactJudgment implements RestaurantFactJudgmentPort {
         && (citedConcreteTypeFacts || (scope === "RESTAURANT_CATEGORY_TYPE" && citedGroundedEntities))) {
         kind = requestedCriterion.polarity === "NEGATIVE" ? "NEGATIVE_CONFLICT" : "POSITIVE_CONFLICT";
       }
-      if (scope === "SAFETY_ALLERGY" && (outcome === "UNKNOWN" || contradictoryMerchantText)) kind = "SAFETY_UNKNOWN";
+      if (contradictoryMerchantText || (scope === "SAFETY_ALLERGY" && outcome === "UNKNOWN")) kind = "SAFETY_UNKNOWN";
       if (outcome === "UNKNOWN" && requestedCriterion.polarity === "NEGATIVE" && scope === "RESTAURANT_CATEGORY_TYPE") kind = "CATEGORY_UNKNOWN";
       if (!kind) continue;
       seen.add(normalized(criterion));

@@ -34,6 +34,8 @@ import { createLiveReadAssembly } from "../src/integrations/restaurant-search/li
 import type { BrowserExecutionDiagnostic } from "../src/infrastructure/browser/browser-task-executor.js";
 import type { BrowserSnapshot, BrowserRuntime, BrowserSession, BrowserReadNetworkObservation } from "../src/infrastructure/browser/browser-runtime.js";
 import type { ModelInvocationRecord } from "../src/core/model/contracts.js";
+import { refreshedJourneyHandoff } from "../src/harness/live-journey-refresh.js";
+import type { BookingHandoffView } from "../src/domains/restaurant/booking-handoff.js";
 import type { RestaurantCaseView } from "../src/application/agent-workspace.js";
 import type { SqlExecutor, SqlDatabase, SqlQueryResult } from "../src/infrastructure/postgres/sql-database.js";
 
@@ -257,6 +259,8 @@ async function runL2() {
         let state:RestaurantCaseView|undefined;
         let screenshot:string|null=null;
         let screenshotStage:unknown=null;
+        let refreshTarget: string | undefined;
+        let refreshedHandoff: BookingHandoffView | undefined;
         const screenshotErrors:unknown[]=[];
         let reportError:unknown=null;
 
@@ -290,12 +294,13 @@ async function runL2() {
           {message,viewContext,taskVersion:state!.case.taskVersion});
         const byCase=(action:string)=>"/api/cases/"+encodeURIComponent(state!.case.caseId)+action;
         const available=()=>state?.restaurant.presentedCandidateIds?.find(id=>state!.restaurant.availability[id]?.some(offer=>offer.partySize===state!.restaurant.intentDraft?.partySize));
-        const captureIfReady=async()=>{
+        const captureIfReady=async(refreshSelection?: BookingHandoffView)=>{
           if (state && available()) {
             const view=project(state);
             const stage = String(steps.at(-1)?.stage).toLowerCase();
             await write("l2-" + stage + "-view.json", view);
-            const id=view.restaurant.presentedCandidateIds?.find(candidate=>view.restaurant.bookingHandoffs?.some(handoff=>handoff.candidateId===candidate));
+            const id=refreshSelection?.candidateId
+              ?? view.restaurant.presentedCandidateIds?.find(candidate=>view.restaurant.bookingHandoffs?.some(handoff=>handoff.candidateId===candidate));
             if(id){
               const browser=await chromium.launch({headless:true,args:["--disable-background-networking"]});
               try{
@@ -318,6 +323,11 @@ async function runL2() {
                 assert.equal(await card.getAttribute("data-candidate-id"),id);
                 await page.locator("#choose").click();
                 await page.locator("#handoff-confirmation").waitFor({timeout:8_000});
+                if (refreshSelection) {
+                  const slot = page.locator("#handoff-slot");
+                  if (await slot.inputValue() !== refreshSelection.offerId) await slot.selectOption(refreshSelection.offerId);
+                  assert.equal(await page.locator("#departure").getAttribute("href"), refreshSelection.url);
+                }
                 await page.evaluate(()=>document.fonts.ready.then(()=>undefined));
                 const file="l2-handoff-"+String(steps.at(-1)?.stage).toLowerCase()+"-390.png";
                 await page.screenshot({path:new URL(file,out).pathname,animations:"disabled"});
@@ -337,7 +347,11 @@ async function runL2() {
               const candidate=state!.restaurant.intentDraft?.partySize===4 ? available() : undefined;
               if(candidate){
                 await captureIfReady();
-                if(await apiStep("REFRESH",byCase("/refresh"),{candidateId:candidate,taskVersion:state!.case.taskVersion}))await captureIfReady();
+                refreshTarget = candidate;
+                if (await apiStep("REFRESH", byCase("/refresh"), { candidateId: refreshTarget, taskVersion: state!.case.taskVersion })) {
+                  refreshedHandoff = refreshedJourneyHandoff(project(state!).restaurant, refreshTarget);
+                  if (refreshedHandoff) await captureIfReady(refreshedHandoff);
+                }
               }
             }
           }
@@ -368,10 +382,10 @@ async function runL2() {
       const sourceHealth=(await database.query(
         "SELECT props FROM pilot_analytics_events WHERE uid=$1 AND event_type='SOURCE_READ_HEALTH' ORDER BY occurred_at,id",[uid])).rows;
       await write("l2-result.json",{revision,engine,database:"in-memory PGlite",steps,stageTable,modelTable,sourceHealth,screenshot,screenshotStage,error:reportError,
-        caseId:state?.case.caseId??null,screenshotErrors,browser:browserRuns.stats(),model:process.env.DEEPSEEK_MODEL,modelRows});
+        caseId:state?.case.caseId??null,refreshTarget,refreshedOfferId:refreshedHandoff?.offerId,screenshotErrors,browser:browserRuns.stats(),model:process.env.DEEPSEEK_MODEL,modelRows});
       console.log(JSON.stringify({steps,stageTable,modelTable,screenshot,screenshotStage,browser:browserRuns.stats(),error:reportError}));
         return reportError === null && steps.length === 3 && steps.every(step => step.accepted && step.eligible)
-          && screenshot !== null && screenshotStage === "REFRESH" && browserRuns.stats().remaining === 0;
+          && refreshedHandoff !== undefined && screenshot !== null && screenshotStage === "REFRESH" && browserRuns.stats().remaining === 0;
     } finally { await api.dispose(); }
   } finally {
     try { await closeServer(); } finally {

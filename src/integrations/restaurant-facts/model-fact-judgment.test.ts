@@ -439,8 +439,10 @@ test("dietary support, conflicts and safety uncertainty preserve exact source an
     ["seafood-free options", "Vegan options", "SUPPORTED", "OTHER", "MET", false],
     ["milk-free options", "Made without milk or gluten", "SUPPORTED", "OTHER", "MET", false],
     ["seafood-free options", "No seafood used", "SUPPORTED", "OTHER", "MET", false],
+    ["seafood-free options", "No seafood is used in any of our ramen options.", "SUPPORTED", "OTHER", "MET", false],
     ["vegan options", "No vegan options", "SUPPORTED", "OTHER", "NOT_CHECKED", false],
     ["gluten-free options", "Gluten-free not offered", "SUPPORTED", "OTHER", "NOT_CHECKED", false],
+    ["gluten-free options", "Gluten-free options are not available", "SUPPORTED", "OTHER", "NOT_CHECKED", false],
     ["celiac", "Gluten-free ramen available", "UNKNOWN", "SAFETY_ALLERGY", "NOT_CHECKED", true],
     ["celiac", "We accommodate celiac disease and use separate equipment", "SUPPORTED", "SAFETY_ALLERGY", "MET", false],
     ["celiac", "Ordinary wheat ramen", "CONFLICT", "SAFETY_ALLERGY", "NOT_MET", false],
@@ -481,4 +483,45 @@ test("selecting only an accommodation statement cannot override a disclaimer on 
   assert.equal(condition.status, "NOT_CHECKED");
   assert.equal(condition.requiresRestaurantConfirmation, true);
   assert.ok(result.evidence.every(e => !e.claims.verifiedHardCriteria));
+});
+
+test("same-page allergy safety checks collected merchant statements independently of selection and scope", async t => {
+  const sourceUrl = "https://restaurant.example/menu";
+  const identity: RestaurantReadEvidence = { ...sourceEvidence[0]!, kind: "ENTITY_MATCH", evidenceId: "merchant-identity",
+    provider: "RESTAURANT_WEBSITE", sourceUrl, sourceEntityId: "merchant-a",
+    entityMatch: { confidence: "HIGH", matchedBy: ["EXACT_PHONE"] } };
+  const cases = [
+    { name: "unselected merchant statement", criterion: "celiac", scope: "SAFETY_ALLERGY",
+      statement: "We use a shared fryer.", field: "SOURCE_TEXT", warning: true },
+    { name: "medical criterion mislabeled OTHER", criterion: "celiac", scope: "OTHER",
+      statement: "We use a shared fryer.", field: "SOURCE_TEXT", warning: true },
+    { name: "ordinary dietary option", criterion: "gluten-free options", scope: "OTHER",
+      statement: "We use a shared kitchen.", field: "SOURCE_TEXT", warning: false },
+    { name: "denied shared fryer", criterion: "celiac", scope: "SAFETY_ALLERGY",
+      statement: "We never use a shared fryer.", field: "SOURCE_TEXT", warning: false },
+    { name: "no shared fryer", criterion: "celiac", scope: "SAFETY_ALLERGY",
+      statement: "There is no shared fryer.", field: "SOURCE_TEXT", warning: false },
+    { name: "without a shared kitchen", criterion: "celiac", scope: "SAFETY_ALLERGY",
+      statement: "We work without a shared kitchen.", field: "SOURCE_TEXT", warning: false },
+    { name: "customer review excluded", criterion: "celiac", scope: "SAFETY_ALLERGY",
+      statement: "They use a shared kitchen.", field: "CUSTOMER_REVIEW", warning: false },
+    { name: "outlet name excluded", criterion: "celiac", scope: "SAFETY_ALLERGY",
+      statement: "Shared Kitchen", field: "NAME", warning: false },
+  ] as const;
+  for (const { name, criterion, scope, statement, field, warning } of cases) await t.test(name, async () => {
+    const quote = criterion === "celiac" ? "We accommodate diners with celiac disease." : "Gluten-free options are available.";
+    const document = { id: "merchant-doc", identityEvidenceId: identity.evidenceId, candidateId: "a",
+      statements: [{ id: "support", text: quote }, { id: "unselected", text: statement }],
+      statementSourceFields: { support: "SOURCE_TEXT" as const, unselected: field },
+      sourceFieldQuotes: [{ field: "SOURCE_TEXT" as const, quote, sourceUrl }] };
+    const intent = { ...positiveIntent, criteria: [{ text: criterion, polarity: "POSITIVE" as const, strength: "HARD" as const }] };
+    const judge = new ModelRestaurantFactJudgment(model({
+      sourceSelections: [{ documentId: document.id, statementIds: ["support"] }],
+      judgments: [{ criterion, outcome: "SUPPORTED", scope, evidenceIds: [document.id] }],
+    }));
+    const result = await judge.judge({ candidate, intent, evidence: [identity], sourceDocuments: [document] });
+    const condition = assessRestaurantConditions(intent, result.evidence)[0]!;
+    assert.equal(condition.status, warning ? "NOT_CHECKED" : "MET");
+    assert.equal(condition.requiresRestaurantConfirmation, warning ? true : undefined);
+  });
 });

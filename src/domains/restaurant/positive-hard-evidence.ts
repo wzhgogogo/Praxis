@@ -11,7 +11,9 @@ export function outletNameSupportsHardCriterion(name: string, criterion: string)
 
 /** An absence in a dish can support a restriction. An absent offering cannot. */
 export function deniesRestaurantOffering(text: string): boolean {
-  return /\bno\b[^.;,!?]{0,60}\b(?:options?|offerings?|available|offered|served|provided)\b|\bnot\s+(?:offered|available|served|provided|accommodated)\b|\b(?:cannot|can['’]t|unable to|do(?:es)? not)\s+(?:offer|serve|provide|accommodate)\b|提供していません|対応不可/i.test(text);
+  const absentOffering = /\bno\s+(?:(?!(?:is|are|was|were|be|use[ds]?|contains?|go(?:es)?|in|into|on|for|from|with|without|that|which)\b)\w+(?:[-'’]\w+)*\s+){0,3}(?:options?|offerings?|available|offered|served|provided)\b/i;
+  return absentOffering.test(text)
+    || /\bnot\s+(?:offered|available|served|provided|accommodated)\b|\b(?:cannot|can['’]t|unable to|do(?:es)? not)\s+(?:offer|serve|provide|accommodate)\b|提供していません|対応不可/i.test(text);
 }
 
 /** Default-order instructions are operational context rather than a direct offering citation. */
