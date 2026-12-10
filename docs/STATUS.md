@@ -33,7 +33,7 @@ Phase 3e-3b-3 的前端设计 Token、刷新反馈、光标基线和切卡回到
 
 Phase 3e-1 至 3e-3b-3 已合入并发布，包括失败重试、日本范围门禁、两路查位、访次复用和 Handoff 打磨。[已发布的切片](roadmap.md#phase-3e--运行与只读质量验证)
 
-Phase 3e-4 为本地待复核切片。收口源码 `885f92ba5` 通过全量离线门禁。一次真 DeepSeek Gold5 复验为 14/15，0 轮受阻。同输入 v31 → v32 的输入 token 从 7,668 降至 5,103，下降 33.45%。具名查位和附近地点用例通过。`SR01-T02` 的最终草稿满足改人数、去烧肉和清理旧描述要求，但模型多发了 `TARGET CORRECT`，未满足 `CONTEXT_CARRY`。Round 28 回放及前一版的一次本机 2 人搜索、4 人修改和单店刷新已归档。[收口验收](history/TEST-LOG.md#phase-3e-4-closeout-20261210) · [原验收](history/TEST-LOG.md#phase-3e-4-20261210)
+Phase 3e-4 已在本地冻结源码 `d1053329d`，待合入。医疗条件确认、分餐期推荐和刷新后选时截图均通过定向回归，全量单测 2,093/2,093，Chromium 599/599，G6 160/160，语义夹具 15/15。本轮未改 Prompt，真 DeepSeek Gold5 沿用 `885f92ba5` 的 14/15，0 轮受阻。同输入 v31 → v32 的输入 token 从 7,668 降至 5,103，下降 33.45%。具名查位和附近地点用例通过。`SR01-T02` 的最终草稿满足改人数、去烧肉和清理旧描述要求，但模型多发了 `TARGET CORRECT`，未满足 `CONTEXT_CARRY`。Round 28 回放及前一版的一次本机 2 人搜索、4 人修改和单店刷新已归档。[最终离线验收](history/TEST-LOG.md#phase-3e-4-final-code-20261210) · [真模型复验](history/TEST-LOG.md#phase-3e-4-closeout-20261210) · [原验收](history/TEST-LOG.md#phase-3e-4-20261210)
 
 后续依次是 3e-5 日期区间、3e-6 多 HARD 与模型底座提速、3e-7 浏览器执行校验、3e-8 哨兵与正式基线。容器探针、长尾只读查位和 G1 补测在 3e-8 汇总。规模化 Live Read-only 和 Controlled Live-write 仍各自验收。[后续路线图](roadmap.md#phase-3e-5--连续日期)
 

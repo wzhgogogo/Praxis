@@ -1018,3 +1018,17 @@ L2 一个 Case，三个阶段均得出结果，会话 7 开 7 关，Google 5 次
 同一 `SR01-T01` 输入、工具定义和模型设置，v31 `prompt_tokens=7,668`，最终 v32 `prompt_tokens=5,103`，下降 **33.45%**，达到 ≥30% 门槛。单次配对的缓存命中率为 96.8% 和 7.5%。
 
 批次输入指纹、逐轮模型回包与产品草稿保存在 `.eval-artifacts/local/phase-3e-4-gold5-followup-20261210/`。离线日志位于 `.eval-artifacts/local/phase-3e-4-final-gates-20261210/`。
+
+<a id="phase-3e-4-final-code-20261210"></a>
+
+## 2026-12-10 · Phase 3e-4 最终离线收口
+
+冻结源码 `d1053329ddf069a88e2417eb27236acbf309b7a1`，起点 `2ade360de`。三条定向回归均在修复前失败，修复后通过。
+
+- 用户提出 celiac、模型误标为 `OTHER / SUPPORTED` 且仅引用 Google 的纯素餐厅类别时，投影为待餐厅确认的 `Not verified`，并保留这条来源引用。
+- 19:00 的无麸质推荐遇到午餐支持、晚餐冲突时拒绝出卡。改为午餐后可以出卡，卡片显示满足条件；未指定餐期时保留冲突。
+- 离线 Chromium 在新的移动浏览器上下文打开刷新后的目标店，先在主卡选定目标时段，再进入 Handoff。选中的 offer ID 和订位链接均与本次刷新一致。
+
+冻结后通过 `check:worktree`、`typecheck`、`arch:check`、`build`、`git diff --check`（含相对起点的提交差异）和语义夹具 15/15。`npm test` 2,093/2,093，沿用 Node 24.4.1、三路并发、`--no-wasm-tier-up` 和默认测试全集。Chromium 599/599（含 G2），G6 160/160。本批次真实供应商调用为 0。[本地离线日志](../../.eval-artifacts/local/phase-3e-4-final-code-20261210/)
+
+本轮未改 Prompt。真 DeepSeek 结果沿用 `885f92ba5` 的 Gold5 14/15，同输入 token 从 7,668 降到 5,103（−33.45%）。`SR01-T02` 的最终草稿正确，额外的 `TARGET CORRECT` 未满足 `CONTEXT_CARRY`。本轮未重跑真模型或本机 Live。[原始真模型验收](#phase-3e-4-closeout-20261210)
