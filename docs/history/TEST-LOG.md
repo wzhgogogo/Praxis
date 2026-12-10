@@ -1141,3 +1141,15 @@ R06 的真实请求带 `parsedCount: 2`、Sushi 与 Ramen 分类、`current: nul
 续跑共 6 次 DeepSeek `deepseek-v4-flash` 请求，输入 10,340 token，缓存命中输入 7,680，加权命中率 74.27%。沿用的五个通过用例与本次续跑合计 10 PASS、1 FAIL、11 未执行，首次缺上下文的 R06 保留原件。F05 失败在模型返回的 scope，冲突判定、产品硬拦截和无医疗确认提示符合预期。Google、真实网站抓取和浏览器调用均为 0。[续跑原件](../../.eval-artifacts/local/phase-3e-4-1-hotfix-cf-20261210/prompt-resume/2026-12-10T08-48-33-367Z-d282ae21-cde1-4065-9781-b73f66fc91e7.result.json)
 
 阶段 B 未达到全绿条件。阶段 C 的主链路、银座贝类过敏、新宿无海鲜均未启动。Cloudflare 新会话为 0，无新增实盘截图与耗时。
+
+<a id="phase-3e-4-1-cf-hotfix-prompt-complete-20261210"></a>
+
+### 阶段 B · 补完 F06–F16
+
+按用户更新后的要求同源码执行剩余 11 项，即使遇到偏离也继续。实际 DeepSeek 请求 11 次，10 PASS、1 FAIL，输入 20,482 token，缓存命中输入 16,896（82.49%）。F13 的实际请求中 `groundedEntity` 为 McDonald’s，仍引用同来源品类事实。Google、真实网站抓取和浏览器调用均为 0。[本批原始产物](../../.eval-artifacts/local/phase-3e-4-1-hotfix-cf-20261210/prompt-final-11/2026-12-10T08-54-37-182Z-e324021c-aa97-4510-a6f9-3911db6b0d53.result.json)
+
+三批按 22 个不同用例汇总为检索 6/6，事实 14/16，总计 20/22。判分请求 22 次，含原始缺上下文 R06 共实际调用 23 次。[逐例合并报告](../../.eval-artifacts/local/phase-3e-4-1-hotfix-cf-20261210/stage-b-combined-result.json)
+
+- F05 的产品拦截符合预期。失败是非医疗条件的模型 scope 偏差，`RESTAURANT_CATEGORY_TYPE` 对比 `OTHER`。
+- F08 在商家同时声称可接待乳糜泻及声明不能保证无交叉接触时返回 `CONFLICT`。产品输出 `NOT_MET` 并记录 HARD 冲突。期望 `UNKNOWN`、`NOT_CHECKED` 与订位前向餐厅确认。两种结果均未给出安全确认。
+- 阶段 C 未启动。源码及 Prompt 保持 `fdb683299`，本批未重跑离线门禁，未合入、推送或部署。
