@@ -1183,3 +1183,55 @@ R06 的真实请求带 `parsedCount: 2`、Sushi 与 Ramen 分类、`current: nul
 11 次 FILL 失败中有 8 次发生在约 13 秒的代理截止附近，两次在 12.271 与 12.704 秒记为 `BROWSER_RUNTIME_FAILED`，一次在 2.865 秒撞上外层来源截止。这几次均归类为 `ACTION_TIMEOUT`，无更细的 Playwright 原因。4 人 EDIT 另有两次点击在来源累计约 45 秒时被截断。记录确认截止层级，未证实本机公网 CDP 是根因。
 
 本机临时服务和 PGlite 均关闭，浏览器累计开关 17/17、2/2、9/9。Cloudflare 账户级只读审计逐组确认 `remaining=0`。主链路有一条远端会话在应用清理后短暂存留，后续审计归零。阶段 C 三组未达发布验收，未合入、推送或部署。[实盘汇总与原始索引](../../.eval-artifacts/local/phase-3e-4-1-hotfix-cf-20261210/cloudflare/review-summary.json)
+
+<a id="phase-3e-4-1-browser-closeout-20261210"></a>
+
+## 2026-12-10 · Phase 3e-4.1 FILL 与浏览器会话收口验收
+
+冻结源码为 `6b191b9a41531e0cf27e2342d626cf7df1ac8fd8`。基线 HEAD 为 `0902e97a2`，继承 `fdb683299` 产品源码。下列运行未访问 Keenway 生产服务或生产数据库。
+
+### Cloudflare 首页基线探针
+
+三个独立会话用生产只读 Guard 观察同一 Tabelog 公共首页并填写合法公开词，0 Google、0 DeepSeek。表中 DOM 耗时是隔离表单绑定阶段的首个对应操作，Playwright 填写内部的额外 CDP 命令不重复计时。
+
+| 会话 | 目标解析 ms | DOM describe / resolve ms | Playwright 填写 ms | Guard 批准 ms | 总计 ms | 关闭后首次账户余量 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 751 | 3,003 / 307 | 8,003 | — | 12,068 | 0 |
+| 2 | 1,035 | 9,664 / 311 | 8,003 | — | 19,016 | 1 |
+| 3 | 700 | 602 / 327 | 3,251 | 326 | 5,210 | 0 |
+
+前两次均返回 `elementHandle.fill: Timeout 8000ms exceeded.`。第 1 次的 Call log 停在等待输入框可见、启用、可编辑。第 2 次的 DOM 绑定本身已经超过 8 秒，随后 Playwright 仍获完整的 8 秒。第 2 次会话关闭返回后约 64 秒才从账户列表消失，第三个会话在清零后开启。[基线逐步日志](../../.eval-artifacts/local/phase-3e-4-1-closeout-20261210/fill-probe/baseline/attempts.ndjson)
+
+### 冻结源码离线门禁
+
+五个定向反例先红后绿，相关测试 121/121。 `check:worktree`、`typecheck`、`arch:check`、`build`、`git diff --check 33a2d6fd7 HEAD` 通过。默认测试 2,103/2,103，Chromium 601/601，G6 160/160，G2 单跑 5/5，语义夹具 15/15。真实供应商调用为 0。[门禁日志](../../.eval-artifacts/local/phase-3e-4-1-closeout-20261210/offline/)
+
+### Cloudflare 同口径复验与超时清理
+
+| 会话 | 目标解析 ms | DOM describe / resolve ms | Playwright 填写 ms | Guard 批准 ms | 总计 ms | 关闭后首次账户余量 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1,879 | 10,218 / 309 | — | — | 12,409 | 0 |
+| 2 | 486 | 486 / 214 | 2,239 | 220 | 3,649 | 0 |
+| 3 | 669 | 2,977 / 322 | 4,031 | — | 8,003 | 0 |
+
+填写仍为 1/3，未达到实盘成功率目标。第 1 次在 DOM 绑定返回后以 `Browser fill budget expired` 收尾，未发出填写。第 3 次 Playwright 仅获得剩余的 4,029 ms，按该时限退出。前置 CDP 命令仍可能超过 8 秒。[复验逐步日志](../../.eval-artifacts/local/phase-3e-4-1-closeout-20261210/fill-probe/after/attempts.ndjson)
+
+另一个 Cloudflare 会话在空白页挂起只读 RPC。代理看门狗触发后约 2 ms 调用方拒绝，约 0.59 秒 worker 退出，首次账户核对已为 0。未访问订位表单，也未运行 Google 或 DeepSeek。[超时会话清理原件](../../.eval-artifacts/local/phase-3e-4-1-closeout-20261210/fill-probe/watchdog-result.json)
+
+### 本机 Chromium 真实只读旅程
+
+冻结脚本只使用本机服务和内存 PGlite。实际用餐日期为 2026-12-11 JST。三组均关闭服务、数据库与所有本机浏览器，会话分别开关 7/7、2/2、3/3，进程复核无新增 Chromium 残留，0 Cloudflare。Guard 未放行订位表单或外站写入。新宿用例放行一个 TableCheck 只读可用性日历 POST，另有两个遥测 POST 被挡。
+
+| 旅程阶段 | 终态 | 交付 | 总计 s | 理解 / 发现 / 查位 s | 首卡 / 出批 s |
+| --- | --- | ---: | ---: | --- | --- |
+| 银座寿喜烧 2 人 SEARCH | `NO_VERIFIED_RESULT` | 0 | 169.524 | 3.674 / 43.164 / 122.686 | — |
+| 银座寿喜烧 4 人 EDIT | `PRESENT_RESULTS` | 3 | 60.206 | 1.166 / — / 59.041 | 36.375 / 60.183 |
+| 银座寿喜烧 4 人单店 REFRESH | `PRESENT_RESULTS` | 保留 3 | 12.678 | — / — / 12.678 | 12.664 / 12.664 |
+| 银座贝类过敏 SEARCH | `NO_VERIFIED_RESULT` | 0 | 157.739 | 3.037 / 39.316 / 115.386 | — |
+| 新宿无海鲜 SEARCH | `NO_VERIFIED_RESULT` | 0 | 146.938 | 3.605 / 37.273 / 106.060 | — |
+
+- 主旅程的 2 人搜索未出卡，所以整段验收未通过。4 人 EDIT 与 REFRESH 的同一张 Tabelog 交接绑定门店 `13310418`、12 月 11 日 18:00、4 人。目标 offer 的本次观察从 12:46:34.392 UTC 更新到 12:47:26.849 UTC，其余两张卡保留。真的打开本机 Handoff，未跟进外站表单。[4 人 EDIT 截图](../../.eval-artifacts/local/phase-3e-4-1-closeout-20261210/local-live/l2/l2-handoff-edit-390.png) · [单店刷新截图](../../.eval-artifacts/local/phase-3e-4-1-closeout-20261210/local-live/l2/l2-handoff-refresh-390.png)
+- 银座贝类过敏的规划为 `GENERAL`，Google 实际检索上下文为 `nearby:restaurant`。查位没有可交付 offer，未进入事实检查。未观察到 `Confirmed`，也未获得明确冲突或橙色安全提示的实盘证据。[原件](../../.eval-artifacts/local/phase-3e-4-1-closeout-20261210/local-live/shellfish-allergy/l2-result.json)
+- 新宿无海鲜也走通通用检索。两次查位批次均无 offer，随后进入交付预留。没有可以核对非医疗提示、两卡止损与事实复用的展示卡片。[原件](../../.eval-artifacts/local/phase-3e-4-1-closeout-20261210/local-live/seafood-free/l2-result.json)
+
+实盘三条命令均因验收目标未全部达到而退出 1，没有进程级超时。按三组聚合的 DeepSeek 调用分别为 78、46、46 次，Google 分别为 4、5、3 次。[逐阶段报告](../../.eval-artifacts/local/phase-3e-4-1-closeout-20261210/local-live/review-summary.json) · [进程清理核对](../../.eval-artifacts/local/phase-3e-4-1-closeout-20261210/local-live/process-audit.ndjson)
