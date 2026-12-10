@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { restaurantAvailabilityRequestFingerprint, restaurantSearchIntentFingerprint, type RestaurantTaskState } from "./contracts.js";
 import { canContinueRestaurantRead, failedSourceRetryCandidateIds } from "./read-continuation.js";
 import { MAX_AVAILABILITY_CHECK_BATCH, validateRestaurantAction } from "./action-validator.js";
-import { assessRestaurantRead, restaurantCurrentFactEvidence, restaurantPresentationEvidenceIds } from "./read-assessment.js";
+import { assessRestaurantRead, discoveryPlanSearchBlockReason, restaurantCurrentFactEvidence, restaurantPresentationEvidenceIds } from "./read-assessment.js";
 import { applyRestaurantIntentPatch, missingBlockingFields } from "./intent-state.js";
 import { restaurantBookingTaskDefinition } from "./task-definition.js";
 import { RestaurantExecutionRouter } from "../../application/restaurant-execution-router.js";
@@ -175,6 +175,18 @@ test("A populated current native batch blocks both a new search and END until ev
   };
   assert.equal(validateRestaurantAction(state, { type: "SEARCH_RESTAURANTS" }, now).status, "REJECTED");
   assert.equal(validateRestaurantAction(state, { type: "END_READ" }, now).status, "REJECTED");
+  for (const status of ["UNKNOWN", "UNAVAILABLE", "AVAILABLE"] as const) {
+    const checked = { ...state, availabilityChecks: { [candidateId]: {
+      status, checkedAt: now, evidenceIds: [], ...(status === "UNKNOWN" ? { reasonCode: "BROWSER_TIMEOUT" as const } : {}),
+      requestFingerprint: restaurantAvailabilityRequestFingerprint({ date: "2026-08-05", partySize: 2, timeWindow: { earliest: "19:00", latest: "19:30" } }),
+    } } };
+    assert.equal(assessRestaurantRead(checked, now).factInvestigableCandidateIds.includes(candidateId), status === "AVAILABLE");
+    assert.equal(discoveryPlanSearchBlockReason(checked, now) === undefined, status !== "AVAILABLE");
+    if (status === "AVAILABLE") continue;
+    for (const requested of ["refreshRequestedCandidateIds", "factRefreshRequestedCandidateIds"] as const) {
+      assert.notEqual(discoveryPlanSearchBlockReason({ ...checked, [requested]: [candidateId] }, now), undefined);
+    }
+  }
 });
 
 test("Two native source records with unresolved same-outlet signals cannot fill two result positions", () => {

@@ -379,24 +379,25 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
         while(detailAttempts<NATIVE_DETAIL_BATCH_CAP && (previous?.detailAttempts??0)+detailAttempts<NATIVE_DETAIL_SOURCE_CAP){
           if(!remainingEntries().length){
             if (!nextListing && visited.length) { stopped = true; break; }
-            const listLimit = source === "DIRECTORY" && visited.length === 0 ? NATIVE_DIRECTORY_LISTING_MS : undefined;
+            if (elapsed() >= sourceLimitMs) throw sourceTimeout();
+            session=await executor.acquire(signal,provider,"DISCOVERY",policy);
+            if(nextListing){paginationNavigation=true;try{await executor.navigate({source:provider,stage:"DISCOVERY",signal,session,allowedOrigins:pack.documentOrigins,url:nextListing.sourceUrl,observed:true});}finally{paginationNavigation=false;}nextListing=undefined;}
+            else if(!visited.length){
+              if(!pack.browser?.startupUrl)throw Object.assign(Error("Source has no configured public start"),{code:"DISCOVERY_SOURCE_INCOMPLETE"});
+              await executor.start({source:provider,stage:"DISCOVERY",signal,session,allowedOrigins:pack.documentOrigins,url:pack.browser.startupUrl,reopen:!!worker});
+            }
+            const listStartedAt = elapsed();
+            const listLimit = source === "DIRECTORY" && visited.length === 0
+              ? Math.min(sourceLimitMs, listStartedAt + NATIVE_DIRECTORY_LISTING_MS) : undefined;
             const listingDeadline = listLimit === undefined ? undefined : new AbortController();
             const requireListingTime = () => {
-              if (!signal.aborted && listLimit !== undefined && (listingDeadline!.signal.aborted || elapsed() >= listLimit)) throw sourceTimeout();
+              if (listLimit !== undefined && !signal.aborted && (listingDeadline!.signal.aborted || elapsed() >= listLimit)) throw sourceTimeout();
             };
             requireListingTime();
-            const timer = listingDeadline && setTimeout(() => listingDeadline.abort(), listLimit! - elapsed());
+            const timer = listingDeadline && setTimeout(() => listingDeadline.abort(), listLimit! - listStartedAt);
             const listingSignal = listingDeadline ? AbortSignal.any([signal, listingDeadline.signal]) : signal;
             const result = await (async () => {
               try {
-                session=await executor.acquire(listingSignal,provider,"DISCOVERY",policy);
-                requireListingTime();
-                if(nextListing){paginationNavigation=true;try{await executor.navigate({source:provider,stage:"DISCOVERY",signal:listingSignal,session,allowedOrigins:pack.documentOrigins,url:nextListing.sourceUrl,observed:true});}finally{paginationNavigation=false;}nextListing=undefined;}
-                else if(!visited.length){
-                  if(!pack.browser?.startupUrl)throw Object.assign(Error("Source has no configured public start"),{code:"DISCOVERY_SOURCE_INCOMPLETE"});
-                  await executor.start({source:provider,stage:"DISCOVERY",signal:listingSignal,session,allowedOrigins:pack.documentOrigins,url:pack.browser.startupUrl,reopen:!!worker});
-                }
-                requireListingTime();
                 const expression=query.keyword;
                 if(expression&&!request.intent.criteria.some(c=>c.polarity==="POSITIVE"&&c.strength==="HARD"&&c.text.includes(expression)))throw Object.assign(Error("Retrieval lacks a literal authoritative criterion"),{code:"DISCOVERY_SOURCE_INCOMPLETE"});
                 const read=await executor.runSkill({taskId:request.readRunId??`native-discovery:${source}`,source:provider,stage:"DISCOVERY",signal:listingSignal,session,allowedOrigins:pack.documentOrigins,

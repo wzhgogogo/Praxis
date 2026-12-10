@@ -1620,3 +1620,67 @@ test("parallel BrowserTaskExecutors claim one shared model call after both obser
   }
   assert.ok(sessions.every(session=>session.closed===1));
 });
+
+test("name search on a reused page samples once and omits ordinary links from the model", async () => {
+  const origin = "https://public.example";
+  const url = origin + "/start";
+  const html = '<input type="search" value="Sushi"><button formmethod="get">Submit</button><button>Sushi suggestion</button>'
+    + Array.from({ length: 120 }, (_, i) => '<a href="/restaurant/' + i + '">Restaurant listing ' + i + '</a>').join("");
+  const session = new FixtureSession([{ url, html, title: "Public search", text: "Search" }], false, true);
+  let snapshots = 0, scans = 0;
+  let first: { snapshots: number; scans: number; targets: BrowserReadDecisionInput["observation"]["targets"] } | undefined;
+  const snap = session.snapshot.bind(session);
+  const scan = session.observeControls.bind(session);
+  session.snapshot = async () => { snapshots++; return snap(); };
+  session.observeControls = async () => { scans++; return scan(); };
+  (session as BrowserSession).snapshotAndControls = async () => ({ snapshot: await session.snapshot(), controls: await session.observeControls() });
+  const executor = new BrowserTaskExecutor({ openSession: async () => session }, {
+    maxAutomaticElapsedMs: 30_000, maxModelCallsPerCandidate: 3, maxModelCallsTotal: 3, maxOperationsPerCandidate: 24,
+    modelDecision: { async decide(value) {
+      first = { snapshots, scans, targets: value.observation.targets };
+      return { type: "REQUEST_HUMAN_HELP", reason: "Stop after observing the search controls" };
+    } },
+  });
+  const signal = new AbortController().signal;
+  const source = "PUBLIC";
+  const allowedOrigins = [origin];
+  try {
+    await executor.acquire(signal, source, "DISCOVERY", { documentOrigins: allowedOrigins, startupDocuments: [url], staticResources: [], dynamicReads: [] });
+    await executor.start({ source, stage: "DISCOVERY", signal, allowedOrigins, session, url });
+    snapshots = scans = 0;
+    await executor.search({ source, signal, allowedOrigins, session, url, query: "Sushi",
+      completion: () => ({ complete: false, reason: "No public results" }) });
+    assert.deepEqual([first?.snapshots, first?.scans], [1, 1]);
+    assert.equal(first?.targets.some(item => item.label.startsWith("Restaurant listing")), false);
+    assert.ok(first?.targets.some(item => item.kind === "INPUT"));
+    assert.ok(first?.targets.some(item => item.label === "Submit"));
+    assert.ok(first?.targets.some(item => item.label === "Sushi suggestion"));
+  } finally { await executor.closeAll(); }
+});
+
+test("new candidate diagnostics reset previous provider baselines and expose a scrubbed worker cause", async () => {
+  const diagnostics: import("./browser-task-executor.js").BrowserExecutionDiagnostic[] = [];
+  const session = new FixtureSession([{ url: "https://www.tablecheck.com/en/japan", title: "Search", text: "", html: "" }]);
+  const executor = new BrowserTaskExecutor({ openSession: async () => session }, {
+    maxAutomaticElapsedMs: 30_000, maxModelCallsPerCandidate: 3, maxModelCallsTotal: 3, maxOperationsPerCandidate: 24,
+    onDiagnostic: item => diagnostics.push(item),
+  });
+  const signal = new AbortController().signal;
+  try {
+    executor.beginProvider("first", "TABLECHECK");
+    await executor.acquire(signal, "TABLECHECK", "DISCOVERY");
+    await executor.snapshot({ source: "TABLECHECK", stage: "DISCOVERY", signal, session });
+    executor.beginProvider("first", "TABELOG");
+    executor.beginCandidate("next");
+    session.snapshot = async () => {
+      throw new BrowserRuntimeError("BROWSER_RUNTIME_FAILED", "Remote browser operation failed",
+        { message: "locator.fill: stale execution context, Authorization: Bearer fake-secret token=private-key" });
+    };
+    await assert.rejects(executor.snapshot({ source: "TABELOG", stage: "DISCOVERY", signal, session }));
+    const start = diagnostics.find(item => item.candidateId === "next" && item.event === "CANDIDATE_STARTED");
+    assert.equal(start?.lifecycle.providerRuntimeOperations, 0);
+    const detail = diagnostics.find(item => item.event === "OPERATION_FAILED")?.detail ?? "";
+    assert.match(detail, /locator\.fill: stale execution context/);
+    assert.doesNotMatch(detail, /fake-secret|private-key/);
+  } finally { await executor.closeAll(); }
+});

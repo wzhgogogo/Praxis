@@ -493,12 +493,36 @@ test("Tabelog reads a Google-listed merchant page through the identity gate befo
     { url: "https://tabelog.com/en/tokyo/A1304/A130401/123/", title: "Restaurant 1", text: "予約 人数 19:00", html: '<h1>Restaurant 1</h1><p class="rstinfo-table__address">1-1 Shinjuku, Tokyo</p><select name="party"><option value="2">2</option></select><select name="date"><option value="2026-08-05">2026-08-05</option></select><button class="slot is-available" data-time="19:00">19:00</button>' },
     { url: "https://tabelog.com/en/tokyo/A1304/A130401/123/", title: "Restaurant 1", text: "予約 人数 19:00", html: '<h1>Restaurant 1</h1><p class="rstinfo-table__address">1-1 Shinjuku, Tokyo</p><select name="party"><option value="2">2</option></select><select name="date"><option value="2026-08-05">2026-08-05</option></select><button class="slot is-available" data-time="19:00">19:00</button>' },
   ].map(snapshot => boundQueryFixture(snapshot)));
-  const result = await new TabelogBrowserAvailability({ openSession: async () => session }, () => "2026-08-05T09:00:00.000Z").check(
+  const diagnostics: import("../../infrastructure/browser/browser-task-executor.js").BrowserExecutionDiagnostic[] = [];
+  const executor = new BrowserTaskExecutor({ openSession: async () => session }, {
+    maxAutomaticElapsedMs: 60_000, maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24,
+    onDiagnostic: item => diagnostics.push(item),
+  });
+  const result = await new TabelogBrowserAvailability(executor, () => "2026-08-05T09:00:00.000Z").check(
     { candidateIds: [listedCandidate.restaurant.id], candidates: [listedCandidate], date: fixtureIntent.date, timeWindow: fixtureIntent.timeWindow, partySize: 2, hardCriteria: ["yakiniku"] }, new AbortController().signal,
   );
   assert.equal(result.availabilityChecks[listedCandidate.restaurant.id]?.status, "AVAILABLE");
+  assert.deepEqual(session.navigated, ["https://tabelog.com/en/tokyo/A1304/A130401/123/"]);
+  assert.equal(diagnostics.filter(item => item.stage === "IDENTITY" && item.event === "OPERATION_FINISHED"
+    && item.operationTiming?.name === "SNAPSHOT").length, 1);
+  await executor.closeAll();
+});
+
+test("Tabelog still uses public name search when a Google-listed detail has the wrong identity", async () => {
+  const listed = { ...candidate, restaurant: { ...candidate.restaurant, sourceIds: {
+    ...candidate.restaurant.sourceIds, googleWebsiteUri: "https://tabelog.com/tokyo/A1304/A130401/123/",
+  } } };
+  const session = new FixtureBrowserSession([
+    { url: "https://tabelog.com/en/tokyo/A1304/A130401/123/", title: "Wrong restaurant", text: "Wrong restaurant",
+      html: '<h1>Wrong restaurant</h1><p class="rstinfo-table__address">2-2 Ginza, Tokyo</p>' },
+    { url: "https://tabelog.com/en/rstLst/?sw=Restaurant%201", title: "Tabelog search", text: "No matching results", html: "" },
+  ]);
+  const result = await new TabelogBrowserAvailability({ openSession: async () => session }).check({
+    candidateIds: [listed.restaurant.id], candidates: [listed], date: fixtureIntent.date, timeWindow: fixtureIntent.timeWindow, partySize: 2, hardCriteria: [],
+  }, new AbortController().signal);
   assert.equal(session.navigated[0], "https://tabelog.com/en/tokyo/A1304/A130401/123/");
-  assert.equal(session.navigated.some((url) => url.includes("/rstLst/")), false);
+  assert.ok(session.navigated.some(url => url.includes("/rstLst/")));
+  assert.equal(result.offers.length, 0);
 });
 
 test("Tabelog native result keeps its observed outlet ID and skips name search without self-matching a phone", async () => {

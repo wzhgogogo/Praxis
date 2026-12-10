@@ -738,6 +738,7 @@ test("Phase 3e closeout: a FAILED case with all source attempts failed can retry
   let failAfterChecks = Infinity;
   const host: Host = await startWorkspaceFixture({
     outcome: "all-sources-failed",
+    unreadPageOnSourceFailure: true,
     beforeAgentDecision: () => {
       if (host.providerCalls.length >= failAfterChecks) throw new ModelGatewayError("Fixture decision failure", "NETWORK", true);
     },

@@ -28,3 +28,13 @@ test('only positive HARD criteria can supply KEYWORD/COMBINED; other strengths c
   assert.equal(validateDiscoveryRetrieval({choice:'CATEGORY',keyword:'',criterionRef:'criterion:0',generalRef:'',categoryUrl:'https://directory.test/region/category/',reason:'Observed category suits preference'},request,'Fixture District',['https://directory.test/region/category/']).accepted,true);
  }
 });
+
+test("medical and avoidance phrases cannot supply discovery keywords", () => {
+  for (const [keyword, accepted] of [
+    ["shellfish allergy", false], ["peanut allergy", false], ["histamine intolerance", false],
+    ["vegan", true], ["gluten-free", true], ["sushi omakase", true],
+  ] as const) {
+    const request = { ...intent, criteria: [{ text: keyword, polarity: "POSITIVE" as const, strength: "HARD" as const }] };
+    assert.equal(validateDiscoveryRetrieval({ ...wire, keyword }, request, "Ginza", []).accepted, accepted, keyword);
+  }
+});

@@ -62,7 +62,7 @@ export function validateDiscoveryRetrieval(
       return rejected('NON_RETRIEVABLE_CRITERION');
     }
     const phrase = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[\s/-]+/g, ' ').trim();
-    if (/\b(?:no|not|without|exclude|except)\b/iu.test(keyword)
+    if (/\b(?:no|not|without|exclude|except|allergy|allergies|allergic|intolerance|intolerant)\b/iu.test(keyword)
         || intent.criteria.some(item => item.polarity === 'NEGATIVE' && phrase(item.text) && phrase(keyword).includes(phrase(item.text)))) {
       return rejected('NEGATIVE_KEYWORD');
     }

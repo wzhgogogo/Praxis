@@ -42,8 +42,11 @@ import type { SqlExecutor, SqlDatabase, SqlQueryResult } from "../src/infrastruc
 const { values } = parseArgs({ options: {
   mode: { type: "string", default: "all" },
   engine: { type: "string", default: "LOCAL_CHROMIUM" },
+  case: { type: "string", default: "sukiyaki" },
 } });
-const { mode, engine } = values;
+const { mode, engine, case: journey } = values;
+assert.ok(journey === "sukiyaki" || mode === "l2" && engine === "CHROMIUM"
+  && (journey === "shellfish-allergy" || journey === "seafood-free"), "Unknown journey or unsupported engine/mode for the dietary journeys");
 assert.ok(mode === "l1" || mode === "l2" || mode === "all", "Use --mode=l1|l2|all");
 assert.ok(engine === "LOCAL_CHROMIUM" || engine === "CHROMIUM", "Use --engine=LOCAL_CHROMIUM|CHROMIUM");
 
@@ -76,6 +79,9 @@ const out = pathToFileURL(outputPath + "/");
 const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 const write = async (file: string, value: unknown) => writeFile(new URL(file, out), JSON.stringify(value, null, 2)+"\n", { mode: 0o600 });
 const clock = { now: () => new Date() };
+const dietaryInput = journey === "shellfish-allergy" ? "Dinner for 2 in Ginza tomorrow at 19:00, shellfish allergy"
+  : journey === "seafood-free" ? "Dinner in Shinjuku for 2 tomorrow at 19:00, seafood-free" : undefined;
+const tracking: Array<unknown> = [];
 const err = (error: unknown) => ({
   name: error instanceof Error ? error.name : typeof error,
   code: error && typeof error === "object" && "code" in error ? error.code : undefined,
@@ -90,16 +96,29 @@ const asObserver = (record: ModelInvocationRecord) => ({
 function trackedBrowserRuntime(options: {
   limit?: number;
   onSnapshot?: (snapshot: BrowserSnapshot) => void;
+  track?: boolean;
 } = {}) {
   const base = browserRuntimeFromEnvironment();
   assert.equal(base.readNetworkBoundaryCapability, "ISOLATED_CONTEXT");
   const active = new Map<BrowserSession, Promise<void> | undefined>();
+  const guard = new Map<string, Pick<BrowserReadNetworkObservation, "method" | "outcome" | "origin" | "pathname" | "resourceType">>();
+  const observe = (snapshot: BrowserSnapshot, ordinal: number) => {
+    options.onSnapshot?.(snapshot);
+    if (!options.track) return;
+    for (const { method, outcome, origin, pathname, resourceType } of snapshot.networkRequests ?? []) {
+      const observation = { method, outcome, origin, pathname, resourceType };
+      guard.set(JSON.stringify([ordinal, observation]), observation);
+    }
+  };
   let attempts=0, opened=0, closed=0;
   const close = (session:BrowserSession) => {
     if(!active.has(session))return Promise.resolve();
     const pending=active.get(session);
     if(pending) return pending;
-    const work=session.close().then(()=>{closed++;active.delete(session);},error=>{active.set(session,undefined);throw error;});
+    const work=session.close().then(()=>{
+      closed++;active.delete(session);
+      if(options.track) tracking.push({ at: clock.now().toISOString(), event: "SESSION_CLOSED", remaining: active.size });
+    },error=>{active.set(session,undefined);throw error;});
     active.set(session,work);
     return work;
   };
@@ -110,16 +129,22 @@ function trackedBrowserRuntime(options: {
       assert.ok(input.networkPolicy, "Live browser requires the installed read policy");
       assert.ok(input.networkPolicy.documentOrigins.every(origin=>new URL(origin).hostname!=="keenway.app"));
       attempts++;
-      const session=await base.openSession(engine === "CHROMIUM" ? {...input,engineMode:"CHROMIUM_ONLY"} : input);
+      const ordinal = attempts;
+      const started = performance.now();
+      const session = await base.openSession(engine === "CHROMIUM" ? {...input,engineMode:"CHROMIUM_ONLY"} : input).catch(error => {
+        if(options.track) tracking.push({ at: clock.now().toISOString(), event: "SESSION_OPEN_FAILED", ordinal, ms: Math.round(performance.now() - started), error: err(error) });
+        throw error;
+      });
       opened++;active.set(session,undefined);
+      if(options.track) tracking.push({ at: clock.now().toISOString(), event: "SESSION_OPENED", ordinal, ms: Math.round(performance.now() - started), engine: session.metadata.engine });
       return new Proxy(session,{get(target,key) {
         if(key==="close")return ()=>close(session);
-        if(options.onSnapshot && key==="snapshot")return async (...args:Parameters<BrowserSession["snapshot"]>)=>{
-          const snapshot=await target.snapshot(...args);options.onSnapshot!(snapshot);return snapshot;
+        if((options.onSnapshot || options.track) && key==="snapshot")return async (...args:Parameters<BrowserSession["snapshot"]>)=>{
+          const snapshot=await target.snapshot(...args);observe(snapshot, ordinal);return snapshot;
         };
-        if(options.onSnapshot && key==="snapshotAndControls" && target.snapshotAndControls)
+        if((options.onSnapshot || options.track) && key==="snapshotAndControls" && target.snapshotAndControls)
           return async (...args:Parameters<NonNullable<BrowserSession["snapshotAndControls"]>>)=>{
-            const result=await target.snapshotAndControls!(...args);options.onSnapshot!(result.snapshot);return result;
+            const result=await target.snapshotAndControls!(...args);observe(result.snapshot, ordinal);return result;
           };
         const value=Reflect.get(target,key,target);
         return typeof value==="function"?value.bind(target):value;
@@ -127,6 +152,7 @@ function trackedBrowserRuntime(options: {
     },
   };
   return {runtime, stats:()=>({attempts,opened,closed,remaining:active.size}),
+    networkObservations: () => [...guard.values()],
     cleanup:async()=>{await Promise.allSettled([...active.keys()].map(close));}};
 }
 
@@ -214,11 +240,14 @@ async function prepareL2() {
     const provider=DeepSeekModelGateway.fromEnvironment(process.env,{observer:{observe:row=>{modelRows.push(asObserver(row));quota.observeModel(row);}}});
     const modelBudget=new RunBoundedModelGateway(provider,budget.maxModelCalls,budget.maxAutomaticBrowserMs);
     const model=new DeliveryReservedModelGateway(modelBudget);
-    const browserRuns=trackedBrowserRuntime();
+    const browserRuns=trackedBrowserRuntime({ track: true });
     const live=createLiveReadAssembly(budget,{
       model,clock,browser:quota.measureBrowser(browserRuns.runtime),
       google:new GooglePlacesClient({apiKey:process.env.GOOGLE_MAPS_API_KEY!,proxyServer:process.env.KEENWAY_GOOGLE_API_PROXY_SERVER,timeoutMs:budget.maxStructuredReadMs}),
-      onBrowserDiagnostic:event=>quota.observeSource(event),
+      onBrowserDiagnostic:event=>{
+        quota.observeSource(event);
+        tracking.push({ ...event, at: clock.now().toISOString() });
+      },
       remainingModelCalls:id=>modelBudget.remainingCalls(id),currentTaskId:()=>modelBudget.currentTaskId(),
     });
     const project=(view:RestaurantCaseView)=>withBookingHandoffs(view,live.bookingHandoffs.readPrepared(view),live.bookingHandoffs.now());
@@ -264,16 +293,18 @@ async function runL2() {
         const screenshotErrors:unknown[]=[];
         let reportError:unknown=null;
 
-        const initial=`Ginza sukiyaki ${date} 18:00 for 2 guests`;
+        const initial=dietaryInput ?? `Ginza sukiyaki ${date} 18:00 for 2 guests`;
+        const dietaryScreens: Array<{ candidateId: string; card: string; handoff: string; cardSafety: boolean; handoffSafety: boolean }> = [];
         const update4="4 guests";
         const viewContext={view:"CONVERSATION",comparedCandidateIds:[]};
         const login=async()=>{assert.equal((await api.post("/api/session",{data:{accessToken:"praxis-fixture-a"}})).status(),201);};
         const apiStep=async(stage:string,path:string,data:Record<string,unknown>)=>{
           assert.ok(steps.length<3);
           const started=performance.now();
+          const startedAt = clock.now().toISOString();
           const response=await api.post(path,{data:{...data,requestId:randomUUID()},timeout:100_000});
           const payload=await response.json();
-          const step:Record<string,unknown>={stage,httpStatus:response.status(),accepted:response.ok(),measuredMs:Math.round(performance.now()-started)};
+          const step:Record<string,unknown>={stage,startedAt,httpStatus:response.status(),accepted:response.ok(),measuredMs:Math.round(performance.now()-started)};
           steps.push(step);
           if(!response.ok() || !payload.view){step.code=payload.code??null;return false;}
           state=payload.view;
@@ -288,6 +319,8 @@ async function runL2() {
           }
           Object.assign(step,{phase:state.case.phase,readStatus:state.restaurant.readStatus.kind,partySize:state.restaurant.intentDraft?.partySize??null,
             eligible:state.restaurant.readyCandidateIds.length,measuredMs:Math.round(performance.now()-started)});
+          step.finishedAt = clock.now().toISOString();
+          await write("l2-" + stage.toLowerCase() + "-view.json", project(state!));
           console.log(JSON.stringify(step));return true;
         };
         const edit=(stage:string,message:string)=>apiStep(stage,"/api/conversations/"+encodeURIComponent(state!.conversation.id)+"/messages",
@@ -321,12 +354,17 @@ async function runL2() {
                 for(let i=0;i<(view.restaurant.presentedCandidateIds?.length??0)&&await card.getAttribute("data-candidate-id")!==id;i++)
                   await page.locator("#next").click();
                 assert.equal(await card.getAttribute("data-candidate-id"),id);
-                await openJourneyHandoff(page, refreshSelection);
                 await page.evaluate(()=>document.fonts.ready.then(()=>undefined));
+                const visibleSafety = async () => (await page.locator(".safety-notice:visible").count()) > 0;
+                const cardFile = "l2-card-" + stage + "-390.png";
+                const cardSafety = dietaryInput ? await visibleSafety() : false;
+                if (dietaryInput) await page.screenshot({ path: new URL(cardFile, out).pathname, animations: "disabled" });
+                await openJourneyHandoff(page, refreshSelection);
                 const file="l2-handoff-"+String(steps.at(-1)?.stage).toLowerCase()+"-390.png";
                 await page.screenshot({path:new URL(file,out).pathname,animations:"disabled"});
                 screenshot=file;
                 screenshotStage=steps.at(-1)?.stage ?? null;
+                if (dietaryInput) dietaryScreens.push({ candidateId: id, card: cardFile, handoff: file, cardSafety, handoffSafety: await visibleSafety() });
               }catch(error){screenshotErrors.push(err(error));}
               finally{await browser.close();}
             }
@@ -337,7 +375,7 @@ async function runL2() {
           const started=await apiStep("SEARCH","/api/cases",{message:initial,viewContext:{view:"HOME",comparedCandidateIds:[]}});
           if(started){
             await captureIfReady();
-            if(await edit("EDIT",update4)){
+            if(!dietaryInput && await edit("EDIT",update4)){
               const candidate=state!.restaurant.intentDraft?.partySize===4 ? available() : undefined;
               if(candidate){
                 await captureIfReady();
@@ -375,9 +413,16 @@ async function runL2() {
       const modelTable=sqlModel.rows;
       const sourceHealth=(await database.query(
         "SELECT props FROM pilot_analytics_events WHERE uid=$1 AND event_type='SOURCE_READ_HEALTH' ORDER BY occurred_at,id",[uid])).rows;
-      await write("l2-result.json",{revision,engine,database:"in-memory PGlite",steps,stageTable,modelTable,sourceHealth,screenshot,screenshotStage,error:reportError,
+      if(state) await write("l2-read-artifact.json", await application.exportReadArtifact(state.case.rootTaskId));
+      await write("l2-result.json",{revision,engine,journey,initial,database:"in-memory PGlite",steps,stageTable,modelTable,sourceHealth,screenshot,screenshotStage,dietaryScreens,error:reportError,
         caseId:state?.case.caseId??null,refreshTarget,refreshedOfferId:refreshedHandoff?.offerId,screenshotErrors,browser:browserRuns.stats(),model:process.env.DEEPSEEK_MODEL,modelRows});
       console.log(JSON.stringify({steps,stageTable,modelTable,screenshot,screenshotStage,browser:browserRuns.stats(),error:reportError}));
+        if (dietaryInput) {
+          const screen = dietaryScreens[0];
+          const needsSafety = journey === "shellfish-allergy";
+          return reportError === null && steps.length === 1 && steps[0]?.eligible !== 0 && !!screen
+            && screen.cardSafety === needsSafety && screen.handoffSafety === needsSafety && browserRuns.stats().remaining === 0;
+        }
         return reportError === null && steps.length === 3 && steps.every(step => step.accepted && step.eligible)
           && refreshedHandoff !== undefined && screenshot !== null && screenshotStage === "REFRESH" && browserRuns.stats().remaining === 0;
     } finally { await api.dispose(); }
@@ -385,6 +430,9 @@ async function runL2() {
     try { await closeServer(); } finally {
       try { await browserRuns.cleanup(); } finally { await db.close(); }
     }
+    await write("l2-cleanup.json", { loopbackClosed: true, databaseClosed: true, browser: browserRuns.stats() });
+    await write("l2-browser-diagnostics.json", tracking);
+    await write("l2-guard-observations.json", browserRuns.networkObservations());
   }
 }
 const actions = mode === "all" ? [checkL1, runL2] : [mode === "l1" ? checkL1 : runL2];

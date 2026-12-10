@@ -1263,7 +1263,9 @@ test("TableCheck does not let an unrelated run entry suppress the current candid
   let modelCalls = 0;
   const executor = new BrowserTaskExecutor({ openSession: async () => session }, { maxAutomaticElapsedMs: 300_000, maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24,
     modelDecision: { async decide(input) {
-        if(input.stage==='DISCOVERY'&&input.observation.targets.some(t=>t.kind==='LINK'&&!/^(?:Show results)$/.test(t.label)))return{type:'COMPLETE',reason:'Fixture confirms current observed source results'};
+        if (input.stage === "DISCOVERY" && input.observation.visibleText === "50+ venues found") {
+          return { type: "COMPLETE", reason: "Fixture confirms the visible result list" };
+        }
       modelCalls += 1;
       const target = input.observation.targets.find((item) => item.label === "Show results");
       assert.ok(target);
@@ -1300,13 +1302,15 @@ test("TableCheck continues in one session when the standard method is incomplete
   const executor = new BrowserTaskExecutor({ openSession: async () => session }, { maxAutomaticElapsedMs: 300_000, maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24,
     modelDecision: {
       async decide(input) {
-        if(input.stage==='DISCOVERY'&&input.observation.targets.some(t=>t.kind==='LINK'&&!/^(?:Show results)$/.test(t.label)))return{type:'COMPLETE',reason:'Fixture confirms current observed source results'};
+        if (input.stage === "DISCOVERY" && input.observation.visibleText === "50+ venues found") {
+          return { type: "COMPLETE", reason: "Fixture confirms the visible result list" };
+        }
         modelCalls += 1;
         assert.match(input.skills.generic, /re-observe/);
         assert.match(input.skills.source, /TableCheck/);
         const wanted = modelCalls === 1 ? "2 guests" : "2026-08-05";
         const target = input.observation.targets.find((item) => item.label === wanted);
-        assert.ok(target);
+        assert.ok(target, `Missing fixture control ${wanted} at ${input.stage}: ${input.observation.visibleText}`);
         return { type: "CLICK", targetRef: target.ref, reason: `Set authoritative ${modelCalls === 1 ? "party" : "date"} through observed control` };
       },
     },
@@ -1336,7 +1340,9 @@ test("TableCheck continues in the same session from confirmed conditions to an e
   const executor = new BrowserTaskExecutor({ openSession: async () => session }, { maxAutomaticElapsedMs: 300_000, maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24,
     modelDecision: {
       async decide(input) {
-        if(input.stage==='DISCOVERY'&&input.observation.targets.some(t=>t.kind==='LINK'&&!/^(?:Show results)$/.test(t.label)))return{type:'COMPLETE',reason:'Fixture confirms current observed source results'};
+        if (input.stage === "DISCOVERY" && input.observation.visibleText === "50+ venues found") {
+          return { type: "COMPLETE", reason: "Fixture confirms the visible result list" };
+        }
         const target = input.observation.targets.find((item) => item.label === "Find more availability");
         assert.ok(target);
         return { type: "CLICK", targetRef: target.ref, reason: "Reveal the public slot controls." };
@@ -1512,7 +1518,9 @@ test("TableCheck hands an extractable-search gap to the model in the same sessio
   const modelDecision: BrowserReadActionDecisionPort = {
     async decide(input) {
       if(input.stage==='DISCOVERY'&&!querySubmitted)return{type:'CLICK',targetRef:input.observation.targets.find(t=>t.label==='Fixture search')!.ref,reason:'Submit the fixture public query before revealing its asynchronous results'};
-        if(input.stage==='DISCOVERY'&&input.observation.targets.some(t=>t.kind==='LINK'&&!/^(?:Show results)$/.test(t.label)))return{type:'COMPLETE',reason:'Fixture confirms current observed source results'};
+        if (input.stage === "DISCOVERY" && input.observation.visibleText === "50+ venues found") {
+          return { type: "COMPLETE", reason: "Fixture confirms the visible result list" };
+        }
       decisions += 1;
       if (decisions === 1) {
         const target = input.observation.targets.find((item) => item.label === "Show results");

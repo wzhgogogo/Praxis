@@ -380,7 +380,6 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
       }
       let requestedSearchUrl = tabelogDiscoveryPack.browser!.startupUrl!;
       const listedOutlet = listedTabelogOutlet(candidate);
-      let directIdentityVerified = false;
       let directPage: BrowserSnapshot | undefined;
       if (listedOutlet) {
         await this.executor.navigate({
@@ -391,15 +390,16 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
         if (!hasBotChallenge(page)) {
           const extraction = parseTabelogOutletIdentityWithEvidence(page, listedOutlet);
           const inspection = inspectCandidateOutlet(candidate, [extraction.outlet], extraction, page);
-          directIdentityVerified = inspection.resolution.confidence === "HIGH";
-          if (candidate.restaurant.sourceIds.tabelogNativeDetailUri) {
-            const nativeContinuity = inspectNativeOutletContinuity({ provider: "TABELOG",
-              sourceEntityId: candidate.restaurant.sourceIds.tabelog ?? "", sourceUrl: candidate.restaurant.sourceIds.tabelogNativeDetailUri }, page, {
+          const resolved = inspection.resolution;
+          const nativeUrl = candidate.restaurant.sourceIds.tabelogNativeDetailUri;
+          if (nativeUrl || resolved.confidence === "HIGH") {
+            const nativeContinuity = nativeUrl ? inspectNativeOutletContinuity({ provider: "TABELOG",
+              sourceEntityId: candidate.restaurant.sourceIds.tabelog ?? "", sourceUrl: nativeUrl }, page, {
               sourceEntityId: extraction.outlet.sourceEntityId, sourceUrl: extraction.outlet.sourceUrl, canonicalUrl: extraction.canonicalUrl,
               pageOwnedName: extraction.fields.outletName.source !== "SEARCH_RESULT" && extraction.fields.outletName.source !== "ABSENT",
               pageOwnedAddress: extraction.fields.address.source !== "SEARCH_RESULT" && extraction.fields.address.source !== "ABSENT",
-            });
-            this.recordIdentityDiagnostic({ ...inspection.diagnostic, nativeContinuity,
+            }) : undefined;
+            this.recordIdentityDiagnostic({ ...inspection.diagnostic, ...(nativeContinuity ? { nativeContinuity } : {}),
               search: { query: "", requestedUrl: diagnosticUrl(listedOutlet.sourceUrl), finalUrl: diagnosticUrl(page.url), title: page.title,
                 parsedResultCount: 1, inspectedResultCount: 1 }, searchResults: [listedOutlet],
               details: [{ searchResultSourceEntityId: listedOutlet.sourceEntityId, requestedUrl: diagnosticUrl(listedOutlet.sourceUrl),
@@ -407,21 +407,22 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
                 botChallenge: false, extracted: extraction.fields }],
             });
           }
+          if (resolved.confidence === "HIGH" && resolved.outlet) {
+            if (!isTabelogUrl(resolved.outlet.sourceUrl)) return this.ground(candidate, request, {
+              candidate, observedAt, entityMatch: resolved, pageState: "SOURCE_UNSUPPORTED", failureCode: "EXTERNAL_BOOKING_PROVIDER_REQUIRED",
+            }, browser);
+            retainedIdentity = { sourceEntityId: resolved.outlet.sourceEntityId, sourceUrl: resolved.outlet.sourceUrl, entityMatch: resolved };
+            return await this.readMatchedOutlet(candidate, request, session, signal, observedAt, browser, resolved, page,
+              [listedOutlet.sourceUrl, resolved.outlet.sourceUrl, ...(extraction.canonicalUrl ? [extraction.canonicalUrl] : [])]);
+          }
         }
       }
-      if (candidate.restaurant.sourceIds.tabelogNativeDetailUri && !directIdentityVerified) {
+      if (candidate.restaurant.sourceIds.tabelogNativeDetailUri) {
         return this.ground(candidate, request, { candidate, observedAt, entityMatch: { confidence: "LOW", matchedBy: [] },
           pageState: directPage && hasBotChallenge(directPage) ? "BOT_CHALLENGE" : "EXTRACTION_FAILED",
           failureCode: directPage && hasBotChallenge(directPage) ? "BOT_CHALLENGE" : "ENTITY_MATCH_UNCERTAIN",
           ...(directPage ? { excerpt: pageExcerpt(directPage) } : {}),
         }, browser);
-      }
-      if (candidate.restaurant.sourceIds.tabelogNativeDetailUri && directPage && listedOutlet) {
-        const extraction = parseTabelogOutletIdentityWithEvidence(directPage, listedOutlet);
-        const resolved = inspectCandidateOutlet(candidate, [extraction.outlet], extraction, directPage).resolution;
-        retainedIdentity = { sourceEntityId: extraction.outlet.sourceEntityId, sourceUrl: extraction.outlet.sourceUrl, entityMatch: resolved };
-        return await this.readMatchedOutlet(candidate, request, session, signal, observedAt, browser, resolved, directPage,
-          [listedOutlet.sourceUrl, extraction.outlet.sourceUrl, ...(extraction.canonicalUrl ? [extraction.canonicalUrl] : [])]);
       }
       let lastOutletPage: BrowserSnapshot | undefined;
       const enrichedOutlets = [] as ReturnType<typeof parseTabelogSearchOutlets>;
@@ -431,7 +432,7 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
       const inspected = new Set<string>();
       let searchName = candidate.restaurant.outletName;
       let phase: "ORIGINAL" | "FRAGMENT" | "JAPANESE" = "ORIGINAL";
-      const reserveJapanese = !!this.options.japaneseName && !!candidate.restaurant.sourceIds.googlePlaces && !directIdentityVerified;
+      const reserveJapanese = !!this.options.japaneseName && !!candidate.restaurant.sourceIds.googlePlaces;
       const pending: ReturnType<typeof parseTabelogSearchOutlets> = [];
       const queryKey = (value: string) => value.normalize("NFKC").trim().toLocaleLowerCase();
       const queried = new Set([queryKey(searchName)]);
@@ -479,66 +480,56 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
           });
         }
       };
-      let performedNameSearch = false;
       let search!: BrowserSnapshot;
       let outlets!: ReturnType<typeof parseTabelogSearchOutlets>;
       for (;;) {
-        if (directIdentityVerified && directPage && listedOutlet) {
-          // A verified Google-listed merchant entrance is sufficient to begin
-          // source reading.  A search challenge must not invalidate it.
-          search = directPage;
-          outlets = [listedOutlet];
-        } else {
-          performedNameSearch = true;
-          let searched = await this.executor.search({
-            source: "TABELOG", signal, allowedOrigins: ["https://tabelog.com"], session, url: requestedSearchUrl, query: searchName, completion: tabelogNameSearchCompletion,
-          });
-          search = await this.retryBusyPage(candidate.restaurant.id, session, signal, searched.snapshot, "DISCOVERY");
-          const challenged = hasBotChallenge(search);
-          search = await this.resumeAfterUserIntervention(candidate, request, session, search, "SEARCH", signal);
-          if (challenged && !hasBotChallenge(search)) {
-            searched = await this.executor.search({source:"TABELOG",signal,allowedOrigins:["https://tabelog.com"],session,
-              url:requestedSearchUrl,query:searchName,completion:tabelogNameSearchCompletion});
-            search = searched.snapshot;
-          }
-          if (hasBotChallenge(search)) {
-            const inspection = inspectTabelogEntity(candidate, []);
-            this.recordIdentityDiagnostic({
-              ...inspection.diagnostic,
-              resolution: { ...inspection.diagnostic.resolution, reason: "SEARCH_BOT_CHALLENGE" },
-              ...(reserveJapanese ? {nameRetrieval} : {}),
-              search: {
-                query: searchName,
-                requestedUrl: diagnosticUrl(requestedSearchUrl),
-                finalUrl: diagnosticUrl(search.url),
-                title: search.title,
-                parsedResultCount: 0,
-                inspectedResultCount: 0,
-              },
-              searchResults: [],
-              details: [],
-            });
-            return this.ground(candidate, request, { candidate, observedAt, entityMatch: { confidence: "LOW", matchedBy: [] }, pageState: "BOT_CHALLENGE", excerpt: pageExcerpt(search) }, browser);
-          }
-          if (searched.status !== "COMPLETED") {
-            const inspection = inspectTabelogEntity(candidate, []);
-            const reason = searched.reasonCode === "OBSERVED_QUERY_CONFLICT" ? "OBSERVED_QUERY_CONFLICT" : "SEARCH_NOT_COMPLETED";
-            this.recordIdentityDiagnostic({ ...inspection.diagnostic,
-              resolution: { ...inspection.diagnostic.resolution, reason },
-              ...(reserveJapanese ? {nameRetrieval} : {}),
-              search: {query: searchName,requestedUrl: diagnosticUrl(requestedSearchUrl),finalUrl: diagnosticUrl(search.url),title: search.title,
-                parsedResultCount:0,inspectedResultCount:0,outcome:searched.status,...(searched.reasonCode?{reasonCode:searched.reasonCode}:{})},
-              searchResults:[],details:[],
-            });
-            return this.ground(candidate,request,{candidate,observedAt,entityMatch:{confidence:"LOW",matchedBy:[]},
-              pageState:"EXTRACTION_FAILED",failureCode:"ENTITY_MATCH_UNCERTAIN",excerpt:reason},browser);
-          }
-          outlets = prioritizeTabelogOutlets(candidate, mergeOutlets(listedOutlet, parseTabelogSearchOutlets(search)));
-
+        let searched = await this.executor.search({
+          source: "TABELOG", signal, allowedOrigins: ["https://tabelog.com"], session, url: requestedSearchUrl, query: searchName, completion: tabelogNameSearchCompletion,
+        });
+        search = await this.retryBusyPage(candidate.restaurant.id, session, signal, searched.snapshot, "DISCOVERY");
+        const challenged = hasBotChallenge(search);
+        search = await this.resumeAfterUserIntervention(candidate, request, session, search, "SEARCH", signal);
+        if (challenged && !hasBotChallenge(search)) {
+          searched = await this.executor.search({source:"TABELOG",signal,allowedOrigins:["https://tabelog.com"],session,
+            url:requestedSearchUrl,query:searchName,completion:tabelogNameSearchCompletion});
+          search = searched.snapshot;
         }
+        if (hasBotChallenge(search)) {
+          const inspection = inspectTabelogEntity(candidate, []);
+          this.recordIdentityDiagnostic({
+            ...inspection.diagnostic,
+            resolution: { ...inspection.diagnostic.resolution, reason: "SEARCH_BOT_CHALLENGE" },
+            ...(reserveJapanese ? {nameRetrieval} : {}),
+            search: {
+              query: searchName,
+              requestedUrl: diagnosticUrl(requestedSearchUrl),
+              finalUrl: diagnosticUrl(search.url),
+              title: search.title,
+              parsedResultCount: 0,
+              inspectedResultCount: 0,
+            },
+            searchResults: [],
+            details: [],
+          });
+          return this.ground(candidate, request, { candidate, observedAt, entityMatch: { confidence: "LOW", matchedBy: [] }, pageState: "BOT_CHALLENGE", excerpt: pageExcerpt(search) }, browser);
+        }
+        if (searched.status !== "COMPLETED") {
+          const inspection = inspectTabelogEntity(candidate, []);
+          const reason = searched.reasonCode === "OBSERVED_QUERY_CONFLICT" ? "OBSERVED_QUERY_CONFLICT" : "SEARCH_NOT_COMPLETED";
+          this.recordIdentityDiagnostic({ ...inspection.diagnostic,
+            resolution: { ...inspection.diagnostic.resolution, reason },
+            ...(reserveJapanese ? {nameRetrieval} : {}),
+            search: {query: searchName,requestedUrl: diagnosticUrl(requestedSearchUrl),finalUrl: diagnosticUrl(search.url),title: search.title,
+              parsedResultCount:0,inspectedResultCount:0,outcome:searched.status,...(searched.reasonCode?{reasonCode:searched.reasonCode}:{})},
+            searchResults:[],details:[],
+          });
+          return this.ground(candidate,request,{candidate,observedAt,entityMatch:{confidence:"LOW",matchedBy:[]},
+            pageState:"EXTRACTION_FAILED",failureCode:"ENTITY_MATCH_UNCERTAIN",excerpt:reason},browser);
+        }
+        outlets = prioritizeTabelogOutlets(candidate, mergeOutlets(listedOutlet, parseTabelogSearchOutlets(search)));
         if (phase !== "JAPANESE") pending.push(...outlets);
         await inspectOutlets(outlets, reserveJapanese && phase !== "JAPANESE" ? Math.max(0, this.maxCandidateMatches - 1) : this.maxCandidateMatches);
-        if (directIdentityVerified || inspectTabelogEntity(candidate, enrichedOutlets).resolution.confidence === "HIGH") break;
+        if (inspectTabelogEntity(candidate, enrichedOutlets).resolution.confidence === "HIGH") break;
         if (!reserveJapanese && inspected.size >= this.maxCandidateMatches) break;
         if (phase === "ORIGINAL") {
           phase = "FRAGMENT";
@@ -576,7 +567,7 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
       }
       // A missing/duplicate/empty Japanese term returns the unspent fifth
       // slot to the original observed order. Neither phase resets the cap.
-      if (!directIdentityVerified && inspectTabelogEntity(candidate, enrichedOutlets).resolution.confidence !== "HIGH") {
+      if (inspectTabelogEntity(candidate, enrichedOutlets).resolution.confidence !== "HIGH") {
         await inspectOutlets(pending, this.maxCandidateMatches);
       }
       const nativeExtraction = candidate.restaurant.sourceIds.tabelog
@@ -627,7 +618,7 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
       // remains UNKNOWN until a fresh request-bound slot observation succeeds.
       retainedIdentity = { sourceEntityId: resolved.outlet.sourceEntityId, sourceUrl: resolved.outlet.sourceUrl, entityMatch: resolved };
       const verifiedAlternateUrls = [...(observedUrlsByResolvedUrl.get(resolved.outlet.sourceUrl) ?? new Set([resolved.outlet.sourceUrl]))];
-      if (performedNameSearch && !this.options.identityOnly) {
+      if (!this.options.identityOnly) {
         this.executor.endProvider();
         this.executor.beginProvider(candidate.restaurant.id, "TABELOG", "AVAILABILITY");
       }

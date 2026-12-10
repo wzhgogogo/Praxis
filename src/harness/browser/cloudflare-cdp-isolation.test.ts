@@ -568,3 +568,23 @@ test("Phase 3e: combined CDP observation preserves PENDING and native form prove
     await cdp.close();
   }
 });
+
+test("worker RPC preserves the inner action deadline plus five seconds before retiring", {timeout: 20_000}, async t => {
+  const cdp = await loopbackCdp();
+  const runtime = new CloudflareBrowserRun({accountId:"fixture",apiToken:"fixture",engineMode:"CHROMIUM_ONLY",cdpEndpoint:cdp.endpoint});
+  const session = await runtime.openSession({signal:new AbortController().signal});
+  try {
+    t.mock.timers.enable({apis:["setTimeout"]});
+    const error = session.fill("unobserved fixture input", "query", {timeoutMs: 8_000}).catch(value => value);
+    // Keep execution on this turn so the worker cannot deliver any reply.
+    t.mock.timers.tick(12_999);
+    assert.equal(session.isClosed?.(), false);
+    t.mock.timers.tick(1);
+    assert.equal(session.isClosed?.(), true);
+    assert.match(String(await error), /Remote browser operation timed out/);
+  } finally {
+    t.mock.timers.reset();
+    await session.close();
+    await cdp.close();
+  }
+});

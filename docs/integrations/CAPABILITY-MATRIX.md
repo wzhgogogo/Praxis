@@ -31,7 +31,7 @@
 - 固定操作序列、私有 CSS/testid 或模板拼接 URL 不得替代当前观察。空白会话可使用已配置的来源入口。来源提供的确切网址可直接打开，例如 Places `websiteUri`、绑定的 native detail URI 或本次读取实际观察到的 `href`。仍经过 Guard、同店与请求范围核验。规则见 [ADR-0051](../decisions/0051-observed-actions-and-get-form-provenance.md)。
 - 每次动作与重定向仍受来源协议和网络 Guard 约束。公开 GET 表单核验原生表单归属及值来源。仅运行已准入的只读网络语法，审核过的公开库存请求不能扩张到通用 POST 或副作用执行。
 - 同店身份、搜索范围、请求参数、绑定时段和证据新鲜度分别验证。已审核响应格式发生变化时发出 `SOURCE_STRUCTURE_CHANGED`，缺少相应可信证据时保持未知。
-- 查位优先复用本店在当前时刻已有唯一身份依据的 Tabelog 或 TableCheck 门店页，来源独占规则优先。开放搜索可以直达已核实的 TableCheck 门店页。缺少同店路径时，TableCheck 仍按既有区域条件决定是否做名称搜索。Tabelog 以实际到达的门店和本页读取的身份字段复核，只交接通过复核的同店时段。
+- 查位优先复用本店在当前时刻已有唯一身份依据的 Tabelog 或 TableCheck 门店页，来源独占规则优先。开放搜索可以直达已核实的 TableCheck 门店页。Google 提供的 Tabelog 门店页一旦通过本页身份核验，即用同一观察和会话开始查位。缺少同店路径时，TableCheck 仍按既有区域条件决定是否做名称搜索。Tabelog 以实际到达的门店和本页读取的身份字段复核，只交接通过复核的同店时段。
 - 每个查位批次最多两家同时读取。同一次调查内，每一路跨批复用同一来源的健康会话，Tabelog 响应、TableCheck 可见链接和源站店名仍分别绑定到对应店铺。两路共用本次调查的来源冷却和预算。过期卡定向刷新只读取所选店的库存，指定店铺的条款缺失或过期时才补读。[ADR-0059](../decisions/0059-parallel-availability-and-visit-revisions.md)
 - G1 只回答已绑定的当前门店。依据来源原文和阅读时间校验引文，保存敏感问答边界与未核实状态。详细合同见 [ADR-0046](../decisions/0046-observed-actions-and-source-quoted-answers.md)。
 
@@ -39,6 +39,7 @@
 
 ### Tabelog
 
+- 原生英文目录发现的首轮列表交互最多 25 秒，从会话建立并完成首页启动后计时，也受目录总预算 50 秒约束。超时保留已准入门店。
 - 英文公开目录覆盖日本 47 个都道府县。现有地区、公开列表及门店 GET 查询规则按路径和字段匹配。预约命名空间只接受逐条审核的只读日历请求。[ADR-0058](../decisions/0058-japan-restaurant-scope-boundary.md)
 - 公开目录或来源给出的同店详情支持发现与事实读取。私有 class 只可提示导航。日期级状态和时段库存必须来自与店、日期、人数匹配的已审核响应。[ADR-0048](../decisions/0048-tabelog-calendar-response-evidence.md)
 - 自动化浏览禁止进入预约性质的 `/reserve` 与提交、登录、支付及管理工作流。公开只读日历/库存端点由 [Tabelog 网络合同](../../src/integrations/tabelog/tabelog-public-query.ts) 指定。

@@ -6,7 +6,7 @@ import { RestaurantAgentLoopCoordinator } from "./restaurant-agent-loop.js";
 import { DeliveryReservedModelGateway } from "./delivery-reserved-model-gateway.js";
 import { RestaurantExecutionRouter } from "./restaurant-execution-router.js";
 import type { TaskSnapshot } from "../core/task-runtime/contracts.js";
-import { restaurantSearchIntentFingerprint, type RestaurantAgentLoopTermination, type RestaurantOutcome, type RestaurantTaskState, type RestaurantEvent } from "../domains/restaurant/contracts.js";
+import { restaurantAvailabilityRequestFingerprint, restaurantSearchIntentFingerprint, type RestaurantAgentLoopTermination, type RestaurantOutcome, type RestaurantTaskState, type RestaurantEvent } from "../domains/restaurant/contracts.js";
 import { ScriptedRestaurantAgentDecisionPort, type RestaurantAgentDecisionPort } from "../domains/restaurant/agent-decision.js";
 import type { RestaurantAgentAction } from "../domains/restaurant/agent-action.js";
 import { defaultBatchDeliveryCandidateIds, defaultBatchHasOnlyNameResolutionRemaining, validateRestaurantAction } from "../domains/restaurant/action-validator.js";
@@ -564,6 +564,17 @@ for (const verified of [false,true]) test(verified
     assert.equal(result.events[0],"AVAILABILITY_CHECKED","the first action must actually check C before presenting A and B");
     return;
   }
+  const deadEnds = qualifiedBudgetFixture(5).state;
+  for (const [id, status] of [["4", "UNAVAILABLE"], ["5", "UNKNOWN"]] as const) {
+    fixture.state.candidates.push(deadEnds.candidates.find(item => item.restaurant.id === id)!);
+    fixture.state.readEvidence.push(...deadEnds.readEvidence.filter(item => item.candidateId === id && item.kind === "DISCOVERY")
+      .map(item => ({ ...item, claims: { ...item.claims, availabilityPath: "DIRECT_SOURCE_PAGE" } })));
+    fixture.state.availabilityChecks[id] = { status, checkedAt: fixture.now, evidenceIds: [],
+      requestFingerprint: restaurantAvailabilityRequestFingerprint(visit),
+      ...(status === "UNKNOWN" ? { reasonCode: "BROWSER_TIMEOUT" as const } : {}) };
+  }
+  assert.deepEqual(assessRestaurantRead(fixture.state, fixture.now).factInvestigableCandidateIds, ["1", "2", "3"]);
+  assert.equal(defaultBatchHasOnlyNameResolutionRemaining(fixture.state, fixture.now), true);
   const result = await stop(fixture, "NO_PROGRESS", undefined, { now: () => new Date(fixture.now), decisions });
   assert.deepEqual(result.events.slice(0, 2), ["DEFAULT_BATCH_DELIVERY_WINDOW_OPENED", "RESULTS_PRESENTED"]);
   assert.deepEqual(result.current.domainState.presentedResults?.candidateIds, ["1", "2"]);

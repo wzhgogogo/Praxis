@@ -58,6 +58,20 @@
       "cannotSignOff": "不能签收 Google 地点取得、生产检索执行或组装配置一致性。"
     },
     {
+      "file": "src/eval/restaurant/agent-loop/runners/run-phase-3e-4-1-prompt-check.ts",
+      "core": "src/integrations/restaurant-facts/model-fact-judgment.ts",
+      "category": "组件评测",
+      "proves": "用固定来源引文核对真实模型的事实判断和证据接纳。",
+      "cannotSignOff": "不能签收资料取得、身份核验、后端组装或实盘交付。"
+    },
+    {
+      "file": "src/eval/restaurant/agent-loop/runners/run-phase-3e-4-1-prompt-check.ts",
+      "core": "src/integrations/restaurant-search/discovery-retrieval-planner.ts",
+      "category": "组件评测",
+      "proves": "用固定输入核对真实模型的检索规划和确定性方案校验。",
+      "cannotSignOff": "不能签收外部搜索、浏览器导航或整单结果。"
+    },
+    {
       "file": "src/eval/restaurant/agent-loop/runners/run-locality-fact-judgment-matrix.ts",
       "core": "src/integrations/restaurant-facts/model-fact-judgment.ts",
       "category": "组件评测",

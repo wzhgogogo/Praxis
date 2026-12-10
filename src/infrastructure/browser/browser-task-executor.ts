@@ -11,7 +11,7 @@ import {normalizedTextKey} from "../../core/text-key.js";
 import { setTimeout as wait } from "node:timers/promises";
 import { REMOTE_INTERACTIVE_ACTION_TIMEOUT_MS } from "./browser-runtime.js";
 import type { BrowserControlHint, BrowserPageControl, BrowserReadBoundary, BrowserReadNetworkPolicy, BrowserRuntime, BrowserSession, BrowserSnapshot } from "./browser-runtime.js";
-import { BrowserRuntimeError, classifyBrowserActionError, type BrowserActionabilityIssue, type BrowserDeadlineScope, type BrowserRuntimeFailureCode, type BrowserSubmitStage } from "./browser-runtime-errors.js";
+import { BrowserRuntimeError, browserTransportError, classifyBrowserActionError, type BrowserActionabilityIssue, type BrowserDeadlineScope, type BrowserRuntimeFailureCode, type BrowserSubmitStage } from "./browser-runtime-errors.js";
 import {
   type BrowserReadAction,
   type BrowserReadActionDecisionPort,
@@ -143,6 +143,8 @@ export interface BrowserSkillReadInput {
   onOptionConfirmed?(field: Extract<BrowserReadAction, {type:"CHOOSE_OPTION"}>["field"], label: string): void;
   /** Current same-session observation already captured by the source caller; no intervening action. */
   initialObservation?: { snapshot: BrowserSnapshot; controls: BrowserPageControl[] };
+  /** Hide cross-document links from the model when the method does not use them. */
+  pruneOrdinaryLinks?: boolean;
   /** Explicitly false only when completion validates the captured source without live controls. */
   completionUsesControls?: boolean;
   completion(snapshot: BrowserSnapshot, controls: BrowserPageControl[]): BrowserCompletionAssessment;
@@ -246,10 +248,9 @@ function actionRejectionLabel(error: unknown): string | undefined {
 function safeErrorDetail(error: unknown, limit = 360): string {
   const label = actionRejectionLabel(error);
   if (label) return label;
-  // A cross-worker cause is a transport object, never a printable Error.
-  const cause = error instanceof BrowserRuntimeError && error.cause instanceof Error ? `: ${error.cause.message}` : "";
-  const message = error instanceof Error ? `${error.message}${cause}` : "Browser action rejected";
-  return safeText(message.replace(/(?:authorization|bearer|api[_-]?key|token)\s*[:=]\s*\S+/ig, "$1=<redacted>"), limit);
+  if (!(error instanceof Error)) return "Browser action rejected";
+  const { message, cause } = browserTransportError(error);
+  return safeText(cause ? message + ": " + cause.message : message, limit);
 }
 
 /** Invalid action wires are model input, so trace only the fixed diagnostic projection. */
@@ -415,6 +416,8 @@ export class BrowserTaskExecutor {
     this.candidateId = candidateId;
     this.operationCount = 0;
     this.modelCalls = 0;
+    this.providerOperationCountAtStart = 0;
+    this.providerModelCallsAtStart = 0;
     this.candidateStartedAt = Date.now();
     this.providerStartedAt = this.candidateStartedAt;
   }
@@ -661,16 +664,20 @@ export class BrowserTaskExecutor {
     const scoped = { ...input, stage: "DISCOVERY" as const };
     const seeds = (this.networkPolicy?.startupDocuments ?? []).filter(seed => input.allowedOrigins.includes(new URL(seed).origin));
     if (seeds.length !== 1) throw this.rejected(input.source, "DISCOVERY", "Source start is missing or ambiguous");
+    let initialObservation: BrowserSkillReadInput["initialObservation"];
     if (!this.startedSessions.has(input.session)) await this.start({ ...scoped, url: seeds[0]! });
     else {
-      const current = await this.snapshot(scoped), controls = await this.observeControls(scoped);
+      const observed = await this.snapshotWithControls(scoped);
+      const current = observed.snapshot;
+      const controls = observed.controls ?? await this.observeControls(scoped);
       // Public semantic search controls or a text field in an observed GET
       // form may be reused. A previous detail/no-control result is not an entry.
       const queryControls = controls.filter(c => c.visible && !c.disabled && c.kind === "INPUT" && (!c.type || ["text","search"].includes(c.type)));
       const hasSearch = queryControls.some(c => c.role === "searchbox" || c.type === "search"
         || c.formObservation && controls.some(submit => submit.visible && !submit.disabled && submit.formMethod === "GET" && submit.formObservation?.owner === c.formObservation!.owner)
         || current.url === seeds[0]);
-      if (!hasSearch) await this.start({ ...scoped, url: seeds[0]!, reopen: true });
+      if (hasSearch) initialObservation = { snapshot: current, controls };
+      else await this.start({ ...scoped, url: seeds[0]!, reopen: true });
     }
     const queryFields = new Set<string>();
     let queryConflict = false;
@@ -682,6 +689,7 @@ export class BrowserTaskExecutor {
     let handoff:BrowserGenericReadResult["sourceHandoff"];
 
     const result = await this.runSkill({ ...scoped, taskId: "observed-source-query", requireModelConfirmation: true,
+      pruneOrdinaryLinks: true, ...(initialObservation ? { initialObservation } : {}),
       goal: { outlet: { name: input.query }, retrievalExpression: input.query, retrievalSource: input.querySource ?? "G4_SOURCE_TERM", hardCriteria: [] },
       objective: targets => {
         const selection = input.sourceSkillPath || selected || targets.some(isSuggestionButton)
@@ -795,7 +803,7 @@ export class BrowserTaskExecutor {
     return this.pageUnsettled ? { ...snapshot, settlement: "PENDING" } : snapshot;
   }
 
-  private async snapshotWithControls(input: BrowserSkillReadInput): Promise<{snapshot: BrowserSnapshot; controls?: BrowserPageControl[]}> {
+  private async snapshotWithControls(input: Pick<BrowserSkillReadInput, "source" | "stage" | "signal" | "session" | "controlHints">): Promise<{snapshot: BrowserSnapshot; controls?: BrowserPageControl[]}> {
     if (!input.session.snapshotAndControls || input.controlHints) return {snapshot: await this.snapshot(input)};
     const result = await this.operation(input, "SNAPSHOT", () => input.session.snapshotAndControls!());
     return {snapshot: this.acceptSnapshot(input, result.snapshot), controls: result.controls};
@@ -1459,7 +1467,7 @@ export class BrowserTaskExecutor {
     const requested = (field: "DATE" | "PARTY_SIZE") => matchesAuthoritativeControl(target, field, input.goal);
     const current = target.selected || target.checked || dateConfirmed || requested("DATE") || requested("PARTY_SIZE");
     if (hints.rejectionReason === "NAVIGATION_PROHIBITED" || (!current && hints.rejectionReason === "NON_REQUEST_DATE")) return [];
-    if (input.stage === "AVAILABILITY" && !current && target.kind === "LINK"
+    if ((input.pruneOrdinaryLinks ?? input.stage === "AVAILABILITY") && !current && target.kind === "LINK"
       && hints.availableActions?.length === 1 && hints.availableActions[0] === "OPEN_LINK") return [];
 
     const {

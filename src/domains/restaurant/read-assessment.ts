@@ -269,6 +269,20 @@ export function restaurantPendingBatchExcludedCandidateIds(state: Readonly<Resta
   ])];
 }
 
+function checkedUnavailableForRequest(
+  state: Readonly<RestaurantTaskState>,
+  candidateId: string,
+  bookingIntent: ReturnType<typeof completeRestaurantIntent>,
+  recheckReason?: RestaurantPresentationReadiness["recheckReason"],
+): boolean {
+  const check = state.availabilityChecks[candidateId];
+  return Boolean(bookingIntent && restaurantGoalRequiresAvailability(bookingIntent)
+    && (check?.status === "UNAVAILABLE" || check?.status === "UNKNOWN")
+    && check.requestFingerprint === restaurantAvailabilityRequestFingerprint(bookingIntent)
+    && !recheckReason && !state.refreshRequestedCandidateIds?.includes(candidateId)
+    && !state.factRefreshRequestedCandidateIds?.includes(candidateId));
+}
+
 export function assessRestaurantRead(state: Readonly<RestaurantTaskState>, now: string): RestaurantReadAssessment {
   const intent = completeRestaurantSearchIntent(state.intentDraft);
   if (!intent) return { presentation: [], factInvestigableCandidateIds: [], checkableCandidateIds: [], investigationRecorded: false, canEndRead: false, endReadBlockReason: "The current request is incomplete", unresolvedCandidateIds: [] };
@@ -310,10 +324,7 @@ export function assessRestaurantRead(state: Readonly<RestaurantTaskState>, now: 
     hasCurrentHardConflict(state, candidate.restaurant.id, intent)).map((candidate) => candidate.restaurant.id));
   const completeBookingIntent = completeRestaurantIntent(state.intentDraft);
   const factInvestigableCandidateIds = presentation.filter((item) => {
-    const check = state.availabilityChecks[item.candidateId];
-    if (restaurantGoalRequiresAvailability(intent) && completeBookingIntent && check?.status === "UNKNOWN"
-      && check.reasonCode === "PARTY_SIZE_NOT_SELECTABLE"
-      && check.requestFingerprint === restaurantAvailabilityRequestFingerprint(completeBookingIntent)) return false;
+    if (checkedUnavailableForRequest(state, item.candidateId, completeBookingIntent, item.recheckReason)) return false;
     if(!namedOutletCandidateResolved(state,item.candidateId))return false;
     if (excludedFromPendingBatch.has(item.candidateId)) return false;
     const refreshing = factRefreshTargets.includes(item.candidateId);
@@ -367,9 +378,11 @@ export function assessRestaurantRead(state: Readonly<RestaurantTaskState>, now: 
 
 function discoveryBatchInvestigationBlockReason(state: Readonly<RestaurantTaskState>, sourceId: string): string | undefined {
   const intent = completeRestaurantSearchIntent(state.intentDraft);
+  const bookingIntent = completeRestaurantIntent(state.intentDraft);
   const batch = state.candidates.filter((candidate) => candidate.restaurant.sourceIds.discoverySourceId === sourceId);
   for (const candidate of batch) {
     const candidateId = candidate.restaurant.id;
+    if (checkedUnavailableForRequest(state, candidateId, bookingIntent)) continue;
     const facts = state.factChecks?.[candidateId];
     if (!facts) return `Discovery source ${sourceId} candidate ${candidateId} still needs its fact read before batch completion`;
     if (facts.status !== "COMPLETED" || !intent || !restaurantGoalRequiresAvailability(intent)) continue;
@@ -417,8 +430,10 @@ function currentDiscoveryBatchInvestigationBlockReason(state: Readonly<Restauran
   const candidates = state.candidates.filter((candidate) => batchIds.has(candidate.restaurant.id) && candidate.restaurant.sourceIds.discoverySourceId === currentBatch.sourceId);
   if (candidates.length !== currentBatch.candidateIds.length) return "The current discovery batch no longer has a complete candidate record";
   const intent = completeRestaurantSearchIntent(state.intentDraft);
+  const bookingIntent = completeRestaurantIntent(state.intentDraft);
   for (const candidate of candidates) {
     const candidateId = candidate.restaurant.id;
+    if (checkedUnavailableForRequest(state, candidateId, bookingIntent)) continue;
     const facts = state.factChecks?.[candidateId];
     if (!facts) return `Discovery source ${currentBatch.sourceId} candidate ${candidateId} still needs its fact read before current-batch delivery`;
     if (facts.status !== "COMPLETED" || !intent || !restaurantGoalRequiresAvailability(intent)) continue;
