@@ -82,7 +82,7 @@ for(const size of sizes){
  test('Round4 '+size.width+': exhausted empty state has a full-width Adjust with transient focus guidance',{timeout:25_000},async()=>{
   const host=await startWorkspaceFixture({outcome:'empty'}),browser=await fixtureBrowser(),context=await browser.newContext({baseURL:host.baseUrl,viewport:size}),page=await context.newPage();
   await routeWorkspaceLoopback(context);
-  try{await open(page,host,true);assert.equal(await page.locator('#empty-message').innerText(),"Couldn't confirm a matching place this time. Try adjusting the area, time, or party size.");const button=await page.locator('#empty-adjust').boundingBox(),actions=await page.locator('.empty-actions').boundingBox();assert.ok(button&&actions&&Math.abs(button.width-actions.width)<1);
+  try{await open(page,host,true);assert.equal(await page.locator('#empty-message').innerText(),"I couldn't confirm a restaurant matching all of your criteria this time. Other places nearby may still have availability — try adjusting the area, time, or filters to search again.");const button=await page.locator('#empty-adjust').boundingBox(),actions=await page.locator('.empty-actions').boundingBox();assert.ok(button&&actions&&Math.abs(button.width-actions.width)<1);
    await page.locator('#empty-adjust').click();assert.match((await page.locator('#message').getAttribute('placeholder'))!,/Try another area/);assert.equal(await page.locator('#message').evaluate(n=>n===document.activeElement),true);await page.locator('#case-title').click();assert.equal(await page.locator('#message').getAttribute('placeholder'),null);await shot(page,'round4-'+size.width+'-empty-adjust');
   }finally{await context.close();await host.close();}
  });
