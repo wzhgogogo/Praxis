@@ -144,7 +144,9 @@ export function googleFixture(
     displayName: { text: `Cafe ${id}` },
     formattedAddress: `Ginza ${index + 1}, Chuo City, Tokyo`,
     location: { latitude: 35.6697 + index * 0.0001, longitude: 139.7670 },
-    types: ["restaurant"],
+    types: ["cafe", "restaurant"],
+    primaryType: "cafe",
+    regularOpeningHours: { weekdayDescriptions: ["Wednesday: 10:00 AM – 6:00 PM", "Thursday: 10:00 AM – 6:00 PM"] },
   }));
   const client = new GooglePlacesClient({
     apiKey: "test-key",
@@ -155,15 +157,8 @@ export function googleFixture(
       }
       const id = String(url).split("/").at(-1)!;
       detailIds.push(id);
-      return new Response(JSON.stringify({
-        id,
-        displayName: { text: `Cafe ${id.replace("cafe-", "")}` },
-        formattedAddress: "Ginza, Chuo City, Tokyo",
-        location: { latitude: 35.6698, longitude: 139.7670 },
-        types: ["cafe", "restaurant"],
-        primaryType: "cafe",
-        regularOpeningHours: { weekdayDescriptions: ["Wednesday: 10:00 AM – 6:00 PM", "Thursday: 10:00 AM – 6:00 PM"] },
-      }), { status: 200 });
+      const place = places.find(item => item.id === id);
+      return new Response(JSON.stringify(place ?? {}), { status: place ? 200 : 404 });
     },
   });
   return { client, maxGoogleRequests: options.maxRequests };

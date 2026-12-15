@@ -171,6 +171,19 @@ function action(type: PlannedAction, candidateIds: string[] = []): Record<string
   return { type, question: "", relatedFields: [], retrievalHint: "", candidateIds, candidateId: "", offerId: "", decisionSummary: "explicit offline action plan" };
 }
 
+function citedFixedSource(request: ModelRequest) {
+  const payload = JSON.parse(request.messages.find(message => message.role === "user")!.content) as {
+    observations?: Array<{ evidenceId: string }>;
+    sourceDocuments?: Array<{ id: string; statements: Array<{ id: string; text: string }> }>;
+  };
+  const document = payload.sourceDocuments?.find(row => row.statements.some(statement => /\b(?:restaurant|bistro|cuisine)\b/i.test(statement.text)));
+  const statement = document?.statements.find(row => /\b(?:restaurant|bistro|cuisine)\b/i.test(row.text));
+  if (document && statement) return { sourceSelections: [{ documentId: document.id, statementIds: [statement.id] }], evidenceId: document.id };
+  const evidenceId = payload.observations?.at(-1)?.evidenceId;
+  assert.ok(evidenceId, "scripted fact judgment must cite an actual source observation");
+  return { sourceSelections: [], evidenceId };
+}
+
 class FixedCurrentCaseModel implements ModelGateway {
   readonly requests: ModelRequest[] = [];
   private readonly remainingActions: PlannedAction[];
@@ -188,14 +201,10 @@ class FixedCurrentCaseModel implements ModelGateway {
     }
     if (request.purpose === "restaurant_fact_judgment") {
       if (!this.plan.factJudgments) return scriptedOmakaseJudgment(request);
-      const payload = JSON.parse(request.messages.find((message) => message.role === "user")!.content) as {
-        observations?: Array<{ evidenceId?: string }>;
-      };
-      const evidenceIds = (payload.observations ?? []).flatMap((item) => typeof item.evidenceId === "string" ? [item.evidenceId] : []);
-      assert.ok(evidenceIds.length > 0, "scripted fact judgment must cite an actual source observation");
+      const { sourceSelections, evidenceId } = citedFixedSource(request);
       return modelResponse(JSON.stringify({
-        sourceSelections: [],
-        judgments: (this.plan.factJudgments ?? []).map((judgment) => ({ ...judgment, evidenceIds: [evidenceIds.at(-1)!] })),
+        sourceSelections,
+        judgments: (this.plan.factJudgments ?? []).map((judgment) => ({ ...judgment, evidenceIds: [evidenceId] })),
       }), `fact-judgment:${this.plan.id}`);
     }
     if (request.purpose !== "restaurant_agent_decide") throw new Error(`Unprepared model purpose: ${request.purpose}`);
@@ -264,10 +273,8 @@ class TwoTurnStrengthUpgradeModel implements ModelGateway {
     }
     if (request.purpose === "restaurant_fact_judgment") {
       assert.equal(this.control, "current-hard-evidence", "only the normal control may request new HARD fact judgment");
-      const payload = JSON.parse(request.messages.find((message) => message.role === "user")!.content) as { observations?: Array<{ evidenceId?: string }> };
-      const evidenceId = payload.observations?.find((item) => item.evidenceId)?.evidenceId;
-      assert.ok(evidenceId, "new HARD judgment must cite a current source observation");
-      return modelResponse(JSON.stringify({ sourceSelections: [], judgments: [{ criterion: "vegetarian restaurant", outcome: "SUPPORTED", scope: "UNKNOWN_SCOPE", evidenceIds: [evidenceId] }] }), "fact-judgment:strength-upgrade");
+      const { sourceSelections, evidenceId } = citedFixedSource(request);
+      return modelResponse(JSON.stringify({ sourceSelections, judgments: [{ criterion: "vegetarian restaurant", outcome: "SUPPORTED", scope: "UNKNOWN_SCOPE", evidenceIds: [evidenceId] }] }), "fact-judgment:strength-upgrade");
     }
     if (request.purpose !== "restaurant_agent_decide") throw new Error(`Unprepared model purpose: ${request.purpose}`);
     const next = this.actions.shift();
@@ -297,11 +304,7 @@ test("a second-turn HARD upgrade resets the real Runtime (maxAgentSteps=3/4, tim
   for (const control of ["missing-current-hard-evidence", "current-hard-evidence"] as const) await t.test(control, async () => {
     const taskId = `offline-current:strength-upgrade:${control}`;
     const model = new TwoTurnStrengthUpgradeModel(control);
-    // LOCAL_CONSTRUCTION: the first UNSPECIFIED turn intentionally has no
-    // fact investigation, so publish the independent reservation pointer in
-    // its Google response rather than relying on an unevidenced marketplace.
-    const sourceScenario=structuredClone(currentDevelopmentSourceScenario("new-vegetarian-lunch"));
-    sourceScenario.observations.forEach(row=>{if(row.tableCheck)row.google.discoveryWebsiteUri="https://www.tablecheck.com"+row.tableCheck.reservationEntryPath;});
+    const sourceScenario = currentDevelopmentSourceScenario("new-vegetarian-lunch");
     const sources = createCurrentDevelopmentFixedSources(sourceScenario, { now: () => observedAt }, model);
     const composition = createHybridReadComposition({
       taskId, runId: `run:${taskId}`, clock: { now: () => new Date(observedAt) }, model,
@@ -357,7 +360,7 @@ test("a second-turn HARD upgrade resets the real Runtime (maxAgentSteps=3/4, tim
       assert.equal(evaluation.findings.find((item) => item.dimension === "AUTHORITATIVE_CONDITIONS")?.status, "SATISFIED", JSON.stringify(evaluation));
       assert.equal(evaluation.findings.find((item) => item.dimension === "REQUIRED_EVIDENCE")?.status, "SATISFIED", JSON.stringify(evaluation));
       assert.equal(evaluation.execution.taskProducedQualifiedResult, "YES", JSON.stringify(evaluation));
-      assert.equal(sources.calls.facts, 1);
+      assert.equal(sources.calls.facts, 0, "same-run Google facts reuse discovery");
     }
     model.assertConsumed();
   });
@@ -437,10 +440,10 @@ test("current H001-H005 raw requests complete through the real offline Hybrid co
       assert.equal(state.presentedResults?.candidateIds.length, 3);
     }
     if (plan.id === "h004") {
-      assert.equal(sources.calls.facts, 3); assert.equal(sources.calls.availability, 0);
+      assert.equal(sources.calls.facts, 0, "same-run Google facts reuse discovery"); assert.equal(sources.calls.availability, 0);
       assert.equal(loop.status, "TERMINAL"); assert.equal(state.phase, "PRESENT_RESULTS");
     } else {
-      assert.equal(sources.calls.facts, ["h001", "h002", "h005"].includes(plan.id) ? 3 : 0);
+      assert.equal(sources.calls.facts, 0, "same-run Google facts reuse discovery");
       assert.equal(sources.calls.availability, scenario.observations.reduce((n,row)=>n+(row.tableCheck&&row.availability?2:1),0), "Source-native Google entrances include an independent identity read before widget acquisition");
     }
     if (plan.id !== "h004" && plan.id !== "h005") {
@@ -474,7 +477,7 @@ test("a new task and new source scenario reuse the fixed Hybrid composition (max
   assert.equal(state.intentDraft?.partySize, 3);
   assert.deepEqual(state.intentDraft?.timeWindow, { earliest: "12:30", latest: "12:30" });
   assert.equal(sources.calls.search, 1);
-  assert.equal(sources.calls.facts, 1);
+  assert.equal(sources.calls.facts, 0, "same-run Google facts reuse discovery");
   assert.equal(sources.calls.availability, 2, "Google-listed source entrance is independently identified before widget acquisition");
   assert.ok(model.requests.some((request) => request.purpose === "restaurant_fact_judgment"), "non-verbatim HARD evidence must pass through the bounded cited judgment boundary");
   const candidateId = state.presentedResults?.candidateIds[0]!;

@@ -111,7 +111,7 @@ function matchesSelector(html: string, selector: string): boolean {
   return false;
 }
 
-function googlePlace(observation: FixedSourceObservation,discovery=false) {
+function googlePlace(observation: FixedSourceObservation) {
   const source = observation.google;
   return {
     id: source.placeId,
@@ -120,10 +120,10 @@ function googlePlace(observation: FixedSourceObservation,discovery=false) {
     location: source.coordinates,
     types: ["restaurant"],
     nationalPhoneNumber: source.phone,
-    // LOCAL_CONSTRUCTION: availability-positive controls explicitly publish
-    // the configured source entrance in Text Search; Details keeps the website.
-    websiteUri: discovery&&source.discoveryWebsiteUri?source.discoveryWebsiteUri:(discovery&&!source.websiteUri.startsWith("https://www.tablecheck.com/")||!observation.websiteFacts)&&observation.tableCheck&&observation.availability
-      ? "https://www.tablecheck.com"+observation.tableCheck.reservationEntryPath : source.websiteUri,
+    // Both endpoints publish the same merchant link. Controls with inventory
+    // expose a public reservation entrance, and that page carries its own facts.
+    websiteUri: !source.websiteUri.startsWith("https://www.tablecheck.com/") && observation.tableCheck && observation.availability
+      ? "https://www.tablecheck.com" + observation.tableCheck.reservationEntryPath : source.websiteUri,
     googleMapsUri: source.googleMapsUri,
   };
 }
@@ -178,7 +178,7 @@ export function createCurrentDevelopmentFixedSources(
         const dx=(point.longitude-circle.center.longitude)*111_320*Math.cos(circle.center.latitude*Math.PI/180);
         return body.includedTypes?.includes('restaurant') && Math.hypot(dx,dy)<=circle.radius;
       }) : observations.filter(item=>discoverable(item,query));
-      return new Response(JSON.stringify({ places: matches.map(observation=>googlePlace(observation,true)) }), { status: 200 });
+      return new Response(JSON.stringify({ places: matches.map(googlePlace) }), { status: 200 });
     }
     const placeId = decodeURIComponent(String(url).split("/").at(-1) ?? "");
     const source = byId.get(placeId);
@@ -189,14 +189,7 @@ export function createCurrentDevelopmentFixedSources(
     calls.facts++;
     observed("GOOGLE", "DETAILS", { candidateId: source.google.placeId, ...(source.websiteFacts ? { sampleCapturedAt: source.websiteFacts.sampleCapturedAt } : {}) });
     if (source.google.detailStatus === "NOT_FOUND") return new Response(JSON.stringify({ error: "configured not found" }), { status: 404 });
-    // Constructed Details may expose the existing public reservation entrance
-    // when this scenario has no separately configured official-site document.
-    // The menu stays on that page, never manufactured on the identity guide.
-    const details = googlePlace(source);
-    if (!source.websiteFacts && source.tableCheck && source.availability) {
-      details.websiteUri = "https://www.tablecheck.com" + source.tableCheck.reservationEntryPath;
-    }
-    return new Response(JSON.stringify(details), { status: 200 });
+    return new Response(JSON.stringify(googlePlace(source)), { status: 200 });
   } });
   let browserTraceSequence = 0,sourceStage="";
   const recordBrowserTrace = (kind: string, detail: unknown) => {
@@ -265,8 +258,9 @@ export function createCurrentDevelopmentFixedSources(
         // 2a625d0641b5b2824170a4a263c9ac68aac3017057b14afac84cdefd327f1f68.
         // These are structure references, not replayed facts for synthetic shops.
         const identityHtml = "<script type=\"application/ld+json\">"+JSON.stringify({"@type":"Restaurant",name:tableCheck.displayName,address:tableCheck.address,telephone:tableCheck.phone})+"</script><h1>" + tableCheck.displayName + "</h1><p>" + tableCheck.address + "</p><a href=\"tel:" + tableCheck.phone.replace(/\s/g, "") + "\">" + tableCheck.phone + "</a>";
-        const publicMenu = "<section><p>" + inventory.menuText + "</p></section>";
-        const identityText = [tableCheck.displayName, tableCheck.address, tableCheck.phone, inventory.menuText];
+        const merchantStatements = [...(source.websiteFacts?.types ?? []), inventory.menuText];
+        const publicMenu = "<section>" + merchantStatements.map(text => "<p>" + text + "</p>").join("") + "</section>";
+        const identityText = [tableCheck.displayName, tableCheck.address, tableCheck.phone, ...merchantStatements];
         // LOCAL_CONSTRUCTION embedded guide widget, using the structure of
         // src/integrations/tablecheck/fixtures/ginza-bistro-empty.json (2026-10-09).
         // No saved stock response is relocated and no reserve document is opened.

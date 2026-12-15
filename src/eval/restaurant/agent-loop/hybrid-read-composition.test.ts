@@ -156,33 +156,25 @@ type IndependentFactSample = typeof INDEPENDENT_FACT_SAMPLES[number];
 function googleSamplesClient(
   samples: readonly IndependentFactSample[],
   detailIds: string[],
-  currentTime: () => string = () => now.toISOString(),
 ) {
-  const byId = new Map<string, IndependentFactSample>(samples.map((sample): [string, IndependentFactSample] => [sample.id, sample]));
   const places = samples.map((sample, index) => ({
     id: `cafe-${sample.id}`,
     displayName: { text: sample.outletName },
     formattedAddress: `Ginza ${index + 1}, Chuo City, Tokyo`,
     location: { latitude: 35.6697 + index * 0.0001, longitude: 139.7670 },
-    types: ["restaurant"],
+    types: sample.types,
+    primaryType: "cafe",
+    regularOpeningHours: { weekdayDescriptions: sample.hours },
   }));
   const client = new GooglePlacesClient({
     apiKey: "test-key",
     fetchImplementation: async (url, init) => {
       if (init?.method === "POST") return new Response(JSON.stringify({ places }), { status: 200 });
-      const id = String(url).split("/").at(-1)!.replace("cafe-", "");
-      const sample = byId.get(id);
-      if (!sample) return new Response(JSON.stringify({}), { status: 404 });
-      detailIds.push(id);
-      return new Response(JSON.stringify({
-        id: `cafe-${sample.id}`,
-        displayName: { text: sample.outletName },
-        formattedAddress: "Ginza, Chuo City, Tokyo",
-        location: { latitude: 35.6698, longitude: 139.7670 },
-        types: sample.types,
-        primaryType: "cafe",
-        regularOpeningHours: { weekdayDescriptions: sample.hours },
-      }), { status: 200 });
+      const id = String(url).split("/").at(-1)!;
+      const place = places.find(item => item.id === id);
+      if (!place) return new Response(JSON.stringify({}), { status: 404 });
+      detailIds.push(id.replace("cafe-", ""));
+      return new Response(JSON.stringify(place), { status: 200 });
     },
   });
   return client;
@@ -282,9 +274,7 @@ function sequenceFailure(result: Awaited<ReturnType<typeof runIndependentSequenc
   if (discoveredIds.join("\n") !== expectedIds.join("\n")) return `discovery conservation=${discoveredIds.join(",")} expected=${expectedIds.join(",")}`;
   const factChecks = Object.keys(result.state.factChecks ?? {}).map((candidateId) => sourceIdForCandidate.get(candidateId)).filter((id): id is string => Boolean(id)).sort();
   if (factChecks.join("\n") !== expectedIds.join("\n")) return `fact-check coverage=${factChecks.join(",")} expected=${expectedIds.join(",")}`;
-  const expectedDetailIds = result.samples.map((sample) => sample.id).sort();
-  if ([...result.detailIds].sort().join("\n") !== expectedDetailIds.join("\n")) return `fact detail targets=${[...result.detailIds].sort().join(",")} expected=${expectedDetailIds.join(",")}`;
-  if (new Set(result.detailIds).size !== result.detailIds.length) return `repeated fact detail reads=${result.detailIds.join(",")}`;
+  if (result.detailIds.length) return `same-run fact checks repeated Google reads=${result.detailIds.join(",")}`;
   if (result.loop.status !== "TERMINAL" || result.state.phase !== "PRESENT_RESULTS") return `supported source rows were not presented: loop=${result.loop.status} phase=${result.state.phase}`;
   const presented = result.state.presentedResults;
   const presentedIds = [...(presented?.candidateIds ?? [])].map((candidateId) => sourceIdForCandidate.get(candidateId)).filter((id): id is string => Boolean(id)).sort();
@@ -335,7 +325,7 @@ test("a user refresh after the clock advances replaces the current fact observat
   const taskId = "integration:refresh-after-clock";
   const model = new IndependentSequenceModel(1, false);
   const detailIds: string[] = [];
-  const google = googleSamplesClient(INDEPENDENT_FACT_SAMPLES.slice(0, 1), detailIds, () => current.toISOString());
+  const google = googleSamplesClient(INDEPENDENT_FACT_SAMPLES.slice(0, 1), detailIds);
   const composition = createGoogleReadComposition({
     taskId,
     runId: "run:refresh-after-clock",
@@ -363,12 +353,20 @@ test("a user refresh after the clock advances replaces the current fact observat
   assert.equal(refreshed.intentDraft?.partySize, 2);
   assert.equal(refreshed.factChecks?.[candidateId]?.checkedAt, current.toISOString());
   assert.notDeepEqual(refreshed.factChecks?.[candidateId]?.evidenceIds, priorFactEvidence, "the refreshed observation must replace the current source reference");
-  assert.equal(new Set(detailIds).size, 1, `refresh should re-read one current candidate, got ${detailIds.join(",")}`);
-  assert.equal(detailIds.length, 2, "one initial and one refresh source read are expected");
+  assert.deepEqual(detailIds, ["amber"], "only the refresh reads the current candidate from Details");
 });
 
+async function requestFactRefresh(composition: ReturnType<typeof createGoogleReadComposition>, taskId: string) {
+  const snapshot = composition.runtime.snapshot(taskId);
+  const candidateIds = snapshot.domainState.presentedResults?.candidateIds;
+  assert.ok(candidateIds?.length, "the initial search must give the user results to refresh");
+  const id = `${taskId}:refresh`;
+  await composition.runtime.dispatch({ id, taskId, event: { type: "CANDIDATE_FACTS_REFRESH_REQUESTED", candidateIds },
+    occurredAt: now.toISOString(), trace: { schemaVersion: "1", runId: snapshot.runId, correlationId: id, actor: "USER" } }, snapshot.version);
+}
+
 test("cancelling during a real in-flight fact read cannot become a normal no-result (packs=Google; maxAgentSteps=8, maxRejectedActions=3, maxAutomaticBrowserMs=50000000, maxStructuredReadMs=8000)", async () => {
-  // Start/end: semantic input → actual Router-owned Google Details wait → parent cancellation → Runtime termination.
+  // Start/end: present results → user refresh → Router-owned Google Details wait → parent cancellation → Runtime termination.
   // Only the HTTP boundary blocks. This does not prove browser cancellation, which has a separate local Chromium fixture.
   let beginDetail: (() => void) | undefined;
   const detailStarted = new Promise<void>((resolve) => { beginDetail = resolve; });
@@ -377,7 +375,8 @@ test("cancelling during a real in-flight fact read cannot become a normal no-res
     fetchImplementation: async (_url, init) => {
       if (init?.method === "POST") return new Response(JSON.stringify({ places: [{
         id: "cafe-cancel", displayName: { text: "Cancel Cafe" }, formattedAddress: "Ginza, Chuo City, Tokyo",
-        location: { latitude: 35.6697, longitude: 139.7670 }, types: ["restaurant"],
+        location: { latitude: 35.6697, longitude: 139.7670 }, types: ["cafe", "restaurant"],
+        regularOpeningHours: { weekdayDescriptions: ["Thursday: 10:00 AM – 6:00 PM", "Friday: 10:00 AM – 6:00 PM"] },
       }] }), { status: 200 });
       beginDetail!();
       return new Promise<Response>((_resolve, reject) => {
@@ -398,9 +397,11 @@ test("cancelling during a real in-flight fact read cannot become a normal no-res
     config: { maxAgentSteps: 8, maxRejectedActions: 3, maxAutomaticBrowserMs: 500_000, maxStructuredReadMs: 8_000 }
   });
   await composition.interpretAndDispatch({ taskId, message: "Find cafes nearby tomorrow afternoon for two.", referenceTime: now.toISOString(), timezone: "Asia/Tokyo" }, HIGASHI_GINZA_EVALUATION_LOCATION);
+  assert.equal((await composition.coordinator.run(taskId)).status, "TERMINAL");
+  await requestFactRefresh(composition, taskId);
   const controller = new AbortController();
   const run = composition.coordinator.run(taskId, controller.signal);
-  await detailStarted;
+  assert.equal(await Promise.race([detailStarted.then(() => true), run.then(() => false)]), true, "the refresh must reach Details");
   controller.abort(new Error("user cancelled while facts were loading"));
   const result = await run;
   const state = composition.runtime.snapshot(taskId).domainState;
@@ -412,7 +413,7 @@ test("cancelling during a real in-flight fact read cannot become a normal no-res
 });
 
 test("a request update after cancelling an in-flight read starts a new authoritative investigation (packs=Google; maxAgentSteps=8, maxRejectedActions=3, maxAutomaticBrowserMs=50000000, maxStructuredReadMs=8000)", async () => {
-  // The first source request blocks until its user-owned cancellation reaches the HTTP boundary.
+  // The explicit refresh blocks until its user-owned cancellation reaches the HTTP boundary.
   // The second semantic proposal is an independently specified date/party update. Old discovery,
   // fact evidence and request values must not cross the Runtime reset into the new investigation.
   let firstDetailStarted: (() => void) | undefined;
@@ -423,7 +424,8 @@ test("a request update after cancelling an in-flight read starts a new authorita
     fetchImplementation: async (_url, init) => {
       if (init?.method === "POST") return new Response(JSON.stringify({ places: [{
         id: "cafe-revision", displayName: { text: "Revision Cafe" }, formattedAddress: "Ginza, Chuo City, Tokyo",
-        location: { latitude: 35.6697, longitude: 139.7670 }, types: ["restaurant"],
+        location: { latitude: 35.6697, longitude: 139.7670 }, types: ["cafe", "restaurant"],
+        regularOpeningHours: { weekdayDescriptions: ["Thursday: 10:00 AM – 6:00 PM", "Friday: 10:00 AM – 6:00 PM"] },
       }] }), { status: 200 });
       detailCalls += 1;
       if (detailCalls === 1) {
@@ -453,9 +455,11 @@ test("a request update after cancelling an in-flight read starts a new authorita
     config: { maxAgentSteps: 8, maxRejectedActions: 3, maxAutomaticBrowserMs: 500_000, maxStructuredReadMs: 8_000 }
   });
   await composition.interpretAndDispatch({ taskId, message: "Find cafes nearby tomorrow afternoon for two.", referenceTime: now.toISOString(), timezone: "Asia/Tokyo" }, HIGASHI_GINZA_EVALUATION_LOCATION);
+  assert.equal((await composition.coordinator.run(taskId)).status, "TERMINAL");
+  await requestFactRefresh(composition, taskId);
   const controller = new AbortController();
   const oldRun = composition.coordinator.run(taskId, controller.signal);
-  await firstDetail;
+  assert.equal(await Promise.race([firstDetail.then(() => true), oldRun.then(() => false)]), true, "the refresh must reach Details");
   controller.abort(new Error("request changed"));
   assert.equal((await oldRun).status, "CANCELLED");
   const cancelled = composition.runtime.snapshot(taskId);
@@ -479,7 +483,7 @@ test("a request update after cancelling an in-flight read starts a new authorita
   assert.equal(revised.intentDraft?.partySize, 4);
   assert.equal(revised.candidates.length, 1);
   assert.equal(Object.keys(revised.factChecks ?? {}).length, 1);
-  assert.equal(detailCalls, 2);
+  assert.equal(detailCalls, 1, "only the interrupted refresh requires a Details call");
 });
 
 test("fixed-seed bounded exploration records and shrinks an independent Hybrid contract failure (packs=Google; maxAgentSteps=12, maxRejectedActions=3, maxAutomaticBrowserMs=50000000, maxStructuredReadMs=8000)", async () => {
@@ -574,7 +578,7 @@ test("Hybrid production composition binds an explicit evaluation location before
   assert.equal(bodies[0]?.locationBias, undefined);
   const readRunId = `${snapshot.runId}:investigation:${snapshot.domainState.investigationRevision}`;
   assert.deepEqual(composition.google.googleRequestUsage(readRunId), {
-    limit: 100, total: 4, namedPlaceResolution: 0, discovery: 1, placeDetails: 3, reverseAddressObservation: 0,
+    limit: 100, total: 1, namedPlaceResolution: 0, discovery: 1, placeDetails: 0, reverseAddressObservation: 0,
   });
   const evaluation = evaluateRestaurantHybridLiveArtifact({
     status: "SUCCEEDED", stage: "AGENT_LOOP", caseId: "integration-nearby-cafes", runId: snapshot.runId,
@@ -687,25 +691,20 @@ test("Hybrid production composition asks for location without an evaluation cont
 });
 
 test("real source observations distinguish a supported candidate from an explicit type conflict (packs=Google; maxAgentSteps=5, maxRejectedActions=3, maxAutomaticBrowserMs=50000000, maxStructuredReadMs=8000)", async () => {
-  // Start/end: two discovery candidates → real Details grounding → only the independently supported cafe is presentable.
+  // Start/end: two discovery candidates → fact grounding → only the independently supported cafe is presentable.
   // The facts below are source samples, not expectations reverse-engineered from intent or production eligibility.
   // Catches: losing an explicit conflict, treating a broad discovery type as a fact, or applying one candidate's proof to another.
   const model = new MixedStatusModel(2);
+  const hours = { weekdayDescriptions: ["Wednesday: 10:00 AM – 6:00 PM", "Thursday: 10:00 AM – 6:00 PM"] };
   const places = [
-    { id: "source-cafe", displayName: { text: "Source Cafe" }, formattedAddress: "Ginza 1, Tokyo", location: { latitude: 35.6697, longitude: 139.7670 }, types: ["restaurant"] },
-    { id: "source-hot-pot", displayName: { text: "Source Hot Pot" }, formattedAddress: "Ginza 2, Tokyo", location: { latitude: 35.6698, longitude: 139.7671 }, types: ["restaurant"] },
+    { id: "source-cafe", displayName: { text: "Source Cafe" }, formattedAddress: "Ginza 1, Tokyo", location: { latitude: 35.6697, longitude: 139.7670 },
+      types: ["cafe", "restaurant"], primaryType: "cafe", regularOpeningHours: hours },
+    { id: "source-hot-pot", displayName: { text: "Source Hot Pot" }, formattedAddress: "Ginza 2, Tokyo", location: { latitude: 35.6698, longitude: 139.7671 },
+      types: ["hot_pot_restaurant", "japanese_restaurant", "restaurant"], primaryType: "japanese_restaurant", websiteUri: "https://hot-pot.example/about", regularOpeningHours: hours },
   ];
-  const client = new GooglePlacesClient({ apiKey: "test-key", fetchImplementation: async (url, init) => {
-    if (init?.method === "POST") return new Response(JSON.stringify({ places }), { status: 200 });
-    const id = String(url).split("/").at(-1);
-    if (id === "source-cafe") return new Response(JSON.stringify({
-      ...places[0], types: ["cafe", "restaurant"], primaryType: "cafe",
-      regularOpeningHours: { weekdayDescriptions: ["Wednesday: 10:00 AM – 6:00 PM", "Thursday: 10:00 AM – 6:00 PM"] },
-    }), { status: 200 });
-    return new Response(JSON.stringify({
-      ...places[1], types: ["hot_pot_restaurant", "japanese_restaurant", "restaurant"], primaryType: "japanese_restaurant", websiteUri: "https://hot-pot.example/about",
-      regularOpeningHours: { weekdayDescriptions: ["Wednesday: 10:00 AM – 6:00 PM", "Thursday: 10:00 AM – 6:00 PM"] },
-    }), { status: 200 });
+  const client = new GooglePlacesClient({ apiKey: "test-key", fetchImplementation: async (_url, init) => {
+    assert.equal(init?.method, "POST", "same-run fact judgment uses the search response");
+    return new Response(JSON.stringify({ places }), { status: 200 });
   } });
   const google = client;
   const taskId = "integration:source-statuses";
@@ -724,7 +723,7 @@ test("real source observations distinguish a supported candidate from an explici
   const hotPotId = state.candidates.find((candidate) => candidate.restaurant.sourceIds.googlePlaces === "source-hot-pot")!.restaurant.id;
   assert.equal(loop.status, "TERMINAL");
   assert.equal(state.factChecks?.[cafeId]?.status, "COMPLETED");
-  assert.equal(state.factChecks?.[hotPotId]?.status, "COMPLETED");
+  assert.equal(state.factChecks?.[hotPotId], undefined, "discovery already established the explicit conflict");
   assert.ok(state.readEvidence.some((item) => item.candidateId === cafeId
     && Array.isArray(item.claims.verifiedHardCriteria) && item.claims.verifiedHardCriteria.includes("cafe")));
   assert.ok(state.readEvidence.some((item) => item.candidateId === hotPotId
@@ -737,8 +736,9 @@ test("real source observations distinguish a supported candidate from an explici
 
 test("a real Hybrid category UNKNOWN reaches presentation without verified-negative promotion (packs=Google; maxAgentSteps=5, maxRejectedActions=3, maxAutomaticBrowserMs=50000000, maxStructuredReadMs=8000)", async () => {
   const model = new CategoryUnknownHybridModel(1);
-  const place = { id: "category-restaurant", displayName: { text: "Category Restaurant" }, formattedAddress: "Ginza 1, Tokyo", location: { latitude: 35.6697, longitude: 139.7670 }, types: ["restaurant"] };
-  const client = new GooglePlacesClient({ apiKey: "test-key", fetchImplementation: async (_url, init) => init?.method === "POST" ? new Response(JSON.stringify({ places: [place] }), { status: 200 }) : new Response(JSON.stringify({ ...place, primaryType: "restaurant", regularOpeningHours: { weekdayDescriptions: ["Wednesday: 10:00 AM – 6:00 PM", "Thursday: 10:00 AM – 6:00 PM"] } }), { status: 200 }) });
+  const place = { id: "category-restaurant", displayName: { text: "Category Restaurant" }, formattedAddress: "Ginza 1, Tokyo", location: { latitude: 35.6697, longitude: 139.7670 },
+    types: ["restaurant"], primaryType: "restaurant", regularOpeningHours: { weekdayDescriptions: ["Wednesday: 10:00 AM – 6:00 PM", "Thursday: 10:00 AM – 6:00 PM"] } };
+  const client = new GooglePlacesClient({ apiKey: "test-key", fetchImplementation: async (_url, init) => new Response(JSON.stringify(init?.method === "POST" ? { places: [place] } : place), { status: 200 }) });
   const google = client; const taskId = "integration:category-unknown";
   const composition = createGoogleReadComposition({
     taskId,
@@ -774,16 +774,15 @@ test("a second user message adds an exclusion through real source facts and remo
     { message: "No conveyor-belt sushi.", criterion: "conveyor-belt sushi", placeId: "conveyor-belt-sushi-restaurant", outletName: "Conveyor-belt Sushi Restaurant", primaryType: "conveyor_belt_sushi_restaurant" },
   ] as const) await t.test(control.outletName, async () => {
     // Start/end: semantic update with currentDraft → Compiler/Reducer reset →
-    // Google Details + model fact judgment → explicit conflict → END_READ.
+    // Grounded Google facts + model fact judgment → explicit conflict → END_READ.
     // Only Google HTTP and the external-model transport are controlled.
     const taskId = `integration:added-exclusion:${control.placeId}`;
     const model = new AddedExclusionModel(control.criterion);
-    const place = { id: control.placeId, displayName: { text: control.outletName }, formattedAddress: "Ginza 1, Tokyo", location: { latitude: 35.6697, longitude: 139.7670 }, types: ["restaurant"] };
+    const place = { id: control.placeId, displayName: { text: control.outletName }, formattedAddress: "Ginza 1, Tokyo", location: { latitude: 35.6697, longitude: 139.7670 },
+      types: [control.primaryType, "restaurant"], primaryType: control.primaryType, regularOpeningHours: { weekdayDescriptions: ["Wednesday: 10:00 AM – 6:00 PM", "Thursday: 10:00 AM – 6:00 PM"] } };
     const client = new GooglePlacesClient({
       apiKey: "test-key",
-      fetchImplementation: async (_url, init) => init?.method === "POST"
-        ? new Response(JSON.stringify({ places: [place] }), { status: 200 })
-        : new Response(JSON.stringify({ ...place, types: [control.primaryType, "restaurant"], primaryType: control.primaryType, regularOpeningHours: { weekdayDescriptions: ["Wednesday: 10:00 AM – 6:00 PM", "Thursday: 10:00 AM – 6:00 PM"] } }), { status: 200 }),
+      fetchImplementation: async (_url, init) => new Response(JSON.stringify(init?.method === "POST" ? { places: [place] } : place), { status: 200 }),
     });
     const google = client;
     const composition = createGoogleReadComposition({
@@ -860,9 +859,9 @@ test("independent candidate reads preserve coverage and results across batch par
   }
 });
 
-test("Google fact exhaustion must leave a separately executable browser investigation reachable (packs=Google; maxAgentSteps=7, maxRejectedActions=3, maxAutomaticBrowserMs=50000000, maxStructuredReadMs=8000)", async (t) => {
+test("A full Google request budget leaves a separately executable browser investigation reachable (packs=Google; maxAgentSteps=7, maxRejectedActions=3, maxAutomaticBrowserMs=50000000, maxStructuredReadMs=8000)", async (t) => {
   for (const maxRequests of [100, 1]) await t.test(`Google limit=${maxRequests}`, async () => {
-  // Start/end: real Hybrid initialization → actual Google budget exhaustion → real availability composition → browser boundary.
+  // Start/end: real Hybrid initialization → discovery uses the Google quota → real availability composition → browser boundary.
   // External replacements: model transport, Google HTTP, browser snapshots. No source port, Grounding or State is mocked.
   // Oracle: a Google quota cannot prevent a still-legal read from reaching the independent browser source.
   // Browser challenge is deliberate: this checks reachability and honest UNKNOWN, not positive inventory.
@@ -893,7 +892,9 @@ test("Google fact exhaustion must leave a separately executable browser investig
   await composition.interpretAndDispatch({ taskId, message: "Find cafes nearby tomorrow afternoon for two.", referenceTime: now.toISOString(), timezone: "Asia/Tokyo" }, HIGASHI_GINZA_EVALUATION_LOCATION);
   const loop = await composition.coordinator.run(taskId);
   const state = composition.runtime.snapshot(taskId).domainState;
-  if (maxRequests === 1) assert.equal(state.sourceReadState?.googlePlacesSearchBudget, "EXHAUSTED");
+  const usage = composition.google.googleRequestUsage(`run:independent-source:investigation:${state.investigationRevision}`);
+  assert.equal(usage.placeDetails, 0, "cached facts do not spend quota");
+  if (maxRequests === 1) assert.equal(usage.total, usage.limit);
   assert.ok(visited.some(url => new URL(url).hostname === "tabelog.com"), `Browser source never received a request; loop=${loop.status}, failure=${state.failure?.code}`);
   assert.ok(Object.values(state.availabilityChecks).length > 0);
   assert.ok(Object.values(state.availabilityChecks).every(check => check.status === "UNKNOWN"));
@@ -904,7 +905,7 @@ test("Google fact exhaustion must leave a separately executable browser investig
 test("source text handoff reaches request-bound availability and presentation through the production composition (packs=Google; maxAgentSteps=6, maxRejectedActions=3, maxAutomaticBrowserMs=50000000, maxStructuredReadMs=8000)", async () => {
   // Semantic input → real Google/website fact composition → real browser availability → presentation/evaluator.
   // Only model transport, Google HTTP and browser I/O are replaced. No facts, eligibility or State are injected.
-  // Oracle: the Japanese source sentence supports a tasting menu; the separate availability page supplies 13:00 for two.
+  // Oracle: the Japanese source sentence supports a tasting menu; the booking widget independently supplies 13:00 for two.
   const quotation = "旬のつまみからはじまるおまかせコースをご用意しております。";
   const requests: ModelRequest[] = [];
   const actions: string[] = [];
@@ -942,18 +943,16 @@ test("source text handoff reaches request-bound availability and presentation th
     return response(JSON.stringify(action), "agent");
   } };
   const place = { id: "source-prose", displayName: { text: "Source Kitchen" }, formattedAddress: "1 Ginza, Tokyo", nationalPhoneNumber: "03-1111-1003", types: ["restaurant"],
-    websiteUri: "https://source.example/menu", location: { latitude: 35.6697, longitude: 139.767 } };
-  // LOCAL_CONSTRUCTION: Text Search explicitly lists the booking source; Details independently supplies the menu website.
-  const google = new GooglePlacesClient({ apiKey: "fixture", fetchImplementation: async (_url, init) => new Response(JSON.stringify(init?.method === "POST" ? { places: [{...place,websiteUri:"https://www.tablecheck.com/en/source-kitchen"}] } : place), { status: 200 }) });
+    websiteUri: "https://www.tablecheck.com/en/source-kitchen", location: { latitude: 35.6697, longitude: 139.767 } };
+  const google = new GooglePlacesClient({ apiKey: "fixture", fetchImplementation: async (_url, init) => new Response(JSON.stringify(init?.method === "POST" ? { places: [place] } : place), { status: 200 }) });
   const browser: BrowserRuntime = {readNetworkBoundaryCapability:"ISOLATED_CONTEXT", async openSession() {
     let url = "",query="";
     return {
       metadata: { runtimeProvider: "LOCAL_PLAYWRIGHT_CHROMIUM", engine: "CHROMIUM", startedAt: now.toISOString(),readNetworkBoundary:"INSTALLED" },
       async navigate(value) { url = value; },
       async snapshot() {
-        if (url.includes("source.example")) return { url, title: "季節の料理", text: quotation, html: '<a href="tel:03-1111-1003">電話する</a><a href="https://www.tablecheck.com/en/source-kitchen">Reserve this merchant</a>' };
         if (url.includes("/japan/search")) return { url, title: "Search", text: "Source Kitchen", html: '<a href="https://www.tablecheck.com/en/source-kitchen">Source Kitchen</a>' };
-        return { url, title: "Source Kitchen", text: "Source Kitchen 2026-09-17 2 guests 13:00", html: '<h1>Source Kitchen</h1><a href="tel:03-1111-1003">Call</a><p class="address">1 Ginza, Tokyo</p><div data-testid="Venue Availability" data-selected-date="2026-09-17" data-pax="2"><a href="/en/shops/source-kitchen/reserve?start_date=2026-09-17&num_people=2&start_time=13:00">13:00</a></div>' };
+        return { url, title: "Source Kitchen", text: [quotation, "Source Kitchen 2026-09-17 2 guests 13:00"].join("\n"), html: '<p>' + quotation + '</p><h1>Source Kitchen</h1><a href="tel:03-1111-1003">Call</a><p class="address">1 Ginza, Tokyo</p><div data-testid="Venue Availability" data-selected-date="2026-09-17" data-pax="2"><a href="/en/shops/source-kitchen/reserve?start_date=2026-09-17&num_people=2&start_time=13:00">13:00</a></div>' };
       },
       async observeControls(){return url.includes("/japan/search")?[{id:"query",stableKey:"query",kind:"INPUT",role:"searchbox",label:"Name",type:"search",value:query,structure:{tag:"INPUT",name:"q",classes:[],dialogLabel:"",formClass:"",sliderCount:0},formMethod:"GET",formObservation:{owner:"search",visibleLines:["Name","Search"]},visible:true,disabled:false},{id:"submit",stableKey:"submit",kind:"BUTTON",role:"button",label:"Search",type:"submit",formMethod:"GET",formObservation:{owner:"search",visibleLines:["Name","Search"]},visible:true,disabled:false}]:[];},async click() {url="https://www.tablecheck.com/en/japan/search?q="+encodeURIComponent(query);}, async fill(_id,value) {query=value;}, async select() { return []; },
       async waitFor() {}, async waitForSettled() { return true; }, async screenshot() { return new Uint8Array(); }, async close() {},
@@ -1041,6 +1040,8 @@ test("a website observation for another candidate cannot revive an unknown Googl
   });
   await composition.interpretAndDispatch({ taskId, message: "Find cafes nearby tomorrow afternoon for two.", referenceTime: now.toISOString(), timezone: "Asia/Tokyo" }, HIGASHI_GINZA_EVALUATION_LOCATION);
   await composition.coordinator.run(taskId);
+  await requestFactRefresh(composition, taskId);
+  await composition.coordinator.run(taskId);
   const state = composition.runtime.snapshot(taskId).domainState;
   const aId = state.candidates.find(c => c.restaurant.sourceIds.googlePlaces === a.id)!.restaurant.id;
   const bId = state.candidates.find(c => c.restaurant.sourceIds.googlePlaces === b.id)!.restaurant.id;
@@ -1125,8 +1126,8 @@ test("a failed compound refresh invalidates prior facts and independent evaluati
 test("a closed-hours refresh removes historical support from the Agent context (packs=Google; maxAgentSteps=5, maxRejectedActions=3, maxAutomaticBrowserMs=50000000, maxStructuredReadMs=8000)", async () => {
   let closed = false;
   const model = new RefreshReadModel(1);
-  const place = { id: "closed-cafe", displayName: { text: "Closed Cafe" }, formattedAddress: "1 Ginza, Tokyo", location: { latitude: 35.6698, longitude: 139.7670 }, types: ["cafe", "restaurant"] };
-  const client = new GooglePlacesClient({ apiKey: "test-key", fetchImplementation: async (_url, init) => new Response(JSON.stringify(init?.method === "POST" ? { places: [place] } : { ...place, regularOpeningHours: { weekdayDescriptions: [closed ? "Thursday: Closed" : "Thursday: 10:00 AM – 6:00 PM"] } }), { status: 200 }) });
+  const place = { id: "closed-cafe", displayName: { text: "Closed Cafe" }, formattedAddress: "1 Ginza, Tokyo", location: { latitude: 35.6698, longitude: 139.7670 }, types: ["cafe", "restaurant"], regularOpeningHours: { weekdayDescriptions: ["Thursday: 10:00 AM – 6:00 PM"] } };
+  const client = new GooglePlacesClient({ apiKey: "test-key", fetchImplementation: async (_url, init) => new Response(JSON.stringify(init?.method === "POST" ? { places: [place] } : closed ? { ...place, regularOpeningHours: { weekdayDescriptions: ["Thursday: Closed"] } } : place), { status: 200 }) });
   let time = now;
   const google = client;
   const taskId = "review:closed-context";
