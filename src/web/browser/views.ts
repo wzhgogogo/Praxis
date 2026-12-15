@@ -287,10 +287,12 @@ export function renderReadState(end:boolean){
   const searching=!!(r.progress.active||['UNDERSTANDING','SEARCHING'].includes(view.case.phase)||state.sending||state.preview||state.researching);
   const failed=status.kind==='OTHER_FAILURE'&&!r.progress.active&&!r.progress.stopped;
   const empty=!searching&&(failed||status.kind==='NO_QUALIFIED_RESULTS'||status.kind==='ALL_SOURCES_FAILED');
-  show('empty-state',empty);show('understanding-error',!searching&&status.kind==='MODEL_FAILURE');
   const outsideJapan=empty&&status.emptyReason==='OUTSIDE_JAPAN';
+  const showScopeNotice=!!r.scopeNotice&&!searching;
+  show('empty-state',empty&&!(outsideJapan&&showScopeNotice));
+  show('understanding-error',!searching&&status.kind==='MODEL_FAILURE');
   text('scope-notice',r.scopeNotice?.message??'');
-  show('scope-notice',!!r.scopeNotice&&!searching&&!outsideJapan);
+  show('scope-notice',showScopeNotice);
   if(empty){
     const message=outsideJapan
       ? "That location appears to be outside Japan. Keenway currently only supports restaurants in Japan — try a neighborhood, station, or city in Japan."

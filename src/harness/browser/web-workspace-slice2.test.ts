@@ -711,7 +711,12 @@ test('Workspace card keyboard '+mobileViewport.name+': arrows use pagination and
 });
 
 test("Patch A Chromium explains a location resolved outside Japan once in the empty state", {timeout:25_000}, async () => {
-  const host = await startWorkspaceFixture({outcome:"outside-japan"});
+  const followUp = "What can you do?";
+  const host = await startWorkspaceFixture({
+    outcome: "outside-japan",
+    semanticProposal: message => message === followUp
+      ? { schemaVersion: "5", scope: "OUT_OF_SCOPE", scopeReason: "NON_RESTAURANT", facts: [] } : undefined,
+  });
   const browser = await fixtureBrowser();
   const context = await browser.newContext({baseURL:host.baseUrl,viewport:mobileViewport});
   try {
@@ -723,6 +728,11 @@ test("Patch A Chromium explains a location resolved outside Japan once in the em
     assert.doesNotMatch(message,/bounded read-only investigation/);
     assert.equal(await page.locator("#scope-notice").isVisible(),false);
     assert.equal(await page.locator("#empty-adjust").isVisible(),true);
+    await page.locator("#message").fill(followUp);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await page.locator("#scope-notice").waitFor({ state: "visible", timeout: 5_000 });
+    assert.match(await page.locator("#scope-notice").innerText(), /Vegetarian lunch near Shibuya Station/);
+    assert.equal(await page.locator("#empty-state").isVisible(), false);
     assert.equal(host.searches.length,1);
     assert.equal(host.providerCalls.length,0);
   } finally { await context.close(); await host.close(); }
