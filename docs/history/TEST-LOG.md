@@ -1267,3 +1267,31 @@ R06 的真实请求带 `parsedCount: 2`、Sushi 与 Ramen 分类、`current: nul
 - **无海鲜未交付。** 五个可核验的搜名详情页都在东京。两家在 `DATE_NOT_SELECTABLE` 提前结束，收尾前查位决策调用分别为 0 和 0，没有出现缺日期后连续七次的模型循环。未获得实盘卡片截图。[原件](../../.eval-artifacts/local/phase-3e-4-1-final-20261210/local-live/seafood-free/l2-result.json)
 
 三组 DeepSeek 调用分别为 64、46、46 次，总输入分别为 806,765、519,651、484,251 token，输入加权缓存命中率分别为 40.09%、64.07%、40.23%。主链路退出 0，两组饮食旅程因未交付退出 1，三组均无进程级超时。[结构化汇总](../../.eval-artifacts/local/phase-3e-4-1-final-20261210/local-live/review-summary.json) · [浏览器进程核对](../../.eval-artifacts/local/phase-3e-4-1-final-20261210/local-live/process-audit.ndjson)
+
+<a id="phase-3e-4-2-patch-a-20261216"></a>
+
+## 2026-12-16 · Phase 3e-4.2 Patch A 离线验收
+
+基线 `3929014bc`，实际冻结源码 `bbd5a367b21de757d213956e36450c7b7df26378`。其后仅提交验收记录。使用模拟来源、本机 Chromium 与语义夹具。真实 DeepSeek、Google Places、Cloudflare 和外站请求均为 0。
+
+| 回归 | 修复前 | 修复后 |
+| --- | --- | --- |
+| 境外地点 | 本地夹具发起 3 次搜索 | 仅搜索 1 次，终态 `NO_VERIFIED_RESULT`，终止理由为 `GOOGLE_LOCATION_OUTSIDE_JAPAN` |
+| 普通和境外空态 | 助手两条文案及境外空态断言失败 | 助手和页面说明一致，普通空态只描述本次核查，境外页面仅显示一次说明 |
+| 范围拒答 | 原拒答缺少两个示例。境外空态后发另一条越界消息时，初版页面隐藏新提示 | 主卡上的范围提示保留原卡并显示示例。境外空态后再问能力时显示新提示 |
+| Google 同轮事实核验 | 一次搜索后又请求一次 Place Details | 同轮 Details 调用和相应用量均为 0，仍生成新身份证据、HARD 条件及营业时间证据。显式刷新和跨轮保持请求，缓存保留最近 64 个创建的读取轮次 |
+
+定向单测 6/6，相关 Chromium 定向验证 6/6。G6 增加新的普通空态措辞正例，保留夸大和语义失败负例。首轮全量发现旧固定源夹具要靠 Details 切换网站地址、部分旧断言固定期待 Details 次数，以及取消测试等待已省略的请求。对齐离线来源及计数，并把取消与新鲜度断言绑定到显式刷新后，受影响离线组合 125/125。首次完整 Chromium 为 600/603，三条旧空态文案断言同步后，布局、操作和诚实性断言继续验证。最终冻结版在干净工作树完整复验。
+
+| 门禁 | 结果 |
+| --- | --- |
+| `npm run check:worktree` | 通过，稀疏工作树 |
+| `npm run typecheck` | 通过 |
+| `npm run arch:check` | 通过，禁止依赖 0 |
+| `npm run build` | 通过 |
+| `npm test` | 2,122/2,122 |
+| `npm run test:browser:fixture` | Chromium 603/603（含 G2 5/5），G6 160/160 |
+| `npm run eval:restaurant:semantic:fixture` | 15/15 |
+| `git diff --check 3929014bc HEAD` | 通过 |
+
+[门禁原件](../../.eval-artifacts/local/phase-3e-4-2-patch-a-20261216/gates.txt) · [定向单测红](../../.eval-artifacts/local/phase-3e-4-2-patch-a-20261216/red-unit.log) · [定向单测绿](../../.eval-artifacts/local/phase-3e-4-2-patch-a-20261216/green-unit.log) · [Chromium 初次红](../../.eval-artifacts/local/phase-3e-4-2-patch-a-20261216/red-chromium.log) · [后续范围提示红](../../.eval-artifacts/local/phase-3e-4-2-patch-a-20261216/follow-up-chromium-red.log) · [首次 Chromium 全量](../../.eval-artifacts/local/phase-3e-4-2-patch-a-20261216/third-freeze/browser-fixture.log) · [最终定向 Chromium](../../.eval-artifacts/local/phase-3e-4-2-patch-a-20261216/all-copy-chromium-green.log) · [离线组合复验](../../.eval-artifacts/local/phase-3e-4-2-patch-a-20261216/offline-compat-green.log)
