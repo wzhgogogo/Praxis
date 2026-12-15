@@ -323,7 +323,11 @@ for(const size of sizes){
       await page.locator("#message").fill(outside);
       await page.getByRole("button",{name:"Send",exact:true}).click();
       await page.locator("#scope-notice").waitFor({state:"visible"});
-      assert.match(await page.locator("#scope-notice").innerText(),/restaurant recommendations and availability in Japan/);
+      const notice = await page.locator("#scope-notice").innerText();
+      assert.match(notice, /restaurant recommendations and check live table availability in Japan/);
+      assert.match(notice, /does not provide rides, tickets, hotels, or other services/);
+      assert.match(notice, /Sukiyaki in Ginza for 2 tomorrow at 6pm/);
+      assert.match(notice, /Vegetarian lunch near Shibuya Station/);
       assert.equal(await page.locator("#candidate-panel").isVisible(),true);
       assert.equal(await page.locator("#restaurant-name").innerText(),restaurant);
       assert.deepEqual([host.searches.length,host.providerCalls.length],calls);
@@ -704,4 +708,22 @@ test('Workspace card keyboard '+mobileViewport.name+': arrows use pagination and
   await page.locator('#next').focus();await page.keyboard.press('ArrowRight');assert.equal(await counter.textContent(),'3 of 3');await page.keyboard.press('ArrowRight');await page.locator('#batch-end').waitFor();await page.keyboard.press('ArrowLeft');assert.equal(await page.locator('#batch-end').isVisible(),true,'batch-end view cannot silently page backwards');
   await page.locator('#batch-back').click();await page.locator('#next').focus();await page.keyboard.press('ArrowLeft');await unchanged();await page.keyboard.press('ArrowLeft');assert.equal(await counter.textContent(),'1 of 3');await page.keyboard.press('ArrowLeft');assert.equal(await counter.textContent(),'1 of 3');
  }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await host.close();}
+});
+
+test("Patch A Chromium explains a location resolved outside Japan once in the empty state", {timeout:25_000}, async () => {
+  const host = await startWorkspaceFixture({outcome:"outside-japan"});
+  const browser = await fixtureBrowser();
+  const context = await browser.newContext({baseURL:host.baseUrl,viewport:mobileViewport});
+  try {
+    const page = await context.newPage();
+    await start(page,host,"Dinner for 2 near Central Station",0);
+    const message = await page.locator("#empty-message").innerText();
+    assert.match(message,/That location appears to be outside Japan/);
+    assert.match(message,/try a neighborhood, station, or city in Japan/);
+    assert.doesNotMatch(message,/bounded read-only investigation/);
+    assert.equal(await page.locator("#scope-notice").isVisible(),false);
+    assert.equal(await page.locator("#empty-adjust").isVisible(),true);
+    assert.equal(host.searches.length,1);
+    assert.equal(host.providerCalls.length,0);
+  } finally { await context.close(); await host.close(); }
 });

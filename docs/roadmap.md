@@ -1,8 +1,8 @@
 # Praxis Roadmap
 
 - Status: Accepted
-- Document revision: 4.4
-- Last updated: 2026-12-10
+- Document revision: 4.5
+- Last updated: 2026-12-16
 - Source of truth for: 产品纵向阶段、进入条件、范围和退出标准。
 - Related documents: [STATUS](STATUS.md) · [MVP PRD](product/MVP-PRD.md) · [ADR 索引](decisions/README.md) · [历史路线图](superseded/ROADMAP-BEFORE-REPOSITORY-REVIEW.md)
 
@@ -58,6 +58,11 @@
 - **A3 · 现成店规抽取**。从已打开的 Tabelog / TableCheck 门店页摘取儿童政策、桌席与包间、吸烟政策、营业时间和 L.O.（最后点单时间），额外浏览器会话为 0。沿用 3e-4 方案 B 准入。明确冲突时拦截，明文支持时标 `Confirmed`，未写明时标 `Not verified` 并提示订前确认。
 
 补齐开放式无关键词召回与搜名收敛。没有正向菜系词时，`nearby:restaurant` 容易召回不接受在线预约的快餐和排队连锁。Tabelog 首页搜名缺少区域条件时会消耗多轮预算。随本切片的召回优化验证并收敛。
+
+外测待验证事项
+
+- 对明显非供人食用的核心诉求，例如 `dog food`，澄清用户意图或说明无法满足。避免静默转成泛餐厅推荐。
+- 改进 `nearby:restaurant` 的开放式推荐候选过滤。以 McDonald's、Saizeriya 等泛连锁的外测结果检验策略。
 
 验收使用 40 条真实 Reddit 用例，其中 25 条为开发回归集，15 条封存于 `.eval-private/` 用于闭卷验收。结合种子朋友内测的真实数据确定最终优先级。
 

@@ -660,3 +660,29 @@ test("Find more after an empty batch corrects the old outlet to ranked unread ca
   assert.deepEqual(factsVerdict, { status: "REJECTED", code: "FACTS_ALREADY_CHECKED",
     reason: "Empty-result continuation cannot reinvestigate an already investigated outlet. Legal candidates: 2, 3." });
 });
+
+
+test("Patch A stops outside-Japan discovery after one search", async () => {
+  const fixture = structuredClone(fixtures.states[0]!);
+  Object.assign(fixture.state, { phase: "SEARCHING", candidates: [], availability: {}, availabilityChecks: {}, readEvidence: [] });
+  delete fixture.state.failure;
+  delete fixture.state.searchContinuation;
+  let searches = 0;
+  const router = new RestaurantExecutionRouter({
+    executionRoute: "STRUCTURED_ADAPTER",
+    async search() {
+      searches++;
+      throw Object.assign(new Error("Resolved location is overseas"), { code: "GOOGLE_LOCATION_OUTSIDE_JAPAN" });
+    },
+  }, {
+    executionRoute: "STRUCTURED_ADAPTER",
+    async check() { throw new Error("No availability call expected"); },
+  }, { structuredReadTimeoutMs: 8_000, browserReadTimeoutMs: 20_000 });
+  const { current } = await stop(fixture, "NO_PROGRESS", undefined, {
+    now: () => new Date(fixture.now), router,
+    decisions: Array.from({length: 5}, () => ({type: "SEARCH_RESTAURANTS"})),
+  });
+  assert.equal(searches, 1);
+  assert.equal(current.domainState.phase, "NO_VERIFIED_RESULT");
+  assert.equal(current.domainState.noVerifiedResult?.termination?.reasonCode, "GOOGLE_LOCATION_OUTSIDE_JAPAN");
+});

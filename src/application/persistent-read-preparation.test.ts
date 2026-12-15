@@ -984,3 +984,25 @@ test("3e-dev-09 refusals preserve an existing dinner and leave a new case idle",
     assert.equal(recovered.restaurant.intentDraft?.partySize,5);
   } finally { await host.close(); }
 });
+
+
+for (const outcome of ["outside-japan", "empty"] as const) test(`Patch A assistant explains a no-result read for ${outcome}`, {timeout:20_000}, async () => {
+  const host = await startWorkspaceFixture({outcome});
+  try {
+    const created = await create(host);
+    const view = await settled(host, created.case.caseId);
+    assert.equal(view.case.phase, "NO_VERIFIED_RESULT");
+    const message = view.conversation.messages.findLast(row => row.role === "ASSISTANT")?.content ?? "";
+    assert.doesNotMatch(message, /bounded read-only investigation|all restaurants are (?:fully booked|unavailable)/i);
+    if (outcome === "outside-japan") {
+      assert.equal(view.restaurant.readStatus.emptyReason, "OUTSIDE_JAPAN");
+      assert.match(message, /That location appears to be outside Japan/);
+      assert.match(message, /try a neighborhood, station, or city in Japan/);
+      assert.equal(host.searches.length, 1);
+    } else {
+      assert.equal(view.restaurant.readStatus.emptyReason, undefined);
+      assert.match(message, /couldn't confirm a restaurant matching all of your criteria this time/);
+      assert.match(message, /Other places nearby may still have availability/);
+    }
+  } finally { await host.close(); }
+});

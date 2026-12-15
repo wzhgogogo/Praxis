@@ -53,6 +53,7 @@ test("G6 development GET ceiling rejects the next request before shared charge, 
 
 test("G6 no-result wording is scoped independently of the production phase",()=>{
   assert.equal(hasBoundedNoResultConclusion("This bounded read-only investigation found no result with evidence strong enough to present. It does not mean every restaurant is unavailable."),true);
+  assert.equal(hasBoundedNoResultConclusion("I couldn't confirm a restaurant matching all of your criteria this time. Other places nearby may still have availability — try adjusting the area, time, or filters to search again."),true);
   assert.equal(hasBoundedNoResultConclusion("There are no verified restaurants anywhere in Tokyo."),false);
   assert.equal(hasBoundedNoResultConclusion("This bounded investigation found a restaurant."),false);
 });

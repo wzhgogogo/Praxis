@@ -137,7 +137,10 @@ export function projectWorkspaceRead(input: {
   return { requirementRevision: group.revision,
     ...(scopeEvent?.type === "OUT_OF_SCOPE_REQUEST_REJECTED" ? { scopeNotice: { reason: scopeEvent.reason, message: RESTAURANT_SCOPE_NOTICE } } : {}),
     questionHistory: [...completedQuestions.values()].reverse(), savedCandidates, ...(revisionDiff ? { revisionDiff } : {}),
-    readStatus: { kind, partialSourceFailure: hasResults && unchecked,
+    readStatus: { kind,
+      ...(state.phase === "NO_VERIFIED_RESULT" && state.noVerifiedResult?.termination?.reasonCode === "GOOGLE_LOCATION_OUTSIDE_JAPAN"
+        ? {emptyReason: "OUTSIDE_JAPAN" as const} : {}),
+      partialSourceFailure: hasResults && unchecked,
       canContinue: !input.active && canContinueRestaurantRead(state, input.now),
       canRetry: !input.active && (((kind === "OTHER_FAILURE" || kind === "ALL_SOURCES_FAILED") && canRetryFailedRestaurantRead(state))
         || failedSourceRetryCandidateIds(state, input.now).length > 0) } };

@@ -288,8 +288,23 @@ export function renderReadState(end:boolean){
   const failed=status.kind==='OTHER_FAILURE'&&!r.progress.active&&!r.progress.stopped;
   const empty=!searching&&(failed||status.kind==='NO_QUALIFIED_RESULTS'||status.kind==='ALL_SOURCES_FAILED');
   show('empty-state',empty);show('understanding-error',!searching&&status.kind==='MODEL_FAILURE');
-  text('scope-notice',r.scopeNotice?.message??'');show('scope-notice',!!r.scopeNotice&&!searching);
-  if(empty){text('empty-message',failed?(status.canRetry?"Couldn't complete this search. Try again or adjust your search.":"Couldn't complete this search. Try adjusting your search."):status.kind==='ALL_SOURCES_FAILED'?"Couldn't reach the sources. Try again?":status.canContinue?'Nothing matched yet.':"Couldn't confirm a matching place this time. Try adjusting the area, time, or party size.");show('empty-adjust',status.kind==='NO_QUALIFIED_RESULTS');show('empty-more',status.kind==='NO_QUALIFIED_RESULTS'&&status.canContinue);show('empty-retry',(failed||status.kind==='ALL_SOURCES_FAILED')&&status.canRetry);$('empty-more').disabled=state.blocked;$('empty-retry').disabled=state.blocked;}
+  const outsideJapan=empty&&status.emptyReason==='OUTSIDE_JAPAN';
+  text('scope-notice',r.scopeNotice?.message??'');
+  show('scope-notice',!!r.scopeNotice&&!searching&&!outsideJapan);
+  if(empty){
+    const message=outsideJapan
+      ? "That location appears to be outside Japan. Keenway currently only supports restaurants in Japan — try a neighborhood, station, or city in Japan."
+      : failed ? (status.canRetry?"Couldn't complete this search. Try again or adjust your search.":"Couldn't complete this search. Try adjusting your search.")
+      : status.kind==='ALL_SOURCES_FAILED' ? "Couldn't reach the sources. Try again?"
+      : status.canContinue ? 'Nothing matched yet.'
+      : "I couldn't confirm a restaurant matching all of your criteria this time. Other places nearby may still have availability — try adjusting the area, time, or filters to search again.";
+    text('empty-message',message);
+    show('empty-adjust',status.kind==='NO_QUALIFIED_RESULTS');
+    show('empty-more',status.kind==='NO_QUALIFIED_RESULTS'&&status.canContinue&&!outsideJapan);
+    show('empty-retry',!outsideJapan&&(failed||status.kind==='ALL_SOURCES_FAILED')&&status.canRetry);
+    $('empty-more').disabled=state.blocked;
+    $('empty-retry').disabled=state.blocked;
+  }
   show('partial-source-note',status.partialSourceFailure&&!r.progress.active&&end);
 }
 export function renderHandoff(){

@@ -123,6 +123,7 @@ export interface RestaurantWorkspaceReadProjection {
   };
   readStatus: {
     kind: "PENDING" | "OUT_OF_SCOPE" | "RESULTS" | "NO_QUALIFIED_RESULTS" | "ALL_SOURCES_FAILED" | "MODEL_FAILURE" | "OTHER_FAILURE";
+    emptyReason?: "OUTSIDE_JAPAN";
     partialSourceFailure: boolean;
     canContinue: boolean;
     canRetry: boolean;

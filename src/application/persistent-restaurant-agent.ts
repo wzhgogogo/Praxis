@@ -246,6 +246,9 @@ function assistantSummary(state: RestaurantTaskState, publicView: boolean): stri
     case "SELECTION_REQUIRED":
       return "The current candidate cannot continue. The Agent will evaluate another safe option.";
     case "NO_VERIFIED_RESULT":
+      if (state.noVerifiedResult?.termination?.reasonCode === "GOOGLE_LOCATION_OUTSIDE_JAPAN" || state.failure?.code === "GOOGLE_LOCATION_OUTSIDE_JAPAN") {
+        return ["That location appears to be outside Japan. Keenway currently only supports restaurants in Japan — try a neighborhood, station, or city in Japan.", ...(publicView ? [] : state.noVerifiedResult?.remainingGaps ?? [])].join("\n");
+      }
       if(state.intentDraft?.target?.selectionScope==="SPECIFIC_OUTLET"){
         const draft=state.intentDraft;
         const visit=[draft.date,draft.timeWindow?`${draft.timeWindow.earliest}${draft.timeWindow.latest!==draft.timeWindow.earliest?`–${draft.timeWindow.latest}`:""}`:undefined,
@@ -253,7 +256,7 @@ function assistantSummary(state: RestaurantTaskState, publicView: boolean): stri
         return [`I couldn't verify ${draft.target!.goal==="AVAILABILITY"?"availability":"a result"} for ${draft.target!.query}${visit?` on ${visit}`:""}.`,
           ...(publicView ? [] : state.noVerifiedResult?.remainingGaps??[]),"Would you like me to look for other nearby restaurants?"].join("\n");
       }
-      return ["This bounded read-only investigation found no result with evidence strong enough to present. It does not mean every restaurant is unavailable.", ...(publicView ? [] : state.noVerifiedResult?.remainingGaps ?? []), "You can refine the request to start a new investigation."].join("\n");
+      return ["I couldn't confirm a restaurant matching all of your criteria this time. Other places nearby may still have availability — try adjusting the area, time, or filters to search again.", ...(publicView ? [] : state.noVerifiedResult?.remainingGaps ?? [])].join("\n");
     case "FAILED": {
       const resultKind = state.intentDraft?.target?.goal === "RECOMMENDATION"
         ? "evidence-grounded recommendation"

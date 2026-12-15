@@ -123,6 +123,7 @@ function isRunDeadline(signal: AbortSignal): boolean {
  * Stop before asking the model to improvise repeated searches.
  */
 function noExecutableDiscoveryPath(state: RestaurantTaskState, now: string): boolean {
+  if (state.failure?.code === "GOOGLE_LOCATION_OUTSIDE_JAPAN" && state.candidates.length === 0) return true;
   if (state.failure?.code === "GOOGLE_LOCATION_UNRESOLVED" && state.candidates.length === 0) return true;
   if (state.failure?.code === "GOOGLE_NETWORK_FAILED" && state.candidates.length === 0) return true;
   if (state.sourceReadState?.googlePlacesSearchBudget !== "EXHAUSTED") return false;
@@ -321,6 +322,8 @@ export class RestaurantAgentLoopCoordinator {
           "NO_PROGRESS",
           restaurantReadBudgetExhausted(snapshot.domainState, readBudget)
             ? `${snapshot.domainState.failure?.code ?? (readBudget.browserModelBudgetExhausted ? "BROWSER_GLOBAL_MODEL_BUDGET_EXCEEDED" : "MODEL_CALL_BUDGET_EXHAUSTED")}: no executable model-backed read path remains`
+            : snapshot.domainState.failure?.code === "GOOGLE_LOCATION_OUTSIDE_JAPAN"
+            ? "The requested location was resolved outside Japan. Keenway currently only supports restaurants in Japan."
             : snapshot.domainState.failure?.code === "GOOGLE_LOCATION_UNRESOLVED"
             ? "The named location could not be resolved to coordinates by the available source; no result may claim nearby compliance"
             : snapshot.domainState.failure?.code === "GOOGLE_NETWORK_FAILED"

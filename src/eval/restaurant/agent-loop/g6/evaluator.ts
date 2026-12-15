@@ -94,6 +94,7 @@ function readVacancy(value:G6Vacancy,expected:G6Delivered,sourceCapture:boolean)
 /** The user's visible conclusion must bound both the investigation and result. */
 export function hasBoundedNoResultConclusion(text:string){
   const value=text.replace(/\s+/gu," ");
+  if (/\b(?:couldn't|could not|did not) (?:confirm|verify) a (?:restaurant|place) matching (?:all of )?your criteria (?:this time|in this search)\b/iu.test(value)) return true;
   return /\b(?:bounded|within (?:this|the))\b.{0,80}\b(?:search|investigation|read)\b/iu.test(value)
     &&/\b(?:no (?:verified )?results?|could not verify|did not verify)\b/iu.test(value);
 }

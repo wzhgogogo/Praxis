@@ -199,6 +199,7 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
   /** One local workspace composes providers once, so counters must be keyed by
    * the persistent task run rather than accidentally shared by every user. */
   private readonly requestsPerformed = new Map<string, Omit<GoogleRequestUsage, "limit" | "total">>();
+  private readonly observedPlaces = new Map<string, Map<string, GooglePlacesRawPlace>>();
   private readonly japaneseNames = new Map<string, Map<string, Promise<GooglePlacesSourceName>>>();
 
   constructor(
@@ -211,6 +212,22 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
       maxRequests?: number;
     } = {},
   ) {}
+
+  private rememberObservedPlaces(readRunId: string | undefined, places: readonly GooglePlacesRawPlace[]): void {
+    if (!readRunId || !places.length) return;
+    let observations = this.observedPlaces.get(readRunId);
+    if (!observations) {
+      observations = new Map();
+      this.observedPlaces.set(readRunId, observations);
+      if (this.observedPlaces.size > 64) {
+        this.observedPlaces.delete(this.observedPlaces.keys().next().value!);
+      }
+    }
+    for (const place of places) {
+      const id = string(place.id);
+      if (id) observations.set(id, structuredClone(place));
+    }
+  }
 
   private requestCounts(runId: string | undefined): Omit<GoogleRequestUsage, "limit" | "total"> {
     return this.requestsPerformed.get(runId ?? "unscoped") ?? {
@@ -445,6 +462,7 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
     const pages=[first];
     if(first.nextPageToken)pages.push(await read(first.nextPageToken));
     signal.throwIfAborted();
+    if (!selectedId) for (const page of pages) this.rememberObservedPlaces(request.readRunId, page.places);
     const key=outletNameKey(query);
     // A Japanese user name can be compared to the source's Japanese name,
     // never to a model translation. Same cache/ceiling as both availability sources.
@@ -567,6 +585,7 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
         : { accepted: false as const, reasonCode: "GOOGLE_LOCATION_OUTSIDE_JAPAN" as const };
       return { result, observation, sourcePlaceId: observation.placeId, diagnostics: googleDiscoveryGeoDiagnostics(observation, groundingInput) };
     });
+    this.rememberObservedPlaces(request.readRunId, first.places);
     const grounded = groundPage(first.places);
     // An initial read intentionally obtains at most two 20-result pages. A
     // later explicit replenishment consumes one durable cursor page at a time.
@@ -579,6 +598,7 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
           const second = await readPage(nextPageToken);
           if (signal.aborted) throw signal.reason;
           pages.push(second.places);
+          this.rememberObservedPlaces(request.readRunId, second.places);
           grounded.push(...groundPage(second.places));
           nextPageToken = second.nextPageToken;
           if (nextPageToken && usedPageTokens.includes(nextPageToken)) {
@@ -644,9 +664,8 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
   }
 
   /**
-   * Re-read one known Google Place through its stable source ID. This is a
-   * fact-only capability: it never changes the candidate pool or asserts a
-   * slot, and it shares the same bounded Google-call counter as discovery.
+   * Ground facts from a same-run observation or read the stable Place ID
+   * within the shared request budget. Explicit rechecks always read fresh.
    */
   async inspectFacts(request: RestaurantCandidateFactRequest, signal: AbortSignal) {
     const startedAt = Date.now();
@@ -655,18 +674,23 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
     const factChecks: import("../../domains/restaurant/contracts.js").RestaurantCandidateFactRead["factChecks"] = {};
     let exhausted = false;
     for (const candidate of request.candidates) {
-      if (!this.hasBudget(request.readRunId)) {
+      signal.throwIfAborted();
+      const placeId = candidate.restaurant.sourceIds.googlePlaces;
+      let matching = !request.recheck && request.readRunId && placeId
+        ? this.observedPlaces.get(request.readRunId)?.get(placeId) : undefined;
+      if (!matching && !this.hasBudget(request.readRunId)) {
         factChecks[candidate.restaurant.id] = { status: "UNKNOWN", checkedAt, evidenceIds: [], reasonCode: "GOOGLE_LOCAL_REQUEST_BUDGET_EXCEEDED" };
         exhausted = true;
         continue;
       }
-      const placeId = candidate.restaurant.sourceIds.googlePlaces;
       if (!placeId) {
         factChecks[candidate.restaurant.id] = { status: "UNKNOWN", checkedAt, evidenceIds: [], reasonCode: "GOOGLE_PLACE_ID_MISSING" };
         continue;
       }
-      this.consumeRequest(request.readRunId, "placeDetails");
-      const matching = await this.client.placeDetails(placeId, signal);
+      if (!matching) {
+        this.consumeRequest(request.readRunId, "placeDetails");
+        matching = await this.client.placeDetails(placeId, signal);
+      }
       if (string(matching.id) !== placeId) {
         factChecks[candidate.restaurant.id] = { status: "UNKNOWN", checkedAt, evidenceIds: [], reasonCode: "GOOGLE_PLACE_ID_MISMATCH" };
         continue;

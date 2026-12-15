@@ -431,7 +431,7 @@ test("Google Places request budget is mechanical and isolated by persistent read
   await search.search({ intent: fixtureIntent, readRunId: "task-b" }, new AbortController().signal);
 });
 
-test("candidate fact investigation re-reads only the known Google place and shares discovery budget", async () => {
+test("Patch A candidate facts reuse a same-run observation and budget fresh Details separately", async () => {
   let calls = 0;
   const requests: Array<{ url: string; method: string }> = [];
   const client = new GooglePlacesClient({
@@ -453,26 +453,63 @@ test("candidate fact investigation re-reads only the known Google place and shar
     date: "2026-08-04", timeWindow: { earliest: "12:00", latest: "15:00" },
     criteria: [{ text: "cafe", polarity: "POSITIVE" as const, strength: "HARD" as const }],
   };
-  const search = new GooglePlacesRestaurantSearch(client, () => "2026-08-03T09:00:00.000Z", 10, { maxRequests: 2 });
-  const discovered = await search.search({ intent, readRunId: "run-a" }, new AbortController().signal);
-  const facts = await search.inspectFacts({ candidateIds: [discovered.candidates[0]!.restaurant.id], candidates: discovered.candidates, intent, readRunId: "run-a" }, new AbortController().signal);
-  assert.equal(calls, 2);
-  assert.deepEqual(requests, [
-    { url: "https://places.googleapis.com/v1/places:searchText", method: "POST" },
-    { url: "https://places.googleapis.com/v1/places/place-1", method: "GET" },
-  ], "fact investigation must reuse the stable place ID without another text search");
-  assert.equal(facts.factChecks[discovered.candidates[0]!.restaurant.id]?.status, "COMPLETED");
-  assert.ok(facts.evidence.some((item) => item.kind === "RESTAURANT_FACT" && item.claims.openingHoursMatch === true));
-  assert.deepEqual(facts.metadata.googleRequests, {
-    limit: 2,
-    total: 2,
-    namedPlaceResolution: 0,
-    discovery: 1,
-    placeDetails: 1, reverseAddressObservation: 0,
-  });
-  await assert.rejects(search.search({ intent, readRunId: "run-a" }, new AbortController().signal), { code: "GOOGLE_LOCAL_REQUEST_BUDGET_EXCEEDED" });
+  let checkedAt = "2026-08-03T09:00:00.000Z";
+  const search = new GooglePlacesRestaurantSearch(client, () => checkedAt, 10, { maxRequests: 2 });
+  const signal = new AbortController().signal;
+  const discovered = await search.search({ intent, readRunId: "run-a" }, signal);
+  const candidateId = discovered.candidates[0]!.restaurant.id;
+  const factRequest = { candidateIds:[candidateId], candidates:discovered.candidates, intent, readRunId:"run-a" };
+  checkedAt = "2026-08-03T09:00:01.000Z";
+  const facts = await search.inspectFacts(factRequest, signal);
+  assert.equal(calls,1);
+  assert.equal(search.googleRequestUsage("run-a").placeDetails,0);
+  assert.equal(facts.factChecks[candidateId]?.status,"COMPLETED");
+  assert.ok(facts.evidence.some(row=>row.kind==="ENTITY_MATCH" && row.entityMatch?.confidence==="HIGH" && row.observedAt===checkedAt));
+  assert.ok(facts.evidence.some(row=>row.kind==="RESTAURANT_FACT" && row.claims.openingHoursMatch===true
+    && Array.isArray(row.claims.verifiedHardCriteria) && row.claims.verifiedHardCriteria.includes("cafe") && row.observedAt===checkedAt));
+  assert.deepEqual(facts.factChecks[candidateId]?.evidenceIds,facts.evidence.map(row=>row.evidenceId));
+  assert.ok(facts.evidence.every(row=>!discovered.evidence.some(original=>original.evidenceId===row.evidenceId)));
+
+  const refreshRequest = {...factRequest, recheck:{reason:"USER_REQUESTED_REFRESH" as const}};
+  assert.equal((await search.inspectFacts(refreshRequest,signal)).factChecks[candidateId]?.status,"COMPLETED");
+  assert.equal(search.googleRequestUsage("run-a").placeDetails,1);
+  assert.equal((await search.inspectFacts(refreshRequest,signal)).factChecks[candidateId]?.reasonCode,"GOOGLE_LOCAL_REQUEST_BUDGET_EXCEEDED");
+  assert.equal((await search.inspectFacts(factRequest,signal)).factChecks[candidateId]?.status,"COMPLETED","a cache hit needs no remaining request budget");
+
+  assert.equal((await search.inspectFacts({...factRequest,readRunId:"run-b"},signal)).factChecks[candidateId]?.status,"COMPLETED");
+  assert.equal(search.googleRequestUsage("run-b").placeDetails,1);
+  assert.deepEqual(requests.map(row=>row.method),["POST","GET","GET"]);
+  assert.ok(requests.slice(1).every(row=>row.url==="https://places.googleapis.com/v1/places/place-1"));
+  await assert.rejects(search.search({ intent, readRunId: "run-a" },signal), { code: "GOOGLE_LOCAL_REQUEST_BUDGET_EXCEEDED" });
 });
 
+
+test("Patch A named discovery retains observations for at most 64 read runs", async () => {
+  const place = {
+    id:"named-cafe", displayName:{text:"Cafe One"}, formattedAddress:"Tokyo, Japan",
+    location:{latitude:35.6,longitude:139.7}, types:["cafe"], primaryType:"cafe",
+  };
+  let details = 0;
+  const client = new GooglePlacesClient({apiKey:"fixture",fetchImplementation:async (_url, init) => {
+    if (init?.method !== "POST") details++;
+    return new Response(JSON.stringify(init?.method === "POST" ? {places:[place]} : place));
+  }});
+  const {area: _area, ...base} = fixtureIntent;
+  const intent = {...base,target:{goal:"RECOMMENDATION" as const,selectionScope:"SPECIFIC_OUTLET" as const,query:"Cafe One"}};
+  const search = new GooglePlacesRestaurantSearch(client);
+  const signal = new AbortController().signal;
+  const first = await search.search({intent,readRunId:"named-0"},signal);
+  assert.equal(first.candidates.length,1);
+  const factInput = {intent,candidates:first.candidates,candidateIds:first.candidates.map(row=>row.restaurant.id)};
+  const check = async (readRunId: string) => (await search.inspectFacts({...factInput,readRunId},signal)).factChecks[factInput.candidateIds[0]!]!.status;
+  assert.equal(await check("named-0"),"COMPLETED");
+  assert.equal(details,0);
+  for (let i=1;i<=64;i++) await search.search({intent,readRunId:"named-"+i},signal);
+  assert.equal(await check("named-64"),"COMPLETED");
+  assert.equal(details,0);
+  assert.equal(await check("named-0"),"COMPLETED");
+  assert.equal(details,1);
+});
 
 test("a fact read records exhausted shared discovery capacity without a second provider call", async () => {
   const client = new GooglePlacesClient({
