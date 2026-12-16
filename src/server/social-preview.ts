@@ -4,7 +4,7 @@ import type { SharedRestaurantResults } from "../application/shared-restaurant-r
 const width = 1200;
 const height = 630;
 const defaultImagePath = "/assets/og-default.png";
-const brandDescription = "Ask Keenway for restaurant options across Japan and verified booking details.";
+const brandDescription = "Restaurant options and verified booking details.";
 const font = "DejaVu Sans, Noto Sans CJK JP, Hiragino Sans, IPA Gothic, sans-serif";
 
 export function escapePreview(value: string): string {
@@ -55,7 +55,7 @@ export function previewSvg(snapshot?: SharedRestaurantResults): string {
 <g font-family="${font}" fill="#15172B">
   <text x="80" y="111" font-size="42" font-weight="700">Keenway</text>
   <rect x="294" y="75" width="9" height="37" fill="#3D5AFE"/>
-  <text x="80" y="${snapshot ? 206 : 290}" font-size="49" font-weight="700">${line(snapshot?.title ?? "Restaurant planning in Japan", 43)}</text>
+  <text x="80" y="${snapshot ? 206 : 290}" font-size="${snapshot ? 42 : 49}" font-weight="700">${line(snapshot?.title ?? "Restaurant planning in Japan", 43)}</text>
   ${items}
   <path d="M80 535 H1120" stroke="#E3E5EC"/>
   <text x="80" y="583" fill="#3D5AFE" font-size="25">keenway.app</text>
