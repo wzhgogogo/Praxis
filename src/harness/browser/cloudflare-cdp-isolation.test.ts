@@ -629,3 +629,82 @@ test("worker proactively closes the proxy when its current popup closes", {timeo
     await cdp.close();
   }
 });
+
+test("Patch B cancelling a pending remote handshake closes its actual worker socket", {timeout:15_000}, async () => {
+  const {createServer} = await import("node:http");
+  const server = createServer();
+  const sockets = new Set<import("node:stream").Duplex>();
+  let observed!: () => void;
+  let disconnected!: () => void;
+  const started = new Promise<void>(resolve => { observed = resolve; });
+  const closed = new Promise<void>(resolve => { disconnected = resolve; });
+  server.on("upgrade", (_request, socket) => {
+    sockets.add(socket);
+    socket.on("close", () => { sockets.delete(socket); disconnected(); });
+    socket.on("end", () => socket.end());
+    socket.resume();
+    observed();
+  });
+  server.listen(0,"127.0.0.1");
+  await once(server,"listening");
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const runtime = new CloudflareBrowserRun({accountId:"fixture",apiToken:"fixture",engineMode:"CHROMIUM_ONLY",
+    connectTimeoutMs:12_000,cdpEndpoint:"ws://127.0.0.1:"+address.port});
+  const creation = new AbortController();
+  try {
+    const pending = runtime.openSession({signal:new AbortController().signal,creationSignal:creation.signal});
+    await started;
+    const refused = assert.rejects(pending,{code:"BROWSER_ABORTED"});
+    creation.abort();
+    await Promise.race([refused, delay(2_000).then(()=>assert.fail("Cancelled worker did not exit"))]);
+    await Promise.race([closed, delay(2_000).then(()=>assert.fail("Cancelled worker still owns the handshake"))]);
+    assert.equal(sockets.size,0);
+  } finally {
+    creation.abort();
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+  }
+});
+
+test("Patch B records only the allowlisted engine and code from a real Cloudflare-style 429", {timeout:15_000}, async () => {
+  const {createServer} = await import("node:http");
+  const server = createServer();
+  server.on("upgrade", (_request, socket) => {
+    socket.end("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\nX-Private: secret-canary\r\nContent-Length: 13\r\n\r\nsecret-canary");
+  });
+  server.listen(0,"127.0.0.1");
+  await once(server,"listening");
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const runtime = new CloudflareBrowserRun({accountId:"fixture",apiToken:"fixture",engineMode:"CHROMIUM_ONLY",
+    cdpEndpoint:"ws://127.0.0.1:"+address.port});
+  const reports: Array<{type:string;props?:PilotProperties}> = [];
+  const quota = new PilotReadQuota({
+    async admitRead(){ return undefined; },
+    async finishRead(_uid:unknown,_key:unknown,_stage:unknown,_now:unknown,_duration:unknown,_failure:unknown,summary:()=>Promise<{props?:PilotProperties}>) {
+      const props = (await summary()).props;
+      reports.push({type:"READ_FINISHED",...(props ? {props} : {})});
+    },
+    report(work:()=>Promise<void>){ void work(); },
+    async recordEvent(record:{type:string;props?:PilotProperties}) { reports.push(record); },
+  } as unknown as PostgresPilotStore,()=>new Date());
+  const diagnostics: BrowserExecutionDiagnostic[] = [];
+  const executor = new BrowserTaskExecutor(runtime,{maxAutomaticElapsedMs:30_000,maxModelCallsPerCandidate:4,
+    maxModelCallsTotal:4,maxOperationsPerCandidate:8,onDiagnostic:event=>{ diagnostics.push(event);quota.observeSource(event); }});
+  try {
+    await quota.run("pilot","case","request","EDIT",async()=>{
+      await assert.rejects(executor.acquire(new AbortController().signal,"WEBSITE","FACTS"),{code:"BROWSER_RUNTIME_FAILED"});
+    });
+    const failure = diagnostics.find(event=>event.event==="SESSION_OPEN_FAILED");
+    assert.deepEqual(failure?.openFailure,{engine:"CHROMIUM",reason:"CF_429"});
+    const readFinished=reports.find(report=>report.type==="READ_FINISHED");
+    assert.deepEqual((readFinished?.props?.browserOps as Record<string,unknown>)?.SESSION_OPEN_FAILURES,{CHROMIUM:{CF_429:1}});
+    assert.ok(reports.some(report=>report.type==="SOURCE_READ_HEALTH" && report.props?.browser_engine==="CHROMIUM"
+      && report.props.session_open_reason==="CF_429" && report.props.is_429===true));
+    assert.doesNotMatch(JSON.stringify({diagnostics,reports}),/secret-canary|127\.0\.0\.1|X-Private/);
+  } finally {
+    await executor.closeAll();
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+  }
+});

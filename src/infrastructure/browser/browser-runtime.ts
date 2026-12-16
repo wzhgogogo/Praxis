@@ -314,7 +314,10 @@ export interface BrowserRuntime {
   /** Runtime-owned capability: only these implementations may install a guarded isolated context. */
   readonly readNetworkBoundaryCapability?: "ISOLATED_CONTEXT";
   openSession(input: {
+    /** Lifetime of an established session. */
     signal: AbortSignal;
+    /** Ends only a pending connection, never an established session. */
+    creationSignal?: AbortSignal;
     engineMode?: BrowserEngineMode;
     networkPolicy?: BrowserReadNetworkPolicy;
     /** Receives an in-memory admitted public response for an optional sanitized Record artifact. */

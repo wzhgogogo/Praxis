@@ -12,7 +12,7 @@ import type {
   BrowserSessionMetadata,
   BrowserSnapshot,
 } from "./browser-runtime.js";
-import { BrowserRuntimeError } from "./browser-runtime-errors.js";
+import { BrowserRuntimeError, BrowserSessionOpenError, classifyBrowserOpenFailure } from "./browser-runtime-errors.js";
 import { PlaywrightReadNetworkGuard } from "./playwright-read-network-guard.js";
 import { PlaywrightResponseObserver } from "./playwright-response-observer.js";
 import { REMOTE_INTERACTIVE_ACTION_TIMEOUT_MS as INTERACTIVE_ACTION_TIMEOUT_MS } from "./browser-runtime.js";
@@ -28,7 +28,7 @@ async function closeQuietly(value: { close(): Promise<void> } | undefined): Prom
   try { await value?.close(); } catch { /* remote browser may already be closed */ }
 }
 
-async function closeRemoteBrowser(browser: Browser, preparedSession?: Promise<CDPSession | undefined>): Promise<void> {
+export async function closeRemoteBrowser(browser: Browser, preparedSession?: Promise<CDPSession | undefined>): Promise<void> {
   if (browser.isConnected() && typeof browser.newBrowserCDPSession === "function") {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -92,18 +92,20 @@ export class CloudflareBrowserSession implements BrowserSession {
 
   static async create(browser: Browser, engine: BrowserEngine, networkPolicy?: BrowserReadNetworkPolicy, recordResponse?: (response: { url: string; method: string; resourceType: string; status: number; contentType: string; body: Uint8Array; redirectLocation?: string }) => Promise<void> | void, onResponseHeaders?: (response: import("./browser-runtime.js").BrowserResponseHeaders) => void): Promise<CloudflareBrowserSession> {
     let context: BrowserContext | undefined;
+    let phase: "CONTEXT_INIT" | "PAGE_INIT" = "CONTEXT_INIT";
     try {
       context = networkPolicy ? await browser.newContext({ serviceWorkers: "block" }) : browser.contexts()[0];
       if (!context) throw new BrowserRuntimeError("BROWSER_RUNTIME_FAILED", "Browser Run did not create a browser context");
       const networkGuard = networkPolicy ? new PlaywrightReadNetworkGuard(networkPolicy, 5_000, recordResponse,"REVIEWED_STATIC_BROWSER",onResponseHeaders) : undefined;
       if (networkGuard) await networkGuard.install(context);
+      phase = "PAGE_INIT";
       const page = networkPolicy ? await context.newPage() : context.pages()[0] ?? await context.newPage();
       if (networkGuard) await networkGuard.preparePage(context, page);
       return new CloudflareBrowserSession(browser, engine, page, networkGuard);
     } catch (error) {
       await closeQuietly(context);
       await closeRemoteBrowser(browser);
-      throw error;
+      throw new BrowserSessionOpenError({ engine, reason: classifyBrowserOpenFailure(error, phase) });
     }
   }
 

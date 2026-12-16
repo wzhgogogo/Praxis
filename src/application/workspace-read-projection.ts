@@ -140,6 +140,7 @@ export function projectWorkspaceRead(input: {
     readStatus: { kind,
       ...(state.phase === "NO_VERIFIED_RESULT" && state.noVerifiedResult?.termination?.reasonCode === "GOOGLE_LOCATION_OUTSIDE_JAPAN"
         ? {emptyReason: "OUTSIDE_JAPAN" as const} : {}),
+      ...(state.replenishmentNotice ? { replenishmentNotice: state.replenishmentNotice } : {}),
       partialSourceFailure: hasResults && unchecked,
       canContinue: !input.active && canContinueRestaurantRead(state, input.now),
       canRetry: !input.active && (((kind === "OTHER_FAILURE" || kind === "ALL_SOURCES_FAILED") && canRetryFailedRestaurantRead(state))

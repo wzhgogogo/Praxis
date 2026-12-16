@@ -7,6 +7,7 @@ import type {
   RestaurantOutcome,
   RestaurantPhase,
   RestaurantReadEvidence,
+  RestaurantReplenishmentNotice,
   RestaurantSearchContinuation,
 } from "../domains/restaurant/contracts.js";
 
@@ -124,6 +125,7 @@ export interface RestaurantWorkspaceReadProjection {
   readStatus: {
     kind: "PENDING" | "OUT_OF_SCOPE" | "RESULTS" | "NO_QUALIFIED_RESULTS" | "ALL_SOURCES_FAILED" | "MODEL_FAILURE" | "OTHER_FAILURE";
     emptyReason?: "OUTSIDE_JAPAN";
+    replenishmentNotice?: RestaurantReplenishmentNotice;
     partialSourceFailure: boolean;
     canContinue: boolean;
     canRetry: boolean;

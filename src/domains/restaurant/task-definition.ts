@@ -61,6 +61,7 @@ function resetForSemanticUpdate(
     selectedCandidateId: _selectedCandidateId,
     selectedOfferId: _selectedOfferId,
     presentedResults: _presentedResults,
+    replenishmentNotice: _replenishmentNotice,
     noVerifiedResult: _noVerifiedResult,
     pendingUserQuestion: _pendingUserQuestion,
     pageQuestion: _pageQuestion,
@@ -104,6 +105,16 @@ function resetForSemanticUpdate(
       },
     } : {}),
   };
+}
+
+function restorePresentedBatch(
+  state: Readonly<RestaurantTaskState>,
+  notice: NonNullable<RestaurantTaskState["replenishmentNotice"]>,
+): RestaurantTaskState | undefined {
+  if (state.pendingResultBatchTarget === undefined || !state.presentedResults?.candidateIds.length) return undefined;
+  const { pendingResultBatchTarget: _target, readEndWindow: _end, defaultBatchDeliveryWindow: _delivery,
+    noVerifiedResult: _noResult, failure: _failure, pendingUserQuestion: _question, ...remaining } = state;
+  return { ...remaining, phase: "PRESENT_RESULTS", replenishmentNotice: notice };
 }
 
 function reuseVisitCandidates(
@@ -483,11 +494,18 @@ function transition(
         commands: [],
       };
       }
-    case "AGENT_LOOP_TERMINATED":
+    case "AGENT_LOOP_TERMINATED": {
       requirePhase(state, ["UNDERSTANDING", "NEEDS_INPUT", "SEARCHING", "SELECTION_REQUIRED"], event.type);
       if (state.slotRefreshCandidateId) {
         const {slotRefreshCandidateId: _target,refreshRequestedCandidateIds: _pending,readEndWindow: _reserve,...remaining}=state;
         return {state:{...remaining,phase:"PRESENT_RESULTS"},commands:[]};
+      }
+      const cancelled = event.termination === "CANCELLED";
+      if (state.pendingResultBatchTarget !== undefined && (cancelled
+        ? restaurantReadyCandidateIds(state, context.now).length === 0
+        : !restaurantReadStopIsSystem(event.termination, state.failure?.code))) {
+        const restored = restorePresentedBatch(state, cancelled ? "STOPPED" : "INCOMPLETE");
+        if (restored) return { state: restored, commands: [] };
       }
       {
         const { pendingUserQuestion: _pendingUserQuestion, ...remaining } = state;
@@ -519,6 +537,7 @@ function transition(
           commands: [],
         };
       }
+    }
     case "SEARCH_COMPLETED":
       requirePhase(state, ["UNDERSTANDING", "NEEDS_INPUT", "SEARCHING", "SELECTION_REQUIRED"], event.type);
       {
@@ -537,7 +556,7 @@ function transition(
         const {
           selectedCandidateId: _selectedCandidateId,
           selectedOfferId: _selectedOfferId,
-          presentedResults: _presentedResults,
+          presentedResults,
           reusingVisitCandidates: _reusedVisit,
           reusingVisitPriorityCandidateIds: _reusedVisitPriority,
           reusingVisitCandidateOrder: _reusedVisitOrder,
@@ -561,6 +580,7 @@ function transition(
           readEvidence: isContinuation ? mergeEvidence(state.readEvidence, event.evidence) : event.evidence.map((item) => structuredClone(item)),
           searchContinuation: structuredClone(searchContinuation),
           searchRevision: state.searchRevision + 1,
+          ...(isContinuation && pendingResultBatchTarget !== undefined && presentedResults ? { presentedResults } : {}),
           ...(pendingResultBatchTarget !== undefined ? { pendingResultBatchTarget } : {}),
         },
         commands: [],
@@ -673,7 +693,7 @@ function transition(
       if (!event.candidateIds.every((candidateId) => allowedIds.includes(candidateId))) {
         throw new Error("Availability refresh is limited to previously presented candidates");
       }
-      const { presentedResults, failure: _failure, readEndWindow: _readEndWindow, noVerifiedResult: _noResult, ...remaining } = state;
+      const { presentedResults, failure: _failure, readEndWindow: _readEndWindow, replenishmentNotice: _notice, noVerifiedResult: _noResult, ...remaining } = state;
       if (event.targeted) {
         if (state.phase!=="PRESENT_RESULTS" || !presentedResults || event.candidateIds.length!==1)
           throw new Error("A booking-card refresh requires one currently presented candidate");
@@ -697,7 +717,7 @@ function transition(
       if (!event.candidateIds.every((candidateId) => state.presentedResults!.candidateIds.includes(candidateId))) {
         throw new Error("Recommendation refresh is limited to previously presented candidates");
       }
-      const { presentedResults: _presentedResults, failure: _failure, readEndWindow: _readEndWindow, ...remaining } = state;
+      const { presentedResults: _presentedResults, failure: _failure, readEndWindow: _readEndWindow, replenishmentNotice: _notice, ...remaining } = state;
       return { state: { ...remaining, phase: "SEARCHING", factRefreshRequestedCandidateIds: [...event.candidateIds] }, commands: [] };
     }
     case "AVAILABILITY_CHECKED": {
@@ -786,7 +806,7 @@ function transition(
       if (event.candidateIds.some(id => restaurantPresentationEvidenceIds(state, id, context.now)?.some(required => !citedEvidence.has(required)))) {
         throw new Error("Results presentation omitted current required evidence citations");
       }
-      const { pendingResultBatchTarget: _pendingResultBatchTarget, defaultBatchDeliveryWindow: _defaultBatchDeliveryWindow, noVerifiedResult: _noResult, ...remaining } = state;
+      const { pendingResultBatchTarget: _pendingResultBatchTarget, defaultBatchDeliveryWindow: _defaultBatchDeliveryWindow, noVerifiedResult: _noResult, replenishmentNotice: _notice, ...remaining } = state;
       const resultBatchTarget = state.pendingResultBatchTarget === undefined
         ? undefined
         : { candidateCount: state.pendingResultBatchTarget, met: event.candidateIds.length === state.pendingResultBatchTarget };
@@ -811,8 +831,8 @@ function transition(
       if (!Number.isSafeInteger(event.targetCandidateCount) || event.targetCandidateCount < 1 || event.targetCandidateCount > 3) {
         throw new Error("A requested next result batch must have a bounded target of one to three candidates");
       }
-      if (state.phase === "NO_VERIFIED_RESULT" ? !canContinueRestaurantRead(state, context.now) : !state.presentedResults?.candidateIds.length) throw new Error("Another result batch requires presented results or proven unread work");
-      const { readEndWindow: _end, defaultBatchDeliveryWindow: _delivery, failure: _failure, ...remaining } = state;
+      if ((state.phase === "NO_VERIFIED_RESULT" || state.replenishmentNotice) ? !canContinueRestaurantRead(state, context.now) : !state.presentedResults?.candidateIds.length) throw new Error("Another result batch requires presented results or proven unread work");
+      const { readEndWindow: _end, defaultBatchDeliveryWindow: _delivery, failure: _failure, replenishmentNotice: _notice, ...remaining } = state;
       return {
         state: {
           ...remaining,
@@ -890,6 +910,8 @@ function transition(
       if (!event.investigatedCandidateIds.every((candidateId) => known.has(candidateId)) || !event.unresolvedCandidateIds.every((candidateId) => known.has(candidateId))) {
         throw new Error("Normal read completion must only describe known candidates");
       }
+      const restored = restorePresentedBatch(state, state.readEndWindow ? "INCOMPLETE" : "NO_MORE_RESULTS");
+      if (restored) return { state: restored, commands: [] };
       const { failure, ...remaining } = state;
       return {
         state: {

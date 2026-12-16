@@ -459,7 +459,8 @@ test("BrowserTaskExecutor emits a typed provider deadline before opening a sessi
   });
   executor.beginProvider("candidate-1", "TABLECHECK");
   await assert.rejects(executor.acquire(new AbortController().signal, "TABLECHECK", "DISCOVERY"), { code: "BROWSER_TIMEOUT" });
-  const failure = diagnostics.find(item => item.event === "SESSION_OPEN_FAILED");
+  const failure = diagnostics.find(item => item.event === "SOURCE_QUEUE_FAILED");
+  assert.equal(diagnostics.some(item => item.event === "SESSION_OPEN_FAILED"), false);
   assert.equal(failure?.lifecycle.reason, "DEADLINE_EXCEEDED");
   assert.equal(failure?.lifecycle.scope, "PROVIDER");
 });
@@ -485,7 +486,7 @@ test("BrowserTaskExecutor aborts session acquisition immediately and closes a la
   resolveLate!(late);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(late.closed, 1);
-  assert.equal(diagnostics.find(item => item.event === "SESSION_OPEN_FAILED")?.lifecycle.reason, "PARENT_ABORTED");
+  assert.equal(diagnostics.find(item => item.event === "SESSION_OPEN_CANCELLED")?.lifecycle.reason, "PARENT_ABORTED");
   assert.equal(diagnostics.find(item => item.event === "PROVIDER_FINISHED")?.lifecycle.outcome, "ABANDONED");
 });
 
@@ -1759,4 +1760,101 @@ test("missing dates stop only for a confirmed party in the displayed month witho
       if (scenario.stop) assert.deepEqual([result.status,result.reasonCode],["NO_SAFE_ACTION","DATE_NOT_SELECTABLE"]);
     } finally {await executor.close();}
   });
+});
+
+test("Patch B holds two Tabelog slots without charging the queued worker's page budget", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.UTC(2050, 0, 1) });
+  const {acquireSourceRead} = await import("./source-rate-limit.js");
+  const signal = new AbortController().signal;
+  const slots = [await acquireSourceRead("TABELOG", signal), await acquireSourceRead("TABELOG", signal)];
+  let opened = 0;
+  const executor = new BrowserTaskExecutor({ async openSession() {
+    opened++;
+    return new FixtureSession([{url:"https://example.test", title:"Queued read", text:"Fresh page", html:"<p>Fresh page</p>"}]);
+  } }, { maxAutomaticElapsedMs: 150_000, maxElapsedMsPerCandidate: 90_000, maxElapsedMsPerProvider: 45_000,
+    maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24 });
+  try {
+    executor.beginProvider("queued", "TABELOG");
+    const queued = executor.acquire(signal,"TABELOG","FACTS");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(opened,0);
+    t.mock.timers.tick(44_000);
+    slots.shift()!();
+    const session = await queued;
+    t.mock.timers.tick(30_000);
+    assert.equal((await executor.snapshot({source:"TABELOG",stage:"FACTS",signal,session})).text,"Fresh page");
+  } finally {
+    for(const release of slots) release();
+    await executor.close();
+  }
+});
+
+test("Patch B opening deadline aborts acquisition while the healthy session keeps the read lifetime", async t => {
+  t.mock.timers.enable({apis:["Date","setTimeout"],now:0});
+  const lifetime = new AbortController();
+  let cancelled = false;
+  let acquisitions = 0;
+  let healthyCreation: AbortSignal | undefined;
+  const healthy = new FixtureSession([{url:"https://example.test",title:"Reused",text:"Still alive",html:""}]);
+  const executor = new BrowserTaskExecutor({openSession: async input => {
+    acquisitions++;
+    const openingSignal = (input as typeof input & {creationSignal?: AbortSignal}).creationSignal;
+    assert.equal(input.signal, lifetime.signal);
+    if (acquisitions > 1) { healthyCreation = openingSignal; return healthy; }
+    return new Promise<BrowserSession>((_resolve, reject) => {
+      openingSignal?.addEventListener("abort", () => { cancelled = true; reject(openingSignal.reason); }, {once:true});
+    });
+  }}, {sessionLifetimeSignal:lifetime.signal,maxAutomaticElapsedMs:300_000,maxElapsedMsPerCandidate:20,
+    maxModelCallsPerCandidate:6,maxModelCallsTotal:12,maxOperationsPerCandidate:24});
+  try {
+    const parent = new AbortController();
+    executor.beginCandidate("timed-out");
+    const rejected = assert.rejects(executor.acquire(parent.signal,"WEBSITE","DISCOVERY"), {code:"BROWSER_TIMEOUT"});
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(20);
+    await rejected;
+    assert.equal(cancelled,true);
+    executor.beginCandidate("healthy");
+    const previousCandidate = new AbortController();
+    assert.equal(await executor.acquire(previousCandidate.signal,"WEBSITE","DISCOVERY"),healthy);
+    assert.ok(healthyCreation);
+    previousCandidate.abort();
+    t.mock.timers.tick(20);
+    executor.beginCandidate("next");
+    assert.equal(await executor.acquire(lifetime.signal,"WEBSITE","DISCOVERY"),healthy);
+    assert.equal(healthy.closed,0);
+    assert.equal(acquisitions,2);
+  } finally { await executor.close(); }
+});
+
+
+for (const boundary of ["CANDIDATE", "CANCEL"] as const) test(`Patch B source queue stops before opening on ${boundary}`, async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.UTC(2050, 0, 1) });
+  const { acquireSourceRead } = await import("./source-rate-limit.js");
+  const controller = new AbortController();
+  const slots = [await acquireSourceRead("TABELOG", controller.signal), await acquireSourceRead("TABELOG", controller.signal)];
+  const diagnostics: import("./browser-task-executor.js").BrowserExecutionDiagnostic[] = [];
+  let opened = 0;
+  const executor = new BrowserTaskExecutor({ async openSession() { opened++; return new FixtureSession([]); } }, {
+    maxAutomaticElapsedMs: 120_000, maxElapsedMsPerCandidate: 30_000, maxElapsedMsPerProvider: 10_000,
+    maxModelCallsPerCandidate: 6, maxModelCallsTotal: 12, maxOperationsPerCandidate: 24,
+    onDiagnostic: item => diagnostics.push(item),
+  });
+  try {
+    executor.beginProvider("pending", "TABELOG");
+    const failed = assert.rejects(executor.acquire(controller.signal, "TABELOG", "FACTS"),
+      boundary === "CANDIDATE" ? { code: "BROWSER_TIMEOUT", scope: "CANDIDATE" } : { code: "BROWSER_ABORTED" });
+    await new Promise(resolve => setImmediate(resolve));
+    if (boundary === "CANDIDATE") t.mock.timers.tick(30_000);
+    else controller.abort();
+    await failed;
+    assert.equal(opened, 0);
+    assert.equal(diagnostics.some(item => item.event === "SESSION_OPEN_FAILED" || item.event === "SESSION_OPENING"), false);
+    const failure = diagnostics.find(item => item.event === "SOURCE_QUEUE_FAILED");
+    assert.equal(failure?.operationTiming?.name, "SOURCE_QUEUE");
+    assert.equal(failure?.lifecycle.reason, boundary === "CANDIDATE" ? "DEADLINE_EXCEEDED" : "PARENT_ABORTED");
+  } finally {
+    for (const release of slots) release();
+    await executor.close();
+  }
 });

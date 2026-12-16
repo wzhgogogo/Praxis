@@ -286,6 +286,9 @@ function checkedUnavailableForRequest(
 export function assessRestaurantRead(state: Readonly<RestaurantTaskState>, now: string): RestaurantReadAssessment {
   const intent = completeRestaurantSearchIntent(state.intentDraft);
   if (!intent) return { presentation: [], factInvestigableCandidateIds: [], checkableCandidateIds: [], investigationRecorded: false, canEndRead: false, endReadBlockReason: "The current request is incomplete", unresolvedCandidateIds: [] };
+  const searchRecorded = state.searchContinuation !== undefined || state.investigationRevision === undefined && state.searchRevision > 0;
+  const investigationRecorded = searchRecorded || Object.keys(state.factChecks ?? {}).length > 0
+    || Object.keys(state.availabilityChecks).length > 0;
   const factRefreshTargets = state.factRefreshRequestedCandidateIds ?? [];
   const presentation = state.candidates.map((candidate) => {
     const candidateId = candidate.restaurant.id;
@@ -304,14 +307,14 @@ export function assessRestaurantRead(state: Readonly<RestaurantTaskState>, now: 
     return {presentation,
       factInvestigableCandidateIds:identityOnly||!completeRestaurantIntent(state.intentDraft)?possible.filter(id=>!state.factChecks?.[id]):[],
       checkableCandidateIds:!identityOnly&&completeRestaurantIntent(state.intentDraft)?possible.filter(id=>!state.availabilityChecks[id]):[],
-      investigationRecorded:state.searchRevision>0,canEndRead:false,
+      investigationRecorded,canEndRead:false,
       endReadBlockReason:"The named outlet is not confirmed. The first three possible outlets may be read for identity only; finish that scope before accepting exactly one bound source full name. Otherwise ask which branch the user means. No early selection or presentation is allowed.",
       unresolvedCandidateIds:state.candidates.map(c=>c.restaurant.id)};
   }
   if (immediateRequestWindowExpired(state, now)) {
     const internalFailure = state.failure && /^(AGENT_|SEMANTIC_|BROWSER_RUNTIME|BROWSER_TIMEOUT)/.test(state.failure.code);
     return { presentation, factInvestigableCandidateIds: [], checkableCandidateIds: [],
-      investigationRecorded: state.searchRevision > 0 || Object.keys(state.availabilityChecks).length > 0,
+      investigationRecorded,
       canEndRead: !internalFailure,
       ...(internalFailure ? { endReadBlockReason: "An internal execution failure is recorded" }
         : { endReadReason: "IMMEDIATE_REQUEST_EXPIRED: The requested thirty-minute window has elapsed. Offer to search the nearest bookable time with a new user-approved window." }),
@@ -341,7 +344,6 @@ export function assessRestaurantRead(state: Readonly<RestaurantTaskState>, now: 
     namedOutletCandidateResolved(state,item.candidateId)&&!excludedFromPendingBatch.has(item.candidateId) && !hardConflictedCandidates.has(item.candidateId)
       && (state.availabilityChecks[item.candidateId] === undefined || item.recheckReason !== undefined),
   ).map((item) => item.candidateId) : [];
-  const investigationRecorded = state.searchRevision > 0 || Object.keys(state.factChecks ?? {}).length > 0 || Object.keys(state.availabilityChecks).length > 0;
   const relevantPresentation = presentation.filter((item) => !excludedFromPendingBatch.has(item.candidateId));
   const eligibleIds = relevantPresentation.filter(item => item.eligible).map(item => item.candidateId);
   const hasDeliverable = state.pendingResultBatchTarget === undefined ? eligibleIds.length > 0
@@ -498,6 +500,9 @@ export function distinctDiscoveryResultCandidateIds(
 export function restaurantReadyCandidateIds(state:Readonly<RestaurantTaskState>,now:string,qualified?:readonly string[]):string[]{
  if(state.phase==='NO_VERIFIED_RESULT')return [];
  const ids=qualified??state.candidates.filter(c=>restaurantPresentationEvidenceIds(state,c.restaurant.id,now)!==undefined).map(c=>c.restaurant.id);
+ if (state.phase === "PRESENT_RESULTS" && state.replenishmentNotice) {
+   return (state.presentedResults?.candidateIds ?? []).filter(id => ids.includes(id));
+ }
  return state.pendingResultBatchTarget===undefined?[...ids]:distinctDiscoveryResultCandidateIds(state,ids,state.selectionSession?.deliveredCandidateIds??[]);
 }
 export function canAskPageQuestion(state:Readonly<RestaurantTaskState>,candidateId:string,openableCandidateIds:readonly string[]):boolean{

@@ -27,6 +27,7 @@
 
 ## 通用观察与网络准入
 
+- Tabelog 和 TableCheck 使用现有来源槽位。排队受等待上限、候选和整单截止约束，实际排队只从来源操作时钟扣除。诊断区分排队失败、建连或初始化失败与用户取消。建连取消会关闭对应 worker，已建立的会话沿用整单生命周期。
 - Google Places 可在同一次读取中用已观察的发现结果重新核实同店条件与营业时间。显式刷新和其他读取轮次仍按预算请求 Place Details。
 - 导航和下一步操作依据当前页面的可见结构、语义、候选动作与来源反馈。优先在 [通用 Browser Skill](../../web-skills/browser-read/SKILL.md)、[Tabelog Skill](../../web-skills/tabelog/SKILL.md) 或 [TableCheck Skill](../../web-skills/tablecheck/SKILL.md) 完善引导。
 - 固定操作序列、私有 CSS/testid 或模板拼接 URL 不得替代当前观察。空白会话可使用已配置的来源入口。来源提供的确切网址可直接打开，例如 Places `websiteUri`、绑定的 native detail URI 或本次读取实际观察到的 `href`。仍经过 Guard、同店与请求范围核验。规则见 [ADR-0051](../decisions/0051-observed-actions-and-get-form-provenance.md)。

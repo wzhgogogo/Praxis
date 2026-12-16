@@ -1,4 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { checkedBrowserOpenFailure, type BrowserOpenFailureReason } from "../infrastructure/browser/browser-runtime-errors.js";
+import type { BrowserEngine } from "../infrastructure/browser/browser-runtime.js";
+import type { RestaurantFailureCode } from "../domains/restaurant/failure-codes.js";
 import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { ModelInvocationRecord } from "../core/model/contracts.js";
@@ -19,6 +22,7 @@ const errors: Record<ReadDenial, [number, string]> = {
 type ReadPhase = "UNDERSTANDING" | "FINDING" | "CHECKING" | "ABOUT";
 type DurationStats = { count: number; totalMs: number; maxMs: number };
 type BrowserOps = Partial<Record<BrowserTimedOperation, DurationStats & { failed: number }>> & {
+  SESSION_OPEN_FAILURES?: Partial<Record<BrowserEngine, Partial<Record<BrowserOpenFailureReason, number>>>>;
   ASYNC_WAIT?: DurationStats & { unsettled: number };
   REJECTED?: Record<string, number>;
   POST_CLICK_STAGE?: Record<string, number>;
@@ -58,7 +62,7 @@ type Reading = {
   browserOps: BrowserOps | undefined;
   finish: (failure?: string, summary?: PilotProperties) => Promise<void>; stopped: () => void;
 };
-export type ReadLog = { event: "READ_STARTED" | "READ_FINISHED" | "READ_QUOTA_DENIED" | "READ_ACCOUNTING_FAILED"; stage: ReadStage; durationMs?: number; code?: string };
+export type ReadLog = { event: "READ_STARTED" | "READ_FINISHED" | "READ_QUOTA_DENIED" | "READ_ACCOUNTING_FAILED" | "READ_EXECUTION_FAILED"; stage: ReadStage; durationMs?: number; code?: string; reasonCode?: RestaurantFailureCode };
 
 export class PilotReadQuota {
   private readonly context = new AsyncLocalStorage<Reading>();
@@ -183,19 +187,31 @@ export class PilotReadQuota {
     this.store.report(() => this.store.recordInvocation(read.uid,read.rootTaskId,record,now));
   }
 
+  observeUnexpectedFailure(reasonCode: RestaurantFailureCode): void {
+    const read = this.context.getStore();
+    if (read) this.log({ event: "READ_EXECUTION_FAILED", stage: read.stage, reasonCode });
+  }
+
   observeSource(event: BrowserExecutionDiagnostic): void {
     const read = this.context.getStore();
     if (read?.browserOps) observeBrowserOps(read.browserOps, event);
     if (!read?.ready) return;
+    const openFailure = event.event === "SESSION_OPEN_FAILED" ? checkedBrowserOpenFailure(event.openFailure) : undefined;
     const failure = event.lifecycle.failureCode;
     if (!failure && event.event !== "PROVIDER_FINISHED") return;
     const source = sourceLabel(event.source);
-    const key = [source,event.stage,event.lifecycle.outcome,failure ?? ""].join(":");
+    const stage = event.event === "SOURCE_QUEUE_FAILED" ? "SOURCE_QUEUE"
+      : event.event === "SESSION_OPEN_CANCELLED" ? "SESSION_OPEN_CANCELLED"
+      : event.event === "SESSION_OPEN_FAILED" ? "SESSION_OPEN" : undefined;
+    const key = [source,event.stage,event.lifecycle.outcome,failure ?? "",stage,openFailure?.engine,openFailure?.reason].join(":");
     const prior = read.sourceHealth.get(key);
     read.sourceHealth.set(key,{
       source,stage:event.stage,outcome:event.lifecycle.outcome,failure_code:failure ?? null,
-      is_429:failure === "RATE_LIMITED",is_403_or_challenge:failure === "BOT_CHALLENGE",
-      elapsed_ms:Math.round(event.lifecycle.providerElapsedMs),count:Number(prior?.count ?? 0)+1,
+      ...(stage ? { browser_operation: stage } : {}),
+      ...(openFailure ? { browser_engine: openFailure.engine, session_open_reason: openFailure.reason } : {}),
+      is_429:failure === "RATE_LIMITED" || openFailure?.reason === "CF_429",
+      is_403_or_challenge:failure === "BOT_CHALLENGE" || openFailure?.reason === "CF_403",
+      elapsed_ms:Math.round(event.operationTiming?.durationMs ?? event.lifecycle.providerElapsedMs),count:Number(prior?.count ?? 0)+1,
     });
   }
 
@@ -242,11 +258,17 @@ export class PilotReadQuota {
 }
 
 function observeBrowserOps(ops: BrowserOps, event: BrowserExecutionDiagnostic): void {
+  const openFailure = event.event === "SESSION_OPEN_FAILED" ? checkedBrowserOpenFailure(event.openFailure) : undefined;
+  if (openFailure) {
+    const engines = ops.SESSION_OPEN_FAILURES ??= {};
+    const counts = engines[openFailure.engine] ??= {};
+    counts[openFailure.reason] = (counts[openFailure.reason] ?? 0) + 1;
+  }
   const timing = event.operationTiming;
   if (timing) {
     const stats = ops[timing.name] ??= { count: 0, totalMs: 0, maxMs: 0, failed: 0 };
     addDuration(stats, timing.durationMs);
-    if (event.event === "OPERATION_FAILED" || event.event === "SESSION_OPEN_FAILED") stats.failed++;
+    if (event.event === "OPERATION_FAILED" || event.event === "SESSION_OPEN_FAILED" || event.event === "SOURCE_QUEUE_FAILED") stats.failed++;
     if (timing.name === "SUBMIT_PUBLIC_QUERY" && event.submitStage !== undefined
       && (event.event === "OPERATION_FINISHED" || event.event === "OPERATION_FAILED")) {
       const label = isBrowserSubmitStage(event.submitStage) ? event.submitStage : "OTHER";

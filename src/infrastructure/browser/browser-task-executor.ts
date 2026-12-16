@@ -1,3 +1,4 @@
+import { BrowserSessionOpenError, checkedBrowserOpenFailure, type BrowserOpenFailure } from "./browser-runtime-errors.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   acquireSourceRead, assertSourceNotCooling, isRateLimitedSource, isSourceResponse,
@@ -26,7 +27,7 @@ import {
 } from "./browser-action-decision.js";
 import { loadBrowserReadSkills } from "./browser-read-skills.js";
 
-export type BrowserTimedOperation = "SESSION_OPEN" | "NAVIGATE" | "WAIT_FOR_SOURCE_RETRY" | "SNAPSHOT" | "OBSERVE_CONTROLS"
+export type BrowserTimedOperation = "SESSION_OPEN" | "SESSION_OPEN_CANCELLED" | "SOURCE_QUEUE" | "NAVIGATE" | "WAIT_FOR_SOURCE_RETRY" | "SNAPSHOT" | "OBSERVE_CONTROLS"
   | "VERIFY_RESULT_STABILITY" | "DISMISS_TRANSIENT_OBSTRUCTION" | "ADVANCE_CLICK" | "PRESS_ESCAPE" | "OPEN_LINK"
   | "SUBMIT_PUBLIC_QUERY" | "CLICK" | "CLICK_AUTHORITATIVE" | "CHOOSE_OPTION" | "SET_CHECKED" | "ADJUST_RANGE"
   | "SCROLL_REGION" | "FILL_AUTHORITATIVE" | "WAIT_FOR_SETTLED";
@@ -39,7 +40,8 @@ export interface BrowserExecutionDiagnostic {
   source: string;
   stage: "DISCOVERY" | "IDENTITY" | "AVAILABILITY" | "FACTS";
   event: "CANDIDATE_STARTED" | "CANDIDATE_FINISHED" | "PROVIDER_STARTED" | "PROVIDER_FINISHED"
-    | "SESSION_OPENING" | "SESSION_OPENED" | "SESSION_OPEN_FAILED"
+    | "SESSION_OPENING" | "SESSION_OPENED" | "SESSION_OPEN_FAILED" | "SESSION_OPEN_CANCELLED"
+    | "SOURCE_QUEUE_FINISHED" | "SOURCE_QUEUE_FAILED"
     | "OPERATION_STARTED" | "OPERATION_FINISHED" | "OPERATION_FAILED"
     | "MODEL_DECISION_STARTED" | "MODEL_DECISION_FINISHED" | "MODEL_DECISION_FAILED"
     | "BUDGET_EXHAUSTED"
@@ -62,6 +64,7 @@ export interface BrowserExecutionDiagnostic {
   };
   url?: string;
   detail?: string;
+  openFailure?: BrowserOpenFailure;
   /** Monotonic duration of a matched start and terminal event, with a code-owned label. */
   operationTiming?: BrowserOperationTiming;
   operationError?: BrowserTransportError;
@@ -518,44 +521,63 @@ export class BrowserTaskExecutor {
       this.sessionSource=source;
     }
     this.ensureLifecycle(source, stage, preserveProviderWindow || this.retryingRateLimit);
+    const lifetimeSignal = this.options.sessionLifetimeSignal ?? signal;
+    const parentSignal = AbortSignal.any([signal, lifetimeSignal]);
+    let queueStarted: number | undefined;
     try {
-      this.assertActive(signal);
+      this.assertActive(parentSignal);
       this.checkSourceRateLimit(source);
       if (isRateLimitedSource(source) && !this.sourceLease) {
-        const deadline = AbortSignal.timeout(Math.max(1, this.remaining(Number.MAX_SAFE_INTEGER)));
+        queueStarted = performance.now();
+        const queuedAt = Date.now();
+        const runRemaining = this.options.maxAutomaticElapsedMs - (queuedAt - this.startedAt);
+        const candidateRemaining = (this.options.maxElapsedMsPerCandidate ?? this.options.maxAutomaticElapsedMs)
+          - (queuedAt - this.candidateStartedAt);
+        const deadline = new AbortController();
+        const timer = setTimeout(() => deadline.abort(), Math.min(45_000, runRemaining, candidateRemaining));
         try {
-          const release = await acquireSourceRead(source, AbortSignal.any([signal, deadline]));
+          const release = await acquireSourceRead(source, AbortSignal.any([parentSignal, deadline.signal]));
           this.sourceLease = { source, release };
-          this.assertActive(signal);
-          this.checkSourceRateLimit(source);
         } catch (error) {
-          this.assertActive(signal);
-          throw deadline.aborted ? this.timeoutError("SOURCE_QUEUE") : error;
+          if (parentSignal.aborted) throw new BrowserRuntimeError("BROWSER_ABORTED", "Browser execution was aborted");
+          if (deadline.signal.aborted) throw new BrowserRuntimeError("BROWSER_TIMEOUT", "Browser SOURCE_QUEUE exceeded its wait limit",
+            undefined, runRemaining <= Math.min(45_000, candidateRemaining) ? "RUN"
+              : candidateRemaining <= 45_000 ? "CANDIDATE" : undefined);
+          throw error;
+        } finally {
+          clearTimeout(timer);
+          // Waiting for the existing source slot does not consume provider operation time.
+          this.providerStartedAt += Date.now() - queuedAt;
         }
+        this.assertActive(parentSignal);
+        this.checkSourceRateLimit(source);
+        this.record({ source, stage, event: "SOURCE_QUEUE_FINISHED", detail: "SOURCE_QUEUE",
+          operationTiming: operationTiming("SOURCE_QUEUE", queueStarted) });
       }
     } catch (error) {
-      this.recordLifecycleFailure(source, stage, "SESSION_OPEN_FAILED", error);
+      this.recordLifecycleFailure(source, stage, "SOURCE_QUEUE_FAILED",
+        error, undefined, queueStarted === undefined ? undefined : operationTiming("SOURCE_QUEUE", queueStarted));
       this.finishProvider(error instanceof BrowserRuntimeError && error.code === "BROWSER_ABORTED" ? "ABANDONED" : "FAILED", this.reasonForFailure(error));
       throw error;
     }
     if (networkPolicy) this.networkPolicy = networkPolicy;
     this.detachClosedSession();
     if (this.session) return this.session;
-    // Session acquisition is provider work too. Race it against the candidate
-    // deadline without passing a disposable candidate timer into the runtime:
-    // several runtimes retain their input signal for the session lifetime, and
-    // that would otherwise close a shared session during a later candidate.
+    // Acquisition is provider work. The runtime receives its own creation
+    // signal and keeps the established session on the read-run lifetime.
     const timeoutMs = Math.max(1, this.remaining(Number.MAX_SAFE_INTEGER));
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     let timedOut = false;
     let rejectAbort: ((reason: BrowserRuntimeError) => void) | undefined;
-    const lifetimeSignal = this.options.sessionLifetimeSignal ?? signal;
+    const openingDeadline = new AbortController();
+    const creationSignal = AbortSignal.any([parentSignal, openingDeadline.signal]);
     const sessionStarted = performance.now();
     this.record({ source, stage, event: "SESSION_OPENING", detail: "OPEN_SESSION" });
     const scope = {};
     this.activeResponseScope = scope;
     const opening = Promise.resolve().then(() => this.runtime.openSession({
       signal: lifetimeSignal,
+      creationSignal,
       ...(networkPolicy ? { networkPolicy } : {}),
       ...(isRateLimitedSource(source) ? {
         onResponseHeaders: (response) => {
@@ -573,31 +595,32 @@ export class BrowserTaskExecutor {
     const deadline = new Promise<never>((_resolve, reject) => {
       timeoutHandle = setTimeout(() => {
         timedOut = true;
-        reject(new BrowserRuntimeError("BROWSER_TIMEOUT", `Browser session creation exceeded the ${this.deadlineScope()} deadline`));
+        const failure = this.timeoutError("session creation");
+        openingDeadline.abort(failure);
+        reject(failure);
       }, timeoutMs);
     });
     const parentAbort = new Promise<never>((_resolve, reject) => { rejectAbort = reject; });
     const onAbort = () => rejectAbort?.(new BrowserRuntimeError("BROWSER_ABORTED", "Browser session creation was aborted"));
-    signal.addEventListener("abort", onAbort, { once: true });
+    parentSignal.addEventListener("abort", onAbort, { once: true });
+    if (parentSignal.aborted) onAbort();
     let session: BrowserSession;
     try {
       session = await Promise.race([opening, deadline, parentAbort]);
-      this.assertActive(signal);
+      this.assertActive(parentSignal);
     } catch (error) {
-      if (timedOut || signal.aborted) {
-        void opening.then((lateSession) => lateSession.close()).catch(() => undefined);
-      }
-      const failure = signal.aborted
+      void opening.then((lateSession) => lateSession.close()).catch(() => undefined);
+      const failure = parentSignal.aborted
         ? new BrowserRuntimeError("BROWSER_ABORTED", "Browser session creation was aborted", error)
         : error;
-      this.recordLifecycleFailure(source, stage, "SESSION_OPEN_FAILED", failure,
-        timedOut ? "DEADLINE_EXCEEDED" : undefined, operationTiming("SESSION_OPEN", sessionStarted));
-      if (signal.aborted) this.finishProvider("ABANDONED", "PARENT_ABORTED");
+      this.recordLifecycleFailure(source, stage, parentSignal.aborted ? "SESSION_OPEN_CANCELLED" : "SESSION_OPEN_FAILED", failure,
+        timedOut ? "DEADLINE_EXCEEDED" : undefined, operationTiming(parentSignal.aborted ? "SESSION_OPEN_CANCELLED" : "SESSION_OPEN", sessionStarted));
+      if (parentSignal.aborted) this.finishProvider("ABANDONED", "PARENT_ABORTED");
       else this.finishProvider("FAILED", this.reasonForFailure(failure, timedOut ? "DEADLINE_EXCEEDED" : undefined));
       throw failure;
     } finally {
       if (timeoutHandle) clearTimeout(timeoutHandle);
-      signal.removeEventListener("abort", onAbort);
+      parentSignal.removeEventListener("abort", onAbort);
     }
     this.sessionSignal = lifetimeSignal;
     if (signal.aborted || lifetimeSignal.aborted) {
@@ -2148,18 +2171,22 @@ export class BrowserTaskExecutor {
   private recordLifecycleFailure(
     source: BrowserExecutionDiagnostic["source"],
     stage: BrowserExecutionDiagnostic["stage"],
-    event: "SESSION_OPEN_FAILED" | "OPERATION_FAILED" | "MODEL_DECISION_FAILED" | "BUDGET_EXHAUSTED",
+    event: "SESSION_OPEN_FAILED" | "SESSION_OPEN_CANCELLED" | "SOURCE_QUEUE_FAILED" | "OPERATION_FAILED" | "MODEL_DECISION_FAILED" | "BUDGET_EXHAUSTED",
     error: unknown,
     fallback?: BrowserExecutionReason,
     timing?: BrowserOperationTiming,
     submitStage?: BrowserSubmitStage,
   ): void {
     const runtime = error instanceof BrowserRuntimeError ? error : undefined;
+    const openingError = runtime instanceof BrowserSessionOpenError ? runtime : runtime?.cause;
+    const openFailure = event === "SESSION_OPEN_FAILED" && openingError instanceof BrowserSessionOpenError
+      ? checkedBrowserOpenFailure(openingError.openFailure) : undefined;
     this.record({
       source,
       stage,
       event,
-      detail: safeErrorDetail(error),
+      detail: event === "SESSION_OPEN_FAILED" ? openFailure?.reason ?? runtime?.code ?? "SESSION_OPEN_FAILED" : safeErrorDetail(error),
+      ...(openFailure ? { openFailure } : {}),
       ...(timing ? { operationTiming: timing } : {}),
       ...(event === "OPERATION_FAILED" ? { operationError: browserTransportError(error) } : {}),
       ...(submitStage ? { submitStage } : {}),

@@ -53,7 +53,7 @@ export interface RestaurantAgentTrajectoryStep {
     | "CANCELLED";
 }
 
-export type RestaurantAgentTrajectorySummary = Pick<RestaurantAgentTrajectoryStep, "stepNumber" | "stepOutcome"> & {
+export type RestaurantAgentTrajectorySummary = Pick<RestaurantAgentTrajectoryStep, "stepNumber" | "stepOutcome" | "stateVersionBefore"> & {
   observation?: Pick<RestaurantReadObservation, "type" | "detail">;
   actionValidation?: Pick<RestaurantActionValidation, "status">;
 };
@@ -144,12 +144,13 @@ export class PostgresRestaurantAgentTrajectoryStore implements RestaurantAgentTr
   async listRecentSummaries(taskId: string, limit = 12): Promise<RestaurantAgentTrajectorySummary[]> {
     const { rows } = await this.database.query<{
       step_number: number;
+      state_version_before: number;
       step_outcome: RestaurantAgentTrajectoryStep["stepOutcome"];
       observation_type: RestaurantReadObservation["type"] | null;
       observation_detail: string | null;
       validation_status: RestaurantActionValidation["status"] | null;
     }>(
-      `SELECT step_number, step_outcome, observation->>'type' AS observation_type,
+      `SELECT step_number, state_version_before, step_outcome, observation->>'type' AS observation_type,
               observation->>'detail' AS observation_detail, action_validation->>'status' AS validation_status
          FROM restaurant_agent_trajectory_steps
         WHERE task_id = $1
@@ -158,6 +159,7 @@ export class PostgresRestaurantAgentTrajectoryStore implements RestaurantAgentTr
     );
     return rows.reverse().map(row => ({
       stepNumber: row.step_number,
+      stateVersionBefore: row.state_version_before,
       stepOutcome: row.step_outcome,
       ...(row.observation_type ? { observation: {type: row.observation_type, detail: row.observation_detail ?? ""} } : {}),
       ...(row.validation_status ? { actionValidation: {status: row.validation_status} } : {}),

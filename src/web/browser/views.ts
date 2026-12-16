@@ -267,7 +267,7 @@ export function renderConditions(){
 export function changeReason(code:string){return (new Map(Object.entries({OVER_BUDGET:'Over budget',NEW_TIME_MISMATCH:"Doesn't match the new time",NO_LONGER_MATCHES:'No longer matches'}))).get(code)||'No longer matches';}
 export function renderChanges(){
  const r=requireView().restaurant,diff=r.revisionDiff,added=diff?.added.length&&r.readStatus.kind==='RESULTS'&&ids().length>0?diff.added.length:0;
- const host=$('revision-changes'),changed=!!diff&&(diff.removed.length>0||added>0);show('revision-changes',changed&&state.ui.view==='CANDIDATES'&&!state.ui.atEnd);
+ const host=$('revision-changes'),changed=!!diff&&(diff.removed.length>0||added>0);show('revision-changes',changed&&state.ui.view==='CANDIDATES'&&!state.ui.atEnd&&!requireView().restaurant.readStatus.replenishmentNotice);
  if(!changed||!diff){for(const id of ['added-count','removed-count','revision-chevron'])text(id,'');$('removed-list').replaceChildren();state.diffKey='';host.open=false;return;}
  const onlyAdded=diff.removed.length===0,summary=host.querySelector('summary')!;show('removed-count',!onlyAdded);show('added-count',added>0);show('revision-chevron',!onlyAdded);show('removed-list',!onlyAdded);host.classList.toggle('only-added',onlyAdded);summary.setAttribute('aria-disabled',String(onlyAdded));summary.tabIndex=onlyAdded?-1:0;summary.onclick=event=>{if(onlyAdded)event.preventDefault();};
  text('added-count',added?added+(onlyAdded?(added===1?' new place':' new places'):' new, '):'');text('removed-count',onlyAdded?'':diff.removed.length+' no longer match');text('revision-chevron',onlyAdded?'':'▾');
@@ -307,6 +307,15 @@ export function renderReadState(end:boolean){
     $('empty-more').disabled=state.blocked;
     $('empty-retry').disabled=state.blocked;
   }
+  const notice=status.kind==='RESULTS'?status.replenishmentNotice:undefined;
+  const replenishmentEnded=!!notice;
+  if(notice)text('replenishment-notice',{
+    NO_MORE_RESULTS:'No more matching restaurants found this time.',
+    INCOMPLETE:'Could not finish looking for more restaurants. Your previous results are still here.',
+    STOPPED:'Search stopped. Your previous results are still here.',
+  }[notice]);
+  show('replenishment-notice',replenishmentEnded&&!searching&&state.ui.view==='CANDIDATES');
+  show('find-more',!replenishmentEnded||status.canContinue);
   show('partial-source-note',status.partialSourceFailure&&!r.progress.active&&end);
 }
 export function renderHandoff(){
@@ -443,7 +452,7 @@ export function render(){
    caseScroller.scrollTop=0;delete caseScroller.dataset.caseId;
    reconcileSlot();
    renderCaseTitle(pending.title,pending);
-   for(const id of ['candidate-panel','details','handoff','saved-panel','batch-end','empty-state','understanding-error','scope-notice','revision-changes','partial-source-note','clarification-reply','messages','feedback','mode-note','use-location','saved'])show(id,false);
+   for(const id of ['candidate-panel','details','handoff','saved-panel','batch-end','empty-state','understanding-error','scope-notice','revision-changes','partial-source-note','replenishment-notice','clarification-reply','messages','feedback','mode-note','use-location','saved'])show(id,false);
    $('request-conditions').replaceChildren();delete $('request-conditions').dataset.signature;conditionRow.hidden=false;conditionRow.style.visibility='hidden';renderProgress();syncComposerPlaceholder();return;
   }
   const r=requireView().restaurant,candidateIds=ids();
@@ -478,7 +487,7 @@ export function render(){
   const replies=clarifying?requireView().conversation.messages.filter(message=>message.role==='USER'):[];
   const reply=replies.at(-1)?.content||'';
   text('clarification-reply',reply);show('clarification-reply',!!reply);
-  const message=clarifying?r.clarificationQuestion||'':!busy&&mode==='CANDIDATES'&&r.progress.stopped?'Search stopped.':'';
+  const message=clarifying?r.clarificationQuestion||'':!busy&&mode==='CANDIDATES'&&r.progress.stopped&&!r.readStatus.replenishmentNotice?'Search stopped.':'';
   text('messages',message);show('messages',!!message);
   const area=r.intentDraft?.area,needsLocation=!!area&&area.query.trim().toLocaleLowerCase('en-US')==='nearby'&&!area.coordinates;
   show('use-location',mode==='CANDIDATES'&&!busy&&((r.missingRequiredFields||[]).includes('location')||needsLocation));

@@ -215,3 +215,27 @@ test("Browser Run does not grant a fresh FILL timeout after target resolution", 
     assert.deepEqual(receivedTimeouts, [5_000]);
   } finally { await session.close(); }
 });
+
+test("Patch B an aborted browser connection never starts an AUTO fallback", async () => {
+  const creation = new AbortController();
+  const lifetime = new AbortController();
+  let markStarted!: () => void;
+  const started = new Promise<void>(resolve => { markStarted = resolve; });
+  let opens = 0;
+  class PendingConnection extends CloudflareBrowserRun {
+    protected override async openEngine(_engine: BrowserEngine, input: Parameters<BrowserRuntime["openSession"]>[0]) {
+      opens++;
+      markStarted();
+      return new Promise<never>((_, reject) => {
+        input.creationSignal!.addEventListener("abort", () => reject(new Error("transport terminated")), { once: true });
+      });
+    }
+  }
+  const browser = new PendingConnection({ accountId: "fixture", apiToken: "fixture" });
+  const pending = assert.rejects(browser.openSession({ signal: lifetime.signal, creationSignal: creation.signal }), { code: "BROWSER_ABORTED" });
+  await started;
+  creation.abort();
+  await pending;
+  assert.equal(opens, 1);
+  assert.equal(lifetime.signal.aborted, false);
+});

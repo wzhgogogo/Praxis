@@ -686,3 +686,66 @@ test("Patch A stops outside-Japan discovery after one search", async () => {
   assert.equal(current.domainState.phase, "NO_VERIFIED_RESULT");
   assert.equal(current.domainState.noVerifiedResult?.termination?.reasonCode, "GOOGLE_LOCATION_OUTSIDE_JAPAN");
 });
+
+for (const scenario of ["EDIT_WITH_SUMMARIES", "RETRY_WITH_LIST"] as const) test(`Patch B ${scenario} executes with only current investigation history`, async () => {
+  const fixture = structuredClone(fixtures.states[0]!);
+  const now = fixture.now;
+  const taskId = "patch-b-history";
+  const ctx = { taskId, runId: taskId, now, createId: (prefix: string) => prefix };
+  const history: import("../core/task-runtime/contracts.js").EventEnvelope<RestaurantEvent>[] = [];
+  const priorState: RestaurantTaskState = { ...fixture.state,
+    phase: scenario === "EDIT_WITH_SUMMARIES" ? "NO_VERIFIED_RESULT" : "FAILED",
+    ...(scenario === "RETRY_WITH_LIST" ? { failure: { code: "AGENT_LOOP_EXECUTION_FAILURE", message: "fixture" } } : {}),
+    searchRevision: 2, investigationRevision: 1 };
+  let snapshot: TaskSnapshot<RestaurantTaskState, RestaurantOutcome> = {
+    id: taskId, runId: taskId, taskType: definition.type, definitionVersion: definition.version,
+    version: 0, createdAt: now, updatedAt: now, domainState: priorState,
+    lifecycleState: definition.getLifecycleState(priorState), outcome: definition.evaluateOutcome(priorState),
+  };
+  const trajectories = new InMemoryRestaurantAgentTrajectoryStore();
+  await trajectories.append({ id: "prior-step", taskId, stepNumber: 7, occurredAt: now,
+    stateVersionBefore: 0, stateHashBefore: "prior-state", capabilities: [], stepOutcome: "EXECUTION_FAILURE",
+    observation: { type: "DISCOVERY_FAILED", detail: "prior failure" },
+    causalRefs: { eventIds: [], commandIds: [], attemptIds: [], evidenceIds: [] } });
+  let summaries = 0;
+  const store = Object.assign(trajectories, scenario === "EDIT_WITH_SUMMARIES" ? {
+    async listRecentSummaries(id: string) {
+      summaries++;
+      return (await trajectories.list(id)).map(({ stepNumber, stepOutcome, stateVersionBefore, observation }) => ({
+        stepNumber, stepOutcome, stateVersionBefore, ...(observation ? { observation } : {}),
+      }));
+    },
+  } : {});
+  const runtime = {
+    listEvents: async () => history,
+    async snapshot() { return snapshot; },
+    async dispatch(envelope: import("../core/task-runtime/contracts.js").EventEnvelope<RestaurantEvent>) {
+      history.push(envelope);
+      const { state } = definition.transition(snapshot.domainState, envelope.event, ctx);
+      snapshot = { ...snapshot, version: snapshot.version + 1, domainState: state,
+        lifecycleState: definition.getLifecycleState(state), outcome: definition.evaluateOutcome(state) };
+      return { snapshot, commands: [], duplicateEvent: false };
+    },
+  };
+  await runtime.dispatch({ id: "edit", taskId, occurredAt: now,
+    trace: { schemaVersion: "1", runId: taskId, correlationId: "edit", actor: "USER" },
+    event: scenario === "EDIT_WITH_SUMMARIES"
+      ? { type: "SEMANTIC_PROPOSAL_COMPILED", patch: { schemaVersion: "3", area: { query: "Shinjuku" } } }
+      : { type: "FAILED_READ_RETRY_REQUESTED" } });
+  let searches = 0;
+  let first: unknown;
+  const scripted = new ScriptedRestaurantAgentDecisionPort([{ type: "SEARCH_RESTAURANTS" }]);
+  const decide = scripted.decide.bind(scripted);
+  scripted.decide = input => { first ??= structuredClone(input.recentExecutionHistory); return decide(input); };
+  const router = new RestaurantExecutionRouter({ executionRoute: "STRUCTURED_ADAPTER", async search() {
+    searches++;
+    return { candidates: [], evidence: [], metadata: { provider: "FIXTURE", route: "STRUCTURED_ADAPTER", latencyMs: 0 } };
+  } }, { executionRoute: "STRUCTURED_ADAPTER", async check() { throw new Error("No check expected"); } },
+  { structuredReadTimeoutMs: 1000, browserReadTimeoutMs: 1000 });
+  await new RestaurantAgentLoopCoordinator(runtime, scripted, router, store,
+    { now: () => new Date(now) }, { maxSteps: 2, maxRejectedActions: 1, timeoutMs: 120_000 }).run(taskId);
+  assert.deepEqual(first, []);
+  assert.equal(summaries, scenario === "EDIT_WITH_SUMMARIES" ? 1 : 0);
+  assert.equal(searches, 1);
+  assert.equal((await trajectories.list(taskId))[1]?.stepNumber, 8);
+});

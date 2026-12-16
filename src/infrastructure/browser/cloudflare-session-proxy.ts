@@ -1,11 +1,12 @@
 import {Worker} from 'node:worker_threads';
 import type {BrowserSession,BrowserSessionMetadata,BrowserResponseHeaders} from './browser-runtime.js';
-import {BrowserRuntimeError,browserTransportError,type BrowserRuntimeFailureCode} from './browser-runtime-errors.js';
+import {BrowserRuntimeError,BrowserSessionOpenError,checkedBrowserOpenFailure,browserTransportError,type BrowserRuntimeFailureCode} from './browser-runtime-errors.js';
 import type {RemoteStart,RemoteMethod,RemoteState,Reply,Recording} from './cloudflare-session-protocol.js';
 type Methods=Required<Pick<BrowserSession,RemoteMethod>>;
 /** One remote CDP connection per worker. Fatal Playwright assertions never enter the HTTP host. */
 export class IsolatedCloudflareSession implements BrowserSession {
  private readonly worker:Worker;private sequence=0;private failure:BrowserRuntimeError|undefined;private state:RemoteState={closed:false,entries:[]};
+ private connected = false;
  private cleanup: Promise<void> | undefined;
  private shutdownFinished: (() => void) | undefined;
  private latestClickId: number | undefined;
@@ -16,7 +17,7 @@ export class IsolatedCloudflareSession implements BrowserSession {
   const source=import.meta.url.endsWith('.ts');
   const bootstrap=`const {workerData}=require('node:worker_threads');(async()=>{if(workerData.source){const {register}=await import(workerData.tsx);register();}await import(workerData.module);})()`;
   this.worker=new Worker(bootstrap,{eval:true,execArgv:[],workerData:{...config,record:!!record,observeResponseHeaders:!!onResponseHeaders,source,module:new URL(source?'./cloudflare-browser-worker.ts':'./cloudflare-browser-worker.js',import.meta.url).href,...(source?{tsx:import.meta.resolve('tsx/esm/api')}:{})}});
-  this.ready=new Promise<void>((resolve,reject)=>{const timer=setTimeout(()=>this.fail(new BrowserRuntimeError('BROWSER_TIMEOUT','Remote browser initialization timed out')),config.timeoutMs+5000);this.worker.once('error',error=>{clearTimeout(timer);reject(new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser worker failed',browserTransportError(error)));});this.worker.once('exit',()=>{clearTimeout(timer);if(!this.metadata)reject(this.failure??new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser worker exited'));});
+  this.ready=new Promise<void>((resolve,reject)=>{const timer=setTimeout(()=>this.fail(new BrowserSessionOpenError({ engine: config.engine, reason: "WORKER_INIT_TIMEOUT" }), 1000),config.timeoutMs+5000);this.worker.once('error',error=>{clearTimeout(timer);reject(new BrowserSessionOpenError({ engine: config.engine, reason: "WORKER_INIT_FAILED" }));});this.worker.once('exit',()=>{clearTimeout(timer);if(!this.metadata)reject(this.failure??new BrowserSessionOpenError({ engine: config.engine, reason: "WORKER_INIT_FAILED" }));});
    this.worker.on('message',(message:Reply)=>{
     if (message.kind === 'shutdown-complete') { this.shutdownFinished?.(); return; }
     if (message.kind === 'record') {
@@ -26,7 +27,14 @@ export class IsolatedCloudflareSession implements BrowserSession {
       );
       return;
     }
+    if (message.kind === 'connected') { this.connected = true; return; }
     if(this.failure)return;
+    if (message.kind === 'open-failed') {
+     clearTimeout(timer);
+     const failure = checkedBrowserOpenFailure({ engine: config.engine, reason: message.reason });
+     reject(new BrowserSessionOpenError(failure ?? { engine: config.engine, reason: "WORKER_INIT_FAILED" }));
+     return;
+    }
     if (message.kind === 'closed') {
       this.state = {...message.state,closed:true};
       this.submitFailureStage = this.state.submitFailureStage;
@@ -43,11 +51,21 @@ export class IsolatedCloudflareSession implements BrowserSession {
     this.pending.delete(message.id);clearTimeout(pending.timer);if(message.error)pending.reject(new BrowserRuntimeError(message.error.code as BrowserRuntimeFailureCode,message.error.message,message.error.detail));else pending.resolve(message.value);
    });
   });
-  this.worker.on('error',error=>this.fail(new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser worker failed',browserTransportError(error))));
+  this.worker.on('error',error=>this.fail(this.metadata
+    ? new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser worker failed',browserTransportError(error))
+    : new BrowserSessionOpenError({ engine: config.engine, reason: "WORKER_INIT_FAILED" })));
   this.worker.on('exit',()=>{this.shutdownFinished?.();if(!this.state.closed)this.fail(new BrowserRuntimeError('BROWSER_RUNTIME_FAILED','Remote browser worker exited'));});
   this.abort=()=>{void this.fail(new BrowserRuntimeError('BROWSER_ABORTED','Remote browser session aborted'),1000);};signal.addEventListener('abort',this.abort,{once:true});if(signal.aborted)this.abort();
  }
- static async open(config:RemoteStart,signal:AbortSignal,record?:Recording,onResponseHeaders?:(response:BrowserResponseHeaders)=>void){const session=new IsolatedCloudflareSession(config,signal,record,onResponseHeaders);try{await session.ready;return session;}catch(error){await session.close();throw error;}}
+ static async open(config:RemoteStart,signal:AbortSignal,record?:Recording,onResponseHeaders?:(response:BrowserResponseHeaders)=>void,creationSignal?:AbortSignal) {
+  const session=new IsolatedCloudflareSession(config,signal,record,onResponseHeaders);
+  const cancelOpening=()=>{if(!session.metadata)session.abort();};
+  creationSignal?.addEventListener("abort",cancelOpening,{once:true});
+  if(creationSignal?.aborted)cancelOpening();
+  try { await session.ready; return session; }
+  catch(error) { await session.close(); throw error; }
+  finally { creationSignal?.removeEventListener("abort",cancelOpening); }
+ }
  private fail(error: BrowserRuntimeError, graceMs = 0): Promise<void> {
   if (this.cleanup) return this.cleanup;
   this.failure = error;
@@ -58,7 +76,7 @@ export class IsolatedCloudflareSession implements BrowserSession {
    request.reject(error);
   }
   this.pending.clear();
-  return this.cleanup = this.closeWorker(this.metadata ? graceMs : 0);
+  return this.cleanup = this.closeWorker(this.metadata || this.connected ? graceMs : 0);
  }
 
  private async closeWorker(graceMs: number): Promise<void> {
@@ -71,7 +89,7 @@ export class IsolatedCloudflareSession implements BrowserSession {
      this.shutdownFinished = undefined;
      resolve();
     };
-    this.worker.postMessage({kind:'shutdown'});
+    try { this.worker.postMessage({kind:'shutdown'}); } catch { this.shutdownFinished?.(); }
    });
   }
   await this.worker.terminate();

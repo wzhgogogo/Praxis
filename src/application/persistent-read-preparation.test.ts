@@ -171,7 +171,7 @@ test("cached another-batch skips the cross-source copy of a delivered restaurant
   }finally{await host.close();}
 });
 
-test("Exhausted third batch cannot project the six delivered outlets or their cross-source alias", { timeout: 20_000 }, async () => {
+test("Exhausted third batch restores only the preceding display and excludes any alias", { timeout: 20_000 }, async () => {
   const host = await startWorkspaceFixture({ cachedCrossSourceDuplicate: { newCandidates: 3 } });
   try {
     const created = await create(host);
@@ -186,18 +186,30 @@ test("Exhausted third batch cannot project the six delivered outlets or their cr
     assert.deepEqual(second.restaurant.presentedCandidateIds, ["fixture-cache-0", "fixture-cache-1", "fixture-cache-2"]);
     await host.application.requestAnotherBatch({ ...scope, expectedVersion: second.case.taskVersion, requestId: "third" });
     const exhausted = await settled(host, scope.caseId);
-    assert.equal(exhausted.case.phase, "NO_VERIFIED_RESULT");
-    assert.equal(exhausted.restaurant.readStatus.kind, "NO_QUALIFIED_RESULTS");
-    assert.deepEqual(exhausted.restaurant.readyCandidateIds, []);
-    assert.equal(exhausted.restaurant.presentedCandidateIds, undefined);
-    assert.equal(exhausted.restaurant.conditionStates, undefined);
-    assert.deepEqual(exhausted.restaurant.bookingHandoffs ?? [], []);
+    assert.equal(exhausted.case.phase, "PRESENT_RESULTS");
+    assert.equal(exhausted.restaurant.readStatus.kind, "RESULTS");
+    assert.equal(exhausted.restaurant.readStatus.replenishmentNotice, "NO_MORE_RESULTS");
+    assert.equal(exhausted.restaurant.readStatus.canContinue, false);
+    assert.deepEqual(exhausted.restaurant.readyCandidateIds, second.restaurant.presentedCandidateIds);
+    assert.deepEqual(exhausted.restaurant.presentedCandidateIds, second.restaurant.presentedCandidateIds);
+    assert.deepEqual(Object.keys(exhausted.restaurant.conditionStates ?? {}), second.restaurant.presentedCandidateIds);
+    assert.deepEqual(exhausted.restaurant.bookingHandoffs ?? [], second.restaurant.bookingHandoffs ?? []);
     assert.deepEqual(exhausted.restaurant.savedCandidates, [{ candidateId: savedId, outletName: "Fixture Sushi", current: false }]);
     assert.equal(host.searches.length, 1);
     assert.equal(host.providerCalls.length, 7);
     const artifact = await host.application.exportReadArtifact(scope.caseId);
     const events = artifact.events as Array<{ event: { type: string } }>;
     assert.equal(events.at(-1)?.event.type, "READ_ENDED_NO_VERIFIED_RESULT");
+    const target = exhausted.restaurant.presentedCandidateIds![0]!;
+    await host.application.refreshAvailability({ ...scope, expectedVersion: exhausted.case.taskVersion,
+      candidateId: target, requestId: "refresh-after-exhaustion" });
+    const refreshed = await settled(host, scope.caseId);
+    assert.equal(refreshed.restaurant.readStatus.replenishmentNotice, undefined);
+    assert.deepEqual(refreshed.restaurant.presentedCandidateIds, second.restaurant.presentedCandidateIds);
+    assert.equal(host.providerCalls.at(-1)?.candidateId, target);
+    assert.equal(refreshed.restaurant.availabilityChecks[target]?.slotRefresh, true);
+    assert.match(refreshed.conversation.messages.at(-1)?.content ?? "", /^Found 3 restaurants\./);
+
   } finally { await host.close(); }
 });
 
@@ -220,8 +232,36 @@ test("Searching and stopped next batch keep new verified outlets while excluding
     const stopped = await host.application.cancelCase(userId, first.case.caseId, {readRunId:during.restaurant.sourceReadContext!.runId,expectedVersion:during.case.taskVersion});
     assert.equal(stopped.case.phase, "FAILED");
     assert.equal(stopped.restaurant.progress.stopped, true);
+    assert.equal(stopped.restaurant.readStatus.replenishmentNotice, undefined);
     assert.deepEqual(stopped.restaurant.readyCandidateIds, during.restaurant.readyCandidateIds);
   } finally { release.release(); await host.close(); }
+});
+
+test("Patch B a hard deadline restores the previous batch when visible new candidates were never delivered", { timeout: 20_000 }, async () => {
+  const pool: { newCandidates: number; beforeDecision?: () => Promise<void> } = { newCandidates: 2 };
+  const host = await startWorkspaceFixture({ cachedCrossSourceDuplicate: pool, sourceValidityMs: 3_600_000 });
+  try {
+    const created = await create(host);
+    const first = await settled(host, created.case.caseId);
+    const previous = first.restaurant.presentedCandidateIds;
+    assert.equal(previous?.length, 3);
+    pool.beforeDecision = async () => {
+      const active = await host.application.getCase(userId, first.case.caseId);
+      assert.deepEqual(active.restaurant.readyCandidateIds, ["fixture-cache-0", "fixture-cache-1"]);
+      host.clock.advance(500_001);
+    };
+    await host.application.requestAnotherBatch({ userId, caseId: first.case.caseId,
+      expectedVersion: first.case.taskVersion, requestId: "replenishment-hard-deadline" });
+    const timedOut = await settled(host, first.case.caseId);
+    const artifact = await host.application.exportReadArtifact(first.case.caseId);
+    const events = artifact.events as Array<{ event: { type: string; termination?: string } }>;
+    assert.equal(events.at(-1)?.event.type, "AGENT_LOOP_TERMINATED");
+    assert.equal(events.at(-1)?.event.termination, "TIMEOUT");
+    assert.equal(timedOut.case.phase, "PRESENT_RESULTS");
+    assert.equal(timedOut.restaurant.readStatus.replenishmentNotice, "INCOMPLETE");
+    assert.equal(timedOut.restaurant.readStatus.canContinue, true);
+    assert.deepEqual(timedOut.restaurant.presentedCandidateIds, previous);
+  } finally { await host.close(); }
 });
 
 test("Round15 Stop during preparation cancels before any new source call",async()=>{
@@ -1005,4 +1045,27 @@ for (const outcome of ["outside-japan", "empty"] as const) test(`Patch A assista
       assert.match(message, /Other places nearby may still have availability/);
     }
   } finally { await host.close(); }
+});
+
+for (const [code, name, expected] of [
+  ["BROWSER_RUNTIME_UNAVAILABLE", "InternalFixtureError", "BROWSER_RUNTIME_UNAVAILABLE"],
+  ["SECRET_CANARY_64", "SECRET_CANARY_CLASS", "AGENT_LOOP_EXECUTION_FAILURE"],
+  ["Bearer secret-canary", "Unsafe name https://example.test/", "AGENT_LOOP_EXECUTION_FAILURE"],
+] as const) test("Patch B unexpected runtime diagnostics record only a safe reason " + expected, async () => {
+  const logs: unknown[] = [];
+  const host = await startWorkspaceFixture({pilot:{dailyReadLimit:10,readLog:event=>logs.push(event)},redactProviderErrors:true});
+  const app = host.application as unknown as { agentLoop: {run:(...args:unknown[])=>Promise<unknown>}; runtime:Host["application"]["runtime"] };
+  const run = app.agentLoop.run.bind(app.agentLoop);
+  app.agentLoop.run = async () => { throw Object.assign(new Error("https://example.test/?auth=secret-canary"), {code,name}); };
+  try {
+    const view = await create(host);
+    const final = await settled(host,view.case.caseId);
+    assert.equal(final.case.phase,"FAILED");
+    const events = await app.runtime.listEvents(view.case.caseId);
+    const event = events.findLast(row => row.event.type === "AGENT_LOOP_TERMINATED")?.event;
+    assert.equal(event?.type === "AGENT_LOOP_TERMINATED" && event.reasonCode,expected);
+    assert.equal(event?.type === "AGENT_LOOP_TERMINATED" && event.reason, "The read service could not complete this investigation");
+    assert.ok(logs.some(row => (row as {reasonCode?:string}).reasonCode === expected));
+    assert.doesNotMatch(JSON.stringify({events,logs,activities:final.activities}), /SECRET_CANARY|secret-canary|example\.test\/\?auth/);
+  } finally { app.agentLoop.run = run; await host.close(); }
 });

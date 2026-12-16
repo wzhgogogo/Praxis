@@ -1,6 +1,6 @@
 import { restaurantSearchIntentFingerprint, type RestaurantTaskState } from "./contracts.js";
 import { completeRestaurantIntent, completeRestaurantSearchIntent } from "./intent-state.js";
-import { assessRestaurantRead, immediateRequestWindowExpired, restaurantGoalRequiresAvailability } from "./read-assessment.js";
+import { assessRestaurantRead, distinctDiscoveryResultCandidateIds, immediateRequestWindowExpired, restaurantGoalRequiresAvailability } from "./read-assessment.js";
 import { validateRestaurantAction } from "./action-validator.js";
 
 /** Explicit source failures only; missing/unknown facts never prove all failed. */
@@ -30,12 +30,19 @@ export function canRetryFailedRestaurantRead(state: Readonly<RestaurantTaskState
 
 /** Same-condition continuation keeps checks and observed cursors, including failures. */
 export function canContinueRestaurantRead(state: Readonly<RestaurantTaskState>, now: string): boolean {
-  if (state.phase !== "NO_VERIFIED_RESULT" || !inputsReady(state, now) || allRestaurantSourcesFailed(state)) return false;
+  const resumable = state.phase === "NO_VERIFIED_RESULT" || state.phase === "PRESENT_RESULTS" && !!state.replenishmentNotice;
+  if (!resumable || !inputsReady(state, now) || allRestaurantSourcesFailed(state)) return false;
   const { readEndWindow: _end, defaultBatchDeliveryWindow: _delivery, failure: _failure, ...remaining } = state;
   const resumed = { ...remaining, phase: "SEARCHING" as const, pendingResultBatchTarget: 3 };
   const assessment = assessRestaurantRead(resumed, now);
-  const unread = new Set(state.candidates.filter(candidate => !state.availabilityChecks[candidate.restaurant.id] && !state.factChecks?.[candidate.restaurant.id]).map(candidate => candidate.restaurant.id));
-  if (assessment.checkableCandidateIds.some(id => unread.has(id)) || assessment.factInvestigableCandidateIds.some(id => unread.has(id))) return true;
+  const investigable = [...assessment.checkableCandidateIds, ...assessment.factInvestigableCandidateIds];
+  if (state.phase === "PRESENT_RESULTS") {
+    const eligible = assessment.presentation.filter(item => item.eligible).map(item => item.candidateId);
+    const delivered = state.selectionSession?.deliveredCandidateIds ?? state.presentedResults?.candidateIds ?? [];
+    if (distinctDiscoveryResultCandidateIds(state, [...eligible, ...investigable], delivered).length > 0) return true;
+  } else if (investigable.some(id => !state.availabilityChecks[id] && !state.factChecks?.[id])) {
+    return true;
+  }
   const continuation = state.searchContinuation, intent = completeRestaurantSearchIntent(state.intentDraft)!;
   if (!continuation || continuation.exhausted || continuation.intentFingerprint !== restaurantSearchIntentFingerprint(intent)) return false;
   const observedWork = !!(continuation.nextPageToken && !continuation.usedPageTokens.includes(continuation.nextPageToken))

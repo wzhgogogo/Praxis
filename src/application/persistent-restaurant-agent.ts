@@ -3,7 +3,7 @@ import {canAskPageQuestion,canSettlePageQuestion,restaurantInvestigationReadRunI
 import type { PilotReadQuota } from "./pilot-read-quota.js";
 import type { PilotProperties, ReadStage } from "../infrastructure/postgres/postgres-pilot-store.js";
 import { WorkspaceRequestError } from "./workspace-request-error.js";
-import { isRestaurantFailureCode } from "../domains/restaurant/failure-codes.js";
+import { isRestaurantFailureCode, type RestaurantFailureCode } from "../domains/restaurant/failure-codes.js";
 import type { BookingHandoffView } from "../domains/restaurant/booking-handoff.js";
 import type { BookingFeedbackAnswer, BookingFeedbackPrompt } from "../domains/restaurant/booking-feedback.js";
 import { projectWorkspaceRead } from "./workspace-read-projection.js";
@@ -228,6 +228,9 @@ function assistantSummary(state: RestaurantTaskState, publicView: boolean): stri
         ? missingBlockingFields(state.intentDraft ?? {})
         : missingSearchFields(state.intentDraft ?? {})).join(", ")}.`;
     case "PRESENT_RESULTS": {
+      if (state.replenishmentNotice === "NO_MORE_RESULTS") return "No more matching restaurants found this time.";
+      if (state.replenishmentNotice === "INCOMPLETE") return "I couldn't finish looking for more restaurants. Your previous results are still here.";
+      if (state.replenishmentNotice === "STOPPED") return "Search stopped. Your previous results are still here.";
       const presented=new Set(state.presentedResults?.candidateIds??[]);
       const restaurants=state.candidates.filter(c=>presented.has(c.restaurant.id));
       return [`Found ${restaurants.length} restaurant${restaurants.length===1?"":"s"}.`,...restaurants.map(candidate=>{
@@ -916,16 +919,18 @@ export class PersistentRestaurantAgentApplication {
     if ((await this.runtime.listEvents(record.rootTaskId)).some(event => event.id === eventId)) return this.project(record);
     if (snapshot.domainState.pageQuestion && !snapshot.domainState.pageQuestion.result) throw new Error("Finish or cancel the current restaurant question first");
     if (snapshot.version !== input.expectedVersion) throw new StaleTaskVersionError(input.expectedVersion, snapshot.version);
-    const empty = snapshot.domainState.phase === "NO_VERIFIED_RESULT";
-    if (empty ? !canContinueRestaurantRead(snapshot.domainState, this.clock.now().toISOString()) : snapshot.domainState.phase !== "PRESENT_RESULTS") throw new Error("Another batch requires presented results or proven unread work");
+    const canRequest = (state: RestaurantTaskState) =>
+      state.phase === "NO_VERIFIED_RESULT" || state.replenishmentNotice
+        ? canContinueRestaurantRead(state, this.clock.now().toISOString())
+        : state.phase === "PRESENT_RESULTS";
+    if (!canRequest(snapshot.domainState)) throw new Error("Another batch requires presented results or proven unread work");
     const scope = (state: RestaurantTaskState) => JSON.stringify([
       state.phase, state.presentedResults?.candidateIds, state.selectionSession?.deliveredCandidateIds,
     ]);
     const originalScope = scope(snapshot.domainState);
     return this.withPreparingRead(record.rootTaskId, async () => {
       const validated = await this.cancelAndRecheck(record, input, priorActive, "A new result batch superseded the earlier read for this Case.",
-        state => scope(state) === originalScope
-          && (state.phase !== "NO_VERIFIED_RESULT" || canContinueRestaurantRead(state, this.clock.now().toISOString())));
+        state => scope(state) === originalScope && canRequest(state));
       if (!validated) return this.project(record);
       if (validated.domainState.pageQuestion && !validated.domainState.pageQuestion.result) throw new Error("Finish or cancel the current restaurant question first");
       const delivered = validated.domainState.selectionSession?.deliveredCandidateIds ?? validated.domainState.presentedResults?.candidateIds ?? [];
@@ -1265,12 +1270,13 @@ export class PersistentRestaurantAgentApplication {
   }
 
   private pilotReadSummary(view: RestaurantCaseView, googleRequests?: RestaurantReadExecutionMetadata["googleRequests"]): PilotProperties {
-    const delivered = view.restaurant.presentedCandidateIds ?? [];
+    const restored = !!view.restaurant.readStatus.replenishmentNotice;
+    const delivered = restored ? [] : view.restaurant.presentedCandidateIds ?? [];
     return {
       ...(view.restaurant.intentDraft?.target?.goal ? {goal:view.restaurant.intentDraft.target.goal} : {}),
       outcomePhase:view.case.phase,deliveredCount:delivered.length,
       availableCount:delivered.filter(id => view.restaurant.availability[id]?.length).length,
-      ...(this.pilotPresentationStats?.(view) ?? {handoffReadyCount:0,photoCount:0}),
+      ...(!restored && this.pilotPresentationStats?.(view) || {handoffReadyCount:0,photoCount:0}),
       googleRequests:googleRequests ?? {total:0,namedPlaceResolution:0,discovery:0,placeDetails:0,reverseAddressObservation:0},
     };
   }
@@ -1609,15 +1615,18 @@ export class PersistentRestaurantAgentApplication {
     if (["PRESENT_RESULTS", "NO_VERIFIED_RESULT", "FAILED", "OUTCOME_UNKNOWN", "BOOKED_VERIFIED"].includes(snapshot.domainState.phase)) return;
     if (snapshot.version < handle.startedVersion) return;
     const reason = !this.redactProviderErrors && error instanceof Error ? error.message : "The read service could not complete this investigation";
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+    const reasonCode: RestaurantFailureCode = isRestaurantFailureCode(code) ? code : "AGENT_LOOP_EXECUTION_FAILURE";
     const id = this.createId("event:restaurant-agent-runtime");
     try {
       await this.runtime.dispatch({
         id,
         taskId: snapshot.id,
-        event: { type: "AGENT_LOOP_TERMINATED", termination: "EXECUTION_FAILURE", reason },
+        event: { type: "AGENT_LOOP_TERMINATED", termination: "EXECUTION_FAILURE", reason, reasonCode },
         occurredAt: this.clock.now().toISOString(),
         trace: { schemaVersion: "1", runId: snapshot.runId, correlationId: id, actor: "SYSTEM" },
       }, snapshot.version);
+      this.readQuota?.observeUnexpectedFailure(reasonCode);
     } catch (dispatchError) {
       if (!(dispatchError instanceof StaleTaskVersionError)) throw dispatchError;
     }
@@ -1627,8 +1636,11 @@ export class PersistentRestaurantAgentApplication {
     const view = projected ?? await this.project(record);
     this.readQuota?.phase(record.rootTaskId,view.restaurant.progress.stage);
     const readRunId = view.restaurant.sourceReadContext?.runId;
-    if (view.restaurant.readyCandidateIds.length > 0) this.readQuota?.markFirstCard(record.rootTaskId, readRunId);
-    if (view.case.phase === "PRESENT_RESULTS" && (view.restaurant.presentedCandidateIds?.length ?? 0) > 0) {
+    if (!view.restaurant.readStatus.replenishmentNotice && view.restaurant.readyCandidateIds.length > 0) {
+      this.readQuota?.markFirstCard(record.rootTaskId, readRunId);
+    }
+    if (view.case.phase === "PRESENT_RESULTS" && !view.restaurant.readStatus.replenishmentNotice
+      && (view.restaurant.presentedCandidateIds?.length ?? 0) > 0) {
       this.readQuota?.markBatchPresented(record.rootTaskId, readRunId);
     }
     await Promise.all([...this.updateListeners].map(async (listener) => {

@@ -435,7 +435,7 @@ describe("PostgresTaskRuntime with PGlite", () => {
       await store.append({...step,id:"trajectory-context-later",stepNumber:2,
         stepOutcome:"REJECTED",actionValidation:{status:"REJECTED",code:"CANDIDATE_UNKNOWN",reason:"Test rejection"}});
       assert.deepEqual(await store.listRecentSummaries(step.taskId,1),[{
-        stepNumber:2,stepOutcome:"REJECTED",observation:{type:"DISCOVERY",detail:"0 candidates discovered"},
+        stepNumber:2,stateVersionBefore:step.stateVersionBefore,stepOutcome:"REJECTED",observation:{type:"DISCOVERY",detail:"0 candidates discovered"},
         actionValidation:{status:"REJECTED"},
       }]);
       assert.deepEqual((await store.listRecentSummaries(step.taskId)).map(summary=>summary.stepNumber),[1,2]);

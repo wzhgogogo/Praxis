@@ -1,3 +1,4 @@
+import { restaurantIntentPatchHasChanges } from "../domains/restaurant/semantic-compiler.js";
 import { StaleTaskVersionError } from "../core/task-runtime/errors.js";
 import type { RestaurantPageAnswer } from "../domains/restaurant/page-question.js";
 import type { RestaurantAgentAction } from "../domains/restaurant/agent-action.js";
@@ -299,7 +300,14 @@ export class RestaurantAgentLoopCoordinator {
       }
       return current;
     };
-    const recentExecutionHistory: Array<{ type: string; detail: string }> = priorSteps.slice(-12).map((step) => ({
+    // Event-list position is the committed state version (versions start at 1).
+    // Keep global step ordering but supply the model only this investigation.
+    const events = priorSteps.length ? await this.runtime.listEvents(taskId) : [];
+    const investigationStart = events.slice(0, initial.version).findLastIndex(({ event }) =>
+      event.type === "FAILED_READ_RETRY_REQUESTED"
+      || event.type === "SEMANTIC_PROPOSAL_COMPILED" && restaurantIntentPatchHasChanges(event.patch)) + 1;
+    const recentExecutionHistory: Array<{ type: string; detail: string }> = priorSteps
+      .filter(step => step.stateVersionBefore >= investigationStart).slice(-12).map((step) => ({
       type: step.stepOutcome,
       detail: step.stepOutcome === "EXECUTION_FAILURE"
         ? step.observation?.type ?? "Provider read failed"

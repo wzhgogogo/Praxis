@@ -648,13 +648,15 @@ test("Round11/14 UI: qualified prior outlets return in Find more, then exhaustio
     const next = await host.application.getCase(userId, view.case.caseId);
     assert.deepEqual(next.restaurant.presentedCandidateIds, prior);
     await requestNextBatch(page);
-    await page.locator("#empty-state").waitFor();
+    await page.locator("#replenishment-notice").waitFor();
     const exhausted = await host.application.getCase(userId, view.case.caseId);
-    assert.equal(exhausted.restaurant.readStatus.kind, "NO_QUALIFIED_RESULTS");
+    assert.equal(exhausted.restaurant.readStatus.replenishmentNotice, "NO_MORE_RESULTS");
+    assert.deepEqual(exhausted.restaurant.presentedCandidateIds, prior);
     assert.equal(exhausted.restaurant.revisionDiff?.added.length, 3, "the archived revision difference remains authoritative");
     assert.equal(await page.locator("#added-count").isVisible(), false);
     await page.reload();
-    await page.locator("#empty-state").waitFor();
+    await page.locator("#replenishment-notice").waitFor();
+    await page.locator("#candidate-panel").waitFor();
     assert.equal(await page.locator("#revision-changes").isVisible(), false);
     await screenshot(page, "round14-exhausted-revision");
   });
@@ -1330,12 +1332,11 @@ for(const action of ["next","Back","Saved","Find more"] as const)test("Round16 U
   if(action==="Saved"){await other.locator("#saved").click();await other.locator("#saved-back").click();}
   if(action==="Find more"){
    await other.locator("#next").click();await other.locator("#next").click();await other.locator("#next").click();
-   await other.locator("#find-more").click();await other.locator("#empty-state").waitFor();
+   await other.locator("#find-more").click();await other.locator("#replenishment-notice").waitFor();
   }
   await page.reload();
-  if(action==="Find more"){
-   await page.locator("#empty-state").waitFor();assert.equal(await page.locator("#handoff").isVisible(),false);assert.equal(await page.locator("#choose").isVisible(),false);
-  }else{
+  if(action==="Find more")await page.locator("#replenishment-notice").waitFor();
+  {
    await page.locator("#candidate-panel").waitFor();assert.equal(await page.locator("#choose").isDisabled(),true);
    assert.equal(await page.locator('.slot-time[aria-pressed="true"]').count(),0);
    await page.locator("#choose").dispatchEvent("click");assert.equal(await page.locator("#handoff").isVisible(),false);

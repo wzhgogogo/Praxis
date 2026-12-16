@@ -771,6 +771,8 @@ export interface VerifiedReservation {
   partySize: number;
 }
 
+export type RestaurantReplenishmentNotice = "NO_MORE_RESULTS" | "INCOMPLETE" | "STOPPED";
+
 export interface RestaurantTaskState {
   schemaVersion: "25";
   phase: RestaurantPhase;
@@ -804,6 +806,7 @@ export interface RestaurantTaskState {
   readEndWindow?: { openedAt: string; deadlineAt: string; reason: "MODEL_CALL" | "DELIVERY_TIME" };
   readEvidence: RestaurantReadEvidence[];
   searchRevision: number;
+  replenishmentNotice?: RestaurantReplenishmentNotice;
   /** Increments only when the user changes authoritative semantics. */
   investigationRevision?: number;
   pageQuestion?: RestaurantPageQuestionState;

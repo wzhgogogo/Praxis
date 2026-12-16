@@ -737,3 +737,33 @@ test("Patch A Chromium explains a location resolved outside Japan once in the em
     assert.equal(host.providerCalls.length,0);
   } finally { await context.close(); await host.close(); }
 });
+
+for (const size of sizes) test("Patch B " + size.name + " retains the booking card after an empty Find more", {timeout:25_000}, async () => {
+  const host = await startWorkspaceFixture({emptyNextBatch:true});
+  const browser = await fixtureBrowser();
+  const context = await browser.newContext({baseURL:host.baseUrl,viewport:size});
+  try {
+    const page = await context.newPage();
+    await start(page,host,"Dinner for 2",1);
+    const name = await page.locator("#restaurant-name").innerText();
+    await page.locator("#next").click();
+    const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/another-batch"));
+    await page.locator("#find-more").click();
+    assert.equal((await response).status(),200);
+    await page.getByText("No more matching restaurants found this time.",{exact:true}).waitFor({timeout:5_000});
+    assert.equal(await page.locator("#empty-state").isVisible(),false);
+    await page.locator("#next").click();
+    assert.equal(await page.locator("#find-more").isVisible(),false);
+    await page.locator("#batch-back").click();
+    assert.equal(await page.locator("#restaurant-name").innerText(),name);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),true);
+    const notice = await page.locator("#replenishment-notice").boundingBox();
+    const composer = await page.locator("#composer").boundingBox();
+    assert.ok(notice && composer && notice.y >= 0 && notice.y + notice.height < composer.y);
+    await capture(page,size.name+"-patch-b-empty-next-batch");
+    await page.getByRole("button",{name:"Let's book",exact:true}).click();
+    await page.locator("#handoff").waitFor({state:"visible"});
+    assert.equal(await page.locator("#handoff-name").innerText(),name);
+    assert.equal(host.searches.length,2);
+  } finally { await context.close(); await host.close(); }
+});

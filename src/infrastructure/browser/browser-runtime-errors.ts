@@ -1,4 +1,4 @@
-import type { BrowserReadNetworkObservation } from "./browser-runtime.js";
+import type { BrowserEngine, BrowserReadNetworkObservation } from "./browser-runtime.js";
 
 export type BrowserActionabilityIssue =
   | "POINTER_OBSTRUCTED" | "NOT_VISIBLE" | "NOT_ENABLED" | "NOT_STABLE" | "DETACHED" | "OUTSIDE_VIEWPORT";
@@ -147,4 +147,33 @@ export class BrowserRuntimeError extends Error {
     super(message);
     this.name = "BrowserRuntimeError";
   }
+}
+
+const openFailureReasons = ["CF_429", "CF_401", "CF_403", "CF_HTTP_ERROR", "CONNECT_TIMEOUT", "UNKNOWN",
+  "WORKER_INIT_TIMEOUT", "WORKER_INIT_FAILED", "WS_DISCONNECTED", "CONTEXT_INIT_FAILED", "CONTEXT_INIT_TIMEOUT", "PAGE_INIT_FAILED", "PAGE_INIT_TIMEOUT"] as const;
+export type BrowserOpenFailureReason = typeof openFailureReasons[number];
+export type BrowserOpenFailure = { engine: BrowserEngine; reason: BrowserOpenFailureReason };
+
+export function checkedBrowserOpenFailure(value: unknown): BrowserOpenFailure | undefined {
+  if (!value || typeof value !== "object" || !("engine" in value) || !("reason" in value)) return;
+  const { engine, reason } = value;
+  if ((engine !== "CHROMIUM" && engine !== "KITESURF") || !openFailureReasons.some(code => code === reason)) return;
+  return { engine, reason: reason as BrowserOpenFailureReason };
+}
+
+export class BrowserSessionOpenError extends BrowserRuntimeError {
+  constructor(readonly openFailure: BrowserOpenFailure, code: BrowserRuntimeFailureCode = "BROWSER_RUNTIME_FAILED") {
+    super(code, "Remote browser initialization failed");
+  }
+}
+
+export function classifyBrowserOpenFailure(error: unknown, phase: "CONNECT" | "CONTEXT_INIT" | "PAGE_INIT"): BrowserOpenFailureReason {
+  const { message, name } = errorFields(error);
+  const text = typeof message === "string" ? message.split(/\r?\n/, 1)[0] ?? "" : "";
+  const status = text.match(/(?:unexpected server response|status code|HTTP(?:\/[\d.]+)?|WebSocket error: wss?:\/\/\S+)[\s:]+([45]\d\d)\b/i)?.[1];
+  if (status === "401" || status === "403" || status === "429") return `CF_${status}`;
+  if (status) return "CF_HTTP_ERROR";
+  if (name === "TimeoutError" || /tim(?:e|ed)\s*out|timeout/i.test(text)) return `${phase}_TIMEOUT`;
+  if (/socket hang up|websocket error|disconnected|ECONNRESET|closed/i.test(text)) return "WS_DISCONNECTED";
+  return phase === "CONNECT" ? "UNKNOWN" : `${phase}_FAILED`;
 }

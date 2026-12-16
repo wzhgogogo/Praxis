@@ -2875,6 +2875,15 @@ test("READ_FINISHED stores browser attempt durations and bounded detail counts f
           await executor.closeAll();
           await assert.rejects(failedOpen.acquire(scope.signal,scope.source,scope.stage),{code:"BROWSER_TIMEOUT"});
           const diagnostic = events[0]!;
+          for (const reason of ["CF_429", "PAGE_INIT_FAILED"] as const) {
+            quota.observeSource({...diagnostic,event:"SESSION_OPEN_FAILED",openFailure:{engine:"CHROMIUM",reason},
+              operationTiming:{name:"SESSION_OPEN",durationMs:7},
+              lifecycle:{...diagnostic.lifecycle,outcome:"FAILED",failureCode:"BROWSER_RUNTIME_FAILED"}});
+          }
+          quota.observeSource({...diagnostic,event:"SESSION_OPEN_CANCELLED",
+            operationTiming:{name:"SESSION_OPEN_CANCELLED",durationMs:4},
+            lifecycle:{...diagnostic.lifecycle,outcome:"ABANDONED",reason:"PARENT_ABORTED",failureCode:"BROWSER_ABORTED"}});
+
           quota.observeSource({...diagnostic,event:"REJECTED",detail:`MODEL_WIRE_REJECTED:${sensitive}`,url:sensitive});
           for (const label of actionLabels) quota.observeSource({...diagnostic,event:"REJECTED",detail:`${label}:${sensitive}`});
           const submitTiming={name:"SUBMIT_PUBLIC_QUERY" as const,durationMs:5};
@@ -2894,7 +2903,10 @@ test("READ_FINISHED stores browser attempt durations and bounded detail counts f
         "SELECT stage, props FROM pilot_analytics_events WHERE case_id=$1 AND event_type='READ_FINISHED'",[view.case.caseId]);
       const refreshed = rows.rows.find(row=>row.stage === "REFRESH")?.props;
       assert.deepEqual(refreshed?.browserOps,{
-        SESSION_OPEN:{count:2,totalMs:31,maxMs:19,failed:1},
+        SESSION_OPEN:{count:4,totalMs:45,maxMs:19,failed:3},
+        SESSION_OPEN_CANCELLED:{count:1,totalMs:4,maxMs:4,failed:0},
+        SESSION_OPEN_FAILURES:{CHROMIUM:{CF_429:1,PAGE_INIT_FAILED:1}},
+        SOURCE_QUEUE:{count:2,totalMs:0,maxMs:0,failed:0},
         NAVIGATE:{count:1,totalMs:8,maxMs:8,failed:0},
         SNAPSHOT:{count:1,totalMs:3,maxMs:3,failed:0},
         OBSERVE_CONTROLS:{count:2,totalMs:38,maxMs:27,failed:1},
@@ -2911,9 +2923,19 @@ test("READ_FINISHED stores browser attempt durations and bounded detail counts f
       assert.ok(question);
       assert.equal(Object.hasOwn(question.props,"browserOps"),false);
       const health = await database.query(
-        "SELECT props->>'source' AS source, props->>'failure_code' AS failure FROM pilot_analytics_events WHERE case_id=$1 AND event_type='SOURCE_READ_HEALTH' AND props->>'failure_code'='BROWSER_TIMEOUT'",
+        `SELECT props->>'source' AS source, props->>'failure_code' AS failure,
+                props->>'browser_operation' AS operation, props->>'session_open_reason' AS reason, props->'is_429' AS is_429
+           FROM pilot_analytics_events WHERE case_id=$1 AND event_type='SOURCE_READ_HEALTH'
+            AND props->>'failure_code' IN ('BROWSER_TIMEOUT', 'BROWSER_RUNTIME_FAILED', 'BROWSER_ABORTED')
+           ORDER BY failure, operation NULLS FIRST, reason`,
         [view.case.caseId]);
-      assert.deepEqual(health.rows,[{source:"TABLECHECK",failure:"BROWSER_TIMEOUT"}]);
+      assert.deepEqual(health.rows,[
+        {source:"TABLECHECK",failure:"BROWSER_ABORTED",operation:"SESSION_OPEN_CANCELLED",reason:null,is_429:false},
+        {source:"TABLECHECK",failure:"BROWSER_RUNTIME_FAILED",operation:"SESSION_OPEN",reason:"CF_429",is_429:true},
+        {source:"TABLECHECK",failure:"BROWSER_RUNTIME_FAILED",operation:"SESSION_OPEN",reason:"PAGE_INIT_FAILED",is_429:false},
+        {source:"TABLECHECK",failure:"BROWSER_TIMEOUT",operation:null,reason:null,is_429:false},
+        {source:"TABLECHECK",failure:"BROWSER_TIMEOUT",operation:"SESSION_OPEN",reason:null,is_429:false},
+      ]);
     } finally { await running.close(); }
   });
 });

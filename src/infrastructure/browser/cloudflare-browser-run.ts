@@ -1,5 +1,5 @@
 import type {BrowserEngine,BrowserEngineMode,BrowserRuntime,BrowserSession,BrowserReadNetworkPolicy} from './browser-runtime.js';
-import {BrowserRuntimeError} from './browser-runtime-errors.js';
+import {BrowserRuntimeError,BrowserSessionOpenError,classifyBrowserOpenFailure} from './browser-runtime-errors.js';
 import {IsolatedCloudflareSession} from './cloudflare-session-proxy.js';
 export interface CloudflareBrowserRunConfig {
  accountId:string;apiToken:string;engineMode?:BrowserEngineMode;connectTimeoutMs?:number;
@@ -40,11 +40,12 @@ export class CloudflareBrowserRun implements BrowserRuntime {
 
   protected openEngine(engine: BrowserEngine, input: Parameters<BrowserRuntime['openSession']>[0]): Promise<BrowserSession> {
     return IsolatedCloudflareSession.open({endpoint:this.connectionEndpoint(engine),apiToken:this.config.apiToken,engine,
-      timeoutMs:this.connectTimeoutMs,...(input.networkPolicy?{networkPolicy:input.networkPolicy}:{})},input.signal,input.recordResponse,input.onResponseHeaders);
+      timeoutMs:this.connectTimeoutMs,...(input.networkPolicy?{networkPolicy:input.networkPolicy}:{})},input.signal,input.recordResponse,input.onResponseHeaders,input.creationSignal);
   }
 
   async openSession(input: Parameters<BrowserRuntime['openSession']>[0]): Promise<BrowserSession> {
-    if (input.signal.aborted) throw new BrowserRuntimeError("BROWSER_ABORTED", "Browser session creation was aborted");
+    const openingSignal = input.creationSignal ? AbortSignal.any([input.signal, input.creationSignal]) : input.signal;
+    if (openingSignal.aborted) throw new BrowserRuntimeError("BROWSER_ABORTED", "Browser session creation was aborted");
     // routeFromHAR is a local Playwright capability.  A remote CDP session
     // cannot promise that a missing replay entry stays off the remote network,
     // so reject instead of silently opening a live Cloudflare page.
@@ -52,16 +53,20 @@ export class CloudflareBrowserRun implements BrowserRuntime {
       throw new BrowserRuntimeError("BROWSER_RUNTIME_UNAVAILABLE", "Cloudflare Browser Run does not support isolated HAR replay");
     }
     const mode = input.engineMode ?? this.mode;
-    let lastError: unknown;
+    let lastFailure: BrowserSessionOpenError | undefined;
     for (const engine of candidateEngines(mode)) {
       try {
-        const session = await this.openEngine(engine,input);
-        return session;
+        const session = await this.openEngine(engine, input);
+        if (!openingSignal.aborted) return session;
+        await session.close();
+        throw new BrowserRuntimeError("BROWSER_ABORTED", "Browser session creation was aborted");
       } catch (error) {
-        lastError = error;
-        if (!fallbackEligible(error) || engine === "CHROMIUM" || mode !== "AUTO") break;
+        if (openingSignal.aborted || !fallbackEligible(error)) throw new BrowserRuntimeError("BROWSER_ABORTED", "Browser session creation was aborted");
+        lastFailure = error instanceof BrowserSessionOpenError ? error
+          : new BrowserSessionOpenError({ engine, reason: classifyBrowserOpenFailure(error, "CONNECT") });
+        if (engine === "CHROMIUM" || mode !== "AUTO") break;
       }
     }
-    throw new BrowserRuntimeError("BROWSER_RUNTIME_FAILED", "Cloudflare Browser Run could not open a browser session", lastError);
+    throw new BrowserRuntimeError("BROWSER_RUNTIME_FAILED", "Cloudflare Browser Run could not open a browser session", lastFailure);
   }
 }
