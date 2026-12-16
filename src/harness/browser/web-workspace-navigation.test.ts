@@ -16,7 +16,7 @@ async function noOverflow(page: Page) {
 async function caseHeader(page: Page) {
   assert.equal(await page.locator('.workspace-head').locator(':scope > *').count(), 1);
   assert.equal(await page.locator('.workspace-head > #case-title').count(), 1);
-  assert.equal(await page.locator('.workspace-conditions > #request-conditions + #saved').count(), 1);
+  assert.equal(await page.locator('.workspace-conditions > #request-conditions + #share-control + #saved').count(), 1);
   if (await page.locator('#saved-panel').isVisible() || await page.locator('#handoff').isVisible()) { assert.equal(await page.locator('.workspace-conditions').isVisible(), false);assert.equal(await page.locator('#workspace-composer').isVisible(), false);await noOverflow(page);return; }
   const title = await page.locator('#case-title').boundingBox(), chips = await page.locator('#request-conditions').boundingBox(), saved = await page.locator('#saved').boundingBox();
   assert.ok(title && chips && saved);

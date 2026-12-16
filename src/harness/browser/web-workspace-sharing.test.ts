@@ -46,7 +46,8 @@ for (const viewport of [{width:390,height:844},{width:1280,height:900}]) {
         const rect=element.getBoundingClientRect();
         const share=document.querySelector("#share")!.getBoundingClientRect();
         const saved=document.querySelector("#saved")!.getBoundingClientRect();
-        return rect.left>=0 && rect.right<=innerWidth && rect.bottom<innerHeight && rect.top>=share.bottom && saved.right<=share.left
+        return rect.left>=0 && rect.right<=innerWidth && rect.bottom<innerHeight && rect.top>=share.bottom && share.right<=saved.left
+          && Math.abs(saved.right-document.querySelector(".workspace-conditions")!.getBoundingClientRect().right)<1
           && document.documentElement.scrollWidth<=innerWidth;
       });
       assert.ok(geometry);

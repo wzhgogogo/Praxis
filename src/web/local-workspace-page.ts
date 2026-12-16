@@ -64,7 +64,7 @@ SOFTWARE.
 <header id="topbar"><button id="menu" aria-label="My plans" aria-expanded="false" aria-controls="plans">${SIDEBAR_ICON}</button><a href="#" id="brand" class="brand" aria-label="Keenway home">Keenway<span class="cursor"></span></a><button id="new-case">New plan <span aria-hidden="true">+</span></button></header>
 <div id="backdrop" hidden></div><aside id="plans" aria-label="My plans"><div id="plans-brand"><button id="collapse-plans" aria-label="Collapse sidebar" aria-controls="plans">${SIDEBAR_ICON}</button></div><div id="plans-heading"><h2>My plans</h2></div><nav id="case-list"></nav><details id="profile"><summary><span id="profile-avatar" aria-hidden="true">P</span><span id="profile-label">Profile</span></summary><p id="profile-name" hidden></p><button id="logout">Sign out</button></details></aside>
 <main><section id="home"><h1>What do you want to plan?</h1><div id="home-composer"></div></section>
-<section id="case-workspace" hidden><div id="topbar-sentinel" aria-hidden="true"></div><div id="reconnecting" role="status" hidden>Reconnecting…</div><div class="workspace-head"><h1 id="case-title"></h1></div><div class="workspace-conditions"><div id="request-conditions" aria-label="Plan conditions"></div><button id="saved" aria-label="Saved"><svg class="saved-icon" aria-hidden="true" viewBox="5 3 14 18"><path d="M6 4h12v17l-6-4-6 4z"/></svg><span>Saved</span><span id="saved-count">0</span></button>
+<section id="case-workspace" hidden><div id="topbar-sentinel" aria-hidden="true"></div><div id="reconnecting" role="status" hidden>Reconnecting…</div><div class="workspace-head"><h1 id="case-title"></h1></div><div class="workspace-conditions"><div id="request-conditions" aria-label="Plan conditions"></div>
 <div id="share-control" hidden><button id="share" type="button" aria-expanded="false" aria-controls="share-panel">Share</button>
 <div id="share-panel" hidden role="group" aria-label="Share results">
 <p>Anyone with the link can view these results.</p>
@@ -74,7 +74,7 @@ SOFTWARE.
 <input id="share-manual" aria-label="Share link" readonly hidden>
 <a id="share-external" target="_blank" rel="noopener noreferrer" hidden></a>
 <span id="share-status" role="status"></span>
-</div></div></div>
+</div></div><button id="saved" aria-label="Saved"><svg class="saved-icon" aria-hidden="true" viewBox="5 3 14 18"><path d="M6 4h12v17l-6-4-6 4z"/></svg><span>Saved</span><span id="saved-count">0</span></button></div>
 <p id="understanding-error" role="status" hidden>Couldn't read that. Try rephrasing?</p>
 <p id="scope-notice" class="muted" role="status" hidden></p>
 <section id="progress" aria-label="Search progress" hidden><div id="stages"></div><button id="stop">Stop</button></section>
