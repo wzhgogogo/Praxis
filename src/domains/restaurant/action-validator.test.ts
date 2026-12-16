@@ -1088,3 +1088,17 @@ test("Find more in an automatic alternative area removes only that round's disco
   assert.equal(projectRestaurantAgentContext(next, now).legalActions.search, true);
   assert.equal(validateRestaurantAction(next, { type: "END_READ" }, now).status, "REJECTED");
 });
+
+test("A plain open availability target asks for the missing date and time without searching", () => {
+  const draft = applyRestaurantIntentPatch(undefined, {
+    schemaVersion: "3", target: { goal: "AVAILABILITY", query: "dinner", selectionScope: "OPEN_ENDED" },
+    area: { query: "Shinjuku" }, partySize: 2,
+  });
+  const state = { ...incompleteState, intentDraft: draft };
+  assert.deepEqual(projectRestaurantAgentContext(state, now).missingBlockingFields, ["date", "timeWindow"]);
+  assert.equal(projectRestaurantAgentContext(state, now).legalActions.search, false);
+  assert.equal(validateRestaurantAction(state, { type: "SEARCH_RESTAURANTS" }, now).status, "REJECTED");
+  const withFacts = { ...state, intentDraft: { ...draft, target: { ...draft.target!, independentFactRequest: true as const } } };
+  assert.equal(projectRestaurantAgentContext(withFacts, now).legalActions.search, true);
+  assert.equal(validateRestaurantAction(withFacts, { type: "SEARCH_RESTAURANTS" }, now).status, "ALLOWED");
+});

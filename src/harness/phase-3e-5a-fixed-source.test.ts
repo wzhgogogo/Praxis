@@ -2,26 +2,26 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import type { ModelGateway } from "../../../core/model/contracts.js";
-import type { RestaurantAgentContext } from "../../../domains/restaurant/agent-context.js";
-import { prepareBookingHandoff } from "../../../domains/restaurant/booking-handoff.js";
+import type { ModelGateway } from "../core/model/contracts.js";
+import type { RestaurantAgentContext } from "../domains/restaurant/agent-context.js";
+import { prepareBookingHandoff } from "../domains/restaurant/booking-handoff.js";
 import {
   restaurantAvailabilityRequestFingerprint,
   type RestaurantCriterion, type RestaurantReadEvidence, type RestaurantSearchRequest,
-} from "../../../domains/restaurant/contracts.js";
-import { completeRestaurantIntent } from "../../../domains/restaurant/intent-state.js";
-import { restaurantReadyCandidateIds } from "../../../domains/restaurant/read-assessment.js";
-import { groundTableCheckAvailability } from "../../../domains/restaurant/read-grounding.js";
-import type { RestaurantSemanticFact } from "../../../domains/restaurant/semantic-proposal.js";
-import { response, strictAction } from "../../../harness/restaurant-read-test-fixtures.js";
-import { ModelRestaurantFactJudgment } from "../../../integrations/restaurant-facts/model-fact-judgment.js";
-import { createLiveReadAssembly } from "../../../integrations/restaurant-search/live-read-assembly.js";
-import { googlePlacesDiscoveryPack } from "../../../integrations/restaurant-search/source-packs.js";
-import { GooglePlacesClient } from "../../../integrations/google/google-places-client.js";
-import { LIVE_READ_DEBUG_INVESTIGATION_BUDGET } from "../../../application/live-read-investigation-budget.js";
-import { createHybridReadComposition } from "./hybrid-read-composition.js";
+} from "../domains/restaurant/contracts.js";
+import { completeRestaurantIntent } from "../domains/restaurant/intent-state.js";
+import { restaurantReadyCandidateIds } from "../domains/restaurant/read-assessment.js";
+import { groundTableCheckAvailability } from "../domains/restaurant/read-grounding.js";
+import type { RestaurantSemanticFact } from "../domains/restaurant/semantic-proposal.js";
+import { response, strictAction } from "./restaurant-read-test-fixtures.js";
+import { ModelRestaurantFactJudgment } from "../integrations/restaurant-facts/model-fact-judgment.js";
+import { createLiveReadAssembly } from "../integrations/restaurant-search/live-read-assembly.js";
+import { googlePlacesDiscoveryPack } from "../integrations/restaurant-search/source-packs.js";
+import { GooglePlacesClient } from "../integrations/google/google-places-client.js";
+import { LIVE_READ_DEBUG_INVESTIGATION_BUDGET } from "../application/live-read-investigation-budget.js";
+import { createHybridReadComposition } from "../eval/restaurant/agent-loop/hybrid-read-composition.js";
 
-const input = JSON.parse(await readFile(new URL("./cases/phase-3e-5a-fixed-source-inputs.json", import.meta.url), "utf8")) as {
+const input = JSON.parse(await readFile(new URL("../eval/restaurant/agent-loop/cases/phase-3e-5a-fixed-source-inputs.json", import.meta.url), "utf8")) as {
   referenceTime: string; timezone: "Asia/Tokyo"; messages: Record<string, string>;
 };
 const clock = { now: () => new Date(input.referenceTime) };
@@ -34,6 +34,7 @@ interface Outlet {
   primaryType: string;
   quote: string;
   categories?: string[];
+  unknownScope?: "OTHER";
   judgments?: Record<string, "SUPPORTED" | "CONFLICT" | "UNKNOWN">;
 }
 interface Case {
@@ -62,12 +63,22 @@ const cases: Case[] = [
   { id: "U030", topic: "ramen", area: "Kyoto", keyword: "ramen", criteria: [positive("ramen"), negative("chains"), positive("near Pontocho Alley", "SOFT")],
     providers: { Kyoto: [{ name: "Known Chain", primaryType: "ramen_restaurant", quote: "One of our franchise chain's ramen outlets.",
       judgments: { ramen: "SUPPORTED", chains: "CONFLICT" } },
-    { name: "Unknown Ownership", primaryType: "ramen_restaurant", quote: "Ramen restaurant featuring house-made broth.", judgments: { ramen: "SUPPORTED", chains: "UNKNOWN" } }] }, expected: ["Unknown Ownership"], prohibited: ["Known Chain"] },
+    { name: "Unknown Ownership", primaryType: "ramen_restaurant", quote: "Ramen restaurant featuring house-made broth.", judgments: { ramen: "SUPPORTED", chains: "UNKNOWN" } },
+    { name: "Other Unknown", primaryType: "ramen_restaurant", quote: "We serve ramen with seasonal vegetables.",
+      judgments: { ramen: "SUPPORTED", chains: "UNKNOWN" }, unknownScope: "OTHER" },
+    { name: "Independent Ramen", primaryType: "ramen_restaurant", quote: "We are a single independently owned ramen restaurant with no branches.",
+      judgments: { ramen: "SUPPORTED", chains: "SUPPORTED" } }] },
+    expected: ["Unknown Ownership", "Independent Ramen"], prohibited: ["Known Chain", "Other Unknown"] },
   { id: "U089", topic: "yakitori", area: "Tokyo", keyword: "焼鳥", criteria: [positive("yakitori à la carte skewers"), negative("mandatory set course")],
     providers: { Tokyo: [{ name: "Skewer Kitchen", primaryType: "yakitori_restaurant", quote: "焼鳥は単品、1本から自由にご注文・追加できます。コースは任意です。",
       judgments: { "yakitori à la carte skewers": "SUPPORTED", "mandatory set course": "SUPPORTED" } },
     { name: "Course Only", primaryType: "yakitori_restaurant", quote: "Set course is mandatory. Add-on skewers may be ordered after a course.",
-      judgments: { "yakitori à la carte skewers": "UNKNOWN", "mandatory set course": "CONFLICT" } }] }, expected: ["Skewer Kitchen"], prohibited: ["Course Only"] },
+      judgments: { "yakitori à la carte skewers": "UNKNOWN", "mandatory set course": "CONFLICT" } },
+    { name: "Course Add-ons", primaryType: "yakitori_restaurant", quote: "Individual skewers can be added after ordering the set course.",
+      judgments: { "yakitori à la carte skewers": "UNKNOWN", "mandatory set course": "UNKNOWN" } },
+    { name: "Skewer Price List", primaryType: "yakitori_restaurant", quote: "Chicken skewer ¥350. Shishito skewer ¥250.",
+      judgments: { "yakitori à la carte skewers": "UNKNOWN", "mandatory set course": "UNKNOWN" } }] },
+    expected: ["Skewer Kitchen"], prohibited: ["Course Only", "Course Add-ons", "Skewer Price List"] },
   { id: "U117", topic: "memorable local dining", area: "Fukuoka", keyword: "mizutaki", criteria: [],
     providers: { Fukuoka: [{ name: "Fukuoka Dining", primaryType: "japanese_restaurant", quote: "We serve seasonal local meals." }] }, expected: ["Fukuoka Dining"] },
   { id: "U024", topic: "memorable dining", area: "Tokyo", criteria: [], count: 1,
@@ -98,9 +109,9 @@ for (const row of cases) test("3e-5a fixed-source Runner " + row.id, { timeout: 
   const message = messages[row.id]!;
   const facts: RestaurantSemanticFact[] = [
     { field: "TARGET", operation: "ASSERT", value: { kind: "TARGET", goal: row.booking ? "AVAILABILITY" : "RECOMMENDATION",
-      query: row.topic, selectionScope: "OPEN_ENDED", requestedResultCount: row.count ?? null,
+      query: row.topic, selectionScope: "OPEN_ENDED", ...(row.count === undefined ? {} : { requestedResultCount: row.count }),
       goalBasis: { type: row.booking ? "SPECIFIC_TIME_MEAL" : "JUDGMENT", reason: "Frozen fixture output.", quotes: [message] },
-      openSearch: { topic: row.topic, independentFactRequest: false, onlineBookingRequired: row.booking?.online ?? false, visitPeriod: row.period ?? "" } } },
+      ...(row.id !== "U117" && row.id !== "U024" ? { openSearch: { topic: row.topic, independentFactRequest: false, onlineBookingRequired: row.booking?.online ?? false, visitPeriod: row.period ?? "" } } : {}) } },
     { field: "AREA", operation: "ASSERT", value: { kind: "AREA", query: row.area, ...(row.alternatives ? { alternatives: row.alternatives } : {}) } },
     ...row.criteria.map(criterion => ({ field: "CRITERION", operation: "ASSERT", value: { kind: "CRITERION", ...criterion } } as const)),
   ];
@@ -123,7 +134,8 @@ for (const row of cases) test("3e-5a fixed-source Runner " + row.id, { timeout: 
       const evidence = value.observations.find((item: { evidenceId: string }) => item.evidenceId.startsWith("source-fact:"));
       const business = owner.get(evidence.evidenceId.slice("source-fact:".length))!;
       body = { sourceSelections: [], judgments: Object.entries(business.judgments ?? {}).map(([criterion, outcome]) => ({ criterion, outcome,
-        scope: criterion === "shellfish allergy" ? "SAFETY_ALLERGY" : criterion === "mandatory set course" ? "OTHER" : "RESTAURANT_CATEGORY_TYPE",
+        scope: criterion === "shellfish allergy" ? "SAFETY_ALLERGY" : criterion === "mandatory set course" ? "OTHER"
+          : outcome === "UNKNOWN" && business.unknownScope ? business.unknownScope : "RESTAURANT_CATEGORY_TYPE",
         evidenceIds: [evidence.evidenceId] })) };
     } else if (request.purpose === "restaurant_agent_decide") {
       const context: RestaurantAgentContext = JSON.parse(request.messages.find(m => m.role === "user")!.content).context;
@@ -259,7 +271,14 @@ for (const row of cases) test("3e-5a fixed-source Runner " + row.id, { timeout: 
     assert.equal(final.intentDraft?.target?.visitPeriod, "November");
     assert.deepEqual(final.intentDraft?.area?.alternatives, row.alternatives);
   }
-  if (row.id === "U030") assert.equal(final.presentedResults?.conditionStates[ids[0]!]?.find(c => c.text === "chains")?.status, "NOT_CHECKED");
+  if (row.id === "U030") {
+    assert.equal(final.presentedResults?.conditionStates[ids[0]!]?.find(c => c.text === "chains")?.status, "NOT_CHECKED");
+    assert.ok(final.readEvidence.some(e => e.candidateId === ids[1] && e.provider === "MODEL_JUDGMENT"
+      && Array.isArray(e.claims.verifiedNegativeCriteria) && e.claims.verifiedNegativeCriteria.includes("chains")));
+  }
+  if (row.id === "U089") {
+    assert.equal(final.presentedResults?.conditionStates[ids[0]!]?.find(c => c.text === "yakitori à la carte skewers")?.status, "MET");
+  }
   if (row.id === "shellfish") assert.equal(final.presentedResults?.conditionStates[ids[0]!]?.find(c => c.text === "shellfish allergy")?.requiresRestaurantConfirmation, true);
   if (process.env.KEENWAY_PHASE_5A_REPORT === "1") console.log(JSON.stringify({
     id: row.id, message, draft: final.intentDraft, searchRequests, requestsToGoogle, everPresentable: [...everPresentable], factualReads, providerCalls, sourceQuotes: Object.fromEntries(sourceQuotes),

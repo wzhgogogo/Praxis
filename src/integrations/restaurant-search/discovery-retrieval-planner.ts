@@ -22,10 +22,11 @@ export interface DiscoveryRetrievalInput {
 export interface DiscoveryRetrievalPlanner {
   decide(input: DiscoveryRetrievalInput): Promise<DiscoveryRetrievalSelection>;
 }
-/** Stored drafts that predate the separate topic retain their existing initial discovery behavior. */
+/** Initial open-ended retrieval can use either the structured topic or the authoritative query. */
 export async function initialDiscoveryRetrieval(planner: DiscoveryRetrievalPlanner, input: DiscoveryRetrievalInput): Promise<DiscoveryRetrievalSelection> {
-  if (!input.intent.target?.topic && !positiveDiscoveryCriteria(input.intent).some(criterion => criterion.strength === "HARD")) {
-    return { accepted: true, reason: "General retrieval for a legacy draft without a core topic." };
+  const openQuery = input.intent.target?.selectionScope === "OPEN_ENDED" && input.intent.target.query.trim();
+  if (!openQuery && !input.intent.target?.topic && !positiveDiscoveryCriteria(input.intent).some(criterion => criterion.strength === "HARD")) {
+    return { accepted: true, reason: "General retrieval without an open-ended query or positive HARD criterion." };
   }
   return planner.decide(input);
 }

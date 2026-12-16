@@ -43,7 +43,7 @@ export const RESTAURANT_SEMANTIC_OPERATIONS = [
 export type RestaurantSemanticOperation = (typeof RESTAURANT_SEMANTIC_OPERATIONS)[number];
 
 export type RestaurantSemanticValue =
-  | { kind: "TARGET"; goal: RestaurantReadGoal; query: string; goalBasis: RestaurantGoalBasis; selectionScope?: RestaurantSelectionScope; requestedResultCount?: number | null; openSearch?: { topic: string; independentFactRequest: boolean; onlineBookingRequired: boolean; visitPeriod: string } }
+  | { kind: "TARGET"; goal: RestaurantReadGoal; query: string; goalBasis: RestaurantGoalBasis; selectionScope?: RestaurantSelectionScope | null; requestedResultCount?: number | null; openSearch?: { topic: string; independentFactRequest: boolean; onlineBookingRequired: boolean; visitPeriod: string } }
   // Explicit calendar/clock values are copied from the user. Relative terms
   // remain semantic directives; the compiler materializes them against its
   // trusted Tokyo reference time.
@@ -56,7 +56,7 @@ export type RestaurantSemanticValue =
   | { kind: "TIME_WINDOW"; daypart: "AFTERNOON"; relativeDay: "TODAY"; raw: string }
   | { kind: "TIME_WINDOW"; relativeOffsetMinutes: number; raw: string }
   | { kind: "PARTY_SIZE"; value: number; source?: RestaurantPartySizeSource }
-  | { kind: "AREA"; query: string; alternatives?: string[]; unresolvedLandmark?: true }
+  | { kind: "AREA"; query: string; alternatives?: string[]; unresolvedLandmark?: boolean }
   | { kind: "BUDGET_PER_PERSON"; max: number; currency: "JPY" }
   | ({ kind: "CRITERION" } & RestaurantCriterion);
 
@@ -130,31 +130,18 @@ function valueSchema(field: RestaurantSemanticField): Record<string, unknown> {
   const kind = { type: "string", enum: [field] };
   switch (field) {
     case "TARGET":
-      // The strict transport does not support minLength. The local Domain
-      // validator below remains authoritative for non-blank strings.
-      {
-        const target = {
-          kind, goal: { type: "string", enum: ["RECOMMENDATION", "AVAILABILITY"] }, query: { type: "string" },
-          goalBasis: strictObject({
-            type: { type: "string", enum: RESTAURANT_GOAL_BASIS_TYPES },
-            reason: { type: "string" }, quotes: { type: "array", items: { type: "string" } },
-          }),
-        };
-        return { anyOf: [
-          strictObject(target),
-          strictObject({ ...target, selectionScope: { type: "string", enum: ["OPEN_ENDED", "SPECIFIC_OUTLET"] } }),
-          strictObject({ ...target, selectionScope: { type: "string", enum: ["OPEN_ENDED"] }, requestedResultCount: { type: "integer", minimum: 1, maximum: 10 } }),
-          strictObject({ ...target, selectionScope: { type: "string", enum: ["OPEN_ENDED", "SPECIFIC_OUTLET"] },
-            requestedResultCount: { anyOf: [{ type: "integer", minimum: 1, maximum: 10 }, { type: "null" }] },
-            openSearch: strictObject({ topic: { type: "string" }, independentFactRequest: { type: "boolean" }, onlineBookingRequired: { type: "boolean" }, visitPeriod: { type: "string" } }),
-          }),
-        ] };
-      }
-    case "AREA": {
-      const area = { kind, query: { type: "string" } };
-      return { anyOf: [strictObject(area), strictObject({ ...area, alternatives: { type: "array", items: { type: "string" } } }),
-        strictObject({ ...area, unresolvedLandmark: { type: "boolean", enum: [true] } })] };
-    }
+      return strictObject({
+        kind, goal: { type: "string", enum: ["RECOMMENDATION", "AVAILABILITY"] }, query: { type: "string" },
+        goalBasis: strictObject({ type: { type: "string", enum: RESTAURANT_GOAL_BASIS_TYPES }, reason: { type: "string" },
+          quotes: { type: "array", items: { type: "string" } } }),
+        selectionScope: { anyOf: [{ type: "string", enum: ["OPEN_ENDED", "SPECIFIC_OUTLET"] }, { type: "null" }] },
+        requestedResultCount: { anyOf: [{ type: "integer", minimum: 1, maximum: 10 }, { type: "null" }] },
+        openSearch: strictObject({ topic: { type: "string" }, visitPeriod: { type: "string" },
+          independentFactRequest: { type: "boolean" }, onlineBookingRequired: { type: "boolean" } }),
+      });
+    case "AREA":
+      return strictObject({ kind, query: { type: "string" }, alternatives: { type: "array", items: { type: "string" } },
+        unresolvedLandmark: { type: "boolean" } });
     case "DATE":
       return { anyOf: [
         strictObject({ kind, value: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" }, raw: { type: "string" } }),
@@ -247,20 +234,20 @@ function valueMatchesField(field: RestaurantSemanticField, value: unknown): bool
       const { goal, query, goalBasis, selectionScope, requestedResultCount, openSearch } = value;
       return hasOnlyKeys(value, ["kind", "goal", "query", "goalBasis", "selectionScope", "requestedResultCount", "openSearch"])
         && (goal === "RECOMMENDATION" || goal === "AVAILABILITY") && isNonBlankString(query) && isGoalBasis(goalBasis)
-        && (selectionScope === undefined || selectionScope === "OPEN_ENDED" || selectionScope === "SPECIFIC_OUTLET")
+        && (selectionScope === undefined || (selectionScope === null && openSearch !== undefined) || selectionScope === "OPEN_ENDED" || selectionScope === "SPECIFIC_OUTLET")
         && (requestedResultCount === undefined || (requestedResultCount === null && openSearch !== undefined)
           || (selectionScope === "OPEN_ENDED" && Number.isSafeInteger(requestedResultCount) && (requestedResultCount as number) >= 1 && (requestedResultCount as number) <= 10))
         && (openSearch === undefined || isRecord(openSearch)
           && hasOnlyKeys(openSearch, ["topic", "independentFactRequest", "onlineBookingRequired", "visitPeriod"])
           && isNonBlankString(openSearch.topic) && typeof openSearch.independentFactRequest === "boolean"
           && typeof openSearch.onlineBookingRequired === "boolean" && typeof openSearch.visitPeriod === "string"
-          && (selectionScope === "OPEN_ENDED" || selectionScope === "SPECIFIC_OUTLET"));
+          && (selectionScope === null || selectionScope === "OPEN_ENDED" || selectionScope === "SPECIFIC_OUTLET"));
     }
     case "AREA":
       return hasOnlyKeys(value, ["kind", "query", "alternatives", "unresolvedLandmark"]) && isNonBlankString(value.query)
-        && (value.alternatives === undefined || Array.isArray(value.alternatives) && value.alternatives.length > 0
-          && value.alternatives.length <= 9 && value.alternatives.every(isNonBlankString) && value.unresolvedLandmark === undefined)
-        && (value.unresolvedLandmark === undefined || value.unresolvedLandmark === true);
+        && (value.alternatives === undefined || Array.isArray(value.alternatives)
+          && value.alternatives.length <= 9 && value.alternatives.every(isNonBlankString) && (!value.alternatives.length || value.unresolvedLandmark !== true))
+        && (value.unresolvedLandmark === undefined || typeof value.unresolvedLandmark === "boolean");
     case "DATE":
       return (hasOnlyKeys(value, ["kind", "value", "raw"]) && isDate(value.value) && isNonBlankString(value.raw)) ||
         (hasOnlyKeys(value, ["kind", "relativeDay", "raw"]) && (value.relativeDay === "TODAY" || value.relativeDay === "TOMORROW") && isNonBlankString(value.raw)) ||

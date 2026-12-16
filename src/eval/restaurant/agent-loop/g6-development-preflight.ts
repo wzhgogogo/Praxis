@@ -22,7 +22,7 @@ import { createLiveReadAssembly } from "../../../integrations/restaurant-search/
 import { googlePlacesDiscoveryPack } from "../../../integrations/restaurant-search/source-packs.js";
 import { GooglePlacesClient } from "../../../integrations/google/google-places-client.js";
 import { FakeClock } from "../../../harness/fake-clock.js";
-import { strictAction } from "../../../harness/restaurant-read-test-fixtures.js";
+import { scriptedRetrieval, strictAction } from "../../../harness/restaurant-read-test-fixtures.js";
 import { localFixture } from "../../../harness/browser/browser-read-test-fixtures.js";
 
 class LocalDatabase implements SqlDatabase {
@@ -78,7 +78,8 @@ export async function runG6DevelopmentPreflight(output: string, path: "P1" | "P2
         : turn !== "INITIAL" ? path === "P2" ? [target,date,time] : [target]
         : recommendation ? [target,area] : path === "P3" ? [target,time,party,area] : [target,date,time,party,area];
       body = {schemaVersion:"4",facts};
-    } else if (request.purpose === "restaurant_source_facts") body = {selections:[]};
+    } else if (request.purpose === "restaurant_discovery_retrieval") body = JSON.parse(scriptedRetrieval(request)!.outputText);
+    else if (request.purpose === "restaurant_source_facts") body = {selections:[]};
     else if (request.purpose === "restaurant_party_size_supplement") body = {status:"UNKNOWN",partySize:0};
     else if (request.purpose === "browser_read_decide") body = {action:"COMPLETE",targetRef:"",authoritativeField:"NONE",requestedState:"NONE",reason:"Constructed public page is fully readable."};
     else if (request.purpose === "restaurant_page_question") {

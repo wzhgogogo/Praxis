@@ -53,7 +53,7 @@ function determinedReadConclusion(state: RestaurantTaskState, context: Restauran
   if (draft?.area?.unresolvedLandmark) {
     return { type: "ASK_USER", relatedFields: ["area"], question: "What's the name or address of that place, or its nearest station?" };
   }
-  if (draft?.target?.goal === "AVAILABILITY" && !draft.target.independentFactRequest && (draft.target.requireCompleteVisit || draft.target.topic) && missing.length
+  if (draft?.target?.goal === "AVAILABILITY" && !draft.target.independentFactRequest && (draft.target.selectionScope === "OPEN_ENDED" || draft.target.requireCompleteVisit) && missing.length
     && !(draft.area?.query === "nearby" && !draft.area.coordinates)) {
     return { type: "ASK_USER", relatedFields: missing, question: missing.length === 1 && missing[0] === "partySize"
       ? "How many guests?" : "What " + missing.map(field => ({ area: "area", date: "date", timeWindow: "time", partySize: "party size" })[field]).join(", ") + " should I use?" };

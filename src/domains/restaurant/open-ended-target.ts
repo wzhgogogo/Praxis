@@ -42,12 +42,32 @@ function removePhrase(query: string, pattern: string, joiners = false): string {
 export function maintainOpenEndedTargetQuery(
   current: RestaurantIntentDraft | undefined, next: RestaurantIntentDraft, patch: RestaurantIntentPatch,
 ): void {
-  if (next.target?.selectionScope === "OPEN_ENDED" && next.target.topic) {
-    const { topic } = next.target;
-    const qualifiers = next.criteria.filter(criterion => criterion.polarity === "POSITIVE"
-      && !(" " + normalize(topic) + " ").includes(" " + normalize(criterion.text) + " ")).map(criterion => criterion.text);
-    next.target.query = [topic, ...qualifiers, ...(next.area?.query ? ["in " + next.area.query] : [])].join(" ");
-    return;
+  if (next.target?.selectionScope === "OPEN_ENDED") {
+    const inherited = !Object.hasOwn(patch, "target");
+    // Older requests lack a separate topic. A literal leading retained HARD
+    // term provides one without trying to recover grammar from the old sentence.
+    const legacyQuery = normalize(current?.target?.query ?? "");
+    const legacyTopic = inherited && patch.removeCriteria?.length
+      ? next.criteria.find(item => item.polarity === "POSITIVE" && item.strength === "HARD"
+        && (legacyQuery === normalize(item.text) || legacyQuery.startsWith(normalize(item.text) + " ")
+          || legacyQuery.startsWith(normalize(item.text) + ",")))?.text
+      : undefined;
+    let topic = next.target.topic ?? legacyTopic;
+    if (topic) {
+      const topicKey = normalize(topic);
+      const positives = next.criteria.filter(item => item.polarity === "POSITIVE");
+      const priorTopicWasCriterion = inherited && current?.criteria.some(item => item.polarity === "POSITIVE" && normalize(item.text) === topicKey);
+      if (priorTopicWasCriterion && !positives.some(item => normalize(item.text) === topicKey)
+        || next.criteria.some(item => item.polarity === "NEGATIVE" && normalize(item.text) === topicKey)) {
+        topic = "restaurant";
+      }
+      const summaryTopic = " " + normalize(topic) + " ";
+      const qualifiers = positives.filter(item => !summaryTopic.includes(" " + normalize(item.text) + " "))
+        .map(item => item.text);
+      const summary = topic === "restaurant" && qualifiers.length ? qualifiers : [topic, ...qualifiers];
+      next.target = { ...next.target, topic, query: [...summary, ...(next.area?.query ? ["in " + next.area.query] : [])].join(" ") };
+      return;
+    }
   }
   if (Object.hasOwn(patch, "target") || !current?.target || next.target?.selectionScope !== "OPEN_ENDED") return;
   if (!["area", "removeCriteria", "replaceCriteria", "addCriteria"].some(key => Object.hasOwn(patch, key))) return;

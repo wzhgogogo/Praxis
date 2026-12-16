@@ -2427,7 +2427,9 @@ for (const mobile of [false, true]) {
         assert.deepEqual(host.providerCalls, []);
         if (recommendationFixture === "chain-unknown") {
           assert.equal(current.restaurant.conditionStates?.[id]?.find(c => c.text === "chains")?.status, "NOT_CHECKED");
-          await page.locator("#delivery-conditions").getByText("Unverified", { exact: true }).waitFor();
+          await page.locator("#request-conditions").getByRole("button", { name: "No chains", exact: true }).waitFor();
+          const condition = page.locator("#delivery-conditions .condition-row").filter({ hasText: "No chains" });
+          await condition.getByText("Unverified", { exact: true }).waitFor();
         }
         await page.reload();
         await page.waitForFunction(() => document.querySelector("#card-counter")?.textContent === "1 of 1");

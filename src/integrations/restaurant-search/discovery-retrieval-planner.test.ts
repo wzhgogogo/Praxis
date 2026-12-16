@@ -60,3 +60,30 @@ test('GENERAL requires a supplied observed reference and old output fields have 
  choice={...choice,generalRef:general.url};
  assert.equal((await planner.decide({...input,observation})).rejectionReason,'UNOBSERVED_GENERAL_LIST');
 });
+
+test("planner receives the edited topic and plans an open query even before a topic exists", async () => {
+  const requests: ModelRequest[] = [];
+  const planner = new ModelDiscoveryRetrievalPlanner({ complete: async request => {
+    requests.push(request);
+    return { invocationId: "general", provider: "FIXTURE", model: "script", finishReason: "STOP", latencyMs: 0,
+      outputText: JSON.stringify({ choice: "GENERAL", keyword: "", criterionRef: "", generalRef: "", categoryUrl: "", reason: "Open search" }) };
+  } });
+  const { initialDiscoveryRetrieval } = await import("./discovery-retrieval-planner.js");
+  const { applyRestaurantIntentPatch, completeRestaurantSearchIntent } = await import("../../domains/restaurant/intent-state.js");
+  const legacy = applyRestaurantIntentPatch(undefined, { schemaVersion: "3", area: { query: "Fixture District" },
+    target: { goal: "RECOMMENDATION", query: "one memorable meal", selectionScope: "OPEN_ENDED" } });
+  await initialDiscoveryRetrieval(planner, { ...input, intent: completeRestaurantSearchIntent(legacy)! });
+  assert.equal(JSON.parse(requests.at(-1)!.messages.at(-1)!.content).topic, "one memorable meal");
+
+  const original = { ...legacy, target: { ...legacy.target!, query: "yakiniku", topic: "yakiniku" },
+    criteria: [{ text: "yakiniku", polarity: "POSITIVE", strength: "HARD" }] } as const;
+  const edited = applyRestaurantIntentPatch({ ...original, criteria: [...original.criteria] }, {
+    schemaVersion: "3", removeCriteria: [...original.criteria],
+    addCriteria: [{ text: "sushi", polarity: "POSITIVE", strength: "HARD" }],
+  });
+  await initialDiscoveryRetrieval(planner, { ...input, intent: completeRestaurantSearchIntent(edited)! });
+  const actual = JSON.parse(requests.at(-1)!.messages.at(-1)!.content);
+  assert.equal(actual.topic, "restaurant");
+  assert.deepEqual(actual.positiveCriteria.map((item: { text: string }) => item.text), ["sushi"]);
+  assert.doesNotMatch(JSON.stringify(actual), /yakiniku/);
+});

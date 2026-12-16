@@ -44,7 +44,7 @@ export function missingSearchFields(input: {
 /** Pure table requests should clarify the visit before spending the discovery budget. */
 export function restaurantDiscoveryMissingFields(draft: RestaurantIntentDraft | undefined): RestaurantBlockingField[] {
   if (draft?.target?.goal === "AVAILABILITY" && !draft.target.independentFactRequest) {
-    const visit = draft.target.requireCompleteVisit || draft.target.topic ? missingBlockingFields(draft)
+    const visit = draft.target.selectionScope === "OPEN_ENDED" || draft.target.requireCompleteVisit ? missingBlockingFields(draft)
       : draft.partySize ? [] : ["partySize" as const];
     return [...new Set([...missingSearchFields(draft), ...visit])];
   }

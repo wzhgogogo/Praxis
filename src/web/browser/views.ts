@@ -97,11 +97,15 @@ const safetyNotice = 'Limited info online — please check with the restaurant b
 const needsRestaurantConfirmation = (condition: Condition) =>
   condition.requiresRestaurantConfirmation === true && condition.status === 'NOT_CHECKED';
 
+function conditionLabel({ text, polarity }: Pick<Condition, 'text' | 'polarity'>) {
+  return polarity === 'NEGATIVE' ? 'No ' + text : text;
+}
+
 export function conditionRow(item: Condition) {
   const warning = needsRestaurantConfirmation(item);
   const row = element('div', undefined, 'condition-row');
   const status = warning ? 'Not verified' : { MET: 'Confirmed', NOT_MET: 'Not a match', NOT_CHECKED: 'Unverified' }[item.status];
-  row.append(element('span', displayTitle(item.text), 'condition-name'), document.createTextNode(' '),
+  row.append(element('span', displayTitle(conditionLabel(item)), 'condition-name'), document.createTextNode(' '),
     element('span', status, 'condition-status' + (warning ? ' safety-status' : item.status === 'MET' ? ' confirmed' : '')));
   if (!warning) return row;
   const condition = element('div');
@@ -257,7 +261,7 @@ export function renderConditions(){
   if(draft.timeWindow)parts.push([draft.timeWindow.earliest+(draft.timeWindow.latest!==draft.timeWindow.earliest?'–'+draft.timeWindow.latest:''),false,'time',draft.timeWindow]);
   if(draft.partySize)parts.push([draft.partySize+' guests',draft.partySizeSource==='INFERRED_CLOSED_PARTY','guests',draft.partySize]);
   if(draft.budgetPerPerson)parts.push([money(draft.budgetPerPerson.max)+' per guest',false,'text',undefined,'BUDGET_PER_PERSON']);
-  for(const criterion of draft.criteria||[])parts.push([criterion.text,false,'text',undefined,{text:criterion.text,polarity:criterion.polarity}]);
+  for(const criterion of draft.criteria||[])parts.push([conditionLabel(criterion),false,'text',undefined,{text:criterion.text,polarity:criterion.polarity}]);
   if(state.conditionEditor&&state.conditionEditor.caseId===requireView().case.caseId)return;
   const signature=JSON.stringify([requireView().case.caseId,parts]);if($('request-conditions').dataset.signature===signature)return;
   $('request-conditions').dataset.signature=signature;state.conditionEditor=null;
@@ -353,7 +357,7 @@ export function renderHandoff(){
     $('departure').href=h.url;text('verification-hint',h.verificationHint==='Check date and guests'?'Check date and guests on the website':h.verificationHint||'');
   }
   const safety = (requireView().restaurant.conditionStates?.[c.restaurant.id] ?? [])
-    .filter(needsRestaurantConfirmation).map(item => displayTitle(item.text));
+    .filter(needsRestaurantConfirmation).map(item => displayTitle(conditionLabel(item)));
   const signature=JSON.stringify([c.restaurant.id,h||null,price||null,safety]);
   if(signature!==state.handoffKey){
     state.handoffKey=signature;

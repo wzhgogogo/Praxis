@@ -36,12 +36,16 @@ function reversesDiscoveryRestriction(keyword: string, intent: RestaurantSearchI
   return intent.criteria.some(item => {
     const text = item.text.normalize("NFKC").trim();
     const medical = medicalMarker.test(text);
-    const freeOf = text.match(/^(.+?)[ -]free$/iu);
+    const freeOf = text.match(/^(?:(?:strictly|completely)\s+)?(.+?)[ -]free\b/iu);
     const restricted = item.polarity === "NEGATIVE" || medical || avoidancePrefix.test(text) || freeOf;
-    if (!restricted || (freeOf && categoryLabel(keyword) === categoryLabel(text))) return false;
+    if (!restricted) return false;
     const subject = (freeOf?.[1] ?? text).replace(/^(?:allergic to|allergy to|intolerant to|intolerance to)\s+/iu, "")
       .replace(avoidancePrefix, "").replace(medicalMarker, "").trim();
-    return subject.split("/").map(categoryLabel).some(label => label && query.includes(" " + label + " "));
+    return subject.split("/").map(categoryLabel).some(label => {
+      if (!label) return false;
+      const unrestricted = freeOf ? query.replace(" " + label + " free ", " ") : query;
+      return unrestricted.includes(" " + label + " ");
+    });
   });
 }
 

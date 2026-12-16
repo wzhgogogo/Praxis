@@ -1,3 +1,4 @@
+import { scriptedRetrieval } from "../../harness/restaurant-read-test-fixtures.js";
 import {fixtureGetSession} from "../../harness/fixtures/observed-get-session.js";
 import {scriptedBrowserObservation} from "../../harness/fixtures/restaurant-observation-model.js";
 import assert from "node:assert/strict";
@@ -247,7 +248,7 @@ if(options.namedWithoutArea){
       body=selected.length?{status:"ANSWERED",answer:isCard?"Card required":both?"The English page charges 100% and the Japanese page charges 50% for same-day cancellations.":selected[0].quote===japaneseQuote?japaneseAnswer:cancellationAnswer,
         citations:selected.slice(0,3),sensitiveCategory:"NONE",sourceConflict:both}
         :{status:"NOT_STATED",answer:null,citations:[],sensitiveCategory:"NONE",sourceConflict:false};
-    }else if(request.purpose==="restaurant_discovery_retrieval")body={choice:"KEYWORD",keyword:"kushikatsu",criterionRef:"criterion:0",generalRef:"",categoryUrl:"",reason:"The explicit HARD criterion supplies this retrieval word; retrieval does not qualify the outlet."};
+    }else if(request.purpose==="restaurant_discovery_retrieval")body=JSON.parse(scriptedRetrieval(request)!.outputText);
     else if(request.purpose==="fixture_budget_work")body={};
     else if(request.purpose==="restaurant_source_facts")body={selections:[]};
     else if(request.purpose==="browser_read_decide")body=JSON.parse(scriptedBrowserObservation(request)!.outputText);

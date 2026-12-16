@@ -79,3 +79,31 @@ for(const suffix of ['にある','周辺の','付近の'])test(`Round24 B4 area 
  const next=applyRestaurantIntentPatch({...draft,target:{...draft.target!,query:'銀座'+suffix+'寿司店 東銀座駅近く'},area:{query:'銀座'}},{schemaVersion:'3',area:{query:'渋谷'}});
  assert.doesNotMatch(next.target!.query.replace('東銀座駅',''),/銀座/);assert.match(next.target!.query,/寿司店.*渋谷/);assert.match(next.target!.query,/東銀座駅/);assert.ok(!next.target!.query.startsWith(suffix));
 });
+
+test("Structured open-ended edits derive their topic from current criteria", () => {
+  const barbecue = { ...omakase, text: "yakiniku" };
+  const sushi = { ...barbecue, text: "sushi" };
+  const current = { ...draft, criteria: [barbecue], partySize: 2,
+    target: { ...draft.target!, topic: "yakiniku", query: "yakiniku in Ginza" } };
+  for (const [addCriteria, expected] of [[[], "restaurant in Ginza"], [[sushi], "sushi in Ginza"],
+    [[{ ...barbecue, polarity: "NEGATIVE" as const }], "restaurant in Ginza"]] as const) {
+    const changed = applyRestaurantIntentPatch(current, { schemaVersion: "3", partySize: 3, removeCriteria: [barbecue], addCriteria: [...addCriteria] });
+    assert.equal(changed.target?.topic, "restaurant");
+    assert.equal(changed.target?.query, expected);
+    assert.equal(changed.partySize, 3);
+  }
+  const retained = applyRestaurantIntentPatch(current, { schemaVersion: "3", partySize: 3 });
+  assert.equal(retained.target?.topic, "yakiniku");
+  assert.equal(retained.target?.query, "yakiniku in Ginza");
+});
+
+test("Deleting a preference from a legacy draft keeps its explicitly retained core topic", () => {
+  const cuisine = { ...omakase, text: "authentic local izakaya" };
+  const gem = { ...omakase, text: "hidden gem", strength: "SOFT" as const };
+  const original = { ...draft, criteria: [cuisine, gem], area: { query: "Shinjuku" },
+    target: { ...draft.target!, query: "authentic local izakaya, preferably a hidden gem in Shinjuku" } };
+  const revised = applyRestaurantIntentPatch(original, { schemaVersion: "3", removeCriteria: [gem] });
+  assert.equal(revised.target?.topic, cuisine.text);
+  assert.equal(revised.target?.query, "authentic local izakaya in Shinjuku");
+  assert.deepEqual(revised.criteria, [cuisine]);
+});
