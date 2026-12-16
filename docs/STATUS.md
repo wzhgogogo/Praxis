@@ -1,19 +1,23 @@
 # Praxis 当前状态
 
 - Status: Accepted
-- Last updated: 2026-12-10
-- 当前发布基线为 Phase 3e-4.1。发布代码 `8cc21c3f9` 已合入 `main`，冻结源码为 `787c28078`。实际运行的 `KEENWAY_APP_SHA` 与上线时的 `origin/main` 见[生产发布归档](../.eval-artifacts/local/phase-3e-4-1-release-20261210/release.json)。
+- Last updated: 2026-12-16
+- 当前发布基线为 Keenway 结果分享与 OG 预览。此前生产版为 Phase 3e-4.2 Patch B（`271099911`）。本次验收通过版本 `be9477743`，冻结源码 `05fe8839d`。部署 SHA、Worker 流量、容器及线上探测结果以[本次生产发布归档](../.eval-artifacts/local/share-og-release-20261216/release.json)为准。
 - 阅读入口：[文档索引](INDEX.md) · [路线图](roadmap.md) · [用户流程](product/USER-FLOWS.md)
 
 ## 交付范围
 
-在 Phase 3c 餐厅工作区上集成 Keenway 的 Cloudflare Worker、单协调 Durable Object 和 APAC `basic` 容器，使用启用 Migration 0013 RLS 的东京 Supabase Postgres。PILOT 支持 Google OAuth、Resend 邮箱验证码、服务端 Turnstile 核验及脱敏错误码日志。读取受账号与平台配额、来源限流约束。Browser Run 通过远端 CDP 批量采集页面观察，在导航暂停前采集原生表单凭证。[部署说明](architecture/CLOUDFLARE-DEPLOYMENT.md) · [内测账号运维](architecture/PILOT-ACCOUNTS.md)
+在 Phase 3c 餐厅工作区上集成 Keenway 的 Cloudflare Worker、单协调 Durable Object 和 APAC `basic` 容器，使用启用 RLS 的东京 Supabase Postgres。PILOT 支持 Google OAuth、Resend 邮箱验证码、服务端 Turnstile 核验及脱敏错误码日志。读取受账号与平台配额、来源限流约束。Browser Run 通过远端 CDP 批量采集页面观察，在导航暂停前采集原生表单凭证。[部署说明](architecture/CLOUDFLARE-DEPLOYMENT.md) · [内测账号运维](architecture/PILOT-ACCOUNTS.md)
 
 工作区保留计划恢复、条件编辑、收藏、About 与相册、来源问答和取消读取。用户从卡片进入经服务端核验的来源，自行提交预约，返回后可选自报。[B1 合同](decisions/0049-source-bound-b1-booking-handoff.md)
+
+结果分享使用 Migration `0014-pilot-shared-results` 新增的 RLS 表。用户可以在工作区生成整批结果的只读快照，复制链接或分享到 X 和 Reddit。持有链接的人可匿名访问 `/s/:token` 和专属 `/s/:token/og.png`，查看时不会重新查位。公开页注明核实时间，实时空位以来源为准。首页、隐私页和指南使用默认 OG 图。
 
 ## 验收证据
 
 ### Offline / Fixture / 录制回归
+
+结果分享版本通过默认单测 2,143 项、Chromium 609 项、G6 160 项及语义夹具 15 项。手机和桌面视觉与交互均获验收。[验收记录](history/TEST-LOG.md#keenway-share-release-20261216)
 
 本地 `main` 合入 3d 分支后执行六项门禁。`check:worktree`（`sparse: true`）、`typecheck`、`arch:check`（禁止依赖 0）和 `build` 通过，`npm test` 2,035/2,035，`test:browser:fixture` Chromium 638/638（G2 5/5，其余 633/633）及 G6 160/160。六项退出码均为 0，测试零失败、零跳过、零取消。 [全量门禁](history/TEST-LOG.md#phase-3d-closeout-20261201)
 

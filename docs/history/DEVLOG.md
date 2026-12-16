@@ -447,3 +447,9 @@ Find more 保留上一批，实际交付新结果时才换批。补搜穷尽、�
 ## 2026-12-16 · Share 和 Saved 透明按钮
 
 工作区右侧按钮恢复透明底，鼠标悬停时显示浅色反馈。两个 18px 图标之间留 12px，收藏图标或计数与卡片右边缘对齐。触屏热区高 44px，两侧各分得按钮间隙的 1px。沿用原有圆角 SVG，未改弹窗、标题或公开页。[验收](TEST-LOG.md#keenway-share-transparent-20261216)
+
+<a id="keenway-share-release-20261216"></a>
+
+## 2026-12-16 · Keenway 分享与 OG 发布收口
+
+`be9477743` 已通过双端视觉与交互验收，批准合入、推送与部署。与 `05fe8839d` 的差异仅为文档。最终 [Web 视觉规范](../product/VISUAL-DIRECTION.md) 采用默认透明、悬停反馈的 18px 图标。分享弹窗保留 Copy link、X、Reddit。新增表 `pilot_shared_results` 由启动迁移 0014 建立并开启 RLS。[验收](TEST-LOG.md#keenway-share-release-20261216)

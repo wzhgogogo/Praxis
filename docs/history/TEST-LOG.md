@@ -1416,3 +1416,9 @@ Chromium 校验 Share 和 Saved 的图标尺寸、线宽及右对齐。390×844 
 工作树、类型、架构、构建和 `git diff --check 6275f9dcd HEAD` 均通过。默认单测 2,143/2,143，Chromium 609/609（含 G2 5/5），G6 160/160，语义夹具 15/15。
 
 [门禁及实测日志](../../.eval-artifacts/local/feat-share-og-20261216/transparent-actions-6275f9dcd/05fe8839d/) · [手机对照](../../.eval-artifacts/local/feat-share-og-20261216/transparent-actions-6275f9dcd/05fe8839d/controls-390.png) · [桌面对照及悬停](../../.eval-artifacts/local/feat-share-og-20261216/transparent-actions-6275f9dcd/05fe8839d/controls-1280.png)
+
+<a id="keenway-share-release-20261216"></a>
+
+## 2026-12-16 · Keenway 分享与 OG 发布核对
+
+批准版本 `be9477743`，生产基线 `271099911`。源码与[最终离线门禁](#keenway-share-transparent-20261216)的 `05fe8839d` 一致。核对 `/s/:token`、专属 OG、未命中分享及默认 OG 的[匿名 HTTP 回归](../../src/server/shared-results.test.ts)。上线前生产 `/healthz` 和 `/readyz` 均为 200。生产核验结果单列在[发布记录](../../.eval-artifacts/local/share-og-release-20261216/release.json)与[分享探测记录](../../.eval-artifacts/local/share-og-release-20261216/share-smoke.json)。
