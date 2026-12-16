@@ -1363,3 +1363,28 @@ Chromium 使用 390px 和 1280px，验证打开关闭菜单不创建链接、复
 同一冻结源码八项离线门禁全部通过。工作树检查、类型检查、架构检查、构建、`git diff --check 271099911 HEAD`、默认测试 2,143/2,143、Chromium 609/609（含 G2 5/5）与 G6 160/160、语义夹具 15/15。真实供应商与外站调用为 0。未测试平台发布或爬虫预览。[门禁汇总](../../.eval-artifacts/local/feat-share-og-20261216/dialog-followup/frozen-bb9ca73beacdb932b46c1bdd46bc9a19851474b3/gates.tsv) · [定向日志](../../.eval-artifacts/local/feat-share-og-20261216/dialog-followup/ui-targeted.log)
 
 [手机弹窗](../../.eval-artifacts/local/feat-share-og-20261216/dialog-followup/share-menu-390.png) · [桌面弹窗](../../.eval-artifacts/local/feat-share-og-20261216/dialog-followup/share-menu-1280.png) · [手机公开页](../../.eval-artifacts/local/feat-share-og-20261216/dialog-followup/share-public-390.png) · [桌面公开页](../../.eval-artifacts/local/feat-share-og-20261216/dialog-followup/share-public-1280.png) · [手动复制](../../.eval-artifacts/local/feat-share-og-20261216/dialog-followup/share-copy-390.png) · [复制成功](../../.eval-artifacts/local/feat-share-og-20261216/dialog-followup/share-copy-1280.png)
+
+<a id="keenway-share-visual-polish-20261216"></a>
+
+## 2026-12-16 · Share 视觉收口离线验收
+
+基线 `472b1eed0`，冻结源码 `0dc041dd097dc66523b1e683e5d611b0f5f00fe1`。全部命令使用原 Share 分支的干净工作树。覆盖实际 PILOT 工作区和匿名 SSR 模板，Chromium 用本机四店夹具、PGlite 与拦截后的 X、Reddit 响应。真实供应商及外站请求为 0。
+
+| 门禁 | 结果 | 退出码 | 耗时 |
+| --- | --- | ---: | ---: |
+| `npm run check:worktree` | 通过，非 cone 稀疏工作树 | 0 | 0s |
+| `npm run typecheck` | 通过 | 0 | 1s |
+| `npm run arch:check` | 通过 | 0 | 0s |
+| `npm run build` | 通过 | 0 | 1s |
+| `git diff --check 472b1eed0 HEAD` | 通过 | 0 | 0s |
+| `npm test` | 2,143/2,143 | 0 | 74s |
+| `npm run test:browser:fixture` | Chromium 609/609（含 G2 5/5），G6 160/160 | 0 | 439s |
+| `npm run eval:restaurant:semantic:fixture` | 15/15 | 0 | 0s |
+
+Chromium 校验 Share 和 Saved 的图标尺寸、线宽及右对齐。390×844 触摸视口下按钮独立命中，前三个条件可读，末项能滚动到完整显示，时段编辑仍可打开和关闭。1280×900 的共享弹窗分别与展开及收起的画布中心线重合，中心横坐标为 752px、640px，误差至多 1 CSS px。390px 居中于视口。覆盖遮罩关闭、关闭按钮、Esc 焦点恢复、剪贴板成功、手动全选、X/Reddit 参数及空操作不报分享。
+
+四店公开页的日期按日本时区显示，390px 四项条件在同一行，标题分为 “Restaurants in Tokyo” 和 “for 2 guests”。核实时间与提醒分行，时段无圆点，来源文字及箭头的上下中线误差至多 1 CSS px。既有匿名 HTTP 用例继续核对四店、通用医疗提示、OG 元信息、禁索引及 HEAD。两批截图使用的四店公开快照逐字节一致。此次视觉验收覆盖本机 Chromium，Safari、真实社交平台发布和爬虫预览未实测。
+
+首轮全量 Chromium 发现移动条件栏撑高 12px，造成加载进度下跳，并把 520px 高视口的图库手势起点移到输入框。保留真实 44px 操作区，恢复 32px 行占位后，原进度与图库测试通过。移动编辑态去掉条件栏尾部余量，原整行编辑器几何断言通过。Saved 双端回归改查图标、数字和无障碍名称。
+
+[门禁与原始日志](../../.eval-artifacts/local/feat-share-og-20261216/visual-polish-0dc041dd0/) · [24 张未经拼接的 Chromium 原图](../../.eval-artifacts/local/feat-share-og-20261216/visual-polish-0dc041dd0/review/) · [像素尺寸清单](../../.eval-artifacts/local/feat-share-og-20261216/visual-polish-0dc041dd0/review/screenshots.json)。截图含移动工作区、弹窗及手动复制状态，桌面两种侧栏状态及复制成功，均覆盖 Saved 0 与 1。公开页桌面与移动各一张整页。
