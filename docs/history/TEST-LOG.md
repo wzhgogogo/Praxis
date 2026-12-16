@@ -1323,3 +1323,53 @@ R06 的真实请求带 `parsedCount: 2`、Sushi 与 Ramen 分类、`current: nul
 [门禁日志](../../.eval-artifacts/local/phase-3e-4-2-patch-b-review-20261216/frozen-678da904da0a898a7755c0b15b1e9966eea3f199/gates.tsv) · [硬截止红](../../.eval-artifacts/local/phase-3e-4-2-patch-b-review-20261216/hard-deadline-red.log) · [硬截止与停止定向绿](../../.eval-artifacts/local/phase-3e-4-2-patch-b-review-20261216/hard-deadline-green.log) · [数据库遥测定向绿](../../.eval-artifacts/local/phase-3e-4-2-patch-b-review-20261216/browser-telemetry-targeted.log) · [Chromium 手机](../../.eval-artifacts/local/phase-3e-4-2-patch-b-review-20261216/mobile-patch-b-empty-next-batch.png) · [Chromium 桌面](../../.eval-artifacts/local/phase-3e-4-2-patch-b-review-20261216/desktop-patch-b-empty-next-batch.png)
 
 此前获授权的空白 Cloudflare 探针单列。Chromium 与 Kitesurf 各 3/3，仅建立隔离上下文、创建空白页并关闭会话。外站导航 0，剩余会话 0。生产故障归因仍待生产证据。[早前探针原件](../../.eval-artifacts/local/phase-3e-4-2-patch-b-20261216/cf-open-probe.json)
+
+<a id="phase-3e-5a-20261216"></a>
+
+## 2026-12-16 · Phase 3e-5a 冻结源码离线验收
+
+基线 `271099911`，冻结源码 `cbcf8dd622f44bcdfdb9168b1bbae31340808e7e`。八项门禁均在这个干净源码版本运行。本机 Chromium、Google HTTP transport 和模型回复使用离线夹具，真实 DeepSeek、Google、Cloudflare 和外站请求均为 0。未读取封存集。
+
+| 门禁 | 结果 | 退出码 | 墙钟耗时 |
+| --- | --- | ---: | ---: |
+| `npm run check:worktree` | 通过，非 cone 稀疏检出 | 0 | 1s |
+| `npm run typecheck` | 通过 | 0 | 2s |
+| `npm run arch:check` | 通过 | 0 | 1s |
+| `npm run build` | 通过 | 0 | 2s |
+| `git diff --check 271099911 HEAD` | 通过 | 0 | 0s |
+| `npm test` | 2,162/2,162 | 0 | 96s |
+| `npm run test:browser:fixture` | Chromium 613/613，含 G2 5/5，另有 G6 160/160 | 0 | 451s |
+| `npm run eval:restaurant:semantic:fixture` | 15/15，0 受阻 | 0 | 0s |
+
+### 八题对照
+
+旧基线是函数级探针。除下表已指出的观测，其真实请求、卡片和端到端耗时均未评。新 Runner 复用产品编译、调度、Google 组装和资格判断，通过本机 transport 记录实际发的 HTTP 体，事实和库存使用固定来源输入。语义及决策为固定模型回复。独立正反对照在 Chromium 核对单卡、换区、否定条件和医疗提示。旧归档的独立脚本此次未获自动执行审核通过，使用已保存的基线与仓库内回归比对。
+
+| 题 | 基线首处差异 | 5a 工具请求与交付 |
+| --- | --- | --- |
+| 62e455a7 | 删 `hidden gem` 后残留 `preferably a` | 新宿发 `居酒屋 Shinjuku`，保留 3 人 19:00，Kura 有同店 B1。删标签单测覆盖旧草稿和当前检索输入。 |
+| 793931cf | 旧探针只使用上野，线上订位作为 HARD，`ramen shops` 反向搜索可被接受 | 先上野附近，排除拉面店，再查秋叶原附近。Merchant Dining 21:30 两人，同店同 offer 的 B1。 |
+| U030 | 函数级已区分类别 UNKNOWN 与 OTHER，旧通用检索不会选择 ramen | 发 `ramen Kyoto`。拒绝明确连锁与 OTHER 未知，类别未知的店显示 `No chains / Unverified`。明确独立有引用支持且可交付，现有卡片仍显示 Unverified。 |
+| U089 | 正向关键词须等于原词，旧日文单点证据已有 MET | 发 `焼鳥 Tokyo`，可单点店通过正向条件。强制套餐、仅套餐后追加、仅列单串价均未通过。无库存读取。 |
+| U117 | 无正向 HARD 时跳过规划，`mizutaki` 建议被拒 | 无可选主题字段仍规划，发 `mizutaki Fukuoka`。Fukuoka Dining 出卡，建议词未写回条件。 |
+| U024 | 对外可见从 A 变 A、B，选 B 后仍双卡 | 东京附近搜索，无库存查询。选定前无卡且首卡计数为零，首次发布 B 才记首卡，重开仍只展示 B。 |
+| U037 | 有双分类线索时旧函数排名仅在两个字面 HARD 条件下拉开 | 仅查当前大阪，保留京都、东京和十一月。发 `sushi omakase Osaka`，双分类 Shared Venue 先核并单卡出示。同桌规则未评。 |
+| 银座贝类过敏 | 裸 `shellfish` 可当关键词 | 银座附近搜索，冲突店拒绝。General Izakaya 出卡与 B1，过敏条件保留 `NOT_CHECKED`，Chromium 主卡和 Handoff 显示橙色提醒。 |
+
+### 搜名对照与口径
+
+旧基线探针在首搜和换批中都要求第三家弱候选先做事实读才能换源。三条历史线上记录的搜名决策为 19、32、35，公开查询提交为 7、10、10，耗时 219.620、245.875、133.988 秒，新卡 1、0、0。这些历史数据用于定位，不与本机夹具直接计算降幅。
+
+| 对照 | 冻结源码实测 | 本机墙钟 | 新交付 |
+| --- | --- | ---: | --- |
+| A 首搜及 Find more | 先查直达 4，弱候选 1、2，再到 TableCheck。无果才回查 3，已排除的 5 未读 | 312 / 145 ms | 各 1 张为 3，19:00 |
+| B 只靠日文名命中 | 原名 → 同 Place ID 日文名，0 次片段。合成查询响应两次，经模型确认两次 | 80 ms | 同店 19:00 两人，B1 1 个 |
+| C 指定店只靠片段命中 | 原名 → 合法片段。合成查询响应两次，经模型确认两次 | 56 ms | 同店 19:00 两人，B1 1 个 |
+
+A 记录调度与来源入口，未执行网页查询提交。B/C 注入已结算的公开查询结果，真实 B1 reader 核对同店、同 offer、日期与人数。表中墙钟是本机固定夹具耗时，首卡真实延迟、真实公开表单提交、token 成本变化未评。关联脚本和日志与八题结果归在同一冻结批次。
+
+### 先红后绿与待验证项
+
+- 基线复现主分类冲突死锁、裸排除词反向搜索、删标签残句、单卡提前展示、两家弱候选后无法换源。复核补测了历史主题反弹、带修饰词的 `-free`、无 topic 的规划与缺字段、否定标签方向、普通地区澄清与自动备选区最后一家弱候选。测试记录保留原验证失败与修正时的日志。
+- 最终 v33 静态系统 Prompt 为 8,416 字节，工具 Schema 为 8,097 字节。对应 v32 是 8,291 和 8,714 字节，合计少 492 字节。该检查未发现静态体积增长预警。历史 `SR01-T01` v32 的 5,169 来自真实回包，v33 的 `≤5,367 prompt_tokens` 和 Gold5 产品口径 `≥14/15` 仍待授权实测。
+- 逐题和搜名原件保存在[冻结批次](../../.eval-artifacts/local/phase-3e-5a-20261216/frozen-cbcf8dd62/)，截图包括 1440×900 和 390×844 的换区、单推荐、否定条件以及过敏主卡、Handoff。基线及先红日志单独归档。先等独立复核，再授权 Gold5 15 轮、同输入 token、检索 6 题与关键事实判分。根据结果决定是否跑上野或秋叶原、银座过敏和 U037 三组只读实盘。[早期对照](../../.eval-artifacts/local/phase-3e-5a-20261216/)
