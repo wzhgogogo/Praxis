@@ -65,16 +65,7 @@ SOFTWARE.
 <div id="backdrop" hidden></div><aside id="plans" aria-label="My plans"><div id="plans-brand"><button id="collapse-plans" aria-label="Collapse sidebar" aria-controls="plans">${SIDEBAR_ICON}</button></div><div id="plans-heading"><h2>My plans</h2></div><nav id="case-list"></nav><details id="profile"><summary><span id="profile-avatar" aria-hidden="true">P</span><span id="profile-label">Profile</span></summary><p id="profile-name" hidden></p><button id="logout">Sign out</button></details></aside>
 <main><section id="home"><h1>What do you want to plan?</h1><div id="home-composer"></div></section>
 <section id="case-workspace" hidden><div id="topbar-sentinel" aria-hidden="true"></div><div id="reconnecting" role="status" hidden>Reconnecting…</div><div class="workspace-head"><h1 id="case-title"></h1></div><div class="workspace-conditions"><div id="request-conditions" aria-label="Plan conditions"></div>
-<div id="share-control" hidden><button id="share" type="button" aria-expanded="false" aria-controls="share-panel">Share</button>
-<div id="share-panel" hidden role="group" aria-label="Share results">
-<p>Anyone with the link can view these results.</p>
-<button id="share-copy" type="button">Copy link</button>
-<button id="share-x" type="button">Share on X</button>
-<button id="share-reddit" type="button">Share on Reddit</button>
-<input id="share-manual" aria-label="Share link" readonly hidden>
-<a id="share-external" target="_blank" rel="noopener noreferrer" hidden></a>
-<span id="share-status" role="status"></span>
-</div></div><button id="saved" aria-label="Saved"><svg class="saved-icon" aria-hidden="true" viewBox="5 3 14 18"><path d="M6 4h12v17l-6-4-6 4z"/></svg><span>Saved</span><span id="saved-count">0</span></button></div>
+<div id="share-control" hidden><button id="share" type="button" aria-label="Share" title="Share" aria-haspopup="dialog" aria-expanded="false" aria-controls="share-panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V2m-5 5 5-5 5 5M6 10H4a1 1 0 0 0-1 1v9a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-9a1 1 0 0 0-1-1h-2"/></svg></button></div><button id="saved" aria-label="Saved"><svg class="saved-icon" aria-hidden="true" viewBox="5 3 14 18"><path d="M6 4h12v17l-6-4-6 4z"/></svg><span>Saved</span><span id="saved-count">0</span></button></div>
 <p id="understanding-error" role="status" hidden>Couldn't read that. Try rephrasing?</p>
 <p id="scope-notice" class="muted" role="status" hidden></p>
 <section id="progress" aria-label="Search progress" hidden><div id="stages"></div><button id="stop">Stop</button></section>
@@ -94,6 +85,42 @@ SOFTWARE.
 <div id="workspace-composer" hidden></div>
 <form id="composer" novalidate><textarea id="message" aria-label="Plan message" rows="1"></textarea><button id="send" aria-label="Send"><svg viewBox="0 0 24 24"><path d="m6 11 6-6 6 6M12 5v15"/></svg></button></form>
 </main><div id="answer-backdrop" hidden></div><section id="answer-sheet" role="dialog" aria-modal="true" aria-labelledby="answer-place" tabindex="-1" hidden><button id="answer-dismiss" aria-label="Close answer"></button><header class="answer-head"><h2 id="answer-place"></h2><button id="answer-close" aria-label="Close answer">×</button></header><p id="answer-question"></p><div id="question-result"></div></section></div>
+<dialog id="share-panel" aria-labelledby="share-title" aria-describedby="share-notice">
+  <div class="share-content">
+    <div class="share-header"><h2 id="share-title">Shareable public link</h2>
+      <button type="button" id="share-close" aria-label="Close" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="share-link-row">
+      <span id="share-progress" role="status">Creating link…</span>
+      <a id="share-url" target="_blank" rel="noopener noreferrer" hidden></a>
+      <input id="share-manual" aria-label="Share link" readonly hidden>
+      <button id="share-copy" type="button" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="13" height="15" rx="2"/><path d="M16 21H5a2 2 0 0 1-2-2V7"/></svg>
+        <span id="share-copy-label">Copy link</span>
+      </button>
+    </div>
+    <div id="share-notice">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.8v.2"/></svg>
+      <p>Anyone with the link can view and reshare these results.</p>
+    </div>
+    <div class="share-destinations">
+      <a id="share-x" aria-label="Share on X" target="_blank" rel="noopener noreferrer">
+        <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="24" fill="#000"/><path fill="white" fill-rule="evenodd" d="M11 11h8.2l6.57 9.43L34 11h2.6l-9.68 11.08L37.3 37h-8.2l-7.06-10.13L13.2 37h-2.63l10.32-11.79Zm3.84 2L30.1 35h3.37L18.19 13Z"/></svg>
+        X
+      </a>
+      <a id="share-reddit" aria-label="Share on Reddit" target="_blank" rel="noopener noreferrer">
+        <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="24" fill="#ff4500"/>
+          <path d="m24 19 1.9-9.2 7 1.5" stroke="white" fill="none" stroke-width="1.6"/>
+          <g fill="white"><circle cx="34.7" cy="11.8" r="2.9"/><circle cx="11.7" cy="22.6" r="3.7"/><circle cx="36.3" cy="22.6" r="3.7"/><ellipse cx="24" cy="26.9" rx="14.1" ry="9.7"/></g>
+          <g fill="#ff4500"><circle cx="18.5" cy="25.6" r="2.5"/><circle cx="29.5" cy="25.6" r="2.5"/></g>
+          <path d="M18.6 31c2.8 2.4 8 2.4 10.8 0" fill="none" stroke="#ff4500" stroke-width="1.6"/>
+        </svg>
+        Reddit
+      </a>
+    </div>
+    <span id="share-status" role="status"></span>
+  </div>
+</dialog>
 <dialog id="photo-viewer" aria-labelledby="photo-place"><header><h2 id="photo-place"></h2><button id="photo-close" aria-label="Close photos">Close</button></header><div class="viewer-image-frame"><img id="large-photo" alt="" decoding="async"><p id="photo-source" class="photo-credit"></p></div><div id="photo-controls" class="photo-controls"><button id="photo-previous" aria-label="Previous photo">←</button><span id="photo-counter"></span><button id="photo-next" aria-label="Next photo">→</button></div></dialog>
 <script src="/assets/landing.js"></script><script type="module" src="/assets/workspace/entry.js"></script>
 </body></html>`;

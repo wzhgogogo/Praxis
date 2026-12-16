@@ -136,7 +136,7 @@ test("sharing records one concurrent result for the exact displayed version and 
     await fetch(imageUrl);
     assert.equal(host.requests.length + host.searches.length + host.providerCalls.length,paidCalls);
     const telemetry = await host.database.query<{case_id:string;props:unknown}>(
-      "SELECT case_id,props FROM pilot_analytics_events WHERE event_type='RESULT_SHARED'");
+      "SELECT case_id,props FROM pilot_analytics_events WHERE event_type='RESULT_LINK_CREATED'");
     assert.deepEqual(telemetry.rows,[{case_id:caseId,props:{restaurantCount:4}}]);
     const analytics = await host.database.query<{count:number}>("SELECT count(*)::int AS count FROM pilot_read_requests");
     assert.equal(analytics.rows[0]?.count,0);

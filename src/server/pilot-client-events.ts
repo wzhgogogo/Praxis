@@ -13,6 +13,7 @@ const schemas: Record<string,Record<string,(value: unknown)=>boolean>> = {
   VIEW_ENTER:{view:allowed(views)},
   VIEW_LEAVE:{view:allowed(views),wall_ms:boundedTime,visible_ms:boundedTime},
   UI_CLICK:{action:allowed(actions)},
+  RESULT_SHARED:{restaurantCount:value=>typeof value==="number" && Number.isInteger(value) && value>=1 && value<=10},
   SESSION_ENV:{size:allowed(["COMPACT","WIDE"]),platform:allowed(["TOUCH","POINTER"]),webview:value=>typeof value==="boolean"},
   SSE_RECONNECTED:{},
   CLIENT_ERROR:{code:allowed(["SCRIPT_ERROR","UNHANDLED_REJECTION","INVALID_STREAM_DATA"])},
@@ -40,6 +41,7 @@ export function parsePilotClientEvents(body: Record<string,unknown>): {clientSes
     const schema = schemas[type]!;
     if (Object.keys(props).length !== Object.keys(schema).length
       || Object.entries(schema).some(([key,validate])=>!validate(props[key]))
+      || type === "RESULT_SHARED" && !caseId
       || type === "VIEW_LEAVE" && Number(props.visible_ms)>Number(props.wall_ms)) invalid();
     return {type,seq,props:props as PilotClientEvent["props"],...(typeof caseId === "string" ? {caseId} : {})};
   })};

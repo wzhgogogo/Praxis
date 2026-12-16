@@ -241,7 +241,8 @@ main:has(.guide) { align-content: start; }
 }
 
 .shared { width: min(100%, 40rem); margin-inline: auto; overflow-wrap: anywhere; }
-.shared h1 { font-size: 24px; line-height: 1.2; margin-bottom: 12px; }
+.shared h1 { font-size: 24px; line-height: 1.2; margin-bottom: 12px; text-wrap: wrap; }
+.shared h1 span { display: inline-block; }
 .shared h2 { font-size: 20px; line-height: 1.25; margin: 0 0 6px; }
 .share-labels { display: flex; gap: 8px; flex-wrap: wrap; padding: 0; list-style: none; }
 .share-labels li { background: var(--fill); border-radius: 14px; padding: 6px 10px; font-size: 13px; }
@@ -253,6 +254,19 @@ main:has(.guide) { align-content: start; }
 .shared-check { background: var(--fill); border-radius: 14px; padding: 14px 16px; margin-top: 12px; }
 .shared-check p:first-child { margin-top: 0; }
 .shared-safety { color: var(--warn); font-size: 13px; }
+.shared-source {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  margin-top: 16px;
+  color: var(--ink-3);
+  font-size: 15px;
+  line-height: 20px;
+  text-decoration: none;
+}
+.shared-source span { text-decoration: underline; text-underline-offset: 3px; }
+.shared-source svg { flex: none; }
 .shared .guide-cta { text-align: center; }
 `;
 
@@ -380,7 +394,7 @@ export function sharedRestaurantPage(token: string, snapshot: SharedRestaurantRe
   const path = "/s/" + token;
   return page(snapshot.title + " | Keenway", sharedDescription(snapshot), `
 <section class="shared">
-  <h1>${escape(snapshot.title)}</h1>
+  <h1>${escape(snapshot.title).replace(/ (for \d+ guests?)$/, ' <span>$1</span>')}</h1>
   <ul class="share-labels" aria-label="Plan conditions">${snapshot.labels.map(label=>`<li>${escape(label)}</li>`).join("")}</ul>
   ${snapshot.restaurants.map(restaurant=>`<article class="shared-outlet">
     <h2>${escape(restaurant.name)}</h2>
@@ -390,7 +404,7 @@ export function sharedRestaurantPage(token: string, snapshot: SharedRestaurantRe
       <ul>${restaurant.slots.map(slot=>`<li><time datetime="${escape(slot.dateTime)}">${escape(shareJst(slot.dateTime))}</time> · ${slot.guests} ${slot.guests === 1 ? "guest" : "guests"}</li>`).join("")}</ul>
     </div>` : ""}
     ${restaurant.confirmWithRestaurant ? '<p class="shared-safety"><strong>Not verified</strong> · Confirm with the restaurant before booking.</p>' : ""}
-    ${restaurant.link ? `<p><a href="${escape(restaurant.link.url)}" rel="noopener noreferrer">${escape(restaurant.link.label)} ↗</a></p>` : ""}
+    ${restaurant.link ? `<a class="shared-source" href="${escape(restaurant.link.url)}" rel="noopener noreferrer"><span>${escape(restaurant.link.label)}</span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.5 12.5 3.5m-8 0h8v8"/></svg></a>` : ""}
   </article>`).join("")}
   <a class="guide-cta" href="/?utm_source=share">Check live availability on Keenway →</a>
 </section>`, {origin, preview:{path,image:path+"/og.png",imageAlt:snapshot.title+" · Keenway"}, noindex:true});

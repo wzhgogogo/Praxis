@@ -626,7 +626,7 @@ ${paths.map(path => `  <url><loc>${KEENWAY_SITE_ORIGIN}${path}</loc></url>`).joi
         const caseId = decodeURIComponent(shareMatch[1]!);
         const {token, snapshot, created} = await options.application.shareRestaurantResults(user.id,caseId,requireVersion(body));
         const store = options.pilotStore;
-        if (created && store) store.report(() => store.recordEvent({uid:user.id,caseId,type:"RESULT_SHARED",
+        if (created && store) store.report(() => store.recordEvent({uid:user.id,caseId,type:"RESULT_LINK_CREATED",
           now:new Date(snapshot.sharedAt),props:{restaurantCount:snapshot.restaurants.length}}));
         json(response,200,{token,url:new URL("/s/"+token,publicOrigin).href,shareText:snapshot.title},{"cache-control":"no-store"});
         return;
