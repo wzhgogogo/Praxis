@@ -773,7 +773,7 @@ test("Round11 UI: a persisted departure opens its own source tab after the main 
   });
 });
 
-test("Round12 UI: an exhausted next batch stays empty after reload and keeps the old Saved row read-only", { timeout: 30_000 }, async () => {
+test("Round12 UI: an exhausted next batch retains the preceding cards across reload and keeps the old Saved row read-only", { timeout: 30_000 }, async () => {
   await fixture({ cachedCrossSourceDuplicate: { newCandidates: 3 } }, async page => {
     await signin(page);
     const { view } = await createPlan(page, "Dinner in Tokyo");
@@ -791,22 +791,26 @@ test("Round12 UI: an exhausted next batch stays empty after reload and keeps the
     const second = await read();
     assert.deepEqual(second.restaurant.presentedCandidateIds, ["fixture-cache-0", "fixture-cache-1", "fixture-cache-2"]);
     await requestNextBatch(page);
-    await page.waitForFunction(() => document.querySelector(".case-link.active small")?.textContent === "No verified results");
-    const assertEmpty = async () => {
+    const assertRestored = async () => {
+      await page.locator("#replenishment-notice").waitFor();
       const latest = await read();
-      assert.equal(latest.case.phase, "NO_VERIFIED_RESULT");
-      assert.equal(latest.restaurant.readStatus.kind, "NO_QUALIFIED_RESULTS");
-      assert.deepEqual(latest.restaurant.readyCandidateIds, []);
-      assert.equal(latest.restaurant.presentedCandidateIds, undefined);
-      assert.equal(latest.restaurant.conditionStates, undefined);
-      assert.deepEqual(latest.restaurant.bookingHandoffs, []);
-      await page.locator("#empty-state").waitFor();
-      assert.equal(await page.locator("#candidate-panel").isVisible(), false);
-      assert.equal(await page.locator("#choose").isVisible(), false);
+      assert.equal(latest.case.phase, "PRESENT_RESULTS");
+      assert.equal(latest.restaurant.readStatus.kind, "RESULTS");
+      assert.equal(latest.restaurant.readStatus.replenishmentNotice, "NO_MORE_RESULTS");
+      assert.deepEqual(latest.restaurant.readyCandidateIds, second.restaurant.presentedCandidateIds);
+      assert.deepEqual(latest.restaurant.presentedCandidateIds, second.restaurant.presentedCandidateIds);
+      const currentIds = second.restaurant.presentedCandidateIds!;
+      assert.deepEqual(latest.restaurant.conditionStates,
+        Object.fromEntries(currentIds.map(id => [id, second.restaurant.conditionStates?.[id]])));
+      assert.deepEqual(latest.restaurant.bookingHandoffs ?? [],
+        (second.restaurant.bookingHandoffs ?? []).filter(handoff => currentIds.includes(handoff.candidateId)));
+      assert.equal(await page.locator("#empty-state").isVisible(), false);
+      assert.equal(await page.locator("#candidate-panel").isVisible(), true);
+      assert.equal(await page.locator("#choose").isVisible(), true);
     };
-    await assertEmpty();
+    await assertRestored();
     await page.reload();
-    await assertEmpty();
+    await assertRestored();
     await screenshot(page, "round12-exhausted-batch-reload");
     await page.locator("#saved").click();
     const saved = page.locator(`#saved-list .saved-row[data-candidate-id="${savedId}"]`);
