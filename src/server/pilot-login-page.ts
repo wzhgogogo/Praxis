@@ -1,3 +1,5 @@
+import type { SharedRestaurantResults } from "../application/shared-restaurant-results.js";
+import { shareJst, sharedDescription, socialPreview } from "./social-preview.js";
 import type { SignupMode } from "../infrastructure/postgres/postgres-pilot-store.js";
 import { TURNSTILE_ORIGIN } from "../infrastructure/auth/pilot-auth-transports.js";
 
@@ -15,6 +17,7 @@ const styles = `
   --ink-3: #5F6275;
   --fill: #F5F6F9;
   --brand: #3D5AFE;
+  --warn: #B45309;
   --surface: #fff;
   --radius-card: 24px;
   --ui-font: 'DM Sans','PingFang SC','Hiragino Sans GB','Hiragino Sans','Microsoft YaHei UI','Noto Sans CJK SC',sans-serif;
@@ -235,6 +238,21 @@ main:has(.guide) { align-content: start; }
   margin: 1.5rem auto 0;
   text-decoration: none;
 }
+
+.shared { width: min(100%, 40rem); margin-inline: auto; overflow-wrap: anywhere; }
+.shared h1 { font-size: 24px; line-height: 1.2; margin-bottom: 12px; }
+.shared h2 { font-size: 20px; line-height: 1.25; margin: 0 0 6px; }
+.share-labels { display: flex; gap: 8px; flex-wrap: wrap; padding: 0; list-style: none; }
+.share-labels li { background: var(--fill); border-radius: 14px; padding: 6px 10px; font-size: 13px; }
+.shared-outlet { margin-top: 16px; background: var(--surface); border-radius: var(--radius-card); padding: 16px; border: .5px solid var(--line); }
+.shared-outlet address { font-style: normal; color: var(--ink-3); }
+.shared-outlet p { margin: 8px 0 0; }
+.shared-outlet ul { padding-left: 20px; margin: 4px 0 0; }
+.shared-address, .shared-history { font-size: 13px; color: var(--ink-3); }
+.shared-check { background: var(--fill); border-radius: 14px; padding: 14px 16px; margin-top: 12px; }
+.shared-check p:first-child { margin-top: 0; }
+.shared-safety { color: var(--warn); font-size: 13px; }
+.shared .guide-cta { text-align: center; }
 `;
 
 const googleIcon = `<svg class="google-icon" aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 48 48">
@@ -254,22 +272,21 @@ function page(title: string, description: string, content: string, options: {
   landing?: boolean;
   guide?: { path: string; type: "article" | "website" };
   loadTurnstile?: boolean;
+  origin?: string;
+  preview?: { path: string; image?: string };
+  noindex?: boolean;
 } = {}): string {
-  const { landing, guide, loadTurnstile } = options;
-  const canonical = guide ? escape(KEENWAY_SITE_ORIGIN + guide.path) : "";
-  const guideMeta = guide ? `
-<link rel="canonical" href="${canonical}">
-<meta property="og:title" content="${escape(title)}">
-<meta property="og:description" content="${escape(description)}">
-<meta property="og:url" content="${canonical}">
-<meta property="og:type" content="${guide.type}">` : "";
+  const { landing, guide, loadTurnstile, origin = KEENWAY_SITE_ORIGIN, preview, noindex } = options;
+  const publicPreview = preview ?? (guide ? {path:guide.path} : landing ? {path:"/"} : undefined);
+  const metadata = publicPreview ? socialPreview({origin, path:publicPreview.path, title, description,
+    ...(guide ? { type:guide.type } : {}), ...(publicPreview.image ? { image:publicPreview.image } : {})}) : "";
   const footer = landing || guide ? `
 <footer class="site-footer">
   <a href="/privacy">Privacy Policy</a>
   ${landing || guide?.type === "article" ? `<a href="${GUIDES_PATH}">Guides</a>` : ""}
 </footer>` : "";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="${escape(description)}"><title>${escape(title)}</title>${guideMeta}<style>${styles}</style></head>
+<meta name="description" content="${escape(description)}"><title>${escape(title)}</title>${metadata}${noindex ? '<meta name="robots" content="noindex, nofollow">' : ""}<style>${styles}</style></head>
 <body${landing ? ' class="auth-landing"' : ""}>
 <header class="site-header"><a class="brand" href="/" aria-label="Keenway home">Keenway<span class="cursor" aria-hidden="true"></span></a></header>
 <main>${content}</main>${footer}
@@ -277,7 +294,7 @@ ${landing ? '<script src="/assets/pilot-login.js" defer></script>' : ""}
 ${loadTurnstile ? `<script id="turnstile-api" src="${TURNSTILE_ORIGIN}/turnstile/v0/api.js" defer></script>` : ""}</body></html>`;
 }
 
-export function pilotLoginPage(input: {code: boolean; mode: SignupMode; invite?: string | null; failure?: string; webView?: boolean; turnstileSiteKey?: string}): string {
+export function pilotLoginPage(input: {code: boolean; mode: SignupMode; invite?: string | null; failure?: string; webView?: boolean; turnstileSiteKey?: string; origin?: string}): string {
   const invite = input.invite && /^[A-Za-z0-9_-]{1,128}$/.test(input.invite) ? input.invite : "";
   const siteKey = input.code ? undefined : input.turnstileSiteKey;
   return page("Keenway · Japan dining plans", "Ask Keenway for restaurant options across Japan and verified booking details.", `
@@ -314,23 +331,23 @@ ${input.code ? `
   </details>` : ""}
 </form>`}
 ${consent}
-</div>`, { landing: true, loadTurnstile: Boolean(siteKey) });
+</div>`, { landing: true, loadTurnstile: Boolean(siteKey), origin: input.origin ?? KEENWAY_SITE_ORIGIN });
 }
 
-export function pilotPrivacyPage(contact: string | undefined): string {
+export function pilotPrivacyPage(contact: string | undefined, origin = KEENWAY_SITE_ORIGIN): string {
   const email = contact && /^[A-Za-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(contact) ? contact : undefined;
   return page("Privacy · Keenway","How the Keenway beta uses and retains your information.",`
 <article class="privacy">
 <h1>Privacy</h1>
 <h2>Sign-in credentials</h2><p>Sessions expire after seven days, email codes and OAuth state after ten minutes, and invitation codes after seven days. Credentials become invalid at expiry. Expired records are deleted on application startup or during administrative cleanup.</p>
-<h2>Account data and deletion</h2><p>We retain your account, acquisition channel, conversations, search inputs, shared location, results, preferences and feedback while your account exists. You can contact the pilot operator at any time for immediate deletion of your account and its data.
+<h2>Account data and deletion</h2><p>We retain your account, acquisition channel, conversations, search inputs, shared location, results, preferences and feedback while your account exists. A result you share is available to anyone with its link until the plan or your account is deleted. You can contact the pilot operator at any time for immediate deletion of your account and its data.
 ${email ? ` Contact <a href="mailto:${escape(encodeURIComponent(email).replace("%40","@"))}">${escape(email)}</a>.` : " Use the support contact shared through your pilot onboarding or beta announcement."}</p>
 <h2>Diagnostics</h2><p>Detailed run traces are retained short-term for troubleshooting. Before cleanup, we may turn them into anonymous engineering records with personal identifiers and original user input removed. We may use de-identified data to improve Keenway.</p>
 <h2>Service providers</h2><p>Cloudflare hosts Keenway, Supabase Tokyo stores its data, DeepSeek processes model inputs, Google provides sign-in and Maps services, and Resend delivers sign-in codes.</p>
-</article>`);
+</article>`, { origin, preview:{path:"/privacy"} });
 }
 
-export function japanDiningGuidePage(pathname: string): string | undefined {
+export function japanDiningGuidePage(pathname: string, origin = KEENWAY_SITE_ORIGIN): string | undefined {
   if (pathname === GUIDES_PATH) {
     return page("Japan Dining Guides | Keenway",
       "Practical guides to booking restaurants in Japan, dining with groups and kids, and finding gluten-free and vegan options.",
@@ -343,7 +360,7 @@ export function japanDiningGuidePage(pathname: string): string | undefined {
       <p>${escape(guide.description)}</p>
     </li>`).join("\n")}
   </ul>
-</section>`, { guide: { path: GUIDES_PATH, type: "website" } });
+</section>`, { origin, guide: { path: GUIDES_PATH, type: "website" } });
   }
 
   const guide = JAPAN_DINING_GUIDES.find(item => item.path === pathname);
@@ -353,5 +370,26 @@ export function japanDiningGuidePage(pathname: string): string | undefined {
   <h1>${escape(guide.title)}</h1>
 ${guide.body}
   <a class="guide-cta" href="${KEENWAY_SITE_ORIGIN}/">Try Keenway</a>
-</article>`, { guide: { path: guide.path, type: "article" } });
+</article>`, { origin, guide: { path: guide.path, type: "article" } });
+}
+
+
+export function sharedRestaurantPage(token: string, snapshot: SharedRestaurantResults, origin: string): string {
+  const path = "/s/" + token;
+  return page(snapshot.title + " | Keenway", sharedDescription(snapshot), `
+<section class="shared">
+  <h1>${escape(snapshot.title)}</h1>
+  <ul class="share-labels" aria-label="Plan conditions">${snapshot.labels.map(label=>`<li>${escape(label)}</li>`).join("")}</ul>
+  ${snapshot.restaurants.map(restaurant=>`<article class="shared-outlet">
+    <h2>${escape(restaurant.name)}</h2>
+    ${restaurant.address ? `<address class="shared-address">${escape(restaurant.address)}</address>` : ""}
+    ${restaurant.slots.length && restaurant.checkedAt ? `<div class="shared-check">
+      <p class="shared-history">Availability checked <time datetime="${escape(restaurant.checkedAt)}">${escape(shareJst(restaurant.checkedAt))}</time> · live slots may have changed</p>
+      <ul>${restaurant.slots.map(slot=>`<li><time datetime="${escape(slot.dateTime)}">${escape(shareJst(slot.dateTime))}</time> · ${slot.guests} ${slot.guests === 1 ? "guest" : "guests"}</li>`).join("")}</ul>
+    </div>` : ""}
+    ${restaurant.confirmWithRestaurant ? '<p class="shared-safety"><strong>Not verified</strong> · Confirm with the restaurant before booking.</p>' : ""}
+    ${restaurant.link ? `<p><a href="${escape(restaurant.link.url)}" rel="noopener noreferrer">${escape(restaurant.link.label)} ↗</a></p>` : ""}
+  </article>`).join("")}
+  <a class="guide-cta" href="/?utm_source=share">Check live availability on Keenway →</a>
+</section>`, {origin, preview:{path,image:path+"/og.png"}, noindex:true});
 }

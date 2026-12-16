@@ -2,6 +2,7 @@ import { RESTAURANT_SCOPE_NOTICE } from "../domains/restaurant/restaurant-scope.
 import {canAskPageQuestion,canSettlePageQuestion,restaurantInvestigationReadRunId,restaurantReadyCandidateIds} from '../domains/restaurant/read-assessment.js';
 import type { PilotReadQuota } from "./pilot-read-quota.js";
 import type { PilotProperties, ReadStage } from "../infrastructure/postgres/postgres-pilot-store.js";
+import { sharedRestaurantResults, type SharedRestaurantResults } from "./shared-restaurant-results.js";
 import { WorkspaceRequestError } from "./workspace-request-error.js";
 import { isRestaurantFailureCode, type RestaurantFailureCode } from "../domains/restaurant/failure-codes.js";
 import type { BookingHandoffView } from "../domains/restaurant/booking-handoff.js";
@@ -821,6 +822,38 @@ export class PersistentRestaurantAgentApplication {
     await this.requireCase(input.userId,input.caseId);
     if(!["YES","NO","SKIP"].includes(input.answer))throw new Error("Feedback must be Yes, No or Skip");
     return this.store.answerBookingFeedback({...input,now:this.clock.now().toISOString()});
+  }
+
+  async shareRestaurantResults(userId: string, caseId: string, expectedVersion: number) {
+    const record = await this.requireCase(userId, caseId);
+    const snapshot = await this.runtime.snapshot(record.rootTaskId);
+    if (snapshot.version !== expectedVersion) throw new StaleTaskVersionError(expectedVersion, snapshot.version);
+    const canShare = () => !this.currentRead(record.rootTaskId) && !this.preparingReads.has(record.rootTaskId)
+      && snapshot.domainState.phase === "PRESENT_RESULTS" && !!snapshot.domainState.presentedResults?.candidateIds.length;
+    const sharedAt = this.clock.now().toISOString();
+    return this.database.transaction(async tx => {
+      const { rows } = await tx.query<{version: number}>(
+        `SELECT t.version FROM conversations c JOIN tasks t ON t.id=c.root_task_id
+         WHERE c.root_task_id=$1 AND c.user_id=$2 FOR UPDATE OF c, t`, [caseId, userId]);
+      if (!rows[0]) throw new WorkspaceCaseNotFoundError();
+      if (rows[0].version !== expectedVersion) throw new StaleTaskVersionError(expectedVersion, rows[0].version);
+      if (!canShare()) throw new WorkspaceRequestError(400, "SHARE_UNAVAILABLE", "Finish the current read before sharing displayed results.");
+      const prior = await tx.query<{token: string; snapshot: SharedRestaurantResults}>(
+        "SELECT token, snapshot FROM pilot_shared_results WHERE user_id=$1 AND case_id=$2 AND task_version=$3", [userId,caseId,expectedVersion]);
+      if (prior.rows[0]) return { ...prior.rows[0], created: false };
+      const token = randomBytes(16).toString("base64url");
+      const publicSnapshot = sharedRestaurantResults(snapshot.domainState, sharedAt);
+      await tx.query(
+        "INSERT INTO pilot_shared_results (token, case_id, user_id, task_version, snapshot, created_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6)",
+        [token,caseId,userId,expectedVersion,JSON.stringify(publicSnapshot),sharedAt]);
+      return { token, snapshot: publicSnapshot, created: true };
+    });
+  }
+
+  async publicRestaurantResults(token: string): Promise<SharedRestaurantResults | undefined> {
+    const { rows } = await this.database.query<{snapshot: SharedRestaurantResults}>(
+      "SELECT snapshot FROM pilot_shared_results WHERE token=$1", [token]);
+    return rows[0]?.snapshot;
   }
 
   async getCase(userId: string, caseId: string): Promise<RestaurantCaseView> {

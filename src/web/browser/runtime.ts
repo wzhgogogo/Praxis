@@ -45,6 +45,15 @@ interface WorkspaceElements {
   'request-conditions': HTMLElement;
   'saved': HTMLButtonElement;
   'saved-count': HTMLElement;
+  'share': HTMLButtonElement;
+  'share-control': HTMLElement;
+  'share-panel': HTMLElement;
+  'share-copy': HTMLButtonElement;
+  'share-x': HTMLButtonElement;
+  'share-reddit': HTMLButtonElement;
+  'share-manual': HTMLInputElement;
+  'share-external': HTMLAnchorElement;
+  'share-status': HTMLElement;
   'understanding-error': HTMLElement;
   'scope-notice': HTMLElement;
   'progress': HTMLElement;

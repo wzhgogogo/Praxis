@@ -446,6 +446,53 @@ body:has(#case-workspace:not([hidden])) {
   margin-bottom: 20px;
 }
 
+#share-control {
+  position: relative;
+  flex-shrink: 0;
+}
+
+#share {
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.4;
+  min-height: 32px;
+  padding: 6px 0 6px 8px;
+}
+
+#share-panel {
+  position: absolute;
+  z-index: 12;
+  top: calc(100% + 4px);
+  right: 0;
+  display: grid;
+  gap: 4px;
+  width: min(256px, calc(100vw - 40px));
+  padding: 14px 16px;
+  border: .5px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(21,23,43,.10);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+#share-panel p, #share-status {
+  margin: 0;
+  color: var(--ink-3);
+}
+
+#share-panel button {
+  padding: 8px;
+  border-radius: 14px;
+  background: var(--fill);
+  color: var(--ink);
+  text-align: start;
+}
+
+#share-panel input { min-width: 0; padding: 6px; }
+#share-status:empty { display: none; }
+
 #request-conditions {
   flex: 1;
   min-width: 0;

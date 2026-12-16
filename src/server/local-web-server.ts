@@ -9,7 +9,8 @@ import { PilotReadQuota } from "../application/pilot-read-quota.js";
 import { WorkspaceRequestError } from "../application/workspace-request-error.js";
 import { PostgresPilotStore, type SignupMode } from "../infrastructure/postgres/postgres-pilot-store.js";
 import { googleVerifiedEmail, sendResendCode, TURNSTILE_ORIGIN, verifyTurnstile, type TurnstileVerificationResult } from "../infrastructure/auth/pilot-auth-transports.js";
-import { japanDiningGuidePage, pilotLoginPage, pilotPrivacyPage } from "./pilot-login-page.js";
+import { defaultPreviewImage, sharedPreviewImage } from "./social-preview.js";
+import { japanDiningGuidePage, pilotLoginPage, pilotPrivacyPage, sharedRestaurantPage } from "./pilot-login-page.js";
 import { GUIDES_PATH, JAPAN_DINING_GUIDES, KEENWAY_SITE_ORIGIN } from "./japan-dining-guides.js";
 import { ATTRIBUTION_COOKIE, encodeFirstTouch, firstTouch, readFirstTouch } from "./pilot-attribution.js";
 import { parsePilotClientEvents } from "./pilot-client-events.js";
@@ -280,6 +281,7 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
   const streams = new Set<ServerResponse>();
   const fixtureLoginLimits = new Map<string,{window:number;attempts:number}>();
   const secureCookies = options.secureCookies === true || options.publicOrigin?.startsWith("https:") === true;
+  const publicOrigin = options.publicOrigin ?? KEENWAY_SITE_ORIGIN;
   const sessionForRequest = (request: IncomingMessage) => cookies(request).get(SESSION_COOKIE);
   const allowedOrigin = (request: IncomingMessage) => options.publicOrigin ?? `http://${request.headers.host ?? ""}`;
   const clientIp = (request: IncomingMessage) => {
@@ -303,7 +305,7 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
       ? sessionCookie(encodeFirstTouch(firstTouch(url,request.headers.referer,allowedOrigin(request))),true,
           SESSION_MAX_AGE_SECONDS,ATTRIBUTION_COOKIE) : undefined;
     publicPage(response,pilotLoginPage({
-      mode:options.pilotAuth!.signupMode, code,
+      mode:options.pilotAuth!.signupMode, code, origin:publicOrigin,
       invite:url.searchParams.get("invite"), ...(failure ? {failure} : {}),
       ...(turnstileSiteKey ? {turnstileSiteKey} : {}),
       webView:/Line\/|MicroMessenger|FBAN|FBAV|Instagram/i.test(request.headers["user-agent"] ?? ""),
@@ -378,11 +380,36 @@ export function createLocalWebServer(options: LocalWebServerOptions): Server & {
           throw new WorkspaceRequestError(403,"ORIGIN_REJECTED","This request origin is not allowed.");
       }
       const auth = options.pilotAuth;
-      if (method === "GET" && url.pathname === "/privacy") {
-        publicPage(response,pilotPrivacyPage(options.contactEmail));
+      if ((method === "GET" || method === "HEAD") && (url.pathname === "/assets/og-default.png" || url.pathname === "/s" || url.pathname.startsWith("/s/"))) {
+        const brand = url.pathname === "/assets/og-default.png";
+        const match = /^\/s\/([A-Za-z0-9_-]{22})(\/og\.png)?$/.exec(url.pathname);
+        const snapshot = match ? await options.application.publicRestaurantResults(match[1]!) : undefined;
+        const shareHeaders = {
+          "cache-control":"private, no-store", "x-robots-tag":"noindex, nofollow", "referrer-policy":"no-referrer",
+          "content-security-policy":"default-src 'none'; font-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+          "x-content-type-options":"nosniff",
+        };
+        if (brand || (snapshot && match?.[2])) {
+          const png = brand ? await defaultPreviewImage() : await sharedPreviewImage(match![1]!,snapshot!);
+          response.writeHead(200, {
+            ...(brand ? {"cache-control":"public, max-age=86400","x-content-type-options":"nosniff"} : shareHeaders),
+            "content-type":"image/png", "content-length":String(png.byteLength),
+          });
+          response.end(method === "HEAD" ? undefined : png);
+        } else {
+          const html = snapshot
+            ? sharedRestaurantPage(match![1]!,snapshot,publicOrigin)
+            : '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="robots" content="noindex, nofollow"><title>Share unavailable | Keenway</title><h1>Share unavailable</h1><a href="/">Go to Keenway</a></html>';
+          response.writeHead(snapshot ? 200 : 404, {...shareHeaders,"content-type":"text/html; charset=utf-8","content-length":String(Buffer.byteLength(html))});
+          response.end(method === "HEAD" ? undefined : html);
+        }
         return;
       }
-      const guide = method === "GET" ? japanDiningGuidePage(url.pathname) : undefined;
+      if (method === "GET" && url.pathname === "/privacy") {
+        publicPage(response,pilotPrivacyPage(options.contactEmail,publicOrigin));
+        return;
+      }
+      const guide = method === "GET" ? japanDiningGuidePage(url.pathname,publicOrigin) : undefined;
       if (guide !== undefined) {
         publicPage(response,guide);
         return;
@@ -590,6 +617,18 @@ ${paths.map(path => `  <url><loc>${KEENWAY_SITE_ORIGIN}${path}</loc></url>`).joi
         json(response, 200, {
           view: await options.application.getCase(user.id, decodeURIComponent(caseMatch[1]!)),
         });
+        return;
+      }
+      const shareMatch = /^\/api\/cases\/([^/]+)\/share$/.exec(url.pathname);
+      if (method === "POST" && shareMatch) {
+        const body = await readJson(request);
+        if (Object.keys(body).some(key=>key!=="taskVersion")) throw new Error("Share request has unexpected fields");
+        const caseId = decodeURIComponent(shareMatch[1]!);
+        const {token, snapshot, created} = await options.application.shareRestaurantResults(user.id,caseId,requireVersion(body));
+        const store = options.pilotStore;
+        if (created && store) store.report(() => store.recordEvent({uid:user.id,caseId,type:"RESULT_SHARED",
+          now:new Date(snapshot.sharedAt),props:{restaurantCount:snapshot.restaurants.length}}));
+        json(response,200,{token,url:new URL("/s/"+token,publicOrigin).href,shareText:snapshot.title},{"cache-control":"no-store"});
         return;
       }
       const departureMatch = /^\/api\/cases\/([^/]+)\/booking-departures$/.exec(url.pathname);

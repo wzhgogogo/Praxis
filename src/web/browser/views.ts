@@ -1,3 +1,4 @@
+import { renderShare } from "./share.js";
 import { pilotView } from "./pilot-telemetry.js";
 import { renderPilotBookingFeedback } from "./pilot-feedback.js";
 import {citationFooter,renderCitations} from './citations.js';
@@ -434,6 +435,7 @@ export function render(){
     actions.closeAnswer();closePhotos();state.ui.view='CANDIDATES';state.ui.atEnd=false;
    }
   }
+  renderShare();
   const real=!!state.view,pending=state.pendingCase,has=real||!!pending,mode=pending?'CANDIDATES':state.ui.view;caseScroller.dataset.view=mode;show('home',!has);show('case-workspace',has);show('workspace-composer',has&&['CANDIDATES','DETAILS'].includes(mode));const conditionRow=document.querySelector<HTMLElement>('.workspace-conditions')!;conditionRow.hidden=mode==='SAVED'||mode==='HANDOFF';
   for(const row of $('case-list').querySelectorAll<HTMLElement>('.case-link'))row.classList.toggle('active',real&&row.dataset.caseId===requireView().case.caseId);
   if(real&&caseScroller.dataset.caseId!==requireView().case.caseId){caseScroller.scrollTop=0;caseScroller.dataset.caseId=requireView().case.caseId;}

@@ -1,3 +1,4 @@
+import { initializeShare } from "./share.js";
 import { initializePilotTelemetry, isPilot } from "./pilot-telemetry.js";
 import { initializePilotFeedback, stagePilotBookingFeedback } from "./pilot-feedback.js";
 import type { CaseSummary, PageQuestion, WorkspaceUser, WorkspaceView } from './view-contracts.js';
@@ -16,6 +17,7 @@ import { draftKey } from "./session.js";
 import { blurComposer, cancelClarificationReveal, focusComposer, focusAdjustment, resizeMessage, setMessage, syncComposerViewport, updateComposerClearance } from "./composer.js";
 import { cancelPreparation, clearEntryTransition, fixturePresentation } from "./preview.js";
 'use strict';
+initializeShare();
 connectWorkspace({render,accept,api,casePath,closeAnswer,currentCase,editCondition,finishPreparation,loadCase,openAnswer,openStream,refreshCaseLinks,reportCaseError,resetCaseRequests,scheduleCaseListSync,setView,updateCases});
 function recoverActiveStream(force=false){
   const caseId=state.view?.case.caseId;

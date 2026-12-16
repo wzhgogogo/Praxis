@@ -390,6 +390,21 @@ export const POSTGRES_MIGRATIONS: PostgresMigration[] = [
       ]) await tx.query(`ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY`);
     },
   },
+  {
+    id: "0014-pilot-shared-results",
+    statements: [
+      `CREATE TABLE public.pilot_shared_results (
+        token TEXT PRIMARY KEY,
+        case_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES workspace_users(id) ON DELETE CASCADE,
+        task_version INTEGER NOT NULL CHECK (task_version >= 0),
+        snapshot JSONB NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL,
+        UNIQUE (user_id, case_id, task_version)
+      )`,
+      "ALTER TABLE public.pilot_shared_results ENABLE ROW LEVEL SECURITY",
+    ],
+  },
 ];
 
 export async function applyPostgresMigrations(database: SqlDatabase): Promise<void> {

@@ -9,6 +9,9 @@ RUN ./node_modules/.bin/tsc -p tsconfig.container.json \
     && npm prune --omit=dev
 
 FROM node:24-bookworm-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fontconfig fonts-dejavu-core fonts-ipafont-gothic \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ARG KEENWAY_APP_SHA
 ENV KEENWAY_APP_SHA=${KEENWAY_APP_SHA}
