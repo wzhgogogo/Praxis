@@ -12,7 +12,7 @@ export function weakNameResolutionWindow(state: Readonly<RestaurantTaskState>, n
   const batch = continuation?.currentDiscoveryBatch;
   const plan = continuation?.discoveryPlan;
   const target = state.intentDraft?.target;
-  if (!plan || !batch || batch.sourceId !== "google-places" || continuation.exhausted
+  if (!plan || !batch || automaticAreaBatchRead(state) || batch.sourceId !== "google-places" || continuation.exhausted
     || target?.goal !== "AVAILABILITY" || target.selectionScope !== "OPEN_ENDED"
     || state.refreshRequestedCandidateIds?.length || state.factRefreshRequestedCandidateIds?.length) return undefined;
   const nextSourceIndex = plan.entries.findIndex((entry, index) => index >= plan.cursor && entry.sourceId !== batch.sourceId);

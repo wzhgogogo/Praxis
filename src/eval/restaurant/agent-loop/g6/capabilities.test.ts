@@ -67,13 +67,14 @@ for(const kind of ["PRICE_MATCH","PRICE_PARTY","PRICE_DATE","PRICE_MEAL"] as con
   });
 });
 
-test("G6 capability G4: same-ID Japanese lookup drives the third source query to the same outlet",async()=>{
-  await control("JAPANESE_NAME",async(_session,f,view)=>{
+test("G6 capability G4: open search uses the original and same-ID Japanese name without a fragment",async()=>{
+  await control("JAPANESE_NAME",async(session,f,view)=>{
     assert.equal(view.case.phase,"PRESENT_RESULTS");const id=view.restaurant.presentedCandidateIds?.[0];assert.ok(id);
     assert.equal(view.restaurant.candidates.find(c=>c.restaurant.id===id)?.restaurant.address,f.source.outlet.address);
     const searches=f.events.filter(e=>e.kind==="NAVIGATE"&&new URL(e.url).pathname==="/en/tokyo/rstLst/"&&new URL(e.url).searchParams.has("sw")).map(e=>new URL(e.url).searchParams.get("sw"));
     assert.equal(searches.at(-1),"すし本店","Japanese source name must be used rather than a model-created alias");
-    assert.equal(searches.length,3);
+    assert.deepEqual(searches,["G6 Development Sushi Tokyo","すし本店"]);
+    assert.equal(session.calls.filter(call=>call.request.purpose==="restaurant_named_source_query").length,0);
     const details=f.events.filter(e=>e.kind==="GOOGLE_IO"&&e.method==="GET");assert.equal(details.length,1);
     assert.equal(new URL(details[0]!.url).pathname,"/v1/places/"+f.source.outlet.id,"Japanese lookup must preserve the authoritative Google ID");
     assert.equal(view.restaurant.availabilityChecks[id]?.status,"AVAILABLE");

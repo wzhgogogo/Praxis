@@ -12,7 +12,7 @@ import type { RestaurantAgentAction } from "../domains/restaurant/agent-action.j
 import { defaultBatchDeliveryCandidateIds, defaultBatchHasOnlyNameResolutionRemaining, validateRestaurantAction } from "../domains/restaurant/action-validator.js";
 import { assessRestaurantRead, discoveryShortBatchDeliveryReady } from "../domains/restaurant/read-assessment.js";
 import { projectRestaurantAgentContext } from "../domains/restaurant/agent-context.js";
-import { completeRestaurantSearchIntent } from "../domains/restaurant/intent-state.js";
+import { completeRestaurantIntent, completeRestaurantSearchIntent } from "../domains/restaurant/intent-state.js";
 import { groundTableCheckAvailability } from "../domains/restaurant/read-grounding.js";
 import { restaurantBookingTaskDefinition as definition } from "../domains/restaurant/task-definition.js";
 import { InMemoryRestaurantAgentTrajectoryStore } from "../infrastructure/postgres/restaurant-agent-trajectory-store.js";
@@ -784,6 +784,33 @@ for (const mode of ["early", "late", "reserve", "cutoff"] as const) test("3e-5a 
   } else {
     assert.deepEqual(result.current.domainState.intentDraft?.area?.alternatives, ["Akihabara", "Kanda"]);
   }
+});
+
+test("the sole automatic-area batch still checks its remaining weak outlet when no source switch is legal", () => {
+  const { state, now } = qualifiedBudgetFixture(3);
+  const area = { query: "Akihabara" };
+  state.intentDraft = { ...state.intentDraft!, area, date: "2026-11-20", partySize: 2,
+    timeWindow: { earliest: "19:00", latest: "19:00" },
+    target: { goal: "AVAILABILITY", query: "dinner", selectionScope: "OPEN_ENDED" } };
+  state.intent = completeRestaurantSearchIntent(state.intentDraft)!;
+  state.alternativeAreaSearch = { automatic: true, searched: ["Ueno"] };
+  for (const candidate of state.candidates) candidate.executionConfidence = "LOW";
+  const location = { latitude: 35.7, longitude: 139.7, radiusMeters: 1000, label: area.query,
+    areaMatchBasis: "TASK_LOCATION_RADIUS" as const };
+  state.searchContinuation = { intentFingerprint: restaurantSearchIntentFingerprint(state.intent), pagesRead: 1, usedPageTokens: [],
+    exhausted: false, currentDiscoveryBatch: { sourceId: "google-places", candidateIds: ["1", "2", "3"] },
+    discoveryPlan: { cursor: 1, entries: ["tabelog", "google-places", "tablecheck"].map(sourceId =>
+      ({ sourceId, query: { positiveCriteria: [], category: "restaurant", location } })) } };
+  const check = { status: "UNAVAILABLE" as const, checkedAt: now, evidenceIds: [],
+    requestFingerprint: restaurantAvailabilityRequestFingerprint(completeRestaurantIntent(state.intentDraft)!),
+    nameResolutionAttempted: true };
+  state.availabilityChecks = { "1": check, "2": check };
+  const context = projectRestaurantAgentContext(state, now);
+  assert.equal(validateRestaurantAction(state, { type: "CHECK_AVAILABILITY", candidateIds: ["3"] }, now).status, "ALLOWED");
+  assert.deepEqual(context.legalActions.checkAvailability, ["3"]);
+  assert.equal(context.legalActions.search, false);
+  assert.equal(validateRestaurantAction(state, { type: "SEARCH_RESTAURANTS" }, now).status, "REJECTED");
+  assert.equal(validateRestaurantAction(state, { type: "END_READ" }, now).status, "REJECTED");
 });
 
 for (const anotherBatch of [false, true]) test("3e-5a checks two weak outlets, then TableCheck, then the eligible remainder " + (anotherBatch ? "for Find more" : "on first search"), async () => {
