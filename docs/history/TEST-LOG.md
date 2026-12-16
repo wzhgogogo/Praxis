@@ -1388,3 +1388,19 @@ Chromium 校验 Share 和 Saved 的图标尺寸、线宽及右对齐。390×844 
 首轮全量 Chromium 发现移动条件栏撑高 12px，造成加载进度下跳，并把 520px 高视口的图库手势起点移到输入框。保留真实 44px 操作区，恢复 32px 行占位后，原进度与图库测试通过。移动编辑态去掉条件栏尾部余量，原整行编辑器几何断言通过。Saved 双端回归改查图标、数字和无障碍名称。
 
 [门禁与原始日志](../../.eval-artifacts/local/feat-share-og-20261216/visual-polish-0dc041dd0/) · [24 张未经拼接的 Chromium 原图](../../.eval-artifacts/local/feat-share-og-20261216/visual-polish-0dc041dd0/review/) · [像素尺寸清单](../../.eval-artifacts/local/feat-share-og-20261216/visual-polish-0dc041dd0/review/screenshots.json)。截图含移动工作区、弹窗及手动复制状态，桌面两种侧栏状态及复制成功，均覆盖 Saved 0 与 1。公开页桌面与移动各一张整页。
+
+<a id="keenway-share-compact-20261216"></a>
+
+## 2026-12-16 · 分享按钮与标题折行离线验收
+
+原分享工作树的源码基线为 `0dc041dd0`。其后 `8199f6f34` 仅追加验收记录。冻结源码 `efb3fa9fb37237048101de31ec6d93b6f16d3bc3`。沿用本机四店夹具，经 PILOT 工作区创建分享，再在匿名上下文检查公开页。使用本地 Chromium，真实供应商与外站请求均为 0。
+
+旧版 4 项定向检查失败，修改后相关回归 50/50 通过。随后发现 `Weekend dinner for two in Tokyo, Japan` 在逗号前仍会拆散 `in Tokyo`。新增断言先失败，去掉额外的空白限制后，导航与分享 9/9 通过。
+
+- 390×844 下首行是 `Dinner for two in Tokyo`，次行是 `on 2026-11-02`，文本保留普通空格。无空格长词展开后内容宽度等于 350px 容器。服务端原有的 72 字符标题截断规则未变。
+- 分享和收藏未计数时均为 32×32，间距 6px。收藏 1 家后右侧胶囊仍高 32px，两个视口与卡片右边缘误差均为 0px。触屏上下及外侧均可点，6px 间距由两侧均分。带数字后热区分界为小数坐标，Chromium 将触摸坐标取整到像素，实点 x=320 打开分享、x=322 打开收藏。
+- 公开页标题在 390px 和 1280px 下均为单行，字号分别为 21.06px 和 24px。灰框说明在手机按句分行，在桌面并排。来源文字与箭头垂直中心偏差为 0px，保留复制与手动复制、X 和 Reddit、侧栏收展及收藏面板行为。
+
+八项离线门禁均通过。工作树、类型、架构、构建及 `git diff --check 0dc041dd0 HEAD` 通过，默认测试 2,143/2,143，Chromium 609/609（含 G2 5/5），G6 160/160，语义夹具 15/15。未实测真机及真实社交平台发布。
+
+[完整门禁及走查日志](../../.eval-artifacts/local/feat-share-og-20261216/compact-review-0dc041dd0/efb3fa9fb/) · [14 组双端前后对照](../../.eval-artifacts/local/feat-share-og-20261216/compact-review-0dc041dd0/efb3fa9fb/Keenway-Share-Review.html)
