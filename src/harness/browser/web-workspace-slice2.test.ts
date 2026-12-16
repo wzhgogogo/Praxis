@@ -457,7 +457,7 @@ for(const size of sizes)test('Workspace inline condition '+size.name+': capped l
   assert.equal(await page.locator('#case-title').textContent(),fullRequest.replace(/^d/,'D'));assert.equal(await page.locator('#case-title').getAttribute('title'),fullRequest);
   assert.equal(await page.locator('.case-link.active span').textContent(),fullRequest.replace(/^d/,'D'));assert.equal(await page.locator('.case-link.active').getAttribute('title'),fullRequest);
   for(const selector of ['#case-title','.case-link.active span'])assert.equal(await page.locator(selector).evaluate(n=>getComputedStyle(n).webkitLineClamp),'2');
-  assert.equal(await page.locator('#saved-count').isVisible(),false);assert.equal(await page.locator('#saved-count').textContent(),'0');assert.equal(await page.locator('#saved').innerText(),'Saved');
+  assert.equal(await page.locator('#saved-count').isVisible(),false);assert.equal(await page.locator('#saved-count').textContent(),'0');assert.equal(await page.locator('#saved').innerText(),'');assert.equal(await page.locator('#saved').getAttribute('aria-label'),'Saved');
   assert.equal(await page.locator('#saved-count').evaluate(n=>getComputedStyle(n).color),'rgb(95, 98, 117)');
   assert.equal(await page.locator('#choose').innerText(),"Let's book");assert.equal(await page.locator('#details-button').innerText(),'About ›');assert.equal(await page.locator('#evidence').isVisible(),false);
   await page.locator('#details-button').click();assert.match(await page.locator('#evidence').innerText(),/TableCheck · Checked Oct 29/);await page.locator('#details-back').click();

@@ -464,7 +464,11 @@ body:has(#case-workspace:not([hidden])) {
 }
 
 @media (pointer: coarse) {
-  .workspace-actions { gap: 0; }
+  .workspace-actions {
+    gap: 0;
+    /* Keep the 32px row reserve while the two real touch boxes occupy 44px. */
+    margin-block: -6px;
+  }
   #share, #saved, #share-close {
     min-width: var(--touch);
     height: var(--touch);
@@ -2976,6 +2980,7 @@ body.photo-zoomed .detail-photo-frame,body.photo-zoomed #photo-viewer {
     flex-basis: 100%;
     width: 100%;
     flex-wrap: wrap;
+    padding-inline-end: 0;
     overflow: visible;
     scroll-snap-type: none;
     mask-image: none;
