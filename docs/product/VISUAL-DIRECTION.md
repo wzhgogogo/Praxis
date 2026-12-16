@@ -1,7 +1,7 @@
 # Keenway Web visual direction
 
 - Status: Accepted
-- Document revision: 1.2
+- Document revision: 1.3
 - Last updated: 2026-12-16
 - Source of truth for: current English Web presentation
 - Related ADRs: [ADR-0049](../decisions/0049-source-bound-b1-booking-handoff.md) · [ADR-0050](../decisions/0050-two-line-handoff-presentation.md)
@@ -34,7 +34,7 @@ Use this table as the design baseline for every Web view. Apply existing, explic
 ## Workspace shell, navigation and scroll
 
 - The sidebar collapses on desktop. The desktop sidebar is 224px. The mobile My plans drawer occupies `min(208px, 56vw)` and opens above the top bar with a full-viewport scrim. Keep Brand, heading, plan entries and controls aligned, retain narrow-screen inline gutters and avoid horizontal overflow. On the narrowest layout the drawer brand drops its extra inline inset. Preserve the draft across drawer and sidebar toggles. The profile avatar and username are centered as a group. Pilot feedback and Log out are separately centered. Long usernames remain one line with ellipsis.
-- New plan and About stay transparent. Share and Saved use 16px icons on 32px light circles with a 6px gap at the right edge of the card. Saved grows into a pill when it shows a count. On touch screens, extend both hit targets to at least 44px and split the gap at its midpoint. Mouse, touch and keyboard use real hit targets and visible focus where applicable. Arrow browsing respects inputs, editors and dialogs.
+- New plan, About, Share and Saved stay transparent at rest. Share and Saved use 18px icons with 12px between them. Align the rightmost icon or count with the card edge. Use a light fill only on fine-pointer hover. On touch screens, extend the targets to 44px tall and split the 2px button gap equally. Mouse, touch and keyboard use real hit targets and visible focus where applicable. Arrow browsing respects inputs, editors and dialogs.
 - Plan headings wrap naturally. Show up to two lines by default. Expose expansion semantics and keyboard activation only when the text is clipped, then allow the full title to wrap. Reset the expansion when switching plans.
 - At desktop widths with a non-overlay scrollbar, keep the classic scrollbar at the viewport edge and keep the 612px content column aligned with its composer. Verify both expanded and collapsed sidebar. On mobile, keep inline gutters and the composer clear of the visual viewport, including a nonzero vertical offset.
 - Keep Reconnecting compact, centered and sticky after a sustained disconnect. Space it evenly between topbar and title. Focus may reveal the end of a clarification once, including keyboard resize, without pulling back subsequent scroll. Preserve About reading position and unsent input.

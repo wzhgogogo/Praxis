@@ -1404,3 +1404,15 @@ Chromium 校验 Share 和 Saved 的图标尺寸、线宽及右对齐。390×844 
 八项离线门禁均通过。工作树、类型、架构、构建及 `git diff --check 0dc041dd0 HEAD` 通过，默认测试 2,143/2,143，Chromium 609/609（含 G2 5/5），G6 160/160，语义夹具 15/15。未实测真机及真实社交平台发布。
 
 [完整门禁及走查日志](../../.eval-artifacts/local/feat-share-og-20261216/compact-review-0dc041dd0/efb3fa9fb/) · [14 组双端前后对照](../../.eval-artifacts/local/feat-share-og-20261216/compact-review-0dc041dd0/efb3fa9fb/Keenway-Share-Review.html)
+
+<a id="keenway-share-transparent-20261216"></a>
+
+## 2026-12-16 · Share 和 Saved 透明按钮离线验收
+
+基线 `6275f9dcd`，冻结源码 `05fe8839d38f7f20551ef6554ea2f99806b966b6`。本地 Chromium 使用 PILOT 模板和四店夹具，旧版三项定向断言失败，改后导航与分享 9/9 通过。真实供应商和外站请求为 0。
+
+390×844 和 1280×900 视口下，未收藏时两按钮均为 28×32，间距 2px，图标间距 12px。收藏 1 家前后，最右图标或计数与卡片右边缘差值均为 0px。桌面悬停显示浅灰，触摸视口下实点边界两侧和上下扩展区分别打开预期面板。手机人数仍可横滑查看。两个视口的公开页截图与基线逐字节相同。未在真机上测试。
+
+工作树、类型、架构、构建和 `git diff --check 6275f9dcd HEAD` 均通过。默认单测 2,143/2,143，Chromium 609/609（含 G2 5/5），G6 160/160，语义夹具 15/15。
+
+[门禁及实测日志](../../.eval-artifacts/local/feat-share-og-20261216/transparent-actions-6275f9dcd/05fe8839d/) · [手机对照](../../.eval-artifacts/local/feat-share-og-20261216/transparent-actions-6275f9dcd/05fe8839d/controls-390.png) · [桌面对照及悬停](../../.eval-artifacts/local/feat-share-og-20261216/transparent-actions-6275f9dcd/05fe8839d/controls-1280.png)
