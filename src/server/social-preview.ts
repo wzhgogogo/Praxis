@@ -33,7 +33,7 @@ export function sharedDescription(snapshot: SharedRestaurantResults): string {
 }
 
 export function shareJst(value: string): string {
-  return new Intl.DateTimeFormat("en-GB", {timeZone:"Asia/Tokyo",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(new Date(value)) + " JST";
+  return new Intl.DateTimeFormat("en-GB", {timeZone:"Asia/Tokyo",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(new Date(value)).replace(", ", " · ") + " JST";
 }
 
 function line(value: string, max: number): string {
@@ -45,7 +45,7 @@ export function previewSvg(snapshot?: SharedRestaurantResults): string {
   const items = snapshot?.restaurants.slice(0,3).map((restaurant,index) => {
     const y=292+index*71;
     const summary=restaurant.slots[0]
-      ? "Past result · "+shareJst(restaurant.slots[0].dateTime)
+      ? shareJst(restaurant.slots[0].dateTime)
       : "Restaurant recommendation";
     return `<text x="84" y="${y}" font-size="32" font-weight="600">${line(restaurant.name, 31)}</text>
 <text x="85" y="${y+29}" fill="#5F6275" font-size="21">${line(summary,63)}</text>`;

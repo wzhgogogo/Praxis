@@ -2,6 +2,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import sharp from "sharp";
 import { startWorkspaceFixture } from "../harness/workspace-fixture-server.js";
+import { previewSvg } from "./social-preview.js";
+
+test("shared OG shows the dining slot in JST and keeps the availability notice", () => {
+  const svg = previewSvg({
+    title: "Restaurants in Tokyo for 3 guests", labels: [], sharedAt: "2026-12-16T10:00:00Z",
+    restaurants: [{ name: "Sample restaurant", confirmWithRestaurant: false,
+      slots: [{dateTime: "2026-12-18T10:30:00Z", guests: 3}] }],
+  });
+  assert.match(svg, />18 Dec · 19:30 JST<\/text>/);
+  assert.doesNotMatch(svg, /Past result/);
+  assert.match(svg, />Availability may have changed<\/text>/);
+});
 
 test("public preview routes use canonical metadata and serve an anonymous 1200 by 630 brand image", async () => {
   const host = await startWorkspaceFixture({ pilot: true });
@@ -161,7 +173,6 @@ test("sharing records one concurrent result for the exact displayed version and 
 test("a pure recommendation keeps the whole batch and withholds Places-only fields, tracking parameters and inventory", async () => {
   const { sharedRestaurantResults } = await import("../application/shared-restaurant-results.js");
   const { fixtureCandidates } = await import("../harness/restaurant-fixtures.js");
-  const { previewSvg } = await import("./social-preview.js");
   const now = "2026-12-16T09:00:00Z";
   const candidates = Array.from({length:10}, (_,index) => ({
     ...fixtureCandidates[0]!,
