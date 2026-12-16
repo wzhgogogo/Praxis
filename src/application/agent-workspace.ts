@@ -146,6 +146,7 @@ export interface RestaurantCaseView {
     searchLocation?: RestaurantSearchContinuation["locationContext"];
     /** Current structured-state clarification, never a historical G1 answer. */
     clarificationQuestion?: string;
+    searchAlternative?: { area: string; lastArea: string };
     missingRequiredFields: string[];
     /** Search/page counter; requirementRevision tracks condition updates separately. */
     searchRevision: number;

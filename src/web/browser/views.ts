@@ -1,3 +1,4 @@
+import type { ConditionRemoval } from "./view-contracts.js";
 import { pilotView } from "./pilot-telemetry.js";
 import { renderPilotBookingFeedback } from "./pilot-feedback.js";
 import {citationFooter,renderCitations} from './citations.js';
@@ -250,13 +251,13 @@ export function renderAsked(id:string){
   $('asked-earlier').replaceChildren(...history.slice(1).map(item=>{const row=element('article',undefined,'asked-item'),answer=element('div',undefined,'asked-answer');row.append(element('p',item.question),answer);if(item.result)renderAnswer(answer,item.result);return row;}));
 }
 export function renderConditions(){
-  const r=requireView().restaurant,draft:Partial<IntentDraft>=r.intentDraft||{},parts:Array<[string,boolean,ConditionKind,ConditionValue?,boolean?]>=[];
+  const r=requireView().restaurant,draft:Partial<IntentDraft>=r.intentDraft||{},parts:Array<[string,boolean,ConditionKind,ConditionValue?,ConditionRemoval?]>=[];
   if(draft.area)parts.push([(r.searchLocation&&r.searchLocation.label)||draft.area.query,false,'text']);
   if(draft.date)parts.push([displayDate(draft.date),false,'date',draft.date]);
   if(draft.timeWindow)parts.push([draft.timeWindow.earliest+(draft.timeWindow.latest!==draft.timeWindow.earliest?'–'+draft.timeWindow.latest:''),false,'time',draft.timeWindow]);
   if(draft.partySize)parts.push([draft.partySize+' guests',draft.partySizeSource==='INFERRED_CLOSED_PARTY','guests',draft.partySize]);
-  if(draft.budgetPerPerson)parts.push([money(draft.budgetPerPerson.max)+' per guest',false,'text',undefined,true]);
-  for(const criterion of draft.criteria||[])parts.push([criterion.text,false,'text',undefined,true]);
+  if(draft.budgetPerPerson)parts.push([money(draft.budgetPerPerson.max)+' per guest',false,'text',undefined,'BUDGET_PER_PERSON']);
+  for(const criterion of draft.criteria||[])parts.push([criterion.text,false,'text',undefined,{text:criterion.text,polarity:criterion.polarity}]);
   if(state.conditionEditor&&state.conditionEditor.caseId===requireView().case.caseId)return;
   const signature=JSON.stringify([requireView().case.caseId,parts]);if($('request-conditions').dataset.signature===signature)return;
   $('request-conditions').dataset.signature=signature;state.conditionEditor=null;
@@ -300,7 +301,15 @@ export function renderReadState(end:boolean){
       : status.kind==='ALL_SOURCES_FAILED' ? "Couldn't reach the sources. Try again?"
       : status.canContinue ? 'Nothing matched yet.'
       : "I couldn't confirm a restaurant matching all of your criteria this time. Other places nearby may still have availability — try adjusting the area, time, or filters to search again.";
-    text('empty-message',message);
+    const alternative = r.searchAlternative;
+    const alternativeMessage = alternative && !outsideJapan
+      ? status.kind === 'NO_QUALIFIED_RESULTS' ? "I couldn't confirm a match in " + alternative.lastArea + "."
+        : "I couldn't finish checking " + alternative.lastArea + "."
+      : undefined;
+    text('empty-message',alternativeMessage??message);
+    show('empty-alternative',!!alternative&&!outsideJapan);
+    text('empty-alternative',alternative?'Search '+alternative.area:'');
+    $('empty-alternative').disabled=state.blocked;
     show('empty-adjust',status.kind==='NO_QUALIFIED_RESULTS');
     show('empty-more',status.kind==='NO_QUALIFIED_RESULTS'&&status.canContinue&&!outsideJapan);
     show('empty-retry',!outsideJapan&&(failed||status.kind==='ALL_SOURCES_FAILED')&&status.canRetry);

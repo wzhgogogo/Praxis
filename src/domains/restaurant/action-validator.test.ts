@@ -4,8 +4,9 @@ import { test } from "node:test";
 import { restaurantAvailabilityRequestFingerprint, restaurantSearchIntentFingerprint, type RestaurantTaskState } from "./contracts.js";
 import { canContinueRestaurantRead, failedSourceRetryCandidateIds } from "./read-continuation.js";
 import { MAX_AVAILABILITY_CHECK_BATCH, validateRestaurantAction } from "./action-validator.js";
-import { assessRestaurantRead, discoveryPlanSearchBlockReason, restaurantCurrentFactEvidence, restaurantPresentationEvidenceIds } from "./read-assessment.js";
+import { assessRestaurantRead, discoveryPlanSearchBlockReason, restaurantCurrentFactEvidence, restaurantPresentationEvidenceIds, restaurantReadyCandidateIds } from "./read-assessment.js";
 import { applyRestaurantIntentPatch, missingBlockingFields } from "./intent-state.js";
+import { groundGoogleDiscovery } from "./read-grounding.js";
 import { restaurantBookingTaskDefinition } from "./task-definition.js";
 import { RestaurantExecutionRouter } from "../../application/restaurant-execution-router.js";
 import { RestaurantAgentLoopCoordinator } from "../../application/restaurant-agent-loop.js";
@@ -141,6 +142,41 @@ test("A native second-source search waits for the first batch candidates to be p
   assert.equal(validateRestaurantAction(supported, { type: "SEARCH_RESTAURANTS" }, now).status, "REJECTED", "a HARD-qualified first-batch outlet still needs its availability read");
   assert.equal(validateRestaurantAction({ ...supported, availabilityChecks: { [candidateId]: { status: "UNKNOWN", checkedAt: now, evidenceIds: [] } } },
     { type: "SEARCH_RESTAURANTS" }, now).status, "ALLOWED", "a completed inconclusive slot read permits the next bounded source");
+});
+
+
+test("Known Google primary-category conflicts neither block delivery nor the next source", () => {
+  const sourceId = "google-places";
+  const location = { latitude: 35.658, longitude: 139.7, radiusMeters: 1000, label: "Shibuya", areaMatchBasis: "TASK_LOCATION_RADIUS" as const };
+  for (const exclusion of ["ramen restaurants", "ramen", "ramen shops"]) {
+    for (const primaryType of ["ramen_restaurant", "japanese_restaurant"]) {
+      const criterion = { text: exclusion, polarity: "NEGATIVE", strength: "HARD" } as const;
+      const intentDraft = applyRestaurantIntentPatch(undefined, { schemaVersion: "3",
+        target: { goal: "RECOMMENDATION", query: "dinner", selectionScope: "OPEN_ENDED" },
+        area: { query: location.label }, addCriteria: [criterion] });
+      const result = groundGoogleDiscovery({
+        placeId: "example", displayName: "Example", formattedAddress: "Shibuya, Tokyo, Japan",
+        types: ["restaurant", "ramen_restaurant"], primaryType, location,
+      }, { timezone: "Asia/Tokyo", areaQuery: location.label, evaluationLocation: location,
+        observedAt: now, requestFingerprint: "fixture", negativeCriteria: [exclusion],
+        criteria: [criterion], selectionScope: "OPEN_ENDED" });
+      if (!result.accepted) assert.fail(result.reasonCode);
+      const candidate = result.candidate;
+      const candidateId = candidate.restaurant.id;
+      candidate.restaurant.sourceIds.discoverySourceId = sourceId;
+      const continuation = { intentFingerprint: "fixture", usedPageTokens: [], pagesRead: 1, exhausted: false,
+        discoveryPlan: { entries: discoveryPlan(0).entries.reverse(), cursor: 1 } };
+      const state: RestaurantTaskState = { ...incompleteState, phase: "SEARCHING", searchRevision: 1,
+        intentDraft, candidates: [candidate], readEvidence: [result.evidence, ...result.additionalEvidence],
+        searchContinuation: { ...continuation, currentDiscoveryBatch: { sourceId, candidateIds: [candidateId] } } };
+      const rejected = primaryType === "ramen_restaurant";
+      assert.equal(assessRestaurantRead(state, now).factInvestigableCandidateIds.includes(candidateId), !rejected);
+      assert.equal(discoveryPlanSearchBlockReason(state, now) === undefined, rejected, "current batch");
+      assert.equal(discoveryPlanSearchBlockReason({ ...state, searchContinuation: continuation }, now) === undefined, rejected, "previous source");
+      assert.equal(validateRestaurantAction({ ...state, searchContinuation: { ...state.searchContinuation!, exhausted: true } },
+        { type: "END_READ" }, now).status, rejected ? "ALLOWED" : "REJECTED");
+    }
+  }
 });
 
 test("An empty first native batch cannot end the read while the second bounded source remains", () => {
@@ -1014,4 +1050,41 @@ test("3c explicit empty continuation preserves source exhaustion and every later
   assert.equal(validateRestaurantAction(resumed.state,read,now,budget).status,"REJECTED");
  }
  assert.equal(validateRestaurantAction(resumed.state,{type:"PRESENT_RESULTS",candidateIds:read.candidateIds},now).status,"REJECTED","continuation grants no TableCheck identity or inventory evidence");
+});
+
+test("A single recommendation exposes only the ultimately selected restaurant", () => {
+  const ids = ["a", "b"];
+  const state: RestaurantTaskState = { ...incompleteState, phase: "SEARCHING", pendingResultBatchTarget: 1,
+    intentDraft: applyRestaurantIntentPatch(undefined, { schemaVersion: "3",
+      target: { goal: "RECOMMENDATION", query: "dinner", selectionScope: "OPEN_ENDED", requestedResultCount: 1 },
+      area: { query: "Tokyo" } }) };
+  assert.deepEqual(restaurantReadyCandidateIds(state, now, ["a"]), []);
+  assert.deepEqual(restaurantReadyCandidateIds(state, now, ids), []);
+  const presented = { ...state, phase: "PRESENT_RESULTS" as const,
+    presentedResults: { candidateIds: ["b"], evidenceIds: [], presentedAt: now, conditionStates: {} } };
+  assert.deepEqual(restaurantReadyCandidateIds(presented, now, ids), ["b"]);
+  const normal = { ...state, pendingResultBatchTarget: 3, intentDraft: { ...state.intentDraft!,
+    target: { ...state.intentDraft!.target!, requestedResultCount: 3 } } };
+  assert.deepEqual(restaurantReadyCandidateIds(normal, now, ["a"]), ["a"]);
+});
+
+test("Find more in an automatic alternative area removes only that round's discovery cap", () => {
+  const id = fixtureCandidates[0]!.restaurant.id;
+  const intentDraft = applyRestaurantIntentPatch(undefined, { schemaVersion: "3",
+    target: { goal: "RECOMMENDATION", selectionScope: "OPEN_ENDED", query: "dinner" },
+    area: { query: "Akihabara", alternatives: ["Kanda"] } });
+  const state: RestaurantTaskState = { ...incompleteState, phase: "PRESENT_RESULTS", searchRevision: 2, intentDraft,
+    candidates: [fixtureCandidates[0]!],
+    presentedResults: { candidateIds: [id], evidenceIds: [], presentedAt: now, conditionStates: {} },
+    selectionSession: { deliveredCandidateIds: [id], viewedCandidateIds: [], shortlistCandidateIds: [] },
+    alternativeAreaSearch: { searched: ["Ueno"], automatic: true },
+    searchContinuation: { intentFingerprint: "fixture", exhausted: false, usedPageTokens: [], pagesRead: 1,
+      discoveryPlan: discoveryPlan(1), currentDiscoveryBatch: { sourceId: "tabelog", candidateIds: [] } } };
+  const next = restaurantBookingTaskDefinition.transition(state, { type: "NEXT_BATCH_REPLENISHMENT_REQUESTED", targetCandidateCount: 3 },
+    { taskId: "fixture", runId: "fixture", now, createId: prefix => prefix }).state;
+  assert.deepEqual(next.intentDraft?.area, intentDraft.area);
+  assert.deepEqual(next.alternativeAreaSearch, { searched: ["Ueno"], automatic: false });
+  assert.deepEqual(next.presentedResults?.candidateIds, [id]);
+  assert.equal(projectRestaurantAgentContext(next, now).legalActions.search, true);
+  assert.equal(validateRestaurantAction(next, { type: "END_READ" }, now).status, "REJECTED");
 });

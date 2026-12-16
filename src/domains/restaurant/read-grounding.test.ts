@@ -184,13 +184,13 @@ test("Google primary-type facts report explicit exclusion conflicts but never in
   assert.equal(nonPrimary.accepted, true);
   if (nonPrimary.accepted) {
     const claims = nonPrimary.additionalEvidence.find((item) => item.kind === "RESTAURANT_FACT")?.claims;
-    assert.deepEqual(claims?.violatedNegativeCriteria, ["hot pot restaurant"]);
-    assert.deepEqual(claims?.negativeCriterionJudgments, ["hot pot restaurant<=types:hot pot restaurant"]);
+    assert.equal(claims?.violatedNegativeCriteria, undefined, "a secondary cuisine does not establish a specialty");
+    assert.equal(claims?.negativeCriterionJudgments, undefined);
   }
   const liveWording = groundGoogleDiscovery({
     placeId: "place-hotpot-plural", displayName: "Observed Restaurant", formattedAddress: "Higashi-Ginza, Tokyo",
     addressComponents: [{ longText: "Higashi-Ginza", types: ["sublocality_level_1"] }],
-    types: ["hot_pot_restaurant", "japanese_restaurant", "restaurant"], primaryType: "japanese_restaurant",
+    types: ["hot_pot_restaurant", "japanese_restaurant", "restaurant"], primaryType: "hot_pot_restaurant",
   }, { timezone: fixtureIntent.timezone, requestFingerprint: "request", observedAt: now, areaQuery: "near Higashi-Ginza", negativeCriteria: ["hot-pot restaurants"] });
   assert.equal(liveWording.accepted, true);
   if (liveWording.accepted) assert.deepEqual(liveWording.additionalEvidence.find((item) => item.kind === "RESTAURANT_FACT")?.claims.violatedNegativeCriteria, ["hot-pot restaurants"]);
@@ -387,7 +387,7 @@ const ageInput={timezone:'Asia/Tokyo' as const,requestFingerprint:'round20',obse
 test('Round20 observed Age.3 mixed cafe is not generic dinner; explicit outlet/cafe/dessert remain admissible',()=>{
  assert.deepEqual(groundGoogleDiscovery(age3,ageInput),{accepted:false,reasonCode:'GOOGLE_PLACE_TYPE_UNUSABLE'});
  for(const input of [{...ageInput,targetQuery:'Age.3 GINZA',selectionScope:'SPECIFIC_OUTLET' as const},{...ageInput,targetQuery:'café in Ginza'},{...ageInput,criteria:[{text:'dessert',polarity:'POSITIVE' as const,strength:'SOFT' as const}]}])assert.equal(groundGoogleDiscovery(age3,input).accepted,true);
- assert.equal(groundGoogleDiscovery(age3,{...ageInput,targetQuery:'cafe',criteria:[{text:'dessert',polarity:'NEGATIVE',strength:'HARD'}]}).accepted,false);
+ assert.equal(groundGoogleDiscovery(age3,{...ageInput,targetQuery:'cafe',criteria:[{text:'dessert',polarity:'NEGATIVE',strength:'HARD'}]}).accepted,true, 'the secondary category alone cannot exclude a cafe');
  const {primaryType:_primary,...withoutPrimary}=age3;
  assert.equal(groundGoogleDiscovery(withoutPrimary,ageInput).accepted,false);
  assert.equal(groundGoogleDiscovery(withoutPrimary,{...ageInput,targetQuery:'cafe'}).accepted,true);

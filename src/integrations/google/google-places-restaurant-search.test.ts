@@ -685,13 +685,14 @@ test("Round21 all Google entries distinguish whole-category exclusions from swee
   let i = 0;
   for (const primaryType of ["dessert_shop",undefined]) {
     place = primaryType ? {...base,primaryType} : base;
-    for (const [text,strength,rejected] of [
+    for (const [text,strength,excludesPrimary] of [
       ["overly sweet desserts","SOFT",false],
       ["overly sweet desserts","HARD",false],
       ["dessert restaurants with overly sweet menus","HARD",false],
       ["no dessert shops","UNSPECIFIED",false],
       ["no dessert shops","HARD",true],
     ] as const) {
+      const rejected = excludesPrimary && primaryType !== undefined;
       const criteria = [{text,polarity:"NEGATIVE" as const,strength}];
       for (const intent of [open,named]) {
         const result = await adapter.search({intent:{...intent,criteria},readRunId:"negative-search-"+i++},signal);

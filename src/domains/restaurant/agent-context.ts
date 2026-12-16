@@ -8,8 +8,8 @@ import type {
   RestaurantPhase,
   RestaurantTaskState,
 } from "./contracts.js";
-import { missingBlockingFields, missingSearchFields } from "./intent-state.js";
-import { assessRestaurantRead, restaurantPendingBatchExcludedCandidateIds, restaurantPresentableCandidateIds, discoveryShortBatchDeliveryReady, discoveryPlanSearchBlockReason, restaurantCurrentFactEvidence, immediateRequestWindowExpired } from "./read-assessment.js";
+import { missingBlockingFields, missingSearchFields, restaurantDiscoveryMissingFields } from "./intent-state.js";
+import { assessRestaurantRead, restaurantPendingBatchExcludedCandidateIds, restaurantPresentableCandidateIds, discoveryShortBatchDeliveryReady, discoveryPlanSearchBlockReason, restaurantCurrentFactEvidence, immediateRequestWindowExpired, weakNameResolutionWindow } from "./read-assessment.js";
 import { observedCandidateAvailabilityPath, observedCandidateDistance, type CandidateDistanceObservation } from "./candidate-read-observations.js";
 import { defaultBatchDeliveryWindowActive, visitReuseBlocksSearch, type RestaurantReadBudgetStatus } from "./action-validator.js";
 
@@ -89,6 +89,7 @@ export interface RestaurantAgentContext {
   selectionFeedback?: string[];
   /** Candidates allowed for the next bounded availability read, including justified rechecks. */
   checkableCandidateIds?: string[];
+  weakNameResolutionLimit?: { candidateIds: string[]; remaining: number };
   /** Candidates whose fact evidence has not yet received one bounded read. */
   factInvestigableCandidateIds?: string[];
   /** A bounded model-selected ending is legal only when code-derived records support it. */
@@ -129,6 +130,7 @@ export function projectRestaurantAgentContext(
   budget: RestaurantReadBudgetStatus = {},
 ): RestaurantAgentContext {
   const assessment = assessRestaurantRead(state, now);
+  const weakNames = weakNameResolutionWindow(state, now);
   const factRefreshPending = Boolean(state.factRefreshRequestedCandidateIds?.length);
   const deliveryWindow = defaultBatchDeliveryWindowActive(state, now);
   const nativeBatchDeliveryReady = discoveryShortBatchDeliveryReady(state, now);
@@ -250,9 +252,13 @@ export function projectRestaurantAgentContext(
       ? { available: false, reason: "NATIVE_FIRST_BATCH_PENDING" }
       : state.sourceReadState?.googlePlacesSearchBudget === "EXHAUSTED" || state.searchContinuation?.exhausted === true
       ? { available: false, reason: state.searchContinuation?.exhausted ? "DISCOVERY_PLAN_EXHAUSTED" : "GOOGLE_LOCAL_REQUEST_BUDGET_EXCEEDED" }
+      : restaurantDiscoveryMissingFields(state.intentDraft).length ? { available: false, reason: "INTENT_INCOMPLETE" }
       : { available: true },
     ...(!deliveryWindow && restaurantReadActionFits("CHECK_AVAILABILITY",budget.remainingAutomaticMs) && assessment.checkableCandidateIds.length ? { checkableCandidateIds: orderedChecks } : {}),
-    ...(!deliveryWindow && restaurantReadActionFits("INVESTIGATE_CANDIDATE_FACTS",budget.remainingAutomaticMs) && assessment.factInvestigableCandidateIds.length ? { factInvestigableCandidateIds: [...assessment.factInvestigableCandidateIds].sort((a,b)=>restaurantCandidateReadPriority(state,a)-restaurantCandidateReadPriority(state,b)) } : {}),
+    ...(weakNames?.weakIds.length ? { weakNameResolutionLimit: {
+      candidateIds: weakNames.weakIds.filter(id => !state.availabilityChecks[id]), remaining: weakNames.remaining,
+    } } : {}),
+    ...(!deliveryWindow && restaurantReadActionFits("INVESTIGATE_CANDIDATE_FACTS",budget.remainingAutomaticMs) && assessment.factInvestigableCandidateIds.length ? { factInvestigableCandidateIds: [...assessment.factInvestigableCandidateIds].sort((a,b)=>restaurantCandidateReadPriority(state,a,now)-restaurantCandidateReadPriority(state,b,now)) } : {}),
     readCompletion: {
       allowed: assessment.canEndRead,
       investigationRecorded: assessment.investigationRecorded,
@@ -261,8 +267,8 @@ export function projectRestaurantAgentContext(
     },
     legalActions: {
       answerPageQuestion: !!state.pageQuestion && !state.pageQuestion.result,
-      search: !checkExistingCandidates && !factRefreshPending && restaurantReadActionFits("SEARCH_RESTAURANTS",budget.remainingAutomaticMs) && !/^(MODEL_CALL_RESERVE|READ_TIME_RESERVE|IMMEDIATE_SOURCES_CLOSED)/.test(assessment.endReadReason ?? "") && !immediateRequestWindowExpired(state, now) && !deliveryWindow && !nativeBatchDeliveryReady && !discoveryPlanSearchBlockReason(state, now) && state.sourceReadState?.googlePlacesSearchBudget !== "EXHAUSTED" && state.searchContinuation?.exhausted !== true && missingSearchFields(state.intentDraft ?? {}).length === 0,
-      investigateCandidateFacts: deliveryWindow || !restaurantReadActionFits("INVESTIGATE_CANDIDATE_FACTS",budget.remainingAutomaticMs) ? [] : [...assessment.factInvestigableCandidateIds].sort((a,b)=>restaurantCandidateReadPriority(state,a)-restaurantCandidateReadPriority(state,b)),
+      search: !checkExistingCandidates && !factRefreshPending && restaurantReadActionFits("SEARCH_RESTAURANTS",budget.remainingAutomaticMs) && !/^(MODEL_CALL_RESERVE|READ_TIME_RESERVE|IMMEDIATE_SOURCES_CLOSED)/.test(assessment.endReadReason ?? "") && !immediateRequestWindowExpired(state, now) && !deliveryWindow && !nativeBatchDeliveryReady && !discoveryPlanSearchBlockReason(state, now) && state.sourceReadState?.googlePlacesSearchBudget !== "EXHAUSTED" && state.searchContinuation?.exhausted !== true && restaurantDiscoveryMissingFields(state.intentDraft).length === 0,
+      investigateCandidateFacts: deliveryWindow || !restaurantReadActionFits("INVESTIGATE_CANDIDATE_FACTS",budget.remainingAutomaticMs) ? [] : [...assessment.factInvestigableCandidateIds].sort((a,b)=>restaurantCandidateReadPriority(state,a,now)-restaurantCandidateReadPriority(state,b,now)),
       checkAvailability: deliveryWindow || !restaurantReadActionFits("CHECK_AVAILABILITY",budget.remainingAutomaticMs) ? [] : orderedChecks,
       presentResults: restaurantPresentableCandidateIds(state, now, presentation),
       endRead: assessment.canEndRead,

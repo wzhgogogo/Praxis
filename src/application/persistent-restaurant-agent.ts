@@ -1,5 +1,5 @@
 import { RESTAURANT_SCOPE_NOTICE } from "../domains/restaurant/restaurant-scope.js";
-import {canAskPageQuestion,canSettlePageQuestion,restaurantInvestigationReadRunId,restaurantReadyCandidateIds} from '../domains/restaurant/read-assessment.js';
+import {canAskPageQuestion,canSettlePageQuestion,restaurantInvestigationReadRunId,restaurantReadyCandidateIds,nextAuthorizedRestaurantArea} from '../domains/restaurant/read-assessment.js';
 import type { PilotReadQuota } from "./pilot-read-quota.js";
 import type { PilotProperties, ReadStage } from "../infrastructure/postgres/postgres-pilot-store.js";
 import { WorkspaceRequestError } from "./workspace-request-error.js";
@@ -26,6 +26,7 @@ import type {
 } from "../domains/restaurant/agent-decision.js";
 import type {
   RestaurantCommand,
+  RestaurantCriterion,
   RestaurantEvent,
   RestaurantOutcome,
   RestaurantReadExecutionMetadata,
@@ -617,6 +618,7 @@ export class PersistentRestaurantAgentApplication {
     requestId: string;
     expectedVersion: number;
     viewContext?: WorkspaceViewContext;
+    removeCondition?: Pick<RestaurantCriterion, "text" | "polarity"> | "BUDGET_PER_PERSON";
   }): Promise<RestaurantCaseView> {
     const record = await this.requireConversation(input.userId, input.conversationId);
     const key = `${record.rootTaskId}\u0000${input.requestId}`;
@@ -639,7 +641,8 @@ export class PersistentRestaurantAgentApplication {
 
   private async submitMessageOnce(
     record: ConversationRecord,
-    input: { userId: string; conversationId: string; message: string; requestId: string; expectedVersion: number; viewContext?: WorkspaceViewContext },
+    input: { userId: string; conversationId: string; message: string; requestId: string; expectedVersion: number; viewContext?: WorkspaceViewContext;
+      removeCondition?: Pick<RestaurantCriterion, "text" | "polarity"> | "BUDGET_PER_PERSON" },
   ): Promise<RestaurantCaseView> {
     const priorActive = this.currentRead(record.rootTaskId, true);
     const beforeCancellation = await this.runtime.snapshot(record.rootTaskId);
@@ -649,7 +652,19 @@ export class PersistentRestaurantAgentApplication {
       throw new StaleTaskVersionError(input.expectedVersion, beforeCancellation.version);
     }
     const before = beforeCancellation.domainState;
-    if (before.phase === "FAILED") {
+    const removal = input.removeCondition;
+    let conditionEdit: Extract<RestaurantEvent, { type: "SEMANTIC_PROPOSAL_COMPILED" }> | undefined;
+    if (removal) {
+      const criterion = removal === "BUDGET_PER_PERSON" ? undefined
+        : before.intentDraft?.criteria.find(item => item.text === removal.text && item.polarity === removal.polarity);
+      if (!criterion && !(removal === "BUDGET_PER_PERSON" && before.intentDraft?.budgetPerPerson)) {
+        throw new WorkspaceRequestError(400, "CONDITION_NOT_FOUND", "The condition no longer belongs to this request");
+      }
+      conditionEdit = { type: "SEMANTIC_PROPOSAL_COMPILED", patch: {
+        schemaVersion: "3", ...(criterion ? { removeCriteria: [criterion] } : { budgetPerPerson: null }),
+      } };
+    }
+    if (!conditionEdit && before.phase === "FAILED") {
       const retry = isRetryMessage(input.message);
       const acknowledgement = isFailedReadAcknowledgement(input.message);
       const semanticFailed = before.failure?.code === "SEMANTIC_INTERPRETATION_FAILED";
@@ -666,7 +681,7 @@ export class PersistentRestaurantAgentApplication {
       }
     }
     const viewingContext = input.viewContext ? this.resolveViewingContext(beforeCancellation.domainState, input.viewContext) : undefined;
-    if (beforeCancellation.domainState.phase === "PRESENT_RESULTS" && isBrowseNextMessage(input.message)) {
+    if (!conditionEdit && beforeCancellation.domainState.phase === "PRESENT_RESULTS" && isBrowseNextMessage(input.message)) {
       return this.browseNextResult({
         userId: input.userId,
         caseId: record.rootTaskId,
@@ -675,7 +690,7 @@ export class PersistentRestaurantAgentApplication {
         message: input.message,
       });
     }
-    if (beforeCancellation.domainState.phase === "PRESENT_RESULTS" && isAnotherBatchMessage(input.message)) {
+    if (!conditionEdit && beforeCancellation.domainState.phase === "PRESENT_RESULTS" && isAnotherBatchMessage(input.message)) {
       return this.requestAnotherBatch({
         userId: input.userId,
         caseId: record.rootTaskId,
@@ -684,7 +699,7 @@ export class PersistentRestaurantAgentApplication {
         message: input.message,
       });
     }
-    const feedback = beforeCancellation.domainState.phase === "PRESENT_RESULTS" ? selectionFeedback(input.message) : undefined;
+    const feedback = !conditionEdit && beforeCancellation.domainState.phase === "PRESENT_RESULTS" ? selectionFeedback(input.message) : undefined;
     if (feedback) {
       return this.recordSelectionFeedback({
         userId: input.userId,
@@ -700,7 +715,7 @@ export class PersistentRestaurantAgentApplication {
         return this.withPreparingRead(record.rootTaskId, async () => {
           // Keep the accepted question's handle until the successor transaction commits.
           const work=async (signal?:AbortSignal) => {
-            const interpretedEvent = await restaurantEventForMessage(this.interpreter, {
+            const interpretedEvent = conditionEdit ?? await restaurantEventForMessage(this.interpreter, {
               taskId: record.rootTaskId, message: input.message, referenceTime: this.clock.now().toISOString(),
               timezone: "Asia/Tokyo", ...(beforeCancellation.domainState.intentDraft ? {currentDraft:beforeCancellation.domainState.intentDraft} : {}),
               ...(viewingContext ? {viewingContext} : {}),
@@ -744,7 +759,7 @@ export class PersistentRestaurantAgentApplication {
       return this.withPreparingRead(record.rootTaskId, async () => {
         const validated = await this.cancelAndRecheck(record, input, priorActive,
           "The user changed the request, so the earlier read-only investigation was cancelled.");
-        if (validated) await this.applyMessage(record, input.message, input.requestId, validated.version, viewingContext);
+        if (validated) await this.applyMessage(record, input.message, input.requestId, validated.version, viewingContext, conditionEdit);
         return this.project(record);
       });
     });
@@ -910,7 +925,7 @@ export class PersistentRestaurantAgentApplication {
    * ordinary legal continuation/fact/availability actions.
    */
   async requestAnotherBatch(input: {
-    userId: string; caseId: string; requestId: string; expectedVersion: number; message?: string;
+    userId: string; caseId: string; requestId: string; expectedVersion: number; message?: string; chooseAlternativeArea?: true;
   }): Promise<RestaurantCaseView> {
     const record = await this.requireCase(input.userId, input.caseId);
     const priorActive = this.currentRead(record.rootTaskId, true);
@@ -919,8 +934,11 @@ export class PersistentRestaurantAgentApplication {
     if ((await this.runtime.listEvents(record.rootTaskId)).some(event => event.id === eventId)) return this.project(record);
     if (snapshot.domainState.pageQuestion && !snapshot.domainState.pageQuestion.result) throw new Error("Finish or cancel the current restaurant question first");
     if (snapshot.version !== input.expectedVersion) throw new StaleTaskVersionError(input.expectedVersion, snapshot.version);
-    const canRequest = (state: RestaurantTaskState) =>
-      state.phase === "NO_VERIFIED_RESULT" || state.replenishmentNotice
+    const alternative = input.chooseAlternativeArea ? nextAuthorizedRestaurantArea(snapshot.domainState) : undefined;
+    if (input.chooseAlternativeArea && !alternative) throw new WorkspaceRequestError(400, "ALTERNATIVE_AREA_UNAVAILABLE", "No unsearched alternative area is available");
+    const canRequest = (state: RestaurantTaskState) => alternative
+      ? (state.phase === "NO_VERIFIED_RESULT" || state.phase === "FAILED") && nextAuthorizedRestaurantArea(state) === alternative
+      : state.phase === "NO_VERIFIED_RESULT" || state.replenishmentNotice
         ? canContinueRestaurantRead(state, this.clock.now().toISOString())
         : state.phase === "PRESENT_RESULTS";
     if (!canRequest(snapshot.domainState)) throw new Error("Another batch requires presented results or proven unread work");
@@ -933,6 +951,18 @@ export class PersistentRestaurantAgentApplication {
         state => scope(state) === originalScope && canRequest(state));
       if (!validated) return this.project(record);
       if (validated.domainState.pageQuestion && !validated.domainState.pageQuestion.result) throw new Error("Finish or cancel the current restaurant question first");
+      if (alternative) {
+        return this.withReadQuota(record.userId, record.rootTaskId, input.requestId, "SEARCH", async () => {
+          const result = await this.runtime.dispatch(this.userEvent(validated, input.requestId, {
+            type: "ALTERNATIVE_AREA_SEARCH_STARTED", area: alternative, automatic: false,
+          }), validated.version);
+          if (result.duplicateEvent) return this.project(record);
+          const handle = this.prepareRead(record, result.snapshot);
+          await this.appendReadRequestMessage(record, input.requestId, "Search " + alternative);
+          await this.runUserInitiatedRead(record, input.requestId, result.snapshot, handle);
+          return this.project(record);
+        });
+      }
       const delivered = validated.domainState.selectionSession?.deliveredCandidateIds ?? validated.domainState.presentedResults?.candidateIds ?? [];
       const unshownEligible = validated.domainState.candidates.map(candidate => candidate.restaurant.id)
         .filter(candidateId => !delivered.includes(candidateId)
@@ -1254,11 +1284,12 @@ export class PersistentRestaurantAgentApplication {
     requestId: string,
     expectedVersion: number,
     viewingContext?: import("../domains/restaurant/semantic-interpreter.js").RestaurantSemanticViewingContext,
+    conditionEdit?: Extract<RestaurantEvent, { type: "SEMANTIC_PROPOSAL_COMPILED" }>,
   ): Promise<void> {
     await this.withPreparingRead(record.rootTaskId, async () => {
       const handle = this.prepareRead(record, await this.runtime.snapshot(record.rootTaskId),requestId);
       await this.notifyCaseUpdate(record);
-      const work = (signal?: AbortSignal) => this.applyMessageOnce(record, message, requestId, expectedVersion, handle, signal, viewingContext);
+      const work = (signal?: AbortSignal) => this.applyMessageOnce(record, message, requestId, expectedVersion, handle, signal, viewingContext, conditionEdit);
       if (this.modelRunBudget) await this.modelRunBudget.run(record.rootTaskId, (signal) => work(signal), undefined, false);
       else await work();
     });
@@ -1343,6 +1374,7 @@ export class PersistentRestaurantAgentApplication {
     handle: ActiveRead,
     runDeadlineSignal?: AbortSignal,
     viewingContext?: import("../domains/restaurant/semantic-interpreter.js").RestaurantSemanticViewingContext,
+    conditionEdit?: Extract<RestaurantEvent, { type: "SEMANTIC_PROPOSAL_COMPILED" }>,
   ): Promise<void> {
     const snapshot = await this.runtime.snapshot(record.rootTaskId);
     const userEventId = this.userEventId(snapshot.id, requestId);
@@ -1353,7 +1385,7 @@ export class PersistentRestaurantAgentApplication {
     if (handle.controller.signal.aborted) return;
     if (this.preparingHandles.get(record.rootTaskId) !== handle)
       return this.rejectSupersededPreparation(record, handle, requestId, expectedVersion);
-    const interpretedEvent = await restaurantEventForMessage(this.interpreter, {
+    const interpretedEvent = conditionEdit ?? await restaurantEventForMessage(this.interpreter, {
       taskId: record.rootTaskId,
       message,
       referenceTime: this.clock.now().toISOString(),
@@ -1721,6 +1753,9 @@ export class PersistentRestaurantAgentApplication {
     const requestStart = events.findLastIndex(item => item.event.type === "FAILED_READ_RETRY_REQUESTED"
       || item.event.type === "SEMANTIC_PROPOSAL_COMPILED" && restaurantIntentPatchHasChanges(item.event.patch));
     const requestEvents = events.slice(Math.max(0, requestStart));
+    const progressEvents = requestEvents.slice(Math.max(0, requestEvents.findLastIndex(({event}) =>
+      event.type === "AVAILABILITY_REFRESH_REQUESTED" || event.type === "CANDIDATE_FACTS_REFRESH_REQUESTED"
+        || event.type === "NEXT_BATCH_REPLENISHMENT_REQUESTED")));
     const checked = new Set(requestEvents.flatMap(item => item.event.type === "AVAILABILITY_CHECKED" ? item.event.request.candidateIds : []));
     const now = this.clock.now().toISOString();
     const qualifiedEvidence = new Map(state.candidates.flatMap(candidate => {
@@ -1745,6 +1780,8 @@ export class PersistentRestaurantAgentApplication {
       active: reading, now: this.clock.now().toISOString() });
     const canDisplayCandidates = state.phase !== "FAILED" || state.failure?.code !== "SEMANTIC_INTERPRETATION_FAILED";
     const draft = state.intentDraft;
+    const alternative = !reading && (state.phase === "NO_VERIFIED_RESULT" || state.phase === "FAILED")
+      && state.failure?.code !== "SEMANTIC_INTERPRETATION_FAILED" ? nextAuthorizedRestaurantArea(state) : undefined;
     const visibleIds = canDisplayCandidates && state.phase !== "NO_VERIFIED_RESULT"
       ? [...new Set([...readyCandidateIds, ...presentedCandidateIds ?? []])] : [];
     const conditionStates = draft && visibleIds.length ? Object.fromEntries(visibleIds.map(id => {
@@ -1826,10 +1863,11 @@ export class PersistentRestaurantAgentApplication {
         ...(state.intentDraft ? { intentDraft: structuredClone(state.intentDraft) } : {}),
         ...(state.searchContinuation?.locationContext ? { searchLocation: structuredClone(state.searchContinuation.locationContext) } : {}),
         missingRequiredFields: missingBlockingFields(state.intentDraft ?? {}),
+        ...(alternative && draft?.area ? { searchAlternative: { area: alternative, lastArea: draft.area.query } } : {}),
         searchRevision: state.searchRevision,
         readyCandidateIds: canDisplayCandidates ? readyCandidateIds : [],
         ...(state.slotRefreshCandidateId ? {slotRefreshCandidateId:state.slotRefreshCandidateId} : {}),
-        progress: {active:reading,...(stage?{stage}:{}), stopped:!pendingQuestion&&requestEvents.some(item => item.event.type === "AGENT_LOOP_TERMINATED" && item.event.termination === "CANCELLED"),
+        progress: {active:reading,...(stage?{stage}:{}), stopped:!pendingQuestion&&progressEvents.some(item => item.event.type === "AGENT_LOOP_TERMINATED" && item.event.termination === "CANCELLED"),
           ...(requestEvents.some(item => item.event.type === "SEARCH_COMPLETED") ? {discoveredCount:state.candidates.length} : {}),
           ...(checked.size ? {checkedCount:checked.size} : {})},
         bookingFeedbackAvailable,

@@ -140,7 +140,7 @@ const LIGHT_FOOD_CATEGORY_LABELS: Record<string, readonly string[]> = {
   cafe: ["cafe","カフェ"], coffee_shop:["coffee","coffee shop","コーヒー"], bakery:["bakery","パン屋"], tea_house:["tea house","tea","茶館"],
 };
 
-function categoryLabel(value: string): string {
+export function categoryLabel(value: string): string {
   return normalized(value.normalize("NFKD").replace(/\p{M}/gu, "").replace(/[_-]+/g, " "))
     .replace(/^(?:no|not|without|avoid)\s+/, "")
     .replace(/\s+(?:restaurants?|cuisines?|shops?|places?|stores?|dining type)$/, "")
@@ -164,8 +164,8 @@ function usableRestaurant(place:UntrustedGooglePlaceObservation,input:GoogleDisc
  const requested=(pattern:RegExp)=>pattern.test(positive);
  const specific=input.selectionScope==='SPECIFIC_OUTLET';
  const restricted=types.filter(t=>LIGHT_FOOD_TYPES[t]);
- if(types.some(type => LIGHT_FOOD_CATEGORY_LABELS[type] && negative.some(criterion => excludesCategory(criterion,type))))return false;
- if (restricted.some(type => negative.some(criterion => excludesCategory(criterion, type)))) return false;
+ if (primary && (LIGHT_FOOD_CATEGORY_LABELS[primary] || LIGHT_FOOD_TYPES[primary])
+   && negative.some(criterion => excludesCategory(criterion, primary))) return false;
  if(primary&&LIGHT_FOOD_TYPES[primary])return specific||requested(LIGHT_FOOD_TYPES[primary]!);
  const lightIntent=/caf[eé]|coffee|dessert|sweet|sandwich|baker|pastr|カフェ|喫茶|デザート|サンド|パン/iu;
  const evening=/(?:EVENING|DINNER)/i.test(input.requestedTimeWindowBasis??'')||!!input.requestedTimeWindow&&input.requestedTimeWindow.earliest>='17:00';
@@ -255,7 +255,7 @@ function negativeTypeConflicts(
   const result = { verified: [] as string[], violated: [] as string[], judgments: [] as string[] };
   for (const criterion of criteria ?? []) {
     const matchingType = sourceTypes.find(type =>
-      (/\b(?:restaurants?|cuisines?|dining type)\b/i.test(criterion) || LIGHT_FOOD_TYPES[type.replace(/ /g, "_")])
+      (type === normalizedPrimary || /\b(?:restaurants?|cuisines?|dining type)\b/i.test(criterion) || LIGHT_FOOD_TYPES[type.replace(/ /g, "_")])
         && excludesCategory(criterion, type.replace(/ /g, "_")));
     if (matchingType) {
       result.violated.push(criterion);
@@ -474,7 +474,7 @@ export function groundGoogleDiscovery(
   };
   const restaurantTypeFacts = sourceRestaurantTypeFacts(observation);
   const verifiedHardCriteria = supportedTypeCriteria(restaurantTypeFacts, input.requiredTypeCriteria);
-  const negativeTypes = negativeTypeConflicts(observation.types, observation.primaryType, input.negativeCriteria);
+  const negativeTypes = negativeTypeConflicts(undefined, observation.primaryType, input.negativeCriteria);
   const openingHours = openingHoursForRequest(observation.regularOpeningHours, input.requestedDate, input.requestedTimeWindow, input.timezone, input.requestedTimeWindowBasis);
   const facts: RestaurantReadEvidence[] = restaurantTypeFacts.length || openingHours !== undefined ? [{
     evidenceId: evidenceId("google-facts", { placeId: observation.placeId, observedAt: input.observedAt, verifiedHardCriteria, openingHours }),

@@ -15,14 +15,22 @@ test('an invalid model keyword returns a rejected bounded result; no synthetic s
  const planner=new ModelDiscoveryRetrievalPlanner({complete:async()=>({invocationId:'fixture',provider:'FIXTURE',model:'script',outputText:JSON.stringify({choice:'KEYWORD',keyword:'Fixture 2',criterionRef:'criterion:0',generalRef:'',categoryUrl:'',reason:'Bad proposal'}),finishReason:'STOP',latencyMs:0})});
  const result=await planner.decide(input);assert.equal(result.accepted,false);assert.equal(result.keyword,undefined);assert.equal(result.rejectionReason,'INVALID_KEYWORD');
 });
-test('no positive HARD skips shared text planning but keeps observed category selection',async()=>{
- let calls=0;const budget={totalModelCalls:0,maxModelCalls:1};
- const categoryUrl='https://directory.test/region/category/';
- const planner=new ModelDiscoveryRetrievalPlanner({complete:async()=>{calls++;return {invocationId:'category',provider:'FIXTURE',model:'script',outputText:JSON.stringify({choice:'CATEGORY',keyword:'',criterionRef:'criterion:0',generalRef:'',categoryUrl,reason:'Observed category for preference'}),finishReason:'STOP',latencyMs:0};}},budget);
- const request={...input,intent:{...input.intent,criteria:[{text:'good for a first date',polarity:'POSITIVE' as const,strength:'UNSPECIFIED' as const}]}};
- assert.equal((await planner.decide(request)).keyword,undefined);assert.equal(calls,0);assert.equal(budget.totalModelCalls,0);
- assert.equal((await planner.decide({...request,observation:{url:'https://directory.test/region/',title:'List',text:'Category',parsedCount:0,explicitEmpty:true,generalLists:[],categories:[{url:categoryUrl,label:'Observed category'}]}})).categoryUrl,categoryUrl);
- assert.equal(calls,1);assert.equal(budget.totalModelCalls,1);
+test('open requests reach the shared planner and permit an explicit general retrieval', async () => {
+ const requests: ModelRequest[] = [];
+ const planner = new ModelDiscoveryRetrievalPlanner({complete: async request => {
+   requests.push(request);
+   return { invocationId: 'general', provider: 'FIXTURE', model: 'script', finishReason: 'STOP', latencyMs: 0,
+     outputText: JSON.stringify({choice:'GENERAL', keyword:'', criterionRef:'', generalRef:'', categoryUrl:'', reason:'Choose a general list'}) };
+ }});
+ const topic = 'dinner';
+ const criterion = {text:'chain restaurants', polarity:'NEGATIVE' as const, strength:'HARD' as const};
+ const result = await planner.decide({...input, intent:{...input.intent, target:{goal:'RECOMMENDATION', query: topic}, criteria:[criterion]}});
+ assert.equal(result.accepted, true);
+ assert.equal(result.keyword, undefined);
+ assert.equal(requests.length, 1);
+ const message = JSON.parse(requests[0]!.messages.at(-1)!.content);
+ assert.equal(message.topic, topic);
+ assert.deepEqual(message.exclusions, [criterion.text]);
 });
 
 test('sparse retrieval removes KEEP from schema and rejects it until rewrites are exhausted',async()=>{

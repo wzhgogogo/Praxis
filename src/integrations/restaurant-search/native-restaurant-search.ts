@@ -1,3 +1,4 @@
+import { initialDiscoveryRetrieval } from "./discovery-retrieval-planner.js";
 import {parse, type DefaultTreeAdapterMap} from "parse5";
 import {normalizedTextKey} from "../../core/text-key.js";
 import {restaurantReserveCancelled} from "../../domains/restaurant/read-time-reserve.js";
@@ -399,7 +400,6 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
             const result = await (async () => {
               try {
                 const expression=query.keyword;
-                if(expression&&!request.intent.criteria.some(c=>c.polarity==="POSITIVE"&&c.strength==="HARD"&&c.text.includes(expression)))throw Object.assign(Error("Retrieval lacks a literal authoritative criterion"),{code:"DISCOVERY_SOURCE_INCOMPLETE"});
                 const read=await executor.runSkill({taskId:request.readRunId??`native-discovery:${source}`,source:provider,stage:"DISCOVERY",signal:listingSignal,session,allowedOrigins:pack.documentOrigins,
                   ...(pack.skillPath?{sourceSkillPath:pack.skillPath}:{}),requireModelConfirmation:true,
                   goal:{outlet:{name:request.intent.target?.query??""},location:{...location,name:location.label},...(expression?{retrievalExpression:expression,retrievalSource:"CUISINE" as const}:{}),hardCriteria:request.intent.criteria.filter(c=>c.polarity==="POSITIVE"&&c.strength==="HARD").map(c=>c.text)},
@@ -521,23 +521,17 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
     }
     const pack = this.packs.find((candidate) => candidate.meta.id === entry.sourceId);
     const source = nativeSourceForPack(pack);
-    const prepareTextRetrieval = async (timeoutMs: number) => {
-      if (!discoveryPlan.textRetrieval) {
-        discoveryPlan.textRetrieval = entry.query.positiveCriteria.length
-          ? await this.retrievalPlanner.decide({taskId: request.readRunId ?? 'discovery', intent: request.intent, locationName: location.label, attemptedRetrievals: [], rewrites: 0, timeoutMs})
-          : {accepted: true, reason: 'General retrieval: no positive criteria.'};
-        for (const planned of discoveryPlan.entries.filter(e => nativeSourceForPack(this.packs.find(p => p.meta.id === e.sourceId)) !== 'DIRECTORY')) {
-          if (discoveryPlan.textRetrieval.keyword) planned.query.keyword = discoveryPlan.textRetrieval.keyword;
-        }
-      }
-    };
-    let planningElapsedMs=0;
-    if(!discoveryPlan.textRetrieval){
-      const planningStarted=Date.now();
-      await prepareTextRetrieval(NATIVE_DISCOVERY_SOURCE_MS);
-      planningElapsedMs=Date.now()-planningStarted;
+    let planningElapsedMs = 0;
+    if (!discoveryPlan.textRetrieval) {
+      const planningStarted = Date.now();
+      discoveryPlan.textRetrieval = await initialDiscoveryRetrieval(this.retrievalPlanner, {
+        taskId: request.readRunId ?? 'discovery', intent: request.intent, locationName: location.label,
+        attemptedRetrievals: [], rewrites: 0, timeoutMs: NATIVE_DISCOVERY_SOURCE_MS,
+      });
+      planningElapsedMs = Date.now() - planningStarted;
     }
-    if(discoveryPlan.textRetrieval?.keyword)entry.query.keyword=discoveryPlan.textRetrieval.keyword;
+    const { keyword: _priorKeyword, ...query } = entry.query;
+    entry.query = { ...query, ...(discoveryPlan.textRetrieval.keyword ? { keyword: discoveryPlan.textRetrieval.keyword } : {}) };
     if(source){
       const prior=request.continuation?.sourceProgress?.sourceId===entry.sourceId?request.continuation.sourceProgress:undefined;
       request={...request,continuation:{intentFingerprint:restaurantSearchIntentFingerprint(request.intent),usedPageTokens:[],pagesRead:0,exhausted:false,...request.continuation,

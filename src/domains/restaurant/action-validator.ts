@@ -4,13 +4,13 @@ import { orderAvailabilityCandidates } from "./candidate-read-priority.js";
 import { observedCandidateAvailabilityPath } from "./candidate-read-observations.js";
 import type { RestaurantAgentAction } from "./agent-action.js";
 import { type AvailabilityOffer, type RestaurantTaskState } from "./contracts.js";
-import { completeRestaurantIntent, completeRestaurantSearchIntent } from "./intent-state.js";
+import { completeRestaurantIntent, completeRestaurantSearchIntent, restaurantDiscoveryMissingFields } from "./intent-state.js";
 import {namedOutletCandidateResolved,namedOutletCandidateCanInvestigate,namedOutletIdentityPrefix} from "./named-outlet-resolution.js";
 import {
   assessRestaurantRead, immediateRequestWindowExpired,
   distinctDiscoveryResultCandidateIds, restaurantPendingBatchExcludedCandidateIds, restaurantPresentableCandidateIds,
   discoveryShortBatchDeliveryReady,
-  discoveryPlanSearchBlockReason,
+  discoveryPlanSearchBlockReason, weakNameResolutionWindow,
   type RestaurantPresentationReadiness,
 } from "./read-assessment.js";
 
@@ -237,13 +237,9 @@ export function validateRestaurantAction(
     if (state.searchContinuation?.exhausted) return rejected("DISCOVERY_UNAVAILABLE", "The current bounded discovery plan is exhausted; changing retrieval wording cannot restart it");
     const intent = requireCompleteSearchIntent(state);
     if (!intent.valid) return intent.verdict;
-    // Discovery can start before a concrete visit time is known, but an
-    // availability request without its party size cannot make a meaningful
-    // next read. Ask rather than spending the discovery budget as though this
-    // were merely a recommendation request.
-    if (intent.intent.target?.goal === "AVAILABILITY" && !state.intentDraft?.partySize) {
-      return rejected("INTENT_INCOMPLETE", "Availability requested but party size is missing");
-    }
+    const missing = restaurantDiscoveryMissingFields(state.intentDraft);
+    if (missing.length) return rejected("INTENT_INCOMPLETE", missing.length === 1 && missing[0] === "partySize"
+      ? "Availability requested but party size is missing" : "Clarify the missing fields before searching: " + missing.join(", "));
     return { status: "ALLOWED" };
   }
 
@@ -293,6 +289,10 @@ export function validateRestaurantAction(
     }
     if (action.candidateIds.length > MAX_AVAILABILITY_CHECK_BATCH) {
       return rejected("AVAILABILITY_BATCH_LIMIT", `Availability checks are limited to ${MAX_AVAILABILITY_CHECK_BATCH} candidates per batch`);
+    }
+    const nameResolution = weakNameResolutionWindow(state, now);
+    if (nameResolution && action.candidateIds.filter(id => nameResolution.weakIds.includes(id) && !state.availabilityChecks[id]).length > nameResolution.remaining) {
+      return rejected("AVAILABILITY_BATCH_LIMIT", "Only " + nameResolution.remaining + " additional weak Google outlets can enter name resolution before trying the next discovery source.");
     }
     const recheckable = new Map(
       restaurantPresentationReadiness(state, now)

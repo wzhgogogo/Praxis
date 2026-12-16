@@ -42,6 +42,13 @@ function removePhrase(query: string, pattern: string, joiners = false): string {
 export function maintainOpenEndedTargetQuery(
   current: RestaurantIntentDraft | undefined, next: RestaurantIntentDraft, patch: RestaurantIntentPatch,
 ): void {
+  if (next.target?.selectionScope === "OPEN_ENDED" && next.target.topic) {
+    const { topic } = next.target;
+    const qualifiers = next.criteria.filter(criterion => criterion.polarity === "POSITIVE"
+      && !(" " + normalize(topic) + " ").includes(" " + normalize(criterion.text) + " ")).map(criterion => criterion.text);
+    next.target.query = [topic, ...qualifiers, ...(next.area?.query ? ["in " + next.area.query] : [])].join(" ");
+    return;
+  }
   if (Object.hasOwn(patch, "target") || !current?.target || next.target?.selectionScope !== "OPEN_ENDED") return;
   if (!["area", "removeCriteria", "replaceCriteria", "addCriteria"].some(key => Object.hasOwn(patch, key))) return;
 

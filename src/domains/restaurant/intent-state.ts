@@ -12,14 +12,14 @@ export function missingBlockingFields(input: {
   date?: unknown;
   timeWindow?: unknown;
   partySize?: unknown;
-  area?: unknown;
+  area?: { unresolvedLandmark?: true };
   target?: RestaurantIntentDraft["target"];
 }): RestaurantBlockingField[] {
   return [
     ...(input.date === undefined ? (["date"] as const) : []),
     ...(input.timeWindow === undefined ? (["timeWindow"] as const) : []),
     ...(input.partySize === undefined ? (["partySize"] as const) : []),
-    ...(input.area === undefined&&!namedOutletWithoutArea(input) ? (["area"] as const) : []),
+    ...((input.area === undefined&&!namedOutletWithoutArea(input) || input.area?.unresolvedLandmark) ? (["area"] as const) : []),
   ];
 }
 
@@ -30,15 +30,25 @@ export function missingBlockingFields(input: {
  * separately-bound date, time window, and party size below.
  */
 export function missingSearchFields(input: {
-  area?: { query?: unknown; coordinates?: unknown };
+  area?: { query?: unknown; coordinates?: unknown; unresolvedLandmark?: true };
   target?: RestaurantIntentDraft["target"];
 }): Array<"area"> {
   const nearbyNeedsLocation = typeof input.area?.query === "string"
     && input.area.query.trim().toLocaleLowerCase("en-US") === "nearby"
     && input.area.coordinates === undefined;
   return [
-    ...((input.area === undefined&&!namedOutletWithoutArea(input)) || nearbyNeedsLocation ? (["area"] as const) : []),
+    ...((input.area === undefined&&!namedOutletWithoutArea(input)) || nearbyNeedsLocation || input.area?.unresolvedLandmark ? (["area"] as const) : []),
   ];
+}
+
+/** Pure table requests should clarify the visit before spending the discovery budget. */
+export function restaurantDiscoveryMissingFields(draft: RestaurantIntentDraft | undefined): RestaurantBlockingField[] {
+  if (draft?.target?.goal === "AVAILABILITY" && !draft.target.independentFactRequest) {
+    const visit = draft.target.requireCompleteVisit || draft.target.topic ? missingBlockingFields(draft)
+      : draft.partySize ? [] : ["partySize" as const];
+    return [...new Set([...missingSearchFields(draft), ...visit])];
+  }
+  return missingSearchFields(draft ?? {});
 }
 
 function hasOwn(input: object, key: string): boolean {

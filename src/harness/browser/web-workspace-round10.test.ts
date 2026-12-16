@@ -841,11 +841,15 @@ test("Round13 UI: optional condition chips can be removed without touching the d
       await chip(label).click();
       const remove = chips.getByRole("button", { name: "Remove " + label, exact: true });
       if (label === "tempura") await screenshot(page, "round13-optional-chip-remove");
+      const semantics = host.requests.filter(request => request.purpose === "restaurant_semantic_interpret").length;
       const posted = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/messages"));
       await remove.click();
       const response = await posted;
       assert.equal(response.status(), 200);
       assert.equal(response.request().postDataJSON().message, "Remove " + label);
+      assert.deepEqual(response.request().postDataJSON().removeCondition,
+        label === "tempura" ? { text: "tempura", polarity: "POSITIVE" } : "BUDGET_PER_PERSON");
+      assert.equal(host.requests.filter(request => request.purpose === "restaurant_semantic_interpret").length, semantics);
       await remove.waitFor({ state: "detached" });
       assert.equal(await chip(label).count(), 0);
       assert.equal(await page.locator("#message").inputValue(), "Keep this unsent note");
@@ -2290,11 +2294,12 @@ test("Phase 3e-3b-2 Chromium: ordinary cancellation and price without a plan",{t
 for (const [width, height] of [[1440, 900], [390, 844], [375, 812]] as const) {
   test(`Phase 3e-4 Chromium ${width}: first card and Handoff show the safety warning while the second check is pending`,
     { timeout: 30_000 }, async () => {
-    const output = process.env.KEENWAY_3E_4_VISUAL_OUTPUT;
-    await fixture({ staged: true, safetyCriterion: "celiac" }, async (page, host) => {
+    const output = process.env.KEENWAY_3E_5A_VISUAL_OUTPUT ?? process.env.KEENWAY_3E_4_VISUAL_OUTPUT;
+    const safetyCriterion = process.env.KEENWAY_3E_5A_VISUAL_OUTPUT ? "shellfish allergy" : "celiac";
+    await fixture({ staged: true, safetyCriterion }, async (page, host) => {
       await page.setViewportSize({ width, height });
       await signin(page);
-      const { view } = await createPlan(page, "Dinner in Tokyo with celiac disease", false);
+      const { view } = await createPlan(page, "Dinner in Tokyo with " + safetyCriterion, false);
       await host.waitForCheck();
       const projected = await host.application.getCase(userId, view.case.caseId);
       const [id] = projected.restaurant.readyCandidateIds;
@@ -2347,4 +2352,87 @@ for (const [width, height] of [[1440, 900], [390, 844], [375, 812]] as const) {
       await captureWorkspaceScreenshot(page, output, "safety-handoff-" + width);
     }, width < 820);
   });
+}
+
+for (const mobile of [false, true]) {
+  const size = mobile ? "390" : "1440";
+  test("3e-5a Chromium " + size + " searches a permitted alternative from the empty state", { timeout: 30_000 }, async () => {
+    let advance: (() => void) | undefined;
+    await fixture({ emptyArea: "Ueno", beforeSearch: async () => { advance?.(); advance = undefined; },
+      semanticProposal: message => ({ schemaVersion: "5", scope: "IN_SCOPE", scopeReason: null, facts: [
+        { field: "TARGET", operation: "ASSERT", value: { kind: "TARGET", goal: "AVAILABILITY", query: "dinner", selectionScope: "OPEN_ENDED",
+          goalBasis: { type: "SPECIFIC_TIME_MEAL", reason: "Fixed two-area request", quotes: [message] } } },
+        { field: "AREA", operation: "ASSERT", value: { kind: "AREA", query: "Ueno", alternatives: ["Akihabara"] } },
+        { field: "DATE", operation: "ASSERT", value: { kind: "DATE", value: "2026-11-02", raw: "November 2" } },
+        { field: "TIME_WINDOW", operation: "ASSERT", value: { kind: "TIME_WINDOW", earliest: "19:00", latest: "19:30", raw: "19:00" } },
+        { field: "PARTY_SIZE", operation: "ASSERT", value: { kind: "PARTY_SIZE", value: 2 } },
+      ] }) }, async (page, host) => {
+      advance = () => host.clock.advance(240_000);
+      await signin(page);
+      const { view } = await createPlan(page, "Dinner for two in Ueno or Akihabara on November 2 at 19:00", false);
+      const alternative = page.getByRole("button", { name: "Search Akihabara", exact: true });
+      await alternative.waitFor();
+      assert.match(await page.locator("#empty-message").innerText(), /Ueno/);
+      assert.deepEqual(host.searches.map(request => request.intent.area?.query), ["Ueno"]);
+      assert.equal(await alternative.evaluate(button => {
+        const bounds = button.getBoundingClientRect();
+        return bounds.width > 0 && bounds.left >= 0 && bounds.right <= innerWidth;
+      }), true);
+      await captureWorkspaceScreenshot(page, process.env.KEENWAY_3E_5A_VISUAL_OUTPUT, "alternative-empty-" + size);
+      const semantics = host.requests.filter(request => request.purpose === "restaurant_semantic_interpret").length;
+      await alternative.click();
+      await page.locator("#candidate-card").waitFor();
+      await page.waitForFunction(() => document.getElementById("empty-state")?.hidden);
+      const current = await host.application.getCase(userId, view.case.caseId);
+      assert.deepEqual(host.searches.map(request => request.intent.area?.query), ["Ueno", "Akihabara"]);
+      assert.equal(host.requests.filter(request => request.purpose === "restaurant_semantic_interpret").length, semantics);
+      assert.equal(current.restaurant.intentDraft?.partySize, 2);
+      assert.equal(current.restaurant.intentDraft?.date, "2026-11-02");
+    }, mobile);
+  });
+
+  for (const recommendationFixture of ["single", "chain-unknown"] as const) {
+    test("3e-5a Chromium " + size + " renders the final recommendation " + recommendationFixture, { timeout: 30_000 }, async () => {
+      const firstSettled = latch(), second = latch();
+      let factReads = 0;
+      await fixture({ recommendationFixture, beforeFixtureFacts: async () => {
+        if (++factReads === 2 && recommendationFixture === "single") {
+          firstSettled.release();
+          await round20Barrier(second.ready, "second recommendation facts");
+        }
+      }, semanticProposal: message => ({ schemaVersion: "5", scope: "IN_SCOPE", scopeReason: null, facts: [
+        { field: "TARGET", operation: "ASSERT", value: { kind: "TARGET", goal: "RECOMMENDATION", query: "dinner", selectionScope: "OPEN_ENDED", requestedResultCount: 1,
+          goalBasis: { type: "JUDGMENT", reason: "Fixed recommendation", quotes: [message] } } },
+        { field: "AREA", operation: "ASSERT", value: { kind: "AREA", query: "Tokyo" } },
+        ...(recommendationFixture === "chain-unknown" ? [{ field: "CRITERION" as const, operation: "ASSERT" as const,
+          value: { kind: "CRITERION" as const, text: "chains", polarity: "NEGATIVE" as const, strength: "HARD" as const } }] : []),
+      ] }) }, async (page, host) => {
+        await signin(page);
+        const { view } = await createPlan(page, "Recommend just one restaurant in Tokyo", false);
+        try {
+          if (recommendationFixture === "single") {
+            await round20Barrier(firstSettled.ready, "only the first candidate has been assessed");
+            assert.deepEqual((await host.application.getCase(userId, view.case.caseId)).restaurant.readyCandidateIds, []);
+            assert.equal(await page.locator("#candidate-card").isVisible(), false);
+          }
+        } finally {
+          second.release();
+        }
+        await page.waitForFunction(() => document.querySelector("#card-counter")?.textContent === "1 of 1");
+        const current = await host.application.getCase(userId, view.case.caseId);
+        const id = current.restaurant.presentedCandidateIds?.[0];
+        assert.ok(id);
+        assert.deepEqual(current.restaurant.readyCandidateIds, [id]);
+        assert.notEqual(id, current.restaurant.candidates[0]?.restaurant.id);
+        assert.deepEqual(host.providerCalls, []);
+        if (recommendationFixture === "chain-unknown") {
+          assert.equal(current.restaurant.conditionStates?.[id]?.find(c => c.text === "chains")?.status, "NOT_CHECKED");
+          await page.locator("#delivery-conditions").getByText("Unverified", { exact: true }).waitFor();
+        }
+        await page.reload();
+        await page.waitForFunction(() => document.querySelector("#card-counter")?.textContent === "1 of 1");
+        await captureWorkspaceScreenshot(page, process.env.KEENWAY_3E_5A_VISUAL_OUTPUT, "recommendation-" + recommendationFixture + "-" + size);
+      }, mobile);
+    });
+  }
 }

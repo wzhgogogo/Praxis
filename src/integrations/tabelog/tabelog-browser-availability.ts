@@ -290,11 +290,13 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
     const candidateFactUpdates: NonNullable<import("../../domains/restaurant/contracts.js").RestaurantAvailabilityRead["candidateFactUpdates"]> = [];
     let lastMetadata: import("../../domains/restaurant/contracts.js").RestaurantReadExecutionMetadata["browser"];
     for (const candidate of request.candidates) {
-      const result = await this.executor.readWithRateLimitRetry("TABELOG", signal, () => this.checkCandidate(candidate, request, signal));
+      let nameResolutionAttempted = false;
+      const result = await this.executor.readWithRateLimitRetry("TABELOG", signal,
+        () => this.checkCandidate(candidate, request, signal, () => { nameResolutionAttempted = true; }));
       offers.push(...result.offers);
       evidence.push(...result.evidence);
       if (result.candidateFactUpdate) candidateFactUpdates.push(result.candidateFactUpdate);
-      availabilityChecks[candidate.restaurant.id] = result.check;
+      availabilityChecks[candidate.restaurant.id] = { ...result.check, ...(nameResolutionAttempted ? { nameResolutionAttempted: true } : {}) };
       lastMetadata = result.browser;
     }
     const failureCodes = request.candidateIds
@@ -323,6 +325,7 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
     candidate: RestaurantAvailabilityRequest["candidates"][number],
     request: RestaurantAvailabilityRequest,
     signal: AbortSignal,
+    onNameResolution: () => void,
   ): Promise<{
     offers: import("../../domains/restaurant/contracts.js").AvailabilityOffer[];
     evidence: import("../../domains/restaurant/contracts.js").RestaurantReadEvidence[];
@@ -485,6 +488,7 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
       let search!: BrowserSnapshot;
       let outlets!: ReturnType<typeof parseTabelogSearchOutlets>;
       for (;;) {
+        onNameResolution();
         let searched = await this.executor.search({
           source: "TABELOG", signal, allowedOrigins: ["https://tabelog.com"], session, url: requestedSearchUrl, query: searchName, completion: tabelogNameSearchCompletion,
         });
@@ -533,10 +537,10 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
         await inspectOutlets(outlets, reserveJapanese && phase !== "JAPANESE" ? Math.max(0, this.maxCandidateMatches - 1) : this.maxCandidateMatches);
         if (inspectTabelogEntity(candidate, enrichedOutlets).resolution.confidence === "HIGH") break;
         if (!reserveJapanese && inspected.size >= this.maxCandidateMatches) break;
-        if (phase === "ORIGINAL") {
-          phase = "FRAGMENT";
+        if (phase === "ORIGINAL" && request.selectionScope !== "OPEN_ENDED") {
           const alternative = checkedNamedSourceQuery(candidate, await this.options.alternativeSearch?.(candidate, signal));
           if (alternative && !queried.has(queryKey(alternative))) {
+            phase = "FRAGMENT";
             searchName = alternative;
             queried.add(queryKey(searchName));
             nameRetrieval.queries.push({kind:phase,query:searchName});
@@ -544,7 +548,7 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
             continue;
           }
         }
-        if (phase === "FRAGMENT" && reserveJapanese) {
+        if (phase !== "JAPANESE" && reserveJapanese) {
           phase = "JAPANESE";
           const placeId = candidate.restaurant.sourceIds.googlePlaces!.replace(/^places\//, "").trim();
           try {

@@ -25,6 +25,13 @@ export type RestaurantPartySizeSource = (typeof RESTAURANT_PARTY_SIZE_SOURCES)[n
 export interface RestaurantTarget {
   goal: RestaurantReadGoal;
   query: string;
+  /** Core topic for composable open-ended edits. Earlier drafts retain their existing query. */
+  topic?: string;
+  independentFactRequest?: true;
+  requireCompleteVisit?: true;
+  onlineBookingRequired?: true;
+  /** Broad planning period when an exact date was not specified. */
+  visitPeriod?: string;
   /** Explicit semantic classification; omitted legacy proposals do not guess a scope. */
   selectionScope?: RestaurantSelectionScope;
   /** A user-requested result count, meaningful only for an open-ended restaurant search. */
@@ -71,6 +78,16 @@ export interface RestaurantTemporalResolution {
   };
 }
 
+export interface RestaurantIntentArea {
+  query: string;
+  placeId?: string;
+  radiusMeters?: number;
+  coordinates?: RestaurantAreaCoordinates;
+  /** Explicit either/or permission, excluding the current area. */
+  alternatives?: string[];
+  unresolvedLandmark?: true;
+}
+
 export interface RestaurantIntentDraft {
   schemaVersion: "3";
   timezone: "Asia/Tokyo";
@@ -83,7 +100,7 @@ export interface RestaurantIntentDraft {
   partySize?: number;
   /** Untrusted semantic classification retained with its user-message event; never used as an execution input. */
   partySizeSource?: RestaurantPartySizeSource;
-  area?: { query: string; placeId?: string; radiusMeters?: number; coordinates?: RestaurantAreaCoordinates };
+  area?: RestaurantIntentArea;
   criteria: RestaurantCriterion[];
   budgetPerPerson?: { max: number; currency: "JPY" };
 }
@@ -101,7 +118,7 @@ export interface RestaurantSearchIntent {
   /** Discovery ordering may use an already-authoritative group size; it never grants an availability claim. */
   partySize?: number;
   /** Absent only for an explicit named outlet; never filled from a provider address. */
-  area?: { query: string; placeId?: string; radiusMeters?: number; coordinates?: RestaurantAreaCoordinates };
+  area?: RestaurantIntentArea;
   criteria: RestaurantCriterion[];
   budgetPerPerson?: { max: number; currency: "JPY" };
 }
@@ -134,6 +151,8 @@ export interface RestaurantServiceScope {
 }
 
 export interface AvailabilityOffer {
+  /** A B1 handoff for this exact offer was prepared from observed source data. */
+  verifiedOnlineHandoff?: true;
   id: string;
   restaurantId: string;
   source: string;
@@ -178,6 +197,8 @@ export const RESTAURANT_RECEPTION_MODES = [
 export type RestaurantReceptionMode = (typeof RESTAURANT_RECEPTION_MODES)[number];
 
 export interface RestaurantAvailabilityCheck {
+  /** The adapter entered a public outlet-name lookup during this check. */
+  nameResolutionAttempted?: true;
   /** User refreshed a previously displayed booking card. */
   slotRefresh?: true;
   status: RestaurantAvailabilityCheckStatus;
@@ -336,6 +357,8 @@ export interface RestaurantDirectorySample {
 }
 
 export interface RestaurantSearchContinuation {
+  /** Unchecked candidates retained when a weak Google batch yields to the next source. */
+  deferredNameResolutionCandidateIds?: string[];
   intentFingerprint: string;
   /** Reducer-owned discovery sequence and cursor; integrations own opaque source IDs. */
   discoveryPlan?: RestaurantDiscoveryPlan;
@@ -437,6 +460,7 @@ export function restaurantSearchIntentFingerprint(intent: RestaurantSearchIntent
 }
 
 export interface RestaurantAvailabilityRequest {
+  onlineBookingRequired?: true;
   /** Router-owned navigation context; never supplied by the Agent. */
   selectionScope?: NonNullable<RestaurantSearchIntent['target']>['selectionScope'];
   /** Router-derived HIGH/unique source identities. Navigation hints only; every live page is reverified. */
@@ -774,6 +798,7 @@ export interface VerifiedReservation {
 export type RestaurantReplenishmentNotice = "NO_MORE_RESULTS" | "INCOMPLETE" | "STOPPED";
 
 export interface RestaurantTaskState {
+  alternativeAreaSearch?: { searched: string[]; automatic: boolean };
   schemaVersion: "25";
   phase: RestaurantPhase;
   intentDraft?: RestaurantIntentDraft;
@@ -853,7 +878,7 @@ export interface RestaurantIntentPatch {
   temporalResolution?: RestaurantTemporalResolution | null;
   partySize?: number | null;
   partySizeSource?: RestaurantPartySizeSource | null;
-  area?: { query: string; placeId?: string; radiusMeters?: number; coordinates?: RestaurantAreaCoordinates } | null;
+  area?: RestaurantIntentArea | null;
   budgetPerPerson?: { max: number; currency: "JPY" } | null;
   addCriteria?: RestaurantCriterion[];
   replaceCriteria?: RestaurantCriterion[];
@@ -898,6 +923,7 @@ export type RestaurantEvent =
       partySizeSupplement?: { status: "RESOLVED" | "UNKNOWN" | "INVALID_MODEL_OUTPUT" | "MODEL_FAILURE" | "INPUT_INVALID"; invocationCount: number; responseAttemptCount: number };
     })
   | (DomainEvent & { type: "FAILED_READ_RETRY_REQUESTED" })
+  | (DomainEvent & { type: "ALTERNATIVE_AREA_SEARCH_STARTED"; area: string; automatic: boolean })
   /** Eval-only trusted context, never a user device-location substitute or product default. */
   | (DomainEvent & { type: "EVALUATION_LOCATION_BOUND"; coordinates: RestaurantAreaCoordinates & { source: "EVALUATION"; radiusMeters?: number } })
   | (DomainEvent & { type: "SEMANTIC_CONFLICT_RECORDED"; conflict: RestaurantSemanticConflict })

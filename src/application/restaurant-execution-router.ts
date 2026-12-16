@@ -19,7 +19,7 @@ import type {
   RestaurantTaskState,
 } from "../domains/restaurant/contracts.js";
 import { restaurantSearchIntentFingerprint } from "../domains/restaurant/contracts.js";
-import { assessRestaurantRead, restaurantCurrentFactEvidence, restaurantPresentationEvidenceIds } from "../domains/restaurant/read-assessment.js";
+import { assessRestaurantRead, restaurantCurrentFactEvidence, restaurantPresentationEvidenceIds, weakNameResolutionWindow } from "../domains/restaurant/read-assessment.js";
 import { completeRestaurantIntent, completeRestaurantSearchIntent } from "../domains/restaurant/intent-state.js";
 import {restaurantReserveCancelled,RESTAURANT_READ_CANCEL_SETTLE_MS} from "../domains/restaurant/read-time-reserve.js";
 import { RESTAURANT_AVAILABILITY_DISPLAY_FRESHNESS } from "../domains/restaurant/availability-freshness.js";
@@ -214,14 +214,23 @@ function authoritativeSearchRequest(
   state: Readonly<RestaurantTaskState>,
   retrievalHint: string | undefined,
   readRunId: string | undefined,
+  now: string,
 ): RestaurantSearchRequest {
   const intent = completeRestaurantSearchIntent(state.intentDraft);
   if (!intent) throw new Error("Validated Restaurant search requires a complete authoritative intent");
-  const continuation = state.searchContinuation;
+  const continuation = structuredClone(state.searchContinuation);
+  const window = weakNameResolutionWindow(state, now);
+  if (continuation?.discoveryPlan && window?.remaining === 0) {
+    const deferred = window.weakIds.filter(id => !state.availabilityChecks[id]);
+    if (deferred.length) {
+      continuation.discoveryPlan.cursor = window.nextSourceIndex;
+      continuation.deferredNameResolutionCandidateIds = [...new Set([...(continuation.deferredNameResolutionCandidateIds ?? []), ...deferred])];
+    }
+  }
   return {
     intent,
     ...(continuation?.intentFingerprint === restaurantSearchIntentFingerprint(intent)
-      ? { continuation: structuredClone(continuation) }
+      ? { continuation }
       : {}),
     ...(retrievalHint ? { retrievalHint } : {}),
     ...(readRunId ? { readRunId } : {}),
@@ -248,6 +257,7 @@ function authoritativeAvailabilityRequest(
   return {
     candidateIds: [...candidateIds],
     ...(intent.target?.selectionScope?{selectionScope:intent.target.selectionScope}:{}),
+    ...(intent.target?.onlineBookingRequired ? { onlineBookingRequired: true } : {}),
     ...(verifiedOutletPages.length?{verifiedOutletPages}:{}),
     candidates: candidateIds.map((candidateId) => {
       const candidate = state.candidates.find((item) => item.restaurant.id === candidateId);
@@ -355,7 +365,7 @@ export class RestaurantExecutionRouter {
           observation: { type: "USER_QUESTION", detail: action.question },
         };
       case "SEARCH_RESTAURANTS": {
-        const request = authoritativeSearchRequest(state, action.retrievalHint, readRunId);
+        const request = authoritativeSearchRequest(state, action.retrievalHint, readRunId, now);
         const knownCandidateIds = new Set(state.candidates.map((candidate) => candidate.restaurant.id));
         let completedSearch: RestaurantSearchRead | undefined;
         try {

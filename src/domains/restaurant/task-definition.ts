@@ -53,6 +53,7 @@ function resetForSemanticUpdate(
 ): RestaurantTaskState {
   const {
     intent: _intent,
+    alternativeAreaSearch: _alternativeAreaSearch,
     candidates: _candidates,
     availability: _availability,
     availabilityChecks: _availabilityChecks,
@@ -178,7 +179,7 @@ function reuseVisitCandidates(
     const position = shownPosition.get(id);
     if (position !== undefined) return position;
     if (delivered.has(id)) return priority.length;
-    return priority.length + 1 + 2 * restaurantCandidateReadPriority(state, id) + (direct.has(id) ? 0 : 1);
+    return priority.length + 1 + 2 * restaurantCandidateReadPriority(state, id, now) + (direct.has(id) ? 0 : 1);
   };
   const candidateOrder = state.candidates.map(({ restaurant }) => ({ id: restaurant.id, rank: rank(restaurant.id) }))
     .sort((left, right) => left.rank - right.rank).map(({ id }) => id);
@@ -538,6 +539,27 @@ function transition(
         };
       }
     }
+    case "ALTERNATIVE_AREA_SEARCH_STARTED": {
+      const draft = state.intentDraft;
+      const area = draft?.area;
+      const searched = state.alternativeAreaSearch?.searched ?? [];
+      if (!draft || !area?.alternatives?.includes(event.area) || searched.includes(event.area)
+        || draft.target?.selectionScope !== "OPEN_ENDED" || state.selectionSession?.deliveredCandidateIds.length || state.presentedResults
+        || (event.automatic ? state.phase !== "SEARCHING" || state.alternativeAreaSearch !== undefined
+          || state.pendingResultBatchTarget !== requestedResultBatchTarget(state.intent)
+          : state.phase !== "NO_VERIFIED_RESULT" && state.phase !== "FAILED")) {
+        throw new Error("Alternative area must come from an explicit either/or request without delivered results");
+      }
+      const updated = applyRestaurantIntentPatch(draft, { schemaVersion: "3",
+        area: { query: event.area, alternatives: area.alternatives.filter(value => value !== event.area) },
+      });
+      const reset = resetForSemanticUpdate(state, updated);
+      if (event.automatic) {
+        reset.investigationRevision = state.investigationRevision ?? 0;
+        if (state.pendingResultBatchTarget !== undefined) reset.pendingResultBatchTarget = state.pendingResultBatchTarget;
+      }
+      return { state: { ...reset, alternativeAreaSearch: { searched: [...searched, area.query], automatic: event.automatic } }, commands: [] };
+    }
     case "SEARCH_COMPLETED":
       requirePhase(state, ["UNDERSTANDING", "NEEDS_INPUT", "SEARCHING", "SELECTION_REQUIRED"], event.type);
       {
@@ -578,7 +600,11 @@ function transition(
           availabilityChecks: isContinuation ? structuredClone(state.availabilityChecks) : {},
           factChecks: isContinuation ? structuredClone(state.factChecks ?? {}) : {},
           readEvidence: isContinuation ? mergeEvidence(state.readEvidence, event.evidence) : event.evidence.map((item) => structuredClone(item)),
-          searchContinuation: structuredClone(searchContinuation),
+          searchContinuation: {
+            ...structuredClone(searchContinuation),
+            ...(isContinuation && event.request.continuation?.deferredNameResolutionCandidateIds
+              ? { deferredNameResolutionCandidateIds: [...event.request.continuation.deferredNameResolutionCandidateIds] } : {}),
+          },
           searchRevision: state.searchRevision + 1,
           ...(isContinuation && pendingResultBatchTarget !== undefined && presentedResults ? { presentedResults } : {}),
           ...(pendingResultBatchTarget !== undefined ? { pendingResultBatchTarget } : {}),
@@ -837,6 +863,8 @@ function transition(
         state: {
           ...remaining,
           phase: "SEARCHING",
+          ...(state.alternativeAreaSearch?.automatic
+            ? { alternativeAreaSearch: { ...state.alternativeAreaSearch, automatic: false } } : {}),
           pendingResultBatchTarget: event.targetCandidateCount,
         },
         commands: [],

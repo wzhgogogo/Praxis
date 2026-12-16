@@ -86,7 +86,7 @@ function rawObservation(place: GooglePlacesRawPlace): UntrustedGooglePlaceObserv
 /** Domain-safe query construction: only retrieval words vary; intent schedule remains untouched. */
 export function buildGooglePlacesTextQuery(request: RestaurantSearchRequest): string {
   if (request.discoveryQuery?.keyword) {
-    // The Agent retrieval proposal has been validated against a positive criterion.
+    // The retrieval proposal has passed the request restriction checks.
     // Do not reintroduce the full task sentence (date, party, exclusions) as
     // a Places text query.
     return `${request.discoveryQuery.keyword} ${request.discoveryQuery.location.label}`.trim();

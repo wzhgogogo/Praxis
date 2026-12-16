@@ -1,3 +1,4 @@
+import type { ConditionRemoval } from "./view-contracts.js";
 import { initializePilotTelemetry, isPilot } from "./pilot-telemetry.js";
 import { initializePilotFeedback, stagePilotBookingFeedback } from "./pilot-feedback.js";
 import type { CaseSummary, PageQuestion, WorkspaceUser, WorkspaceView } from './view-contracts.js';
@@ -58,7 +59,7 @@ export async function askCurrentPlace(message:string){
     if(state.askingId===id){state.asking=false;state.askingId=null;render();}
   }
 }
-export function editCondition(button:HTMLButtonElement,label:string,kind:ConditionKind,value:ConditionValue,removable=false){
+export function editCondition(button:HTMLButtonElement,label:string,kind:ConditionKind,value:ConditionValue,removal?:ConditionRemoval){
   if(state.blocked||state.asking)return;
   if(state.conditionEditor)state.conditionEditor.cancel();
   const bounds=button.getBoundingClientRect(),anchor=element('span',undefined,'condition-edit-anchor');if(desktopLayout.matches){anchor.style.width=bounds.width+'px';anchor.style.height=bounds.height+'px';}
@@ -71,7 +72,7 @@ export function editCondition(button:HTMLButtonElement,label:string,kind:Conditi
   const originalValue=newValue();
   save.type='submit';save.setAttribute('aria-label','Save');save.setAttribute('aria-busy','false');save.innerHTML='<svg viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></svg>';
   cancel.type='button';cancel.setAttribute('aria-label','Cancel condition change');cancel.innerHTML='<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>';
-  const remove=removable?element('button',undefined,'editor-remove'):null;
+  const remove=removal?element('button',undefined,'editor-remove'):null;
   if(remove){remove.type='button';remove.setAttribute('aria-label','Remove '+label);remove.innerHTML='<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>';}
   let busy=false;
   const position=()=>{if(!desktopLayout.matches){anchor.style.width='';anchor.style.height='';form.style.left='';form.style.maxWidth='';return;}form.style.left='0px';const host=$('request-conditions').getBoundingClientRect();form.style.maxWidth=host.width+'px';const rect=form.getBoundingClientRect(),at=anchor.getBoundingClientRect();form.style.left=Math.max(host.left-at.left,Math.min(0,host.right-at.left-rect.width))+'px';};
@@ -79,14 +80,14 @@ export function editCondition(button:HTMLButtonElement,label:string,kind:Conditi
   const close=(refresh=true)=>{if(anchor.isConnected)anchor.replaceWith(button);if(state.conditionEditor&&state.conditionEditor.form===form)state.conditionEditor=null;if(refresh&&state.view)renderConditions();};
   cancel.onclick=event=>{if(busy)return;close();if(event.detail===0)button.focus({preventScroll:true});};
   for(const i of inputs)i.oninput=update;form.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();cancel.click();}};
-  const submitEdit=async(message:string,button:HTMLButtonElement)=>{if(busy||state.blocked||state.asking)return;
+  const submitEdit=async(message:string,button:HTMLButtonElement,removeCondition?:ConditionRemoval)=>{if(busy||state.blocked||state.asking)return;
     busy=true;button.setAttribute('aria-busy','true');update();
-    const accepted=await submitRequirement(message,true);
+    const accepted=await submitRequirement(message,true,removeCondition);
     busy=false;button.setAttribute('aria-busy','false');if(accepted)close();else update();
   };
   form.onsubmit=event=>{event.preventDefault();if(save.disabled)return;const value=newValue();if(value===originalValue){cancel.click();return;}void submitEdit('Change '+label+' to '+value,save);};
   form.append(input);if(kind==='time')form.append(element('span','–'),inputs[1]);form.append(save,cancel);
-  if(remove){remove.onclick=()=>{void submitEdit('Remove '+label,remove);};form.append(remove);}
+  if(remove){remove.onclick=()=>{void submitEdit('Remove '+label,remove,removal);};form.append(remove);}
   anchor.append(form);button.replaceWith(anchor);
   if(!desktopLayout.matches)$('request-conditions').scrollLeft=0;
   state.conditionEditor={form,anchor,caseId:requireView().case.caseId,get busy(){return busy;},cancel:()=>{if(!busy)close(false);},position};update();input.focus({preventScroll:true});if(kind==='text')input.select();
@@ -119,7 +120,7 @@ $('detail-photo-previous').onclick=()=>movePhoto(-1);$('detail-photo-next').oncl
 $('photo-viewer').addEventListener('keydown',event=>{if(event.key==='ArrowLeft'){event.preventDefault();movePhoto(-1);}if(event.key==='ArrowRight'){event.preventDefault();movePhoto(1);}});
 
 export function viewContext(){return {view:state.view?state.ui.view:'HOME',...(state.view&&!state.ui.atEnd&&state.ui.candidateId&&['CANDIDATES','DETAILS','HANDOFF'].includes(state.ui.view)?{candidateId:state.ui.candidateId}:{}),comparedCandidateIds:[]};}
-export async function submitRequirement(message:string,preserveComposer=false){
+export async function submitRequirement(message:string,preserveComposer=false,removeCondition?:ConditionRemoval){
  if(!message||state.blocked||state.asking)return false;
  $('message').removeAttribute('placeholder');
  const nav=state.nav,old=state.view,caseId=old?.case.caseId,context=viewContext(),draft=$('message').value,startedAt=performance.now();
@@ -136,7 +137,7 @@ export async function submitRequirement(message:string,preserveComposer=false){
  render();
  try{
   const path=old?'/api/conversations/'+encodeURIComponent(old.conversation.id)+'/messages':'/api/cases';
-  const body={message,requestId:requestId(),viewContext:context,...(old?{taskVersion:old.case.taskVersion}:{})};
+  const body={message,requestId:requestId(),viewContext:context,...(old?{taskVersion:old.case.taskVersion,...(removeCondition?{removeCondition}:{})}:{})};
   const p=await api<{view:WorkspaceView}>(path,{method:'POST',body:JSON.stringify(body)});
   const modelFailed=p.view.restaurant.readStatus.kind==='MODEL_FAILURE',scopeRejected=!!p.view.restaurant.scopeNotice;
   if(!preserveComposer&&!modelFailed){
@@ -261,19 +262,19 @@ $('answer-close').onclick=closeAnswer;$('answer-backdrop').onclick=closeAnswer;$
 let answerDragY:number|null=null;$('answer-dismiss').onpointerdown=event=>{answerDragY=event.clientY;$('answer-dismiss').setPointerCapture(event.pointerId);};
 $('answer-dismiss').onpointerup=event=>{if(answerDragY!==null&&event.clientY-answerDragY>40)closeAnswer();answerDragY=null;};
 $('batch-back').onclick=()=>moveCard(-1);$('end-adjust').onclick=focusAdjustment;
-export async function findMore(){
+export async function findMore(chooseAlternativeArea = false){
   if(state.blocked||!state.view)return;
   const nav=state.nav,caseId=requireView().case.caseId;
   state.blocked=true;state.researching=true;state.updating=true;render();
   try{
-    const p=await api<{view:WorkspaceView}>(casePath(caseId)+'/another-batch',{method:'POST',body:JSON.stringify({taskVersion:requireView().case.taskVersion,requestId:requestId()})});
+    const p=await api<{view:WorkspaceView}>(casePath(caseId)+'/another-batch',{method:'POST',body:JSON.stringify({taskVersion:requireView().case.taskVersion,requestId:requestId(),...(chooseAlternativeArea?{chooseAlternativeArea:true}:{})})});
     if(currentCase(nav,caseId)){state.ui.atEnd=false;state.ui.candidateId=null;clearSlotSelection();}
     receiveCase(p.view,nav,caseId);
     recoverCaseStream(nav,caseId);
   }catch(error){await reportCaseError(error,nav,caseId);}
   finally{resumeCase(nav,caseId);}
 }
-$('find-more').onclick=findMore;$('empty-more').onclick=findMore;$('empty-retry').onclick=()=>refreshCase();$('empty-adjust').onclick=focusAdjustment;
+$('find-more').onclick=()=>findMore();$('empty-more').onclick=()=>findMore();$('empty-alternative').onclick=()=>findMore(true);$('empty-retry').onclick=()=>refreshCase();$('empty-adjust').onclick=focusAdjustment;
 export async function depart(event:MouseEvent){
  event.preventDefault();
  if(!state.view||state.blocked||state.preparing||state.ui.reconfirmSlot)return;

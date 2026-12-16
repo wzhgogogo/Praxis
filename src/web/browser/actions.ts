@@ -1,3 +1,4 @@
+import type { ConditionRemoval } from "./view-contracts.js";
 import type { CaseSummary, PageQuestion, WorkspaceView } from './view-contracts.js';
 export type WorkspaceViewName = 'CANDIDATES'|'DETAILS'|'SAVED'|'HANDOFF';
 export type ConditionKind = 'text'|'date'|'time'|'guests';
@@ -10,7 +11,7 @@ export interface WorkspaceActions {
  casePath(caseId:string):string;
  currentCase(nav:number,caseId:string|undefined):boolean;
  closeAnswer():void;
- editCondition(button:HTMLButtonElement,label:string,kind:ConditionKind,value:ConditionValue,removable?:boolean):void;
+ editCondition(button:HTMLButtonElement,label:string,kind:ConditionKind,value:ConditionValue,removal?:ConditionRemoval):void;
  finishPreparation():void;
  loadCase(caseId:string):Promise<void>;
  openAnswer(question:PageQuestion):void;

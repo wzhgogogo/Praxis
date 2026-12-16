@@ -658,6 +658,7 @@ ${paths.map(path => `  <url><loc>${KEENWAY_SITE_ORIGIN}${path}</loc></url>`).joi
         const body = await readJson(request);
         const view = await options.application.requestAnotherBatch({
           userId: user.id,
+          ...(Object.hasOwn(body, "chooseAlternativeArea") && requireBoolean(body, "chooseAlternativeArea") ? { chooseAlternativeArea: true } : {}),
           caseId: decodeURIComponent(anotherBatchMatch[1]!),
           requestId: requireString(body, "requestId"),
           expectedVersion: requireVersion(body),
@@ -698,6 +699,16 @@ ${paths.map(path => `  <url><loc>${KEENWAY_SITE_ORIGIN}${path}</loc></url>`).joi
       const messageMatch = /^\/api\/conversations\/([^/]+)\/messages$/.exec(url.pathname);
       if (method === "POST" && messageMatch) {
         const body = await readJson(request);
+        const removal = body.removeCondition;
+        let removeCondition: NonNullable<Parameters<typeof options.application.submitMessage>[0]["removeCondition"]> | undefined;
+        if (removal === "BUDGET_PER_PERSON") removeCondition = removal;
+        else if (removal !== undefined) {
+          if (!removal || typeof removal !== "object" || !("text" in removal) || typeof removal.text !== "string"
+            || !("polarity" in removal) || (removal.polarity !== "POSITIVE" && removal.polarity !== "NEGATIVE")) {
+            throw new WorkspaceRequestError(400, "INVALID_CONDITION", "Supply the condition text and polarity");
+          }
+          removeCondition = { text: removal.text, polarity: removal.polarity };
+        }
         const view = await options.application.submitMessage({
           userId: user.id,
           conversationId: decodeURIComponent(messageMatch[1]!),
@@ -705,6 +716,7 @@ ${paths.map(path => `  <url><loc>${KEENWAY_SITE_ORIGIN}${path}</loc></url>`).joi
           requestId: requireString(body, "requestId"),
           expectedVersion: requireVersion(body),
           viewContext: workspaceViewContext(body.viewContext),
+          ...(removeCondition ? { removeCondition } : {}),
         });
         hub.publish(view);
         json(response, 200, { view });

@@ -1089,7 +1089,7 @@ test("Japanese retrieval reserves the fifth detail without weakening same-outlet
   const subject={...candidate,restaurant:{...candidate.restaurant,outletName:"Restaurant 1 Tokyo",sourceIds:{googlePlaces:"same-place",phone:"03-1111-2222"}}};
   const first=Array.from({length:6},(_,i)=>`https://tabelog.com/tokyo/A1304/A130401/${9100+i}/`);
   const japanese="https://tabelog.com/tokyo/A1304/A130401/9200/";
-  for(const conflict of [false,true]){
+  for(const [scope, conflict] of [["OPEN_ENDED",false],["OPEN_ENDED",true],["SPECIFIC_OUTLET",false]] as const){
     let page!:BrowserSnapshot,names=0,fragments=0;
     const session=new FixtureBrowserSession([]);
     session.navigate=async url=>{
@@ -1102,10 +1102,10 @@ test("Japanese retrieval reserves the fifth detail without weakening same-outlet
     const result=await new TabelogBrowserAvailability({openSession:async()=>session},undefined,5,{
       alternativeSearch:async()=>{fragments++;return "Restaurant 1";},
       japaneseName:async original=>{names++;assert.deepEqual(original,subject);return {placeId:"same-place",text:"原文の店名",languageCode:"ja"};},
-    }).check({candidateIds:[subject.restaurant.id],candidates:[subject],date:fixtureIntent.date,partySize:2,timeWindow:fixtureIntent.timeWindow,hardCriteria:[]},new AbortController().signal);
-    assert.deepEqual(session.navigated.filter(url=>url.includes("rstLst")).map(url=>new URL(url).searchParams.get("sw")),[subject.restaurant.outletName,"Restaurant 1","原文の店名"]);
+    }).check({candidateIds:[subject.restaurant.id],candidates:[subject],date:fixtureIntent.date,partySize:2,timeWindow:fixtureIntent.timeWindow,hardCriteria:[],selectionScope:scope},new AbortController().signal);
+    assert.deepEqual(session.navigated.filter(url=>url.includes("rstLst")).map(url=>new URL(url).searchParams.get("sw")),[subject.restaurant.outletName,...(scope==="SPECIFIC_OUTLET"?["Restaurant 1"]:[]),"原文の店名"]);
     assert.deepEqual([...new Set(session.navigated.filter(url=>!url.includes("rstLst")&&url!=="https://tabelog.com/en/"))],[...first.slice(0,4),japanese]);
-    assert.equal(fragments,1);assert.equal(names,1);
+    assert.equal(fragments,scope==="SPECIFIC_OUTLET"?1:0);assert.equal(names,1);
     assert.equal(result.evidence.some(e=>e.entityMatch?.confidence==="HIGH"),!conflict,"a same phone with a conflicting address remains rejected");
   }
 });

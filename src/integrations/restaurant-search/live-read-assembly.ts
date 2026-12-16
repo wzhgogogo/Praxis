@@ -3,9 +3,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { PhotoHttpPort } from "../restaurant-photos/public-photo-http.js";
 import { RestaurantDisplayPhotos } from "../restaurant-photos/display-photos.js";
 import type { GooglePhotoTransport } from "../restaurant-photos/google-photos.js";
-import {positiveDiscoveryCriteria} from "../../domains/restaurant/discovery-retrieval.js";
-import {ModelDiscoveryRetrievalPlanner} from "./discovery-retrieval-planner.js";
-import {restaurantSearchIntentFingerprint, type RestaurantSearchRequest, type RestaurantSearchRead} from "../../domains/restaurant/contracts.js";
+import {initialDiscoveryRetrieval, ModelDiscoveryRetrievalPlanner} from "./discovery-retrieval-planner.js";
+import {restaurantAvailabilityRequestFingerprint,restaurantSearchIntentFingerprint, type RestaurantSearchRequest, type RestaurantSearchRead} from "../../domains/restaurant/contracts.js";
 import {outletNameKey,type NamedOutletReference} from "../../domains/restaurant/named-outlet-resolution.js";
 import type { LiveReadInvestigationBudget } from "../../application/live-read-investigation-budget.js";
 import type { RestaurantAgentLoopOptions } from "../../application/restaurant-agent-loop.js";
@@ -71,7 +70,9 @@ export function createLiveReadAssembly(config: LiveReadAssemblyConfig, transport
     runtime: tablecheckHandoffs.runtime, now,
     capture: (request: Parameters<typeof tablecheckHandoffs.capture>[0], signal: AbortSignal, read: () => ReturnType<typeof tablecheckHandoffs.capture>) =>
       tabelogHandoffs.capture(request, signal, () => tablecheckHandoffs.capture(request, signal, read)),
-    readPrepared: (view: Parameters<typeof tablecheckHandoffs.readPrepared>[0]) => [...tabelogHandoffs.readPrepared(view), ...tablecheckHandoffs.readPrepared(view)],
+    readPrepared: (...input: Parameters<typeof tablecheckHandoffs.readPrepared>) => [
+      ...tabelogHandoffs.readPrepared(...input), ...tablecheckHandoffs.readPrepared(...input),
+    ],
   };
   const runBudgets = new AsyncLocalStorage<{ budget: BrowserExecutionBudget; scopeId?: string }>();
   const newBudget = () => ({ totalModelCalls: 0, maxModelCalls: config.maxBrowserModelCallsTotal });
@@ -134,6 +135,20 @@ export function createLiveReadAssembly(config: LiveReadAssemblyConfig, transport
     withReadWorker: sourceAvailability.withReadWorker.bind(sourceAvailability),
     check: async (request: Parameters<LiveBrowserAvailability["check"]>[0], signal: AbortSignal, readRunId?: string) => {
       const read = await sourceNames.capture(()=>bookingHandoffs.capture(request, signal, () => sourceAvailability.check(request, signal, readRunId)),{readRunId,observe:page=>{native.questions.retainBoundPage(page);photos.observe(page);}});
+      const rootTaskId = taskId();
+      if (request.onlineBookingRequired && rootTaskId && !signal.aborted) {
+        const requestFingerprint = restaurantAvailabilityRequestFingerprint(request);
+        const prepared = bookingLinks.readPrepared({ case: { rootTaskId }, restaurant: {
+          candidates: request.candidates, readEvidence: read.evidence,
+          availabilityChecks: Object.fromEntries(Object.entries(read.availabilityChecks).map(([id, check]) => [id, { ...check, requestFingerprint }])),
+          availability: Object.fromEntries(request.candidateIds.map(id => [id, read.offers.filter(offer => offer.restaurantId === id)])),
+        } }, { timezone: "Asia/Tokyo", date: request.date, partySize: request.partySize, criteria: [],
+          timeWindow: request.requestedTimeWindow ?? request.timeWindow,
+          ...(request.requestedTimeWindow ? { permittedAlternativeTimeWindow: request.timeWindow } : {}),
+        });
+        const onlineOffers = new Set(prepared.map(item => item.source.offerId));
+        read.offers = read.offers.map(offer => onlineOffers.has(offer.id) ? { ...offer, verifiedOnlineHandoff: true } : offer);
+      }
       return {...read,evidence:[...read.evidence,...await google.observedSourceNames(request.candidates,readRunId)],metadata:{...read.metadata,googleRequests:google.googleRequestUsage(readRunId)}};
     },
   };
@@ -153,7 +168,11 @@ export function createLiveReadAssembly(config: LiveReadAssemblyConfig, transport
     googleRequestUsage:google.googleRequestUsage.bind(google),
     async search(request:RestaurantSearchRequest,signal:AbortSignal):Promise<RestaurantSearchRead>{
       const locationName=request.intent.area?.query.trim().toLowerCase()==='nearby'?'':request.intent.area?.query??'';
-      const selection=request.continuation?.structuredRetrieval??(positiveDiscoveryCriteria(request.intent).length?await retrievalPlanner.decide({taskId:request.readRunId??'discovery',intent:request.intent,locationName,attemptedRetrievals:[],rewrites:0,timeoutMs:config.maxStructuredReadMs}):{accepted:true,reason:'General retrieval: no positive criteria.'});
+      if (request.intent.target?.selectionScope === 'SPECIFIC_OUTLET') return google.search(request, signal);
+      const selection = request.continuation?.structuredRetrieval ?? await initialDiscoveryRetrieval(retrievalPlanner, {
+        taskId: request.readRunId ?? 'discovery', intent: request.intent, locationName,
+        attemptedRetrievals: [], rewrites: 0, timeoutMs: config.maxStructuredReadMs,
+      });
       if (!selection.accepted) return {candidates:[],evidence:[],
         continuation:{intentFingerprint:restaurantSearchIntentFingerprint(request.intent),usedPageTokens:request.continuation?.usedPageTokens??[],pagesRead:request.continuation?.pagesRead??0,exhausted:true,structuredRetrieval:selection,lastFailureCode:'DISCOVERY_SOURCE_INCOMPLETE',...(request.continuation?.locationContext?{locationContext:request.continuation.locationContext}:{})},
         metadata:{provider:'GOOGLE_PLACES',route:'STRUCTURED_ADAPTER',latencyMs:0,failureCode:'DISCOVERY_SOURCE_INCOMPLETE',googleRequests:google.googleRequestUsage(request.readRunId)}};

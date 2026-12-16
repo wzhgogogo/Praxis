@@ -20,7 +20,7 @@ export interface Answer {status:'ANSWERED'|'NOT_STATED'|'OUT_OF_SCOPE'|'UNVERIFI
 export interface PageQuestion {requestId:string;question:string;candidateId:string;readRunId?:string;result?:Answer}
 export interface Handoff {candidateId:string;offerId:string;provider:string;url:string;continueLabel:string;selectionHint?:string;verificationHint?:string;displayExpiresAt:string;terms:{label:string;citations:Citation[]}[];cancellationNotice?:string;cancellationConfirmation?:string;platformFee?:{amountPerPersonJPY:number}}
 export interface FeedbackPrompt {departure:{id:string}}
-export interface IntentDraft {area?:{query:string;coordinates?:{latitude:number;longitude:number}};date?:string;timeWindow?:{earliest:string;latest:string};partySize?:number;partySizeSource?:string;budgetPerPerson?:{max:number};criteria:{text:string}[];target?:{goal:string}}
+export interface IntentDraft {area?:{query:string;coordinates?:{latitude:number;longitude:number}};date?:string;timeWindow?:{earliest:string;latest:string};partySize?:number;partySizeSource?:string;budgetPerPerson?:{max:number};criteria:Array<{text:string;polarity:"POSITIVE"|"NEGATIVE"}>;target?:{goal:string}}
 export interface WorkspaceView {
  mode:'FIXTURE'|'LIVE_READ';case:CaseSummary;conversation:{id:string;messages:{role:string;content:string}[]};
  restaurant:{
@@ -34,8 +34,10 @@ export interface WorkspaceView {
  savedCandidates:{candidateId:string;outletName:string;current:boolean;reasonCode?:string}[];
  revisionDiff?:{removed:{candidateId:string;outletName:string;reasonCode:string;sourceUrl?:string}[];added:{candidateId:string;outletName:string}[]};
  shortlistCandidateIds?:string[];questionHistory:PageQuestion[];pageQuestion?:PageQuestion;bookingHandoffs?:Handoff[];bookingFeedbackAvailable?:boolean;
- sourceReadContext?:{runId:string;startedAt:string;handleId?:string};clarificationQuestion?:string;missingRequiredFields:string[];
+ sourceReadContext?:{runId:string;startedAt:string;handleId?:string};clarificationQuestion?:string;searchAlternative?:{area:string;lastArea:string};missingRequiredFields:string[];
  }
 }
 export interface Photo { id:string;contentUrl:string;provider?:string;sourcePageUrl:string;sourceLabel:string;attribution?:string;authors?:{displayName:string;uri?:string}[] }
 export interface PhotoResult {candidateId?:string;photos:Photo[];expiresAt:string;status?:string}
+
+export type ConditionRemoval = { text: string; polarity: "POSITIVE" | "NEGATIVE" } | "BUDGET_PER_PERSON";

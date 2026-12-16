@@ -1,3 +1,4 @@
+import { restaurantDiscoveryMissingFields } from "../domains/restaurant/intent-state.js";
 import { restaurantIntentPatchHasChanges } from "../domains/restaurant/semantic-compiler.js";
 import { StaleTaskVersionError } from "../core/task-runtime/errors.js";
 import type { RestaurantPageAnswer } from "../domains/restaurant/page-question.js";
@@ -21,7 +22,7 @@ import {
   type RestaurantAgentContext,
 } from "../domains/restaurant/agent-context.js";
 import { defaultBatchDeliveryCandidateIds, defaultBatchHasOnlyNameResolutionRemaining, validateRestaurantAction } from "../domains/restaurant/action-validator.js";
-import { assessRestaurantRead, canSettlePageQuestion, restaurantInvestigationReadRunId, restaurantPresentableCandidateIds } from "../domains/restaurant/read-assessment.js";
+import { assessRestaurantRead, canSettlePageQuestion, nextAuthorizedRestaurantArea, restaurantInvestigationReadRunId, restaurantPresentableCandidateIds } from "../domains/restaurant/read-assessment.js";
 import { restaurantReadStopIsSystem } from "../domains/restaurant/read-loop-termination.js";
 import type {
   RestaurantAgentLoopTermination,
@@ -47,6 +48,16 @@ function firstVisitRecheckCandidateIds(state: RestaurantTaskState, now: string):
 }
 
 function determinedReadConclusion(state: RestaurantTaskState, context: RestaurantAgentContext): RestaurantAgentAction | undefined {
+  const draft = state.intentDraft;
+  const missing = restaurantDiscoveryMissingFields(draft);
+  if (draft?.area?.unresolvedLandmark) {
+    return { type: "ASK_USER", relatedFields: ["area"], question: "What's the name or address of that place, or its nearest station?" };
+  }
+  if (draft?.target?.goal === "AVAILABILITY" && !draft.target.independentFactRequest && (draft.target.requireCompleteVisit || draft.target.topic) && missing.length
+    && !(draft.area?.query === "nearby" && !draft.area.coordinates)) {
+    return { type: "ASK_USER", relatedFields: missing, question: missing.length === 1 && missing[0] === "partySize"
+      ? "How many guests?" : "What " + missing.map(field => ({ area: "area", date: "date", timeWindow: "time", partySize: "party size" })[field]).join(", ") + " should I use?" };
+  }
   const legal = context.legalActions;
   const canContinue = legal.answerPageQuestion || legal.search || legal.investigateCandidateFacts.length || legal.checkAvailability.length;
   if (!canContinue && !legal.presentResults.length && legal.endRead) return { type: "END_READ" };
@@ -261,7 +272,7 @@ export class RestaurantAgentLoopCoordinator {
     let lastRejection: { code: string; reason: string } | undefined;
     let lastRejectedAction: string | undefined;
     const startedAt = this.clock.now().valueOf();
-    const deadlineAt = new Date(Math.min(startedAt + this.timeoutMs, readDeadlineAt?.valueOf() ?? Number.POSITIVE_INFINITY));
+    let deadlineAt = new Date(Math.min(startedAt + this.timeoutMs, readDeadlineAt?.valueOf() ?? Number.POSITIVE_INFINITY));
     const openDeliveryWindow = async (current: TaskSnapshot<RestaurantTaskState, RestaurantOutcome>) => {
       const now = this.clock.now();
       const remainingMs = deadlineAt.valueOf() - now.valueOf();
@@ -474,6 +485,26 @@ export class RestaurantAgentLoopCoordinator {
         continue;
       }
 
+      const state = snapshot.domainState;
+      const alternativeDeadline = Math.min(deadlineAt.valueOf(), startedAt + 300_000);
+      const nextArea = decision.action.type === "END_READ" && !state.alternativeAreaSearch
+        && !state.failure && !state.searchContinuation?.lastFailureCode
+        && !assessRestaurantRead(state, actionTime.toISOString()).endReadReason
+        && alternativeDeadline - actionTime.valueOf() >= 150_000
+        && (this.remainingModelCalls?.(taskId) ?? Infinity) > 4 && !this.router.readBudgetStatus().browserModelBudgetExhausted
+        && !events.slice(investigationStart, initial.version).some(({event}) => event.type === "NEXT_BATCH_REPLENISHMENT_REQUESTED"
+          || event.type === "AVAILABILITY_REFRESH_REQUESTED" || event.type === "CANDIDATE_FACTS_REFRESH_REQUESTED")
+        ? nextAuthorizedRestaurantArea(state) : undefined;
+      if (nextArea) {
+        deadlineAt = new Date(alternativeDeadline);
+        const after = await this.dispatch(snapshot, { type: "ALTERNATIVE_AREA_SEARCH_STARTED", area: nextArea, automatic: true }, "SYSTEM");
+        await this.trajectories.append({ ...base, agentAction: decision.action, actionValidation: verdict,
+          observation: { type: "DISCOVERY", detail: "ALTERNATIVE_AREA_SEARCH_STARTED: " + nextArea },
+          causalRefs: mergeCausalRefs(base.causalRefs, after.causalRefs), stepOutcome: "EXECUTED",
+          stateVersionAfter: after.snapshot.version, stateHashAfter: stateHash(after.snapshot.domainState) });
+        recentExecutionHistory.push({ type: "ALTERNATIVE_AREA_SEARCH_STARTED", detail: nextArea });
+        continue;
+      }
       let execution;
       const readAction = decision.action.type === "SEARCH_RESTAURANTS" || decision.action.type === "INVESTIGATE_CANDIDATE_FACTS"
         || decision.action.type === "CHECK_AVAILABILITY";
