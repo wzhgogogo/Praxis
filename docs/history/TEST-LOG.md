@@ -1323,3 +1323,31 @@ R06 的真实请求带 `parsedCount: 2`、Sushi 与 Ramen 分类、`current: nul
 [门禁日志](../../.eval-artifacts/local/phase-3e-4-2-patch-b-review-20261216/frozen-678da904da0a898a7755c0b15b1e9966eea3f199/gates.tsv) · [硬截止红](../../.eval-artifacts/local/phase-3e-4-2-patch-b-review-20261216/hard-deadline-red.log) · [硬截止与停止定向绿](../../.eval-artifacts/local/phase-3e-4-2-patch-b-review-20261216/hard-deadline-green.log) · [数据库遥测定向绿](../../.eval-artifacts/local/phase-3e-4-2-patch-b-review-20261216/browser-telemetry-targeted.log) · [Chromium 手机](../../.eval-artifacts/local/phase-3e-4-2-patch-b-review-20261216/mobile-patch-b-empty-next-batch.png) · [Chromium 桌面](../../.eval-artifacts/local/phase-3e-4-2-patch-b-review-20261216/desktop-patch-b-empty-next-batch.png)
 
 此前获授权的空白 Cloudflare 探针单列。Chromium 与 Kitesurf 各 3/3，仅建立隔离上下文、创建空白页并关闭会话。外站导航 0，剩余会话 0。生产故障归因仍待生产证据。[早前探针原件](../../.eval-artifacts/local/phase-3e-4-2-patch-b-20261216/cf-open-probe.json)
+
+
+<a id="keenway-share-og-20261216"></a>
+
+## 2026-12-16 · 整批结果分享与公开 OG 离线验收
+
+基线 `271099911`，冻结源码 `844e1cbc7a7a8e2f363de0aa126a1a28405cd3a6`，在干净的独立稀疏工作树完成。真实模型、Google、Cloudflare Browser 和外站调用均为 0。Chromium 使用本机产品模板与 PGlite 夹具，平台目标请求全部本地拦截。
+
+| 门禁 | 结果 | 耗时 |
+| --- | --- | --- |
+| `npm run check:worktree` | 通过 | 0s |
+| `npm run typecheck` | 通过 | 1s |
+| `npm run arch:check` | 通过 | 1s |
+| `npm run build` | 通过 | 1s |
+| `git diff --check 271099911 HEAD` | 通过 | 0s |
+| `npm test` | 2,143/2,143 | 74s |
+| `npm run test:browser:fixture` | Chromium 609/609（含 G2 5/5），G6 160/160 | 425s |
+| `npm run eval:restaurant:semantic:fixture` | 15/15 | 0s |
+
+公开 OG 与匿名 404 的原始回归先红后绿。上一版全量核验暴露 PGlite 克隆表计数和指南 canonical 两处旧契约，补齐 0014 列表与保留原指南地址后复验通过。Saved 右边线的三个 Chromium 回归先失败。Share 移到 Saved 左侧后，导航与分享的九个定向用例通过。[布局复验](../../.eval-artifacts/local/feat-share-og-20261216/navigation-share-green.log)
+
+HTTP 验证未登录、非归属、Origin、忙碌、旧版本、同版并发、四店整批、修改后旧快照、账户删除后旧页和已生成图片 404、匿名 HEAD、RLS 和两个删除级联约束。十店推荐样本保留全批，且不复制 Places-only 名址、带凭证链接和原始个人条件。启用配额的夹具在创建链接及匿名访问后，读取账本仍为 1 条，来源调用未增长。
+
+Chromium 使用 390px 和 1280px，验证打开关闭菜单不创建链接、复制和手动复制、编码后的 X 与 Reddit 链接、四店公开页和 CTA 对齐。缓存 Linux 容器在 `--network none` 下挂载本机字体，执行冻结版编译后的 Sharp 渲染器，验证可见英文、可区分的日文字形、1200×630 尺寸及长标题右侧留白。本机 macOS Sharp 构建不渲染 SVG 文字，OG 样图来自上述 Linux 检查。生产 Dockerfile 的 apt 新层未联网重建，未验证真实社交平台爬虫。
+
+[门禁](../../.eval-artifacts/local/feat-share-og-20261216/frozen-844e1cbc7a7a8e2f363de0aa126a1a28405cd3a6/gates.tsv) · [定向回归](../../.eval-artifacts/local/feat-share-og-20261216/share-fixes-targeted.log) · [配额验证](../../.eval-artifacts/local/feat-share-og-20261216/share-quota-proof.log) · [Linux 字形验证](../../.eval-artifacts/local/feat-share-og-20261216/og-linux-font-proof.log)
+
+[手机分享菜单](../../.eval-artifacts/local/feat-share-og-20261216/share-menu-390.png) · [桌面分享菜单](../../.eval-artifacts/local/feat-share-og-20261216/share-menu-1280.png) · [手机整批公开页](../../.eval-artifacts/local/feat-share-og-20261216/share-public-390.png) · [桌面整批公开页](../../.eval-artifacts/local/feat-share-og-20261216/share-public-1280.png) · [默认 OG](../../.eval-artifacts/local/feat-share-og-20261216/og-default.png) · [动态 OG](../../.eval-artifacts/local/feat-share-og-20261216/og-shared.png)
