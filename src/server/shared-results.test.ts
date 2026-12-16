@@ -117,7 +117,7 @@ test("sharing records one concurrent result for the exact displayed version and 
     assert.match(html,/property="og:image" content="https:\/\/keenway\.app\/s\/[A-Za-z0-9_-]+\/og\.png"/);
     assert.equal([...html.matchAll(/class="shared-outlet"/g)].length,4);
     assert.match(html,/Sushi &lt;&amp;&gt; &quot;North&quot; &#39;East&#39;/);
-    assert.match(html,/Availability checked[^\n]*JST<\/time><\/p>\s*<p class="shared-history">Live slots may have changed\.<\/p>/);
+    assert.match(html,/Availability checked[^\n]*JST<\/time><\/span>\s*<span>Live slots may have changed\.<\/span><\/p>/);
     assert.match(html,/Not verified.*Confirm with the restaurant/);
     assert.doesNotMatch(html,/<script|private@example\.test|Private Person|celiac|share-owner/);
     const head = await fetch(host.baseUrl+path,{method:"HEAD"});

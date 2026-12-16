@@ -9,6 +9,24 @@ import { captureWorkspaceScreenshot, createFixtureBrowser, createOriginWorkspace
 const browser = createFixtureBrowser();
 const output = process.env.KEENWAY_SHARE_VISUAL_OUTPUT;
 
+async function textLines(locator: Locator) {
+  return locator.evaluate(title=>{
+    const range = document.createRange();
+    const walker = document.createTreeWalker(title,NodeFilter.SHOW_TEXT);
+    const rows = new Map<number,string[]>();
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      for (const word of (node.textContent??"").matchAll(/\S+/g)) {
+        range.setStart(node,word.index);
+        range.setEnd(node,word.index+word[0].length);
+        const y=Math.round(range.getBoundingClientRect().top);
+        rows.set(y,[...rows.get(y)??[],word[0]]);
+      }
+    }
+    return [...rows.values()].map(words=>words.join(" "));
+  });
+}
+
 async function assertWorkspaceActions(page: Page, savedCount: number, mobile: boolean) {
   const saved = page.locator("#saved");
   assert.equal(await saved.innerText(), savedCount ? String(savedCount) : "");
@@ -30,8 +48,13 @@ async function assertWorkspaceActions(page: Page, savedCount: number, mobile: bo
     });
     const hits = [share,saved].every(button => {
       const rect = button.getBoundingClientRect();
-      return [rect.left + 1, rect.right - 1].every(x =>
-        document.elementFromPoint(x, rect.top + rect.height / 2)?.closest("button") === button);
+      const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+      const points = [[rect.left + 1,y],[rect.right - 1,y]];
+      if (isMobile) {
+        points.push([x,rect.top - 5],[x,rect.bottom + 5]);
+        points.push(...(button === share ? [[rect.left - 8,y],[rect.right + 2,y]] : [[rect.left - 2,y],[rect.right + 8,y]]));
+      }
+      return points.every(([px,py]) => document.elementFromPoint(px!,py!)?.closest("button") === button);
     });
     return {
       heights: [left.height, right.height], widths: [left.width, right.width], gap: right.left - left.right,
@@ -40,11 +63,13 @@ async function assertWorkspaceActions(page: Page, savedCount: number, mobile: bo
       firstThreeVisible: !isMobile || items.slice(0,3).every(item => item.left >= chipBox.left && item.right <= chipBox.right - 12),
     };
   }, mobile);
-  assert.deepEqual(layout.heights, [mobile ? 44 : 32, mobile ? 44 : 32]);
-  assert.ok(layout.widths.every(width => width >= (mobile ? 44 : 32)));
-  assert.equal(layout.gap, mobile ? 0 : 4);
+  assert.deepEqual(layout.heights, [32,32]);
+  assert.equal(layout.widths[0],32);
+  if (savedCount) assert.ok(layout.widths[1]! > 32);
+  else assert.equal(layout.widths[1],32);
+  assert.equal(layout.gap,6);
   assert.ok(layout.centered && layout.rightEdge <= 1 && layout.hits && layout.firstThreeVisible, JSON.stringify(layout));
-  assert.deepEqual(layout.icons, [["0 0 24 24",18,18,"1.5px"],["0 0 24 24",18,18,"1.5px"]]);
+  assert.deepEqual(layout.icons, [["0 0 24 24",16,16,"1.5px"],["0 0 24 24",16,16,"1.5px"]]);
 }
 
 async function assertDialogGeometry(menu: Locator) {
@@ -134,7 +159,13 @@ for (const viewport of [{width:390,height:844},{width:1280,height:900}]) {
       page.on("request",request=>{if(request.method()==="POST" && new URL(request.url()).pathname.endsWith("/share"))posts++;});
       assert.equal(await button.innerText(),"");
       assert.equal(await button.locator("svg").count(),1);
+      for (const selector of ["#saved .saved-icon path","#bookmark svg path"]) {
+        assert.equal(await page.locator(selector).getAttribute("d"),"M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z");
+      }
       await page.evaluate(() => document.fonts.ready);
+      const title = page.locator("#case-title");
+      assert.equal(await title.textContent(),datedWorkspaceRequest("Dinner for two in Tokyo"));
+      if (mobile) assert.deepEqual(await textLines(title), ["Dinner for two in Tokyo","on 2026-11-02"]);
       await assertWorkspaceActions(page,0,mobile);
       if (mobile) {
         const strip = page.locator("#request-conditions");
@@ -207,9 +238,6 @@ for (const viewport of [{width:390,height:844},{width:1280,height:900}]) {
       await visitor.locator(".shared-outlet").first().waitFor();
       assert.equal(await visitor.locator(".shared-outlet").count(),4);
       assert.match(await visitor.locator(".shared-outlet").first().innerText(),/熱烈酒場 ドンちゃん 新宿店/);
-      assert.deepEqual(await visitor.locator(".shared-outlet").first().locator(".shared-history").allTextContents(),[
-        "Availability checked Thu, Oct 29, 19:00 JST","Live slots may have changed.",
-      ]);
       const labels = visitor.locator(".share-labels li");
       assert.deepEqual(await labels.allTextContents(),["Tokyo","Mon, Nov 2","19:00–19:30","2 guests"]);
       assert.equal(await visitor.locator(".share-labels time").getAttribute("datetime"),"2026-11-02");
@@ -224,22 +252,11 @@ for (const viewport of [{width:390,height:844},{width:1280,height:900}]) {
           && slotStyle.listStyleType === "none" && slotStyle.fontSize === "13px";
       }, mobile));
       await visitor.evaluate(()=>document.fonts.ready);
-      const lines = await visitor.locator(".shared h1").evaluate(title=>{
-        const range = document.createRange();
-        const walker = document.createTreeWalker(title,NodeFilter.SHOW_TEXT);
-        const rows = new Map<number,string[]>();
-        while (walker.nextNode()) {
-          const node = walker.currentNode;
-          for (const word of (node.textContent??"").matchAll(/\S+/g)) {
-            range.setStart(node,word.index);
-            range.setEnd(node,word.index+word[0].length);
-            const y=Math.round(range.getBoundingClientRect().top);
-            rows.set(y,[...rows.get(y)??[],word[0]]);
-          }
-        }
-        return [...rows.values()].map(words=>words.join(" "));
-      });
-      assert.deepEqual(lines,viewport.width===390 ? ["Restaurants in Tokyo","for 2 guests"] : ["Restaurants in Tokyo for 2 guests"]);
+      assert.deepEqual(await textLines(visitor.locator(".shared h1")), ["Restaurants in Tokyo for 2 guests"]);
+      const status = visitor.locator(".shared-history").first();
+      const sentences = ["Availability checked Thu, Oct 29, 19:00 JST","Live slots may have changed."];
+      assert.deepEqual(await status.locator("span").allTextContents(), sentences);
+      assert.deepEqual(await textLines(status), mobile ? sentences : [sentences.join(" ")]);
       const sources = visitor.getByRole("link",{name:"TableCheck",exact:true});
       assert.equal(await sources.count(),4);
       assert.ok(await sources.evaluateAll(links=>links.every(link=>{

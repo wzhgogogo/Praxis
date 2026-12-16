@@ -249,8 +249,7 @@ main:has(> .shared) { padding-inline: 20px; }
   overflow-wrap: anywhere;
 }
 
-.shared h1 { font-size: 24px; font-weight: 600; line-height: 1.3; margin-bottom: 12px; text-wrap: wrap; }
-.shared h1 span { display: inline-block; }
+.shared h1 { font-size: clamp(20px, 5.4vw, 24px); font-weight: 600; line-height: 1.3; margin-bottom: 12px; text-wrap: balance; }
 .shared h2 { font-size: 20px; font-weight: 600; line-height: 1.3; margin: 0 0 6px; }
 
 .shared .share-labels {
@@ -284,8 +283,14 @@ main:has(> .shared) { padding-inline: 20px; }
 }
 
 .shared .shared-address { font-style: normal; font-size: 13px; color: var(--ink-3); }
-.shared .shared-history { color: var(--ink-3); font-size: 13px; }
-.shared .shared-history + .shared-history { margin-top: 2px; }
+.shared .shared-history {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
 .shared .shared-check { background: var(--fill); border-radius: 14px; padding: 14px 16px; margin-top: 12px; }
 
 .shared .shared-check ul {
@@ -467,14 +472,13 @@ export function sharedRestaurantPage(token: string, snapshot: SharedRestaurantRe
   const path = "/s/" + token;
   return page(snapshot.title + " | Keenway", sharedDescription(snapshot), `
 <section class="shared">
-  <h1>${escape(snapshot.title).replace(/ (for \d+ guests?)$/, ' <span>$1</span>')}</h1>
+  <h1>${escape(snapshot.title)}</h1>
   <ul class="share-labels" aria-label="Plan conditions">${snapshot.labels.map(label=>`<li>${sharedConditionLabel(label)}</li>`).join("")}</ul>
   ${snapshot.restaurants.map(restaurant=>`<article class="shared-outlet">
     <h2>${escape(restaurant.name)}</h2>
     ${restaurant.address ? `<address class="shared-address">${escape(restaurant.address)}</address>` : ""}
     ${restaurant.slots.length && restaurant.checkedAt ? `<div class="shared-check">
-      <p class="shared-history">Availability checked ${sharedTimestamp(restaurant.checkedAt)}</p>
-      <p class="shared-history">Live slots may have changed.</p>
+      <p class="shared-history"><span>Availability checked ${sharedTimestamp(restaurant.checkedAt)}</span> <span>Live slots may have changed.</span></p>
       <ul>${restaurant.slots.map(slot=>`<li>${sharedTimestamp(slot.dateTime)} · ${slot.guests} ${slot.guests === 1 ? "guest" : "guests"}</li>`).join("")}</ul>
     </div>` : ""}
     ${restaurant.confirmWithRestaurant ? '<p class="shared-safety"><strong>Not verified</strong> · Confirm with the restaurant before booking.</p>' : ""}

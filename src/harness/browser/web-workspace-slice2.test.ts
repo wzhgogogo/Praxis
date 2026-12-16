@@ -416,7 +416,7 @@ for(const size of sizes)test("Workspace 3c "+size.name+": each observed booking 
   assert.equal(await page.locator('#availability-status').innerText(),'Mon, Nov 2');
   assert.deepEqual(await page.locator('.slot-options .slot-time').allTextContents(),['19:00','19:30']);
   assert.equal(await page.locator('.slot-options .muted').count(),0);
-  for(const item of ['#new-case','#saved','#details-button'])assert.equal(await page.locator(item).evaluate(n=>getComputedStyle(n).backgroundColor),'rgba(0, 0, 0, 0)');
+  for(const item of ['#new-case','#details-button'])assert.equal(await page.locator(item).evaluate(n=>getComputedStyle(n).backgroundColor),'rgba(0, 0, 0, 0)');
   assert.equal(await page.locator('#saved .saved-icon').count(),1);
   for(const item of ['.slot-time','#saved-count','#card-counter'])assert.equal(await page.locator(item).first().evaluate(n=>getComputedStyle(n).fontVariantNumeric),'tabular-nums');
   const name=await page.locator('#restaurant-name').boundingBox(),qa=await page.locator('#details-button').boundingBox(),footer=await page.locator('#card-actions').boundingBox(),choose=await page.locator('#choose').boundingBox(),pagination=await page.locator('#card-pagination').boundingBox();

@@ -399,13 +399,14 @@ body:has(#case-workspace:not([hidden])) {
 #case-title {
   font-size: 24px;
   line-height: 1.3;
-  text-wrap: balance;
+  text-wrap: wrap;
   -webkit-tap-highlight-color: transparent;
 }
 
+.title-chunk { white-space: nowrap; }
+
 #case-title.expanded {
   -webkit-line-clamp: unset;
-  text-wrap: wrap;
 }
 
 #case-title[aria-expanded] {
@@ -429,7 +430,7 @@ body:has(#case-workspace:not([hidden])) {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   margin-left: auto;
 }
 
@@ -442,45 +443,44 @@ body:has(#case-workspace:not([hidden])) {
   height: 32px;
   padding: 0;
   border-radius: 999px;
-  background: transparent;
+  background: var(--fill);
   color: var(--ink);
 }
 
 #saved {
-  gap: 4px;
+  gap: 5px;
   font-size: 13px;
   font-weight: 500;
   line-height: 1.4;
 }
 
-#saved:has(#saved-count:not([hidden])) { padding-inline: 6px; }
+#saved:has(#saved-count:not([hidden])) { padding-inline: 10px; }
 #saved-count { color: var(--ink-3); }
 
-#share svg, #saved .saved-icon, #share-close svg {
-  width: 18px;
-  height: 18px;
+#share svg, #saved .saved-icon {
+  width: 16px;
+  height: 16px;
   flex: none;
-  stroke-width: 1.5;
 }
 
+#share-close svg { width: 18px; height: 18px; flex: none; }
+
 @media (pointer: coarse) {
-  .workspace-actions {
-    gap: 0;
-    /* Keep the 32px row reserve while the two real touch boxes occupy 44px. */
-    margin-block: -6px;
-  }
-  #share, #saved, #share-close {
+  .workspace-conditions { gap: 9px; }
+  #share, #saved { position: relative; }
+  /* Split the 6px gap at its midpoint and extend outward for 44px touch targets. */
+  #share::before, #saved::before { content: ""; position: absolute; }
+  #share::before { inset: -6px -3px -6px -9px; }
+  #saved::before { inset: -6px -9px -6px -3px; }
+  #share-close {
     min-width: var(--touch);
     height: var(--touch);
   }
 }
 
 @media (hover: hover) and (pointer: fine) {
-  #share:hover, #saved:hover, #share-close:hover {
-    background: var(--fill);
-    text-decoration: none;
-  }
-
+  #share:hover, #saved:hover { background: #E9ECF2; text-decoration: none; }
+  #share-close:hover { background: var(--fill); text-decoration: none; }
   #share-url:hover { color: var(--brand); text-decoration: none; }
   .share-destinations a[href]:hover { text-decoration: underline; text-underline-offset: 3px; }
 }
@@ -519,7 +519,7 @@ body:has(#share-panel[open]) { overflow: hidden; }
 
 .share-header { justify-content: space-between; }
 #share-title { font-size: 20px; font-weight: 600; line-height: 1.3; }
-#share-close { flex: none; margin-right: -6px; color: var(--ink-3); }
+#share-close { flex: none; margin-right: -6px; background: transparent; color: var(--ink-3); }
 
 .share-link-row {
   background: var(--fill);

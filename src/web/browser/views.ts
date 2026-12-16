@@ -36,7 +36,16 @@ function renderCaseTitle(value: string, plan?: typeof titlePlan) {
  if(plan!==titlePlan)title.classList.remove('expanded');
  titlePlan=plan;
  const label=displayTitle(value);
- if(title.textContent!==label)title.textContent=label;
+ if(title.textContent!==label){
+  title.replaceChildren();
+  let start=0;
+  for(const match of label.matchAll(/\b(?:in|on|at|for|to|of|by|near|with) \S{1,12}\b(?=\s|$)/gi)){
+   if(match[0].length>16)continue;
+   title.append(label.slice(start,match.index),element('span',match[0],'title-chunk'));
+   start=match.index+match[0].length;
+  }
+  title.append(label.slice(start));
+ }
  title.title=value;
  syncCaseTitle();
 }
