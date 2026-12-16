@@ -803,7 +803,7 @@ test("the sole automatic-area batch still checks its remaining weak outlet when 
       ({ sourceId, query: { positiveCriteria: [], category: "restaurant", location } })) } };
   const check = { status: "UNAVAILABLE" as const, checkedAt: now, evidenceIds: [],
     requestFingerprint: restaurantAvailabilityRequestFingerprint(completeRestaurantIntent(state.intentDraft)!),
-    nameResolutionAttempted: true };
+    nameResolutionAttempted: true as const };
   state.availabilityChecks = { "1": check, "2": check };
   const context = projectRestaurantAgentContext(state, now);
   assert.equal(validateRestaurantAction(state, { type: "CHECK_AVAILABILITY", candidateIds: ["3"] }, now).status, "ALLOWED");
