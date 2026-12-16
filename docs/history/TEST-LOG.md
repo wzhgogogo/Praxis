@@ -1295,3 +1295,31 @@ R06 的真实请求带 `parsedCount: 2`、Sushi 与 Ramen 分类、`current: nul
 | `git diff --check 3929014bc HEAD` | 通过 |
 
 [门禁原件](../../.eval-artifacts/local/phase-3e-4-2-patch-a-20261216/gates.txt) · [定向单测红](../../.eval-artifacts/local/phase-3e-4-2-patch-a-20261216/red-unit.log) · [定向单测绿](../../.eval-artifacts/local/phase-3e-4-2-patch-a-20261216/green-unit.log) · [Chromium 初次红](../../.eval-artifacts/local/phase-3e-4-2-patch-a-20261216/red-chromium.log) · [后续范围提示红](../../.eval-artifacts/local/phase-3e-4-2-patch-a-20261216/follow-up-chromium-red.log) · [首次 Chromium 全量](../../.eval-artifacts/local/phase-3e-4-2-patch-a-20261216/third-freeze/browser-fixture.log) · [最终定向 Chromium](../../.eval-artifacts/local/phase-3e-4-2-patch-a-20261216/all-copy-chromium-green.log) · [离线组合复验](../../.eval-artifacts/local/phase-3e-4-2-patch-a-20261216/offline-compat-green.log)
+
+
+<a id="phase-3e-4-2-patch-b-20261216"></a>
+
+## 2026-12-16 · Phase 3e-4.2 Patch B 冻结源码离线验收
+
+基线 `411f83663`，验证源码 `678da904da0a898a7755c0b15b1e9966eea3f199`，本机 Node `v24.24.0`。门禁在同一干净源码树执行，DeepSeek、Google、Cloudflare 和真实来源调用均为 0。Chromium 使用本机夹具、回放与回环 CDP，Postgres 持久化断言使用 PGlite。
+
+| 门禁 | 结果 | 耗时 |
+| --- | --- | --- |
+| `npm run check:worktree` | 通过，非 cone 稀疏工作树 | 0s |
+| `npm run typecheck` | 通过 | 1s |
+| `npm run arch:check` | 通过 | 0s |
+| `npm run build` | 通过 | 1s |
+| `git diff --check 411f83663 HEAD` | 通过 | 0s |
+| `npm test` | 2,139/2,139 | 61s |
+| `npm run test:browser:fixture` | Chromium 607/607（含 G2 5/5），G6 160/160 | 423s |
+| `npm run eval:restaurant:semantic:fixture` | 15/15 | 0s |
+
+定向回归核实改地区和失败重试执行新搜店、改人数可复用候选、真实空搜索允许收尾，以及摘要版和内存轨迹版均不把上一轮失败交给新调查。Chromium 验证初批出卡后完成一次真实夹具补搜而无新卡，旧卡可浏览和进入 Handoff。历史批次、跨标签旧时段和选位约束继续受测。
+
+前一冻结版 Chromium 606/607，唯一失败是 Round12 仍等旧空态。定向修订核对恢复卡片的条件、交接数据、刷新页面与更早历史 Saved 的只读状态。[首轮 Chromium](../../.eval-artifacts/local/phase-3e-4-2-patch-b-review-20261216/frozen-d4315f09ad3f05da50a651aeabc212eff77677cc/browser-fixture.log) · [Round12 定向复验](../../.eval-artifacts/local/phase-3e-4-2-patch-b-review-20261216/round12-restored-targeted-r2.log)
+
+硬截止复现先得到 `NO_VERIFIED_RESULT` 和零卡，修复后恢复上一批并保留可续查入口。用户主动 Stop 前已经出现的新卡仍保留。事实已核实但未查库存的新候选可继续，已交付、明确无位及有当前硬条件冲突的候选不因此重复读取。恢复提示会在开启新刷新时清除。两槽排队、排队取消、建连中止和跨店会话复用均由离线夹具验证。回环 429、统计分组和伪装成普通标识符的敏感异常编码有独立断言。
+
+[门禁日志](../../.eval-artifacts/local/phase-3e-4-2-patch-b-review-20261216/frozen-678da904da0a898a7755c0b15b1e9966eea3f199/gates.tsv) · [硬截止红](../../.eval-artifacts/local/phase-3e-4-2-patch-b-review-20261216/hard-deadline-red.log) · [硬截止与停止定向绿](../../.eval-artifacts/local/phase-3e-4-2-patch-b-review-20261216/hard-deadline-green.log) · [数据库遥测定向绿](../../.eval-artifacts/local/phase-3e-4-2-patch-b-review-20261216/browser-telemetry-targeted.log) · [Chromium 手机](../../.eval-artifacts/local/phase-3e-4-2-patch-b-review-20261216/mobile-patch-b-empty-next-batch.png) · [Chromium 桌面](../../.eval-artifacts/local/phase-3e-4-2-patch-b-review-20261216/desktop-patch-b-empty-next-batch.png)
+
+此前获授权的空白 Cloudflare 探针单列。Chromium 与 Kitesurf 各 3/3，仅建立隔离上下文、创建空白页并关闭会话。外站导航 0，剩余会话 0。生产故障归因仍待生产证据。[早前探针原件](../../.eval-artifacts/local/phase-3e-4-2-patch-b-20261216/cf-open-probe.json)
