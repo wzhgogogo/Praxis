@@ -1351,3 +1351,15 @@ Chromium 使用 390px 和 1280px，验证打开关闭菜单不创建链接、复
 [门禁](../../.eval-artifacts/local/feat-share-og-20261216/frozen-844e1cbc7a7a8e2f363de0aa126a1a28405cd3a6/gates.tsv) · [定向回归](../../.eval-artifacts/local/feat-share-og-20261216/share-fixes-targeted.log) · [配额验证](../../.eval-artifacts/local/feat-share-og-20261216/share-quota-proof.log) · [Linux 字形验证](../../.eval-artifacts/local/feat-share-og-20261216/og-linux-font-proof.log)
 
 [手机分享菜单](../../.eval-artifacts/local/feat-share-og-20261216/share-menu-390.png) · [桌面分享菜单](../../.eval-artifacts/local/feat-share-og-20261216/share-menu-1280.png) · [手机整批公开页](../../.eval-artifacts/local/feat-share-og-20261216/share-public-390.png) · [桌面整批公开页](../../.eval-artifacts/local/feat-share-og-20261216/share-public-1280.png) · [默认 OG](../../.eval-artifacts/local/feat-share-og-20261216/og-default.png) · [动态 OG](../../.eval-artifacts/local/feat-share-og-20261216/og-shared.png)
+
+<a id="keenway-share-dialog-20261216"></a>
+
+## 2026-12-16 · 分享弹窗与公开页双端复验
+
+基线 `1169d165c`，冻结代码和用例 `bb9ca73beacdb932b46c1bdd46bc9a19851474b3`，在原分享工作树完成。替换旧菜单的行为断言后，基线在 390px 和 1280px 仍显示文字入口，且链接创建事件尚未分开。修复后定向分享、公开页与导航 13/13。测试用本机 Chromium、PILOT 模板和 PGlite，拦截 X 与 Reddit 目标地址，不访问外站或发布内容。
+
+核对两端入口、弹窗居中、遮罩与关闭按钮、Esc 焦点恢复、复制或拒绝剪贴板后的手动选择、匿名四店页。390px 标题第一行 “Restaurants in Tokyo”，第二行 “for 2 guests”，桌面同一标题单行。四张卡的来源文字与时段面板左对齐，箭头与文字中线、来源行上下留白误差在 1 CSS px 内。另验证打开后关闭 0 条 `RESULT_SHARED`、后续操作的接收结果和复用期间去重。
+
+同一冻结源码八项离线门禁全部通过。工作树检查、类型检查、架构检查、构建、`git diff --check 271099911 HEAD`、默认测试 2,143/2,143、Chromium 609/609（含 G2 5/5）与 G6 160/160、语义夹具 15/15。真实供应商与外站调用为 0。未测试平台发布或爬虫预览。[门禁汇总](../../.eval-artifacts/local/feat-share-og-20261216/dialog-followup/frozen-bb9ca73beacdb932b46c1bdd46bc9a19851474b3/gates.tsv) · [定向日志](../../.eval-artifacts/local/feat-share-og-20261216/dialog-followup/ui-targeted.log)
+
+[手机弹窗](../../.eval-artifacts/local/feat-share-og-20261216/dialog-followup/share-menu-390.png) · [桌面弹窗](../../.eval-artifacts/local/feat-share-og-20261216/dialog-followup/share-menu-1280.png) · [手机公开页](../../.eval-artifacts/local/feat-share-og-20261216/dialog-followup/share-public-390.png) · [桌面公开页](../../.eval-artifacts/local/feat-share-og-20261216/dialog-followup/share-public-1280.png) · [手动复制](../../.eval-artifacts/local/feat-share-og-20261216/dialog-followup/share-copy-390.png) · [复制成功](../../.eval-artifacts/local/feat-share-og-20261216/dialog-followup/share-copy-1280.png)
