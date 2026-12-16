@@ -60,13 +60,12 @@ async function copyLink() {
     $("share-status").textContent = "Link copied.";
   } catch {
     if (current !== menu || !$("share-panel").open) return;
-    const input = $("share-manual");
-    input.value = url;
+    const field = $("share-manual");
+    field.value = url;
     show("share-url",false);
     show("share-manual",true);
-    input.focus();
-    input.select();
-    input.scrollLeft = 0;
+    field.focus();
+    field.select();
     $("share-status").textContent = "Copy the selected link.";
   }
 }

@@ -65,7 +65,7 @@ SOFTWARE.
 <div id="backdrop" hidden></div><aside id="plans" aria-label="My plans"><div id="plans-brand"><button id="collapse-plans" aria-label="Collapse sidebar" aria-controls="plans">${SIDEBAR_ICON}</button></div><div id="plans-heading"><h2>My plans</h2></div><nav id="case-list"></nav><details id="profile"><summary><span id="profile-avatar" aria-hidden="true">P</span><span id="profile-label">Profile</span></summary><p id="profile-name" hidden></p><button id="logout">Sign out</button></details></aside>
 <main><section id="home"><h1>What do you want to plan?</h1><div id="home-composer"></div></section>
 <section id="case-workspace" hidden><div id="topbar-sentinel" aria-hidden="true"></div><div id="reconnecting" role="status" hidden>Reconnecting…</div><div class="workspace-head"><h1 id="case-title"></h1></div><div class="workspace-conditions"><div id="request-conditions" aria-label="Plan conditions"></div>
-<div id="share-control" hidden><button id="share" type="button" aria-label="Share" title="Share" aria-haspopup="dialog" aria-expanded="false" aria-controls="share-panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V2m-5 5 5-5 5 5M6 10H4a1 1 0 0 0-1 1v9a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-9a1 1 0 0 0-1-1h-2"/></svg></button></div><button id="saved" aria-label="Saved"><svg class="saved-icon" aria-hidden="true" viewBox="5 3 14 18"><path d="M6 4h12v17l-6-4-6 4z"/></svg><span>Saved</span><span id="saved-count">0</span></button></div>
+<div class="workspace-actions"><div id="share-control" hidden><button id="share" type="button" aria-label="Share" title="Share" aria-haspopup="dialog" aria-expanded="false" aria-controls="share-panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13"/></svg></button></div><button id="saved" type="button" aria-label="Saved" title="Saved"><svg class="saved-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4h12v17l-6-4-6 4z"/></svg><span id="saved-count" hidden>0</span></button></div></div>
 <p id="understanding-error" role="status" hidden>Couldn't read that. Try rephrasing?</p>
 <p id="scope-notice" class="muted" role="status" hidden></p>
 <section id="progress" aria-label="Search progress" hidden><div id="stages"></div><button id="stop">Stop</button></section>
@@ -93,12 +93,13 @@ SOFTWARE.
     <div class="share-link-row">
       <span id="share-progress" role="status">Creating link…</span>
       <a id="share-url" target="_blank" rel="noopener noreferrer" hidden></a>
-      <input id="share-manual" aria-label="Share link" readonly hidden>
+      <span id="share-status" role="status"></span>
       <button id="share-copy" type="button" disabled>
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="13" height="15" rx="2"/><path d="M16 21H5a2 2 0 0 1-2-2V7"/></svg>
         <span id="share-copy-label">Copy link</span>
       </button>
     </div>
+    <textarea id="share-manual" aria-label="Share link" rows="2" spellcheck="false" readonly hidden></textarea>
     <div id="share-notice">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.8v.2"/></svg>
       <p>Anyone with the link can view and reshare these results.</p>
@@ -118,7 +119,6 @@ SOFTWARE.
         Reddit
       </a>
     </div>
-    <span id="share-status" role="status"></span>
   </div>
 </dialog>
 <dialog id="photo-viewer" aria-labelledby="photo-place"><header><h2 id="photo-place"></h2><button id="photo-close" aria-label="Close photos">Close</button></header><div class="viewer-image-frame"><img id="large-photo" alt="" decoding="async"><p id="photo-source" class="photo-credit"></p></div><div id="photo-controls" class="photo-controls"><button id="photo-previous" aria-label="Previous photo">←</button><span id="photo-counter"></span><button id="photo-next" aria-label="Next photo">→</button></div></dialog>

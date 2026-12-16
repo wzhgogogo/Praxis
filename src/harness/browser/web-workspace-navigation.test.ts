@@ -16,7 +16,7 @@ async function noOverflow(page: Page) {
 async function caseHeader(page: Page) {
   assert.equal(await page.locator('.workspace-head').locator(':scope > *').count(), 1);
   assert.equal(await page.locator('.workspace-head > #case-title').count(), 1);
-  assert.equal(await page.locator('.workspace-conditions > #request-conditions + #share-control + #saved').count(), 1);
+  assert.equal(await page.locator('.workspace-conditions > #request-conditions + .workspace-actions > #share-control + #saved').count(), 1);
   if (await page.locator('#saved-panel').isVisible() || await page.locator('#handoff').isVisible()) { assert.equal(await page.locator('.workspace-conditions').isVisible(), false);assert.equal(await page.locator('#workspace-composer').isVisible(), false);await noOverflow(page);return; }
   const title = await page.locator('#case-title').boundingBox(), chips = await page.locator('#request-conditions').boundingBox(), saved = await page.locator('#saved').boundingBox();
   assert.ok(title && chips && saved);
@@ -24,7 +24,7 @@ async function caseHeader(page: Page) {
   assert.ok(chips.x + chips.width <= saved.x - 7, 'scrolling chips leave Saved unobstructed');
   assert.ok(saved.y < chips.y + chips.height && saved.y + saved.height > chips.y, 'Saved and conditions share a row');
   assert.equal(await page.locator('#saved').evaluate(e => getComputedStyle(e).backgroundColor), 'rgba(0, 0, 0, 0)');
-  assert.equal(await page.locator('#saved').evaluate(e => getComputedStyle(e).gap), '5px');
+  assert.equal(await page.locator('#saved').evaluate(e => getComputedStyle(e).gap), '4px');
   const row = await page.locator('.workspace-conditions').boundingBox();assert.ok(row);
   assert.ok(Math.abs(saved.x + saved.width - row.x - row.width) < 1, 'Saved ends at the shared header right edge');
   if (await page.locator('#candidate-panel').isVisible()) {
@@ -32,10 +32,10 @@ async function caseHeader(page: Page) {
     assert.ok(Math.abs(saved.x + saved.width - card.x - card.width) < 1, 'Saved and the result card share a right edge');
   }
   assert.equal(await page.locator('#saved').evaluate(e => getComputedStyle(e).fontWeight), '500');
-  assert.equal(await page.locator('#saved').evaluate(e => getComputedStyle(e).paddingRight), '0px');
+  assert.equal(await page.locator('#saved').evaluate(e => getComputedStyle(e).paddingRight), await page.locator('#saved-count').isVisible() ? '6px' : '0px');
   assert.equal(await page.locator('#saved-count').evaluate(e => getComputedStyle(e).marginLeft), '0px');
-  assert.equal(await page.locator('#saved .saved-icon').getAttribute('viewBox'), '5 3 14 18');
-  assert.equal(await page.locator('#saved .saved-icon').evaluate(e => getComputedStyle(e).width), '15px');
+  assert.equal(await page.locator('#saved .saved-icon').getAttribute('viewBox'), '0 0 24 24');
+  assert.equal(await page.locator('#saved .saved-icon').evaluate(e => getComputedStyle(e).width), '18px');
   if (page.viewportSize()!.width < 960) {
     assert.equal(await page.locator('#request-conditions').evaluate(e => getComputedStyle(e).flexWrap), 'nowrap');
     assert.equal(await page.locator('#request-conditions').evaluate(e => e.scrollWidth > e.clientWidth), true);
@@ -355,13 +355,14 @@ test('Workspace plan title wraps naturally and expands only when clipped', {time
     assert.equal(await title.getAttribute('role'),'button');
     assert.equal(await title.getAttribute('tabindex'),'0');
     const collapsed = await measure();
-    assert.equal(collapsed.wrap,'wrap');
+    assert.equal(collapsed.wrap,'balance');
     assert.ok(Math.abs(collapsed.height - 2 * collapsed.line) < 1);
     assert.ok(collapsed.full > collapsed.height + 1);
     await geometryCapture(page,390,'plan-title-collapsed');
     await title.tap();await state(true);
     const opened = await measure();
     assert.ok(opened.height > collapsed.height && opened.full <= opened.height + 1);
+    assert.equal(opened.wrap,'wrap');
     await geometryCapture(page,390,'plan-title-expanded');
     await title.tap();await state(false);
     await title.press('Enter');await state(true);
@@ -369,7 +370,7 @@ test('Workspace plan title wraps naturally and expands only when clipped', {time
 
     await width(1440);
     await page.waitForFunction(() => !document.querySelector('#case-title')?.hasAttribute('aria-expanded'));
-    assert.equal((await measure()).wrap,'wrap');
+    assert.equal((await measure()).wrap,'balance');
     await geometryCapture(page,1440,'plan-title-wrap');
     await width(390);await state(false);
     await title.tap();await state(true);

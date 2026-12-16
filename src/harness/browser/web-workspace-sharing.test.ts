@@ -2,17 +2,102 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { Locator, Page } from "playwright-core";
 import { datedWorkspaceRequest, startWorkspaceFixture } from "../workspace-fixture-server.js";
 import { captureWorkspaceScreenshot, createFixtureBrowser, createOriginWorkspaceContext, waitForWorkspaceCards } from "./workspace-browser-fixture.js";
 
 const browser = createFixtureBrowser();
 const output = process.env.KEENWAY_SHARE_VISUAL_OUTPUT;
 
+async function assertWorkspaceActions(page: Page, savedCount: number, mobile: boolean) {
+  const saved = page.locator("#saved");
+  assert.equal(await saved.innerText(), savedCount ? String(savedCount) : "");
+  assert.equal(await saved.getAttribute("title"), "Saved");
+  assert.equal(await saved.getAttribute("aria-label"), savedCount ? "Saved " + savedCount : "Saved");
+  assert.equal(await page.locator("#saved-count").isVisible(), savedCount > 0);
+  const layout = await page.locator(".workspace-conditions").evaluate((row, isMobile) => {
+    const card = document.querySelector("#candidate-card")!.getBoundingClientRect();
+    const share = row.querySelector<HTMLButtonElement>("#share")!;
+    const saved = row.querySelector<HTMLButtonElement>("#saved")!;
+    const left = share.getBoundingClientRect(), right = saved.getBoundingClientRect();
+    const chips = row.querySelector<HTMLElement>("#request-conditions")!;
+    const chipBox = chips.getBoundingClientRect();
+    const items = [...chips.querySelectorAll("button")].map(button => button.getBoundingClientRect());
+    const icons = [share,saved].map(button => {
+      const svg = button.querySelector("svg")!;
+      const rect = svg.getBoundingClientRect();
+      return [svg.getAttribute("viewBox"), rect.width, rect.height, getComputedStyle(svg).strokeWidth];
+    });
+    const hits = [share,saved].every(button => {
+      const rect = button.getBoundingClientRect();
+      return [rect.left + 1, rect.right - 1].every(x =>
+        document.elementFromPoint(x, rect.top + rect.height / 2)?.closest("button") === button);
+    });
+    return {
+      heights: [left.height, right.height], widths: [left.width, right.width], gap: right.left - left.right,
+      centered: Math.abs(left.top - right.top) < 1, rightEdge: Math.abs(right.right - card.right),
+      icons, hits,
+      firstThreeVisible: !isMobile || items.slice(0,3).every(item => item.left >= chipBox.left && item.right <= chipBox.right - 12),
+    };
+  }, mobile);
+  assert.deepEqual(layout.heights, [mobile ? 44 : 32, mobile ? 44 : 32]);
+  assert.ok(layout.widths.every(width => width >= (mobile ? 44 : 32)));
+  assert.equal(layout.gap, mobile ? 0 : 4);
+  assert.ok(layout.centered && layout.rightEdge <= 1 && layout.hits && layout.firstThreeVisible, JSON.stringify(layout));
+  assert.deepEqual(layout.icons, [["0 0 24 24",18,18,"1.5px"],["0 0 24 24",18,18,"1.5px"]]);
+}
+
+async function assertDialogGeometry(menu: Locator) {
+  assert.equal(await menu.evaluate(node => node.matches(":modal")),true);
+  assert.ok(await menu.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    const canvas = document.querySelector("#candidate-card")!.getBoundingClientRect();
+    const offset = innerWidth >= 960 && !document.body.classList.contains("sidebar-collapsed") ? 224 : 0;
+    const field = element.querySelector("#share-url")!.getBoundingClientRect();
+    const copy = element.querySelector("#share-copy")!.getBoundingClientRect();
+    const [x, reddit] = [...element.querySelectorAll(".share-destinations svg")].map(svg => svg.getBoundingClientRect());
+    const title = getComputedStyle(element.querySelector("#share-title")!);
+    return Math.abs(rect.left + rect.width/2 - (innerWidth + offset)/2) <= 1
+      && Math.abs(rect.left + rect.width/2 - canvas.left - canvas.width/2) <= 1
+      && Math.abs(rect.top + rect.height/2 - innerHeight/2) <= 1
+      && rect.left >= 0 && rect.top >= 0 && field.right <= copy.left && copy.height >= 44
+      && Math.abs(field.top + field.height/2 - copy.top - copy.height/2) <= 1
+      && x!.width === 40 && reddit!.width === 40 && x!.right < reddit!.left && Math.abs(x!.top - reddit!.top) <= 1
+      && title.fontSize === "20px" && title.fontWeight === "600"
+      && element.scrollWidth <= element.clientWidth && document.documentElement.scrollWidth <= innerWidth;
+  }));
+}
+
+async function assertManualLink(page: Page, accessUrl: string) {
+  const manual = page.locator("#share-manual");
+  await manual.waitFor();
+  assert.equal(await manual.inputValue(), accessUrl);
+  assert.equal(await manual.evaluate((field: HTMLTextAreaElement) => field.selectionEnd - field.selectionStart), accessUrl.length);
+  assert.ok(await manual.evaluate(field => {
+    const bounds = field.getBoundingClientRect();
+    const copy = document.querySelector("#share-copy")!.getBoundingClientRect();
+    return field === document.activeElement && bounds.top > copy.bottom
+      && field.scrollWidth <= field.clientWidth && field.scrollHeight <= field.clientHeight
+      && bounds.left >= 0 && bounds.right <= innerWidth;
+  }));
+}
+
+async function setSidebar(page: Page, collapsed: boolean) {
+  if (await page.locator("body").evaluate(body => body.classList.contains("sidebar-collapsed")) !== collapsed) {
+    await page.locator(collapsed ? "#collapse-plans" : "#menu").click();
+  }
+  await page.waitForFunction(isCollapsed => {
+    const card = document.querySelector("#candidate-card")!.getBoundingClientRect();
+    return Math.abs(card.left + card.width/2 - (innerWidth + (isCollapsed ? 0 : 224))/2) <= 1;
+  }, collapsed);
+}
+
 for (const viewport of [{width:390,height:844},{width:1280,height:900}]) {
   test(`Share workspace ${viewport.width}px opens a public link dialog and shows the whole anonymous batch`, {timeout:45_000}, async () => {
     const host = await startWorkspaceFixture({pilot:true,requestedResultCount:4,extraCandidates:true,checkWholePool:true,
       sourceNames:["熱烈酒場 ドンちゃん 新宿店","North Counter","South Counter","Fourth Table"]});
-    const context = await createOriginWorkspaceContext(await browser(),host.baseUrl,{viewport});
+    const mobile = viewport.width === 390;
+    const context = await createOriginWorkspaceContext(await browser(),host.baseUrl,{viewport,hasTouch:mobile});
     const anonymous = await createOriginWorkspaceContext(await browser(),host.baseUrl,{viewport});
     const targets: string[] = [];
     await context.route(/^https:\/\/(?:x\.com|www\.reddit\.com)\//, async route => {
@@ -26,7 +111,9 @@ for (const viewport of [{width:390,height:844},{width:1280,height:900}]) {
       page.setDefaultTimeout(8_000);
       await page.addInitScript(allowClipboard => {
         Object.defineProperty(navigator, "clipboard", {value:{async writeText(text: string) {
-          if (!allowClipboard) throw new Error("Clipboard unavailable");
+          if (document.documentElement.dataset.clipboardMode === "deny" || !allowClipboard && document.documentElement.dataset.clipboardMode !== "allow") {
+            throw new Error("Clipboard unavailable");
+          }
           document.documentElement.dataset.clipboard = text;
         }}});
       },viewport.width>390);
@@ -47,7 +134,21 @@ for (const viewport of [{width:390,height:844},{width:1280,height:900}]) {
       page.on("request",request=>{if(request.method()==="POST" && new URL(request.url()).pathname.endsWith("/share"))posts++;});
       assert.equal(await button.innerText(),"");
       assert.equal(await button.locator("svg").count(),1);
-      await captureWorkspaceScreenshot(page,output,`share-trigger-${viewport.width}`);
+      await page.evaluate(() => document.fonts.ready);
+      await assertWorkspaceActions(page,0,mobile);
+      if (mobile) {
+        const strip = page.locator("#request-conditions");
+        const firstChips = strip.locator("button");
+        assert.deepEqual((await firstChips.allTextContents()).slice(0,3),["Tokyo","Mon, Nov 2","19:00–19:30"]);
+        assert.ok(await strip.evaluate(chips => {
+          chips.scrollLeft = chips.scrollWidth;
+          const last = chips.lastElementChild!.getBoundingClientRect(), frame = chips.getBoundingClientRect();
+          return last.left >= frame.left && last.right <= frame.right - 11;
+        }));
+        await strip.evaluate(chips => { chips.scrollLeft = 0; });
+        await strip.getByRole("button",{name:"19:00–19:30",exact:true}).click();
+        await page.getByRole("button",{name:"Cancel condition change"}).click();
+      }
       await button.click();
       await menu.waitFor();
       assert.equal(await menu.evaluate(node=>node.matches(":modal")),true);
@@ -58,23 +159,7 @@ for (const viewport of [{width:390,height:844},{width:1280,height:900}]) {
       const accessUrl = await link.getAttribute("href");
       assert.match(accessUrl ?? "", /^https:\/\/keenway\.app\/s\/[A-Za-z0-9_-]{22}$/);
       assert.equal(posts,1);
-      const geometry = await menu.evaluate(element=>{
-        const rect=element.getBoundingClientRect();
-        const share=document.querySelector("#share")!.getBoundingClientRect();
-        const saved=document.querySelector("#saved")!.getBoundingClientRect();
-        const field=element.querySelector("#share-url")!.getBoundingClientRect();
-        const copy=element.querySelector("#share-copy")!.getBoundingClientRect();
-        const x=element.querySelector("#share-x svg")!.getBoundingClientRect();
-        const reddit=element.querySelector("#share-reddit svg")!.getBoundingClientRect();
-        return Math.abs(rect.left+rect.width/2-innerWidth/2)<=1 && Math.abs(rect.top+rect.height/2-innerHeight/2)<=1
-          && rect.left>=0 && rect.top>=0 && share.right<=saved.left && Math.abs(share.top-saved.top)<=1
-          && Math.abs(saved.right-document.querySelector(".workspace-conditions")!.getBoundingClientRect().right)<1
-          && field.right<=copy.left && Math.abs(field.top+field.height/2-copy.top-copy.height/2)<=1
-          && x.right<reddit.left && Math.abs(x.top-reddit.top)<=1
-          && element.scrollWidth<=element.clientWidth && document.documentElement.scrollWidth<=innerWidth;
-      });
-      assert.ok(geometry);
-      await captureWorkspaceScreenshot(page,output,`share-menu-${viewport.width}`);
+      await assertDialogGeometry(menu);
       await page.keyboard.press("Escape");
       await menu.waitFor({state:"hidden"});
       assert.equal(await button.evaluate(node=>node===document.activeElement),true);
@@ -90,16 +175,15 @@ for (const viewport of [{width:390,height:844},{width:1280,height:900}]) {
       assert.deepEqual(await shares(),[], "opening and dismissing does not report a share");
       await button.click();
       await menu.getByRole("button",{name:"Copy link"}).click();
-      if (viewport.width===390) {
-        const manual = page.locator("#share-manual");
-        await manual.waitFor();
-        assert.equal(await manual.inputValue(), accessUrl);
-        assert.equal(await manual.evaluate((input:HTMLInputElement)=>input.selectionEnd!-input.selectionStart!),accessUrl!.length);
+      if (mobile) {
+        await assertManualLink(page,accessUrl!);
+        const manuallySelected = page.locator("#share-manual");
+        await manuallySelected.press("ControlOrMeta+A");
+        assert.equal(await manuallySelected.evaluate((field: HTMLTextAreaElement) => field.selectionEnd),accessUrl!.length);
       } else {
         await menu.getByRole("button",{name:"Copied"}).waitFor();
         assert.equal(await page.locator("html").getAttribute("data-clipboard"),accessUrl);
       }
-      await captureWorkspaceScreenshot(page,output,`share-copy-${viewport.width}`);
       for (const label of ["Share on X","Share on Reddit"]) {
         const popup = context.waitForEvent("page");
         await menu.getByRole("link",{name:label}).click();
@@ -123,7 +207,22 @@ for (const viewport of [{width:390,height:844},{width:1280,height:900}]) {
       await visitor.locator(".shared-outlet").first().waitFor();
       assert.equal(await visitor.locator(".shared-outlet").count(),4);
       assert.match(await visitor.locator(".shared-outlet").first().innerText(),/熱烈酒場 ドンちゃん 新宿店/);
-      assert.match(await visitor.locator(".shared-outlet").first().innerText(),/JST · live slots may have changed/);
+      assert.deepEqual(await visitor.locator(".shared-outlet").first().locator(".shared-history").allTextContents(),[
+        "Availability checked Thu, Oct 29, 19:00 JST","Live slots may have changed.",
+      ]);
+      const labels = visitor.locator(".share-labels li");
+      assert.deepEqual(await labels.allTextContents(),["Tokyo","Mon, Nov 2","19:00–19:30","2 guests"]);
+      assert.equal(await visitor.locator(".share-labels time").getAttribute("datetime"),"2026-11-02");
+      assert.ok(await visitor.locator(".shared").evaluate((root, narrow) => {
+        const box = root.getBoundingClientRect();
+        const chips = [...root.querySelectorAll(".share-labels li")].map(chip => chip.getBoundingClientRect());
+        const style = getComputedStyle(root), card = getComputedStyle(root.querySelector("article")!);
+        const slotStyle = getComputedStyle(root.querySelector(".shared-check ul")!);
+        return Math.abs(box.width - (narrow ? 350 : 612)) <= 1 && (!narrow || Math.abs(box.left - 20) <= 1)
+          && style.fontSize === "15px" && card.borderRadius === "24px" && card.paddingLeft === "16px" && card.boxShadow !== "none"
+          && chips.every(chip => Math.abs(chip.top - chips[0]!.top) <= 1 && chip.right <= box.right)
+          && slotStyle.listStyleType === "none" && slotStyle.fontSize === "13px";
+      }, mobile));
       await visitor.evaluate(()=>document.fonts.ready);
       const lines = await visitor.locator(".shared h1").evaluate(title=>{
         const range = document.createRange();
@@ -150,15 +249,18 @@ for (const viewport of [{width:390,height:844},{width:1280,height:900}]) {
         const check=card.querySelector(".shared-check")!.getBoundingClientRect();
         return Math.abs(label.left-check.left)<=1 && label.right<arrow.left
           && Math.abs(label.top+label.height/2-arrow.top-arrow.height/2)<=1
-          && Math.abs(label.top-check.bottom-(card.getBoundingClientRect().bottom-label.bottom))<=1;
+          && Math.abs(label.top-check.bottom-(card.getBoundingClientRect().bottom-label.bottom))<=1
+          && getComputedStyle(link).fontSize === "13px" && getComputedStyle(link).fontWeight === "500"
+          && link.querySelector("svg")!.getAttribute("viewBox") === "0 0 24 24";
       })));
-      const cta = visitor.getByRole("link",{name:"Check live availability on Keenway →"});
+      const cta = visitor.getByRole("link",{name:"Check live availability on Keenway",exact:true});
       assert.equal(await cta.getAttribute("href"),"/?utm_source=share");
-      assert.ok(await cta.evaluate(node=>{
+      assert.ok(await cta.evaluate((node,narrow)=>{
         const button=node.getBoundingClientRect(), parent=node.closest(".shared")!.getBoundingClientRect();
         return document.documentElement.scrollWidth<=innerWidth && button.left>=parent.left
-          && button.right<=parent.right && Math.abs((button.left+button.right-parent.left-parent.right)/2)<=1;
-      }));
+          && button.right<=parent.right && Math.abs((button.left+button.right-parent.left-parent.right)/2)<=1
+          && (!narrow || Math.abs(button.width - parent.width) <= 1) && getComputedStyle(node).fontSize === "15px";
+      },mobile));
       if (output) {
         await visitor.evaluate(() => document.fonts.ready.then(() => undefined));
         await visitor.screenshot({path:join(output,`share-public-${viewport.width}.png`),animations:"disabled",fullPage:true});
@@ -170,6 +272,40 @@ for (const viewport of [{width:390,height:844},{width:1280,height:900}]) {
       }
       assert.equal(host.requests.length + host.searches.length + host.providerCalls.length,reads);
       await page.keyboard.press("Escape");
+      await menu.waitFor({state:"hidden"});
+      for (const count of [0,1]) {
+        if (count) {
+          await page.locator("#bookmark").click();
+          await page.getByRole("button",{name:"Saved 1",exact:true}).waitFor();
+        }
+        for (const layout of (mobile ? ["mobile"] : ["expanded","collapsed"])) {
+          if (!mobile) await setSidebar(page, layout === "collapsed");
+          await assertWorkspaceActions(page,count,mobile);
+          const suffix = `${viewport.width}-${layout}-saved-${count}`;
+          await captureWorkspaceScreenshot(page,output,`workspace-${suffix}`);
+          await button.click();
+          const readyLink = menu.getByRole("link",{name:/keenway\.app\/s\//});
+          await readyLink.waitFor();
+          const url = (await readyLink.getAttribute("href"))!;
+          await assertDialogGeometry(menu);
+          await captureWorkspaceScreenshot(page,output,`dialog-${suffix}`);
+          await page.evaluate(() => { document.documentElement.dataset.clipboardMode = "deny"; });
+          await menu.getByRole("button",{name:"Copy link",exact:true}).click();
+          await assertManualLink(page,url);
+          await captureWorkspaceScreenshot(page,output,`manual-${suffix}`);
+          await page.keyboard.press("Escape");
+          await menu.waitFor({state:"hidden"});
+          if (!mobile) {
+            await page.evaluate(() => { document.documentElement.dataset.clipboardMode = "allow"; });
+            await button.click();
+            await menu.getByRole("button",{name:"Copy link",exact:true}).click();
+            await menu.getByRole("button",{name:"Copied",exact:true}).waitFor();
+            await captureWorkspaceScreenshot(page,output,`copied-${suffix}`);
+            await page.keyboard.press("Escape");
+            await menu.waitFor({state:"hidden"});
+          }
+        }
+      }
       await page.locator("#details-button").click();
       assert.equal(await button.isVisible(),false);
     } finally {

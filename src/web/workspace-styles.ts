@@ -399,12 +399,13 @@ body:has(#case-workspace:not([hidden])) {
 #case-title {
   font-size: 24px;
   line-height: 1.3;
-  text-wrap: wrap;
+  text-wrap: balance;
   -webkit-tap-highlight-color: transparent;
 }
 
 #case-title.expanded {
   -webkit-line-clamp: unset;
+  text-wrap: wrap;
 }
 
 #case-title[aria-expanded] {
@@ -416,28 +417,6 @@ body:has(#case-workspace:not([hidden])) {
   outline-offset: 2px;
 }
 
-#saved {
-  background: transparent;
-  font-size: 13px;
-  font-weight: 500;
-  color: #15172B;
-  min-height: 32px;
-  line-height: 1.4;
-  padding: 6px 0 6px 8px;
-  white-space: nowrap;
-}
-
-#saved {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-left: auto;
-}
-
-#saved-count {
-  color: #5F6275;
-}
-
 .workspace-conditions {
   display: flex;
   min-height: 32px;
@@ -446,23 +425,67 @@ body:has(#case-workspace:not([hidden])) {
   margin-bottom: 20px;
 }
 
-#share-control { flex: none; }
+.workspace-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
 
-#share, #share-close {
-  display: grid;
-  place-items: center;
-  width: 32px;
+#share, #saved, #share-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 32px;
   height: 32px;
   padding: 0;
+  border-radius: 999px;
+  background: transparent;
   color: var(--ink);
 }
 
-#share svg { width: 19px; height: 19px; stroke-width: 1.7; }
-#share:hover, #share-close:hover { background: var(--fill); }
+#saved {
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+#saved:has(#saved-count:not([hidden])) { padding-inline: 6px; }
+#saved-count { color: var(--ink-3); }
+
+#share svg, #saved .saved-icon, #share-close svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  stroke-width: 1.5;
+}
+
+@media (pointer: coarse) {
+  .workspace-actions { gap: 0; }
+  #share, #saved, #share-close {
+    min-width: var(--touch);
+    height: var(--touch);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #share:hover, #saved:hover, #share-close:hover {
+    background: var(--fill);
+    text-decoration: none;
+  }
+
+  #share-url:hover { color: var(--brand); text-decoration: none; }
+  .share-destinations a[href]:hover { text-decoration: underline; text-underline-offset: 3px; }
+}
 
 #share-panel {
   --share-inset: clamp(16px, 4vw, 24px);
-  width: min(552px, calc(100% - 32px));
+  --share-offset: 0px;
+  inset: 0 0 0 var(--share-offset);
+  width: min(552px, calc(100% - var(--share-offset) - 32px));
   max-width: none;
   max-height: calc(100dvh - 32px);
   border: 0;
@@ -472,6 +495,10 @@ body:has(#case-workspace:not([hidden])) {
   background: var(--surface);
   color: var(--ink);
   box-shadow: 0 12px 48px rgba(21,23,43,.12);
+}
+
+@media (min-width: 960px) {
+  body:not(.sidebar-collapsed) #share-panel { --share-offset: 224px; }
 }
 
 #share-panel::backdrop { background: rgba(21,23,43,.34); }
@@ -487,9 +514,8 @@ body:has(#share-panel[open]) { overflow: hidden; }
 }
 
 .share-header { justify-content: space-between; }
-#share-title { font-size: clamp(20px, 5.5vw, 24px); line-height: 1.25; }
+#share-title { font-size: 20px; font-weight: 600; line-height: 1.3; }
 #share-close { flex: none; margin-right: -6px; color: var(--ink-3); }
-#share-close svg { stroke-width: 2; }
 
 .share-link-row {
   background: var(--fill);
@@ -498,7 +524,7 @@ body:has(#share-panel[open]) { overflow: hidden; }
   margin-top: 16px;
 }
 
-#share-url, #share-manual, #share-progress {
+#share-url, #share-progress {
   min-width: 0;
   flex: 1;
   padding: 0;
@@ -510,7 +536,24 @@ body:has(#share-panel[open]) { overflow: hidden; }
   white-space: nowrap;
 }
 
-#share-url { text-decoration: underline; text-underline-offset: 3px; }
+#share-url { text-decoration: none; }
+
+#share-manual {
+  display: block;
+  width: calc(100% - 2 * var(--share-inset));
+  margin: 8px var(--share-inset) 0;
+  padding: 14px 16px;
+  background: var(--fill);
+  border: 0;
+  border-radius: 14px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  field-sizing: content;
+  overflow-wrap: anywhere;
+  resize: none;
+}
 
 #share-copy {
   flex: none;
@@ -527,10 +570,10 @@ body:has(#share-panel[open]) { overflow: hidden; }
   font-weight: 600;
 }
 
-#share-copy svg, #share-notice svg { flex: none; width: 18px; height: 18px; stroke-width: 1.8; }
+#share-copy svg, #share-notice svg { flex: none; width: 16px; height: 16px; stroke-width: 1.5; }
 #share-notice { align-items: flex-start; margin-block: 20px; color: var(--ink-3); font-size: 13px; }
-#share-notice svg { margin-top: 1px; }
-#share-notice p { text-wrap: balance; }
+#share-notice svg { margin-top: 2px; }
+#share-notice p { text-wrap: pretty; line-height: 1.55; }
 
 .share-destinations {
   display: flex;
@@ -550,8 +593,7 @@ body:has(#share-panel[open]) { overflow: hidden; }
 }
 
 .share-destinations a:not([href]) { opacity: .45; }
-.share-destinations svg { width: 48px; height: 48px; stroke: none; }
-.share-destinations a[href]:hover { text-decoration: underline; text-underline-offset: 3px; }
+.share-destinations svg { width: 40px; height: 40px; stroke: none; }
 
 #share-status {
   position: absolute;
@@ -561,9 +603,19 @@ body:has(#share-panel[open]) { overflow: hidden; }
   clip-path: inset(50%);
 }
 
+.share-content:has(#share-manual:not([hidden])) #share-status {
+  position: static;
+  flex: 1;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
 @media (max-width: 480px) {
   #share-copy { width: 116px; gap: 6px; }
-  #share-url, #share-manual, #share-progress { font-size: 13px; }
+  #share-url, #share-progress { font-size: 13px; }
 }
 
 #request-conditions {
@@ -1815,13 +1867,6 @@ button[aria-busy=true]:where(:not(#choose))::after {
   white-space: nowrap;
 }
 
-#saved {
-  min-width: 0;
-  width: auto;
-  justify-content: center;
-  flex: none;
-}
-
 .case-link span,.workspace-head>h1 {
   min-width: 0;
   flex: 1;
@@ -2146,12 +2191,6 @@ h1,h2 {
   font-weight: 500;
 }
 
-#saved .saved-icon {
-  width: 15px;
-  height: 15px;
-  flex: none;
-}
-
 .slot-time,#saved-count,#card-counter {
   font-variant-numeric: tabular-nums;
 }
@@ -2392,8 +2431,9 @@ h1,h2 {
     overflow-x: auto;
     scroll-snap-type: x mandatory;
     scrollbar-width: none;
-    mask-image: linear-gradient(to right,#000 calc(100% - 24px),transparent);
-    -webkit-mask-image: linear-gradient(to right,#000 calc(100% - 24px),transparent);
+    padding-inline-end: 12px;
+    scroll-padding-inline-end: 12px;
+    mask-image: linear-gradient(to right,#000 calc(100% - 12px),transparent);
   }
 
   #request-conditions::-webkit-scrollbar {
@@ -2403,6 +2443,7 @@ h1,h2 {
   #request-conditions>button {
     flex-shrink: 0;
     max-width: none;
+    padding-inline: 8px;
     scroll-snap-align: start;
   }
 
@@ -2425,7 +2466,7 @@ h1,h2 {
     background: var(--fill);
   }
 
-  #saved:hover,#new-case:hover,#details-button:hover {
+  #new-case:hover,#details-button:hover {
     background: transparent;
     text-decoration: underline;
   }

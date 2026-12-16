@@ -54,7 +54,7 @@ interface WorkspaceElements {
   'share-copy': HTMLButtonElement;
   'share-x': HTMLAnchorElement;
   'share-reddit': HTMLAnchorElement;
-  'share-manual': HTMLInputElement;
+  'share-manual': HTMLTextAreaElement;
   'share-url': HTMLAnchorElement;
   'share-status': HTMLElement;
   'understanding-error': HTMLElement;

@@ -1,5 +1,5 @@
 import type { SharedRestaurantResults } from "../application/shared-restaurant-results.js";
-import { shareJst, sharedDescription, socialPreview } from "./social-preview.js";
+import { sharedDescription, socialPreview } from "./social-preview.js";
 import type { SignupMode } from "../infrastructure/postgres/postgres-pilot-store.js";
 import { TURNSTILE_ORIGIN } from "../infrastructure/auth/pilot-auth-transports.js";
 
@@ -240,34 +240,86 @@ main:has(.guide) { align-content: start; }
   text-decoration: none;
 }
 
-.shared { width: min(100%, 40rem); margin-inline: auto; overflow-wrap: anywhere; }
-.shared h1 { font-size: 24px; line-height: 1.2; margin-bottom: 12px; text-wrap: wrap; }
+main:has(> .shared) { padding-inline: 20px; }
+
+.shared {
+  width: min(100%, 612px);
+  margin-inline: auto;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.shared h1 { font-size: 24px; font-weight: 600; line-height: 1.3; margin-bottom: 12px; text-wrap: wrap; }
 .shared h1 span { display: inline-block; }
-.shared h2 { font-size: 20px; line-height: 1.25; margin: 0 0 6px; }
-.share-labels { display: flex; gap: 8px; flex-wrap: wrap; padding: 0; list-style: none; }
-.share-labels li { background: var(--fill); border-radius: 14px; padding: 6px 10px; font-size: 13px; }
-.shared-outlet { margin-top: 16px; background: var(--surface); border-radius: var(--radius-card); padding: 16px; border: .5px solid var(--line); }
-.shared-outlet address { font-style: normal; color: var(--ink-3); }
-.shared-outlet p { margin: 8px 0 0; }
-.shared-outlet ul { padding-left: 20px; margin: 4px 0 0; }
-.shared-address, .shared-history { font-size: 13px; color: var(--ink-3); }
-.shared-check { background: var(--fill); border-radius: 14px; padding: 14px 16px; margin-top: 12px; }
-.shared-check p:first-child { margin-top: 0; }
-.shared-safety { color: var(--warn); font-size: 13px; }
-.shared-source {
+.shared h2 { font-size: 20px; font-weight: 600; line-height: 1.3; margin: 0 0 6px; }
+
+.shared .share-labels {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 20px;
+  padding: 0;
+  list-style: none;
+}
+
+.shared .share-labels li {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: var(--fill);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.shared .shared-outlet {
+  margin-top: 16px;
+  background: var(--surface);
+  border: 1px solid rgba(21,23,43,.06);
+  border-radius: var(--radius-card);
+  padding: 16px;
+  box-shadow: 0 8px 24px rgba(21,23,43,.08);
+}
+
+.shared .shared-address { font-style: normal; font-size: 13px; color: var(--ink-3); }
+.shared .shared-history { color: var(--ink-3); font-size: 13px; }
+.shared .shared-history + .shared-history { margin-top: 2px; }
+.shared .shared-check { background: var(--fill); border-radius: 14px; padding: 14px 16px; margin-top: 12px; }
+
+.shared .shared-check ul {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.shared .shared-safety { margin-top: 8px; color: var(--warn); font-size: 13px; line-height: 1.45; }
+
+.shared .shared-source {
   display: flex;
   align-items: center;
   gap: 4px;
   width: fit-content;
   margin-top: 16px;
   color: var(--ink-3);
-  font-size: 15px;
-  line-height: 20px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
   text-decoration: none;
 }
-.shared-source span { text-decoration: underline; text-underline-offset: 3px; }
-.shared-source svg { flex: none; }
-.shared .guide-cta { text-align: center; }
+
+.shared .shared-source span { text-decoration: underline; text-underline-offset: 3px; }
+.shared svg { flex: none; }
+.shared .guide-cta { gap: 8px; padding: 12px 24px; font-size: 15px; text-align: center; }
+
+@media (max-width: 480px) {
+  .shared .guide-cta { width: 100%; }
+}
 `;
 
 const googleIcon = `<svg class="google-icon" aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 48 48">
@@ -390,22 +442,44 @@ ${guide.body}
 }
 
 
+const sharedDate = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Tokyo", weekday: "short", month: "short", day: "numeric",
+});
+const sharedTime = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
+function sharedConditionLabel(label: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(label)) return escape(label);
+  const date = new Date(label + "T00:00:00+09:00");
+  return Number.isNaN(date.valueOf()) ? escape(label) : `<time datetime="${escape(label)}">${escape(sharedDate.format(date))}</time>`;
+}
+
+function sharedTimestamp(value: string): string {
+  const date = new Date(value);
+  return `<time datetime="${escape(value)}">${escape(sharedDate.format(date))}, ${escape(sharedTime.format(date))} JST</time>`;
+}
+
+const sharedSourceArrow = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18 18 6M8 6h10v10"/></svg>`;
+const sharedCtaArrow = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>`;
+
 export function sharedRestaurantPage(token: string, snapshot: SharedRestaurantResults, origin: string): string {
   const path = "/s/" + token;
   return page(snapshot.title + " | Keenway", sharedDescription(snapshot), `
 <section class="shared">
   <h1>${escape(snapshot.title).replace(/ (for \d+ guests?)$/, ' <span>$1</span>')}</h1>
-  <ul class="share-labels" aria-label="Plan conditions">${snapshot.labels.map(label=>`<li>${escape(label)}</li>`).join("")}</ul>
+  <ul class="share-labels" aria-label="Plan conditions">${snapshot.labels.map(label=>`<li>${sharedConditionLabel(label)}</li>`).join("")}</ul>
   ${snapshot.restaurants.map(restaurant=>`<article class="shared-outlet">
     <h2>${escape(restaurant.name)}</h2>
     ${restaurant.address ? `<address class="shared-address">${escape(restaurant.address)}</address>` : ""}
     ${restaurant.slots.length && restaurant.checkedAt ? `<div class="shared-check">
-      <p class="shared-history">Availability checked <time datetime="${escape(restaurant.checkedAt)}">${escape(shareJst(restaurant.checkedAt))}</time> · live slots may have changed</p>
-      <ul>${restaurant.slots.map(slot=>`<li><time datetime="${escape(slot.dateTime)}">${escape(shareJst(slot.dateTime))}</time> · ${slot.guests} ${slot.guests === 1 ? "guest" : "guests"}</li>`).join("")}</ul>
+      <p class="shared-history">Availability checked ${sharedTimestamp(restaurant.checkedAt)}</p>
+      <p class="shared-history">Live slots may have changed.</p>
+      <ul>${restaurant.slots.map(slot=>`<li>${sharedTimestamp(slot.dateTime)} · ${slot.guests} ${slot.guests === 1 ? "guest" : "guests"}</li>`).join("")}</ul>
     </div>` : ""}
     ${restaurant.confirmWithRestaurant ? '<p class="shared-safety"><strong>Not verified</strong> · Confirm with the restaurant before booking.</p>' : ""}
-    ${restaurant.link ? `<a class="shared-source" href="${escape(restaurant.link.url)}" rel="noopener noreferrer"><span>${escape(restaurant.link.label)}</span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12.5 12.5 3.5m-8 0h8v8"/></svg></a>` : ""}
+    ${restaurant.link ? `<a class="shared-source" href="${escape(restaurant.link.url)}" rel="noopener noreferrer"><span>${escape(restaurant.link.label)}</span>${sharedSourceArrow}</a>` : ""}
   </article>`).join("")}
-  <a class="guide-cta" href="/?utm_source=share">Check live availability on Keenway →</a>
+  <a class="guide-cta" href="/?utm_source=share">Check live availability on Keenway${sharedCtaArrow}</a>
 </section>`, {origin, preview:{path,image:path+"/og.png",imageAlt:snapshot.title+" · Keenway"}, noindex:true});
 }
