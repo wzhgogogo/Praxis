@@ -38,6 +38,9 @@ async function assertWorkspaceActions(page: Page, savedCount: number, mobile: bo
     const share = row.querySelector<HTMLButtonElement>("#share")!;
     const saved = row.querySelector<HTMLButtonElement>("#saved")!;
     const left = share.getBoundingClientRect(), right = saved.getBoundingClientRect();
+    const shareIcon = share.querySelector("svg")!.getBoundingClientRect();
+    const savedIcon = saved.querySelector("svg")!.getBoundingClientRect();
+    const edge = saved.querySelector("#saved-count:not([hidden])")?.getBoundingClientRect().right ?? savedIcon.right;
     const chips = row.querySelector<HTMLElement>("#request-conditions")!;
     const chipBox = chips.getBoundingClientRect();
     const items = [...chips.querySelectorAll("button")].map(button => button.getBoundingClientRect());
@@ -50,26 +53,25 @@ async function assertWorkspaceActions(page: Page, savedCount: number, mobile: bo
       const rect = button.getBoundingClientRect();
       const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
       const points = [[rect.left + 1,y],[rect.right - 1,y]];
-      if (isMobile) {
-        points.push([x,rect.top - 5],[x,rect.bottom + 5]);
-        points.push(...(button === share ? [[rect.left - 8,y],[rect.right + 2,y]] : [[rect.left - 2,y],[rect.right + 8,y]]));
-      }
+      if (isMobile) points.push([x,rect.top - 5],[x,rect.bottom + 5]);
       return points.every(([px,py]) => document.elementFromPoint(px!,py!)?.closest("button") === button);
     });
     return {
       heights: [left.height, right.height], widths: [left.width, right.width], gap: right.left - left.right,
-      centered: Math.abs(left.top - right.top) < 1, rightEdge: Math.abs(right.right - card.right),
+      centered: Math.abs(left.top - right.top) < 1, rightEdge: Math.abs(edge - card.right),
+      iconGap: savedIcon.left - shareIcon.right,
       icons, hits,
       firstThreeVisible: !isMobile || items.slice(0,3).every(item => item.left >= chipBox.left && item.right <= chipBox.right - 12),
     };
   }, mobile);
   assert.deepEqual(layout.heights, [32,32]);
-  assert.equal(layout.widths[0],32);
-  if (savedCount) assert.ok(layout.widths[1]! > 32);
-  else assert.equal(layout.widths[1],32);
-  assert.equal(layout.gap,6);
+  assert.equal(layout.widths[0],28);
+  if (savedCount) assert.ok(layout.widths[1]! > 28);
+  else assert.equal(layout.widths[1],28);
+  assert.equal(layout.gap,2);
+  assert.equal(layout.iconGap,12);
   assert.ok(layout.centered && layout.rightEdge <= 1 && layout.hits && layout.firstThreeVisible, JSON.stringify(layout));
-  assert.deepEqual(layout.icons, [["0 0 24 24",16,16,"1.5px"],["0 0 24 24",16,16,"1.5px"]]);
+  assert.deepEqual(layout.icons, [["0 0 24 24",18,18,"1.5px"],["0 0 24 24",18,18,"1.5px"]]);
 }
 
 async function assertDialogGeometry(menu: Locator) {
@@ -167,6 +169,14 @@ for (const viewport of [{width:390,height:844},{width:1280,height:900}]) {
       assert.equal(await title.textContent(),datedWorkspaceRequest("Dinner for two in Tokyo"));
       if (mobile) assert.deepEqual(await textLines(title), ["Dinner for two in Tokyo","on 2026-11-02"]);
       await assertWorkspaceActions(page,0,mobile);
+      for (const selector of ["#share","#saved"]) {
+        const action = page.locator(selector);
+        assert.equal(await action.evaluate(el=>getComputedStyle(el).backgroundColor),"rgba(0, 0, 0, 0)");
+        if (!mobile) {
+          await action.hover();
+          await page.waitForFunction(id=>getComputedStyle(document.querySelector(id)!).backgroundColor==="rgb(245, 246, 249)",selector);
+        }
+      }
       if (mobile) {
         const strip = page.locator("#request-conditions");
         const firstChips = strip.locator("button");

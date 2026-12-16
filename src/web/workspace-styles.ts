@@ -430,8 +430,9 @@ body:has(#case-workspace:not([hidden])) {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   margin-left: auto;
+  margin-right: -5px;
 }
 
 #share, #saved, #share-close {
@@ -443,8 +444,13 @@ body:has(#case-workspace:not([hidden])) {
   height: 32px;
   padding: 0;
   border-radius: 999px;
-  background: var(--fill);
+  background: transparent;
   color: var(--ink);
+}
+
+#share, #saved {
+  min-width: 28px;
+  padding: 0 5px;
 }
 
 #saved {
@@ -454,24 +460,18 @@ body:has(#case-workspace:not([hidden])) {
   line-height: 1.4;
 }
 
-#saved:has(#saved-count:not([hidden])) { padding-inline: 10px; }
 #saved-count { color: var(--ink-3); }
 
-#share svg, #saved .saved-icon {
-  width: 16px;
-  height: 16px;
+#share svg, #saved .saved-icon, #share-close svg {
+  width: 18px;
+  height: 18px;
   flex: none;
 }
 
-#share-close svg { width: 18px; height: 18px; flex: none; }
-
 @media (pointer: coarse) {
-  .workspace-conditions { gap: 9px; }
   #share, #saved { position: relative; }
-  /* Split the 6px gap at its midpoint and extend outward for 44px touch targets. */
-  #share::before, #saved::before { content: ""; position: absolute; }
-  #share::before { inset: -6px -3px -6px -9px; }
-  #saved::before { inset: -6px -9px -6px -3px; }
+  /* Extend to 44px tall and share the 2px gap equally. */
+  #share::before, #saved::before { content: ""; position: absolute; inset: -6px -1px; }
   #share-close {
     min-width: var(--touch);
     height: var(--touch);
@@ -479,8 +479,7 @@ body:has(#case-workspace:not([hidden])) {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  #share:hover, #saved:hover { background: #E9ECF2; text-decoration: none; }
-  #share-close:hover { background: var(--fill); text-decoration: none; }
+  #share:hover, #saved:hover, #share-close:hover { background: var(--fill); text-decoration: none; }
   #share-url:hover { color: var(--brand); text-decoration: none; }
   .share-destinations a[href]:hover { text-decoration: underline; text-underline-offset: 3px; }
 }
@@ -519,7 +518,7 @@ body:has(#share-panel[open]) { overflow: hidden; }
 
 .share-header { justify-content: space-between; }
 #share-title { font-size: 20px; font-weight: 600; line-height: 1.3; }
-#share-close { flex: none; margin-right: -6px; background: transparent; color: var(--ink-3); }
+#share-close { flex: none; margin-right: -6px; color: var(--ink-3); }
 
 .share-link-row {
   background: var(--fill);

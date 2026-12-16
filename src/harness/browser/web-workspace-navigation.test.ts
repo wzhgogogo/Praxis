@@ -23,19 +23,20 @@ async function caseHeader(page: Page) {
   assert.ok(chips.y >= title.y + title.height, 'conditions and Saved belong below the title');
   assert.ok(chips.x + chips.width <= saved.x - 7, 'scrolling chips leave Saved unobstructed');
   assert.ok(saved.y < chips.y + chips.height && saved.y + saved.height > chips.y, 'Saved and conditions share a row');
-  assert.equal(await page.locator('#saved').evaluate(e => getComputedStyle(e).backgroundColor), 'rgb(245, 246, 249)');
+  assert.equal(await page.locator('#saved').evaluate(e => getComputedStyle(e).backgroundColor), 'rgba(0, 0, 0, 0)');
   assert.equal(await page.locator('#saved').evaluate(e => getComputedStyle(e).gap), '5px');
   const row = await page.locator('.workspace-conditions').boundingBox();assert.ok(row);
-  assert.ok(Math.abs(saved.x + saved.width - row.x - row.width) < 1, 'Saved ends at the shared header right edge');
+  const edge = await page.locator('#saved').evaluate(button => button.querySelector('#saved-count:not([hidden])')?.getBoundingClientRect().right ?? button.querySelector('svg')!.getBoundingClientRect().right);
+  assert.ok(Math.abs(edge - row.x - row.width) < 1, 'Saved content ends at the shared header right edge');
   if (await page.locator('#candidate-panel').isVisible()) {
     const card = await page.locator('#candidate-card').boundingBox();assert.ok(card);
-    assert.ok(Math.abs(saved.x + saved.width - card.x - card.width) < 1, 'Saved and the result card share a right edge');
+    assert.ok(Math.abs(edge - card.x - card.width) < 1, 'Saved and the result card share a right edge');
   }
   assert.equal(await page.locator('#saved').evaluate(e => getComputedStyle(e).fontWeight), '500');
-  assert.equal(await page.locator('#saved').evaluate(e => getComputedStyle(e).paddingRight), await page.locator('#saved-count').isVisible() ? '10px' : '0px');
+  assert.equal(await page.locator('#saved').evaluate(e => getComputedStyle(e).paddingRight), '5px');
   assert.equal(await page.locator('#saved-count').evaluate(e => getComputedStyle(e).marginLeft), '0px');
   assert.equal(await page.locator('#saved .saved-icon').getAttribute('viewBox'), '0 0 24 24');
-  assert.equal(await page.locator('#saved .saved-icon').evaluate(e => getComputedStyle(e).width), '16px');
+  assert.equal(await page.locator('#saved .saved-icon').evaluate(e => getComputedStyle(e).width), '18px');
   if (page.viewportSize()!.width < 960) {
     assert.equal(await page.locator('#request-conditions').evaluate(e => getComputedStyle(e).flexWrap), 'nowrap');
     assert.equal(await page.locator('#request-conditions').evaluate(e => e.scrollWidth > e.clientWidth), true);
