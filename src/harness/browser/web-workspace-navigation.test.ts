@@ -391,6 +391,13 @@ test('Workspace plan title wraps naturally and expands only when clipped', {time
     await page.waitForFunction(expected => document.querySelector('#case-title')?.textContent === expected, datedWorkspaceRequest('Sushi'));
     assert.equal(await title.getAttribute('aria-expanded'),null);
     await noOverflow(page);
+
+    await page.locator('#new-case').click();
+    await page.locator('#home').waitFor();
+    const punctuated = datedWorkspaceRequest('Weekend dinner for two in Tokyo, Japan');
+    await submit(punctuated);
+    assert.equal(await title.textContent(),punctuated);
+    assert.deepEqual(await title.locator('.title-chunk').allTextContents(), ['for two','in Tokyo','on 2026-11-02']);
   } finally {
     await context.close();
     await host.close();
