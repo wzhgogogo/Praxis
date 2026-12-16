@@ -92,7 +92,10 @@ for (const viewport of [{width:390,height:844},{width:1280,height:900}]) {
         return document.documentElement.scrollWidth<=innerWidth && button.left>=parent.left
           && button.right<=parent.right && Math.abs((button.left+button.right-parent.left-parent.right)/2)<=1;
       }));
-      await captureWorkspaceScreenshot(visitor,output,`share-public-${viewport.width}`);
+      if (output) {
+        await visitor.evaluate(() => document.fonts.ready.then(() => undefined));
+        await visitor.screenshot({path:join(output,`share-public-${viewport.width}.png`),animations:"disabled",fullPage:true});
+      }
       if (output && viewport.width===1280) {
         const fixture = await host.database.query<{snapshot:unknown}>("SELECT snapshot FROM pilot_shared_results");
         assert.equal(fixture.rows.length,1);

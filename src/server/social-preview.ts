@@ -12,10 +12,10 @@ export function escapePreview(value: string): string {
 }
 
 export function socialPreview(input: {
-  origin: string; path: string; title: string; description: string;
+  origin: string; canonicalOrigin?: string; path: string; title: string; description: string;
   type?: "article" | "website"; image?: string; imageAlt?: string;
 }): string {
-  const url = new URL(input.path, input.origin).href;
+  const url = new URL(input.path, input.canonicalOrigin ?? input.origin).href;
   const image = new URL(input.image ?? defaultImagePath, input.origin).href;
   const alt = input.imageAlt ?? "Keenway, restaurant planning in Japan";
   const tags = {

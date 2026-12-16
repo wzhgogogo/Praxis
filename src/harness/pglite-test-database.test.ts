@@ -15,10 +15,10 @@ async function assertMigratedAndEmpty(db: PGlite) {
      WHERE nspname = 'public' AND relkind = 'r'
      ORDER BY relname
   `);
-  assert.equal(tables.rows.length, 25);
+  assert.equal(tables.rows.length, 26);
   assert.deepEqual(tables.rows.filter(table => !table.rls), []);
   const businessTables = tables.rows.filter(table => table.name !== "praxis_schema_migrations");
-  assert.equal(businessTables.length, 24);
+  assert.equal(businessTables.length, 25);
   for (const { name } of businessTables) {
     const table = '"' + name.replaceAll('"', '""') + '"';
     const result = await db.query<{ count: number }>("SELECT count(*)::int AS count FROM " + table);
@@ -40,6 +40,8 @@ async function seedWorkspace(db: PGlite, displayName: string) {
         VALUES ('outbox', 'task', 1, 'SEARCH', 'READ', 'read', '{}', now(), '{}', 'PENDING', now());
       INSERT INTO restaurant_booking_departures (id, conversation_id, request_id, candidate_id, offer_id, provider, departed_at)
         VALUES ('departure', 'case', 'leave', 'candidate', 'offer', 'TABELOG', now());
+      INSERT INTO pilot_shared_results (token, case_id, user_id, task_version, snapshot, created_at)
+        VALUES ('fixture-share-token', 'task', 'user', 1, '{}', now());
     `);
   });
 }

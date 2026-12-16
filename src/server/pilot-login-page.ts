@@ -16,6 +16,7 @@ const styles = `
   --ink: #15172B;
   --ink-3: #5F6275;
   --fill: #F5F6F9;
+  --line: #E3E5EC;
   --brand: #3D5AFE;
   --warn: #B45309;
   --surface: #fff;
@@ -273,13 +274,14 @@ function page(title: string, description: string, content: string, options: {
   guide?: { path: string; type: "article" | "website" };
   loadTurnstile?: boolean;
   origin?: string;
-  preview?: { path: string; image?: string };
+  preview?: { path: string; image?: string; imageAlt?: string };
   noindex?: boolean;
 } = {}): string {
   const { landing, guide, loadTurnstile, origin = KEENWAY_SITE_ORIGIN, preview, noindex } = options;
   const publicPreview = preview ?? (guide ? {path:guide.path} : landing ? {path:"/"} : undefined);
   const metadata = publicPreview ? socialPreview({origin, path:publicPreview.path, title, description,
-    ...(guide ? { type:guide.type } : {}), ...(publicPreview.image ? { image:publicPreview.image } : {})}) : "";
+    ...(guide ? { type:guide.type, canonicalOrigin:KEENWAY_SITE_ORIGIN } : {}), ...(publicPreview.image ? { image:publicPreview.image } : {}),
+    ...(publicPreview.imageAlt ? { imageAlt:publicPreview.imageAlt } : {})}) : "";
   const footer = landing || guide ? `
 <footer class="site-footer">
   <a href="/privacy">Privacy Policy</a>
@@ -391,5 +393,5 @@ export function sharedRestaurantPage(token: string, snapshot: SharedRestaurantRe
     ${restaurant.link ? `<p><a href="${escape(restaurant.link.url)}" rel="noopener noreferrer">${escape(restaurant.link.label)} ↗</a></p>` : ""}
   </article>`).join("")}
   <a class="guide-cta" href="/?utm_source=share">Check live availability on Keenway →</a>
-</section>`, {origin, preview:{path,image:path+"/og.png"}, noindex:true});
+</section>`, {origin, preview:{path,image:path+"/og.png",imageAlt:snapshot.title+" · Keenway"}, noindex:true});
 }

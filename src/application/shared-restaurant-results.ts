@@ -89,6 +89,7 @@ export function sharedRestaurantResults(state: RestaurantTaskState, sharedAt: st
     const evidence = state.readEvidence.filter(item => item.candidateId === id && Date.parse(item.observedAt) <= Date.parse(sharedAt))
       .toSorted((a,b) => Date.parse(b.observedAt) - Date.parse(a.observedAt)).flatMap(item => publicRestaurantEvidence(item) ?? []);
     const source = evidence.find(item => item.name) ?? evidence[0];
+    const address = source?.address ?? evidence.find(item => item.address)?.address;
     // A Place ID can be used for a Maps link. Names, addresses and imagery
     // originating only in Google Places are not copied into the snapshot.
     const placeId = state.candidates.find(item => item.restaurant.id === id)?.restaurant.sourceIds.googlePlaces;
@@ -102,7 +103,7 @@ export function sharedRestaurantResults(state: RestaurantTaskState, sharedAt: st
         && Number.isFinite(Date.parse(offer.dateTime)) && Date.parse(offer.checkedAt) <= Date.parse(sharedAt)) : [];
     const slots = [...new Map(offers.map(offer => [offer.dateTime, {dateTime: offer.dateTime, guests: offer.partySize}])).values()];
     const checkedAt = offers.length ? offers.map(offer => offer.checkedAt).sort().at(-1) : undefined;
-    return { name: source?.name ?? `Restaurant ${index + 1}`, ...(source?.address ? {address: source.address} : {}),
+    return { name: source?.name ?? `Restaurant ${index + 1}`, ...(address ? {address} : {}),
       ...(link ? {link} : {}), slots, ...(checkedAt ? {checkedAt} : {}),
       confirmWithRestaurant: (state.presentedResults?.conditionStates[id] ?? []).some(condition => condition.requiresRestaurantConfirmation === true) };
   });
