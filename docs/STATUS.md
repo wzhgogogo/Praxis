@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Last updated: 2026-12-16
-- 当前发布基线为 Keenway 结果分享与 OG 预览。此前生产版为 Phase 3e-4.2 Patch B（`271099911`）。本次验收通过版本 `be9477743`，冻结源码 `05fe8839d`。部署 SHA、Worker 流量、容器及线上探测结果以[本次生产发布归档](../.eval-artifacts/local/share-og-release-20261216/release.json)为准。
+- 当前发布基线为 Keenway 分享预览用餐时间修订。沿用 [分享初版](../.eval-artifacts/local/share-og-release-20261216/release.json) 的链接、快照和数据库结构，冻结源码 `d81cdfb31`。专属 OG 图的餐厅时段只显示用餐日期与日本时间，右下角保留余位可能变化的提示。[发布记录](../.eval-artifacts/local/share-og-time-release-20261216/release.json) · [验证记录](history/TEST-LOG.md#keenway-og-dining-time-20261216)
 - 阅读入口：[文档索引](INDEX.md) · [路线图](roadmap.md) · [用户流程](product/USER-FLOWS.md)
 
 ## 交付范围

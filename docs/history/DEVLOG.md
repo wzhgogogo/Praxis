@@ -453,3 +453,9 @@ Find more 保留上一批，实际交付新结果时才换批。补搜穷尽、�
 ## 2026-12-16 · Keenway 分享与 OG 发布收口
 
 `be9477743` 已通过双端视觉与交互验收，批准合入、推送与部署。与 `05fe8839d` 的差异仅为文档。最终 [Web 视觉规范](../product/VISUAL-DIRECTION.md) 采用默认透明、悬停反馈的 18px 图标。分享弹窗保留 Copy link、X、Reddit。新增表 `pilot_shared_results` 由启动迁移 0014 建立并开启 RLS。[验收](TEST-LOG.md#keenway-share-release-20261216)
+
+<a id="keenway-og-dining-time-20261216"></a>
+
+## 2026-12-16 · 分享预览的用餐时段
+
+OG 图店名下方改为 `18 Dec · 19:30 JST` 这样的用餐时段，去掉容易让人误解日期已过的 `Past result`。保留右下角 `Availability may have changed` 及无时段时的推荐文案。已有链接无需重新生成。[验收](TEST-LOG.md#keenway-og-dining-time-20261216)
