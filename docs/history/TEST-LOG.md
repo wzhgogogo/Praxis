@@ -1373,3 +1373,22 @@ A 记录调度与来源入口，未执行网页查询提交。B/C 注入已结�
 - 基线复现主分类冲突死锁、裸排除词反向搜索、删标签残句、单卡提前展示、两家弱候选后无法换源。复核补测了历史主题反弹、带修饰词的 `-free`、无 topic 的规划与缺字段、否定标签方向、普通地区澄清与自动备选区最后一家弱候选。测试记录保留原验证失败与修正时的日志。
 - 最终 v33 静态系统 Prompt 为 8,416 字节，工具 Schema 为 8,097 字节。对应 v32 是 8,291 和 8,714 字节，合计少 492 字节。该检查未发现静态体积增长预警。历史 `SR01-T01` v32 的 5,169 来自真实回包，v33 的 `≤5,367 prompt_tokens` 和 Gold5 产品口径 `≥14/15` 仍待授权实测。
 - 逐题和搜名原件保存在[冻结批次](../../.eval-artifacts/local/phase-3e-5a-20261216/frozen-cbcf8dd62/)，截图包括 1440×900 和 390×844 的换区、单推荐、否定条件以及过敏主卡、Handoff。基线及先红日志单独归档。先等独立复核，再授权 Gold5 15 轮、同输入 token、检索 6 题与关键事实判分。根据结果决定是否跑上野或秋叶原、银座过敏和 U037 三组只读实盘。[早期对照](../../.eval-artifacts/local/phase-3e-5a-20261216/)
+
+<a id="phase-3e-5a-review-20261217"></a>
+
+## 2026-12-17 · Phase 3e-5a 复核收口离线验收
+
+基线 `c66fb4d82`，冻结源码 `f8fe69d9d3b888a6ac3ca1b271456613930662a2`，验收记录另行提交。运行期间工作树干净。真实供应商与外站调用均为 0，未使用私有留出样本。生产环境和真实模型表现未复测。
+
+- Chromium 经实际 HTTP 投影拿到 TableCheck 的 19:00 和 19:30 空位。只有 19:30 有同店同 offer 的 B1。基线主卡误显示两项，修复后仅显示并默认选中 19:30，交接链接带 19:30。删除已准备入口并重新打开后，旧时段不再显示，按钮提示检查空位。普通查位缺入口和刷新后原时段失效的既有回归仍通过。
+- 首搜和 Find more 的既有调度用例加入 Google 的普通 `restaurant` 分类。基线允许一次查三家弱候选。修复后实际顺序为先查 1、2，再切 TableCheck，无果才查 3 并交付。
+- 基线会接受 `severe shellfish allergy` 的反向检索词 `shellfish`。修复后与 `shellfish allergy` 同样拒绝，`gluten-free`、`seafood-free` 及 `sushi omakase` 对照通过。
+
+| 离线门禁 | 结果 |
+| --- | --- |
+| `check:worktree`、`typecheck`、`arch:check`、`build`、`git diff --check 271099911 HEAD` | 全通过 |
+| `npm test` | 2,162/2,162 |
+| `npm run test:browser:fixture` | Chromium 614/614（含 G2 5/5），G6 160/160 |
+| `npm run eval:restaurant:semantic:fixture` | 15/15 |
+
+[基线失败](../../.eval-artifacts/local/phase-3e-5a-review-20261217/red/) · [定向复验](../../.eval-artifacts/local/phase-3e-5a-review-20261217/green/) · [冻结源码门禁](../../.eval-artifacts/local/phase-3e-5a-review-20261217/frozen-f8fe69d9d/)
