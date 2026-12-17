@@ -42,6 +42,9 @@ test("medical and avoidance phrases cannot supply discovery keywords", () => {
 test("retrieval accepts suggestions and rejects the object of an exclusion or safety requirement", () => {
   const examples = [
     ["shellfish allergy", "POSITIVE", "shellfish", false],
+    ["severe shellfish allergy", "POSITIVE", "shellfish", false],
+    ["severe shellfish allergy", "POSITIVE", "sushi omakase", true],
+    ["gluten-free options", "POSITIVE", "gluten-free", true],
     ["seafood-free", "POSITIVE", "seafood", false],
     ["seafood-free", "POSITIVE", "seafood-free", true],
     ["seafood-free options", "POSITIVE", "seafood", false],

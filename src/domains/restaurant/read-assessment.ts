@@ -1,7 +1,7 @@
 import { assessRestaurantConditions, priceCondition, requestedMeal, unverifiedSafetyEvidence } from "./condition-states.js";
 import { restaurantAvailabilityRequestFingerprint, type RestaurantTaskState } from "./contracts.js";
 import { completeRestaurantIntent, completeRestaurantSearchIntent } from "./intent-state.js";
-import { discoveryCategoryLeads, discoveryCategoryMatches, observedCandidateAvailabilityPath } from "./candidate-read-observations.js";
+import { discoveryCategoryLeads, discoveryCategoryMatches, observedCandidateAvailabilityPath, restaurantCategoryKey } from "./candidate-read-observations.js";
 import { isDisplayFresh } from "./availability-freshness.js";
 import {namedOutletCandidateResolved,namedOutletCandidateCanInvestigate,namedOutletIdentityPrefix} from "./named-outlet-resolution.js";
 import type { RestaurantPageQuestionState } from "./page-question.js";
@@ -18,13 +18,15 @@ export function weakNameResolutionWindow(state: Readonly<RestaurantTaskState>, n
   const nextSourceIndex = plan.entries.findIndex((entry, index) => index >= plan.cursor && entry.sourceId !== batch.sourceId);
   if (nextSourceIndex < 0 || state.sourceReadState?.googlePlacesSearchBudget === "EXHAUSTED") return undefined;
   const delivered = new Set(restaurantPendingBatchExcludedCandidateIds(state));
+  const topics = [target.topic ?? target.query, ...(state.intentDraft?.criteria ?? [])
+    .filter(item => item.polarity === "POSITIVE").map(item => item.text)]
+    .filter(topic => !/^restaurants?$/.test(restaurantCategoryKey(topic)));
   const weakIds = batch.candidateIds.filter(id => {
     if (delivered.has(id)) return false;
     const candidate = state.candidates.find(item => item.restaurant.id === id);
     if (!candidate || !candidate.restaurant.sourceIds.googlePlaces || candidate.executionConfidence === "HIGH") return false;
     const observations = state.readEvidence.filter(e => e.candidateId === id && e.kind === "DISCOVERY" && Date.parse(e.observedAt) <= Date.parse(now));
     const leads = discoveryCategoryLeads(observations);
-    const topics = [target.topic ?? target.query, ...(state.intentDraft?.criteria ?? []).filter(item => item.polarity === "POSITIVE").map(item => item.text)];
     return (state.availabilityChecks[id]?.nameResolutionAttempted === true
       || observedCandidateAvailabilityPath(state.readEvidence, id, now) !== "DIRECT_SOURCE_PAGE")
       && !observations.some(e => e.claims.discoveryScopeStatus === "OBSERVED")

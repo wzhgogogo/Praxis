@@ -28,6 +28,7 @@ export function discoveryRetrievalKeepAllowed(parsedCount: number | undefined, c
 }
 
 const medicalMarker = /\b(?:allerg(?:y|ies|ic)|intoleran(?:ce|t)|celiac|coeliac|anaphylaxis|cross[- ](?:contact|contamination))\b|过敏|アレルギー/iu;
+const medicalSeverityPrefix = /^(?:mild|moderate|severe|serious|life[- ]threatening)\s+/iu;
 const avoidancePrefix = /^(?:no|not|without|exclude|except|avoid)\s+/iu;
 
 function reversesDiscoveryRestriction(keyword: string, intent: RestaurantSearchIntent): boolean {
@@ -39,7 +40,8 @@ function reversesDiscoveryRestriction(keyword: string, intent: RestaurantSearchI
     const freeOf = text.match(/^(?:(?:strictly|completely)\s+)?(.+?)[ -]free\b/iu);
     const restricted = item.polarity === "NEGATIVE" || medical || avoidancePrefix.test(text) || freeOf;
     if (!restricted) return false;
-    const subject = (freeOf?.[1] ?? text).replace(/^(?:allergic to|allergy to|intolerant to|intolerance to)\s+/iu, "")
+    const restriction = medical ? text.replace(medicalSeverityPrefix, "") : text;
+    const subject = (freeOf?.[1] ?? restriction).replace(/^(?:allergic to|allergy to|intolerant to|intolerance to)\s+/iu, "")
       .replace(avoidancePrefix, "").replace(medicalMarker, "").trim();
     return subject.split("/").map(categoryLabel).some(label => {
       if (!label) return false;

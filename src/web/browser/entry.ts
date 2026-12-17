@@ -231,7 +231,10 @@ export async function refreshSelectedSlot(){
  if(!canRefresh()||state.blocked||state.preparing||state.ui.reconfirmSlot)return;
  const id=state.ui.candidateId;if(!id)return;
  const view=requireView(),nav=state.nav,caseId=view.case.caseId,revision=view.restaurant.requirementRevision;
- const old=view.restaurant.availabilityChecks[id]?.slotRefresh?undefined:view.restaurant.availability[id]?.[0];
+ const restaurant=view.restaurant;
+ const old=restaurant.availabilityChecks[id]?.slotRefresh?undefined:restaurant.availability[id]?.find(offer=>
+   !restaurant.intentDraft?.target?.onlineBookingRequired
+   ||restaurant.bookingHandoffs?.some(h=>h.candidateId===id&&h.offerId===offer.id));
  const selection=state.ui.selectedSlot??old;
  if(old&&!state.ui.selectedSlot)selectSlot(old);
  const pending={id,nav,caseId,revision,version:view.case.taskVersion,...(selection?{selection}:{})};
@@ -250,7 +253,8 @@ export async function prepareBooking(){
  if(state.ui.reconfirmSlot||needsSlotReselection(id)||bookingUnavailable(id))return;
  if(bookingNeedsRefresh(id)){await refreshSelectedSlot();return;}
  const r=requireView().restaurant,viewed=offerFor(id);
- if(!viewed&&(state.ui.selectedSlot||r.intentDraft?.target?.goal==='AVAILABILITY'||id&&r.availabilityChecks[id]?.slotRefresh)){
+ if(!viewed&&(state.ui.selectedSlot||r.intentDraft?.target?.goal==='AVAILABILITY'
+   ||r.intentDraft?.target?.onlineBookingRequired||id&&r.availabilityChecks[id]?.slotRefresh)){
    report(new Error("Availability couldn't be confirmed. Try again."));
    return;
  }

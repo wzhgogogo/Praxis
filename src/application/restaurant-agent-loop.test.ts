@@ -817,11 +817,12 @@ for (const anotherBatch of [false, true]) test("3e-5a checks two weak outlets, t
   const fixture = qualifiedBudgetFixture(3);
   const { state, now } = fixture;
   state.intentDraft = { ...state.intentDraft!, date: "2026-11-20", partySize: 2, timeWindow: { earliest: "19:00", latest: "19:00" },
-    target: { goal: "AVAILABILITY", query: "dinner", selectionScope: "OPEN_ENDED" }, criteria: [] };
+    target: { goal: "AVAILABILITY", query: "restaurant in Shinjuku", topic: "restaurant", selectionScope: "OPEN_ENDED" }, criteria: [] };
   state.intent = completeRestaurantSearchIntent(state.intentDraft)!;
   state.availability = {};
   state.availabilityChecks = {};
-  state.readEvidence = state.readEvidence.filter(e => e.kind === "DISCOVERY");
+  state.readEvidence = state.readEvidence.filter(e => e.kind === "DISCOVERY").map(e =>
+    ({ ...e, claims: { ...e.claims, primaryType: "restaurant", types: ["restaurant", "food"] } }));
   state.factChecks = {};
   if (anotherBatch) state.selectionSession = { deliveredCandidateIds: ["old"], viewedCandidateIds: [], shortlistCandidateIds: [] };
   for (const candidate of state.candidates) {
