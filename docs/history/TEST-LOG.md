@@ -1392,3 +1392,20 @@ A 记录调度与来源入口，未执行网页查询提交。B/C 注入已结�
 | `npm run eval:restaurant:semantic:fixture` | 15/15 |
 
 [基线失败](../../.eval-artifacts/local/phase-3e-5a-review-20261217/red/) · [定向复验](../../.eval-artifacts/local/phase-3e-5a-review-20261217/green/) · [冻结源码门禁](../../.eval-artifacts/local/phase-3e-5a-review-20261217/frozen-f8fe69d9d/)
+
+<a id="phase-3e-5a-closeout-20261217"></a>
+
+## 2026-12-17 · Phase 3e-5a Step 0–1 离线验收
+
+原树基线 `1064411d8`，冻结源码 `9f1c1c5c6c622bdcca788552027b23d3672a6e0b`，记录另提交。真实供应商和外站调用为 0。旧真模型的八题原断言 0/8 保留，独立复算为四题已交付、四题实质阻断。判分十五个变异检查实际请求、草稿、可见库存、同店链接、拒绝接待和共厨免责；等价检索、合理软偏好和备选地顺序不影响结论。主观有用性、线上召回与时延按证据留为未评。
+
+以保存的新宿第一次 PRESENT_RESULTS 决策复现并锁定短批。保存的 SR06、SR07 地区回包在绑定设备坐标后解除地区阻塞。Chromium 核对两个定位入口、授权、拒绝后手填以及更改地区后清除旧坐标；离线 Places 传输核对设备检索的中心、半径、关键词和结果。八题原固定源加四条独立对照均通过，涵盖 21:30 绑定订位入口、电话及错时段反例、京都同店有无今晚营业证据。F08 合规输出与商家明确拒绝分别核对。既有改条件、停止后刷新、跨标签、时段选择、切卡及安全提示继续由全量 Web 回归覆盖。
+
+| 冻结源码离线门禁 | 结果 |
+| --- | --- |
+| `check:worktree`、`typecheck`、`arch:check`、`build`、`git diff --check 1064411d8 HEAD` | 均为 0 |
+| `npm test` | 2,169/2,169，零跳过 |
+| `npm run test:browser:fixture` | Chromium 615/615（G2 5/5），G6 160/160，零跳过 |
+| `npm run eval:restaurant:semantic:fixture` | 15/15 |
+
+[独立批次与逐题复算](../../.eval-artifacts/local/phase-3e-5a-closeout-20261217/REPORT.md) · [冻结门禁日志](../../.eval-artifacts/local/phase-3e-5a-closeout-20261217/frozen-9f1c1c5c6/) · [上一轮真模型原结果](../../.eval-artifacts/local/phase-3e-5a-deepseek-20261217/REPORT.md)。v34 的 Gold5 产品分和输入 token、事实 19 的 F08 与医疗措辞判断，以及真模型八题端到端仍待授权复验。
