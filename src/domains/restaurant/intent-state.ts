@@ -1,3 +1,4 @@
+import { isDeviceNearbyArea } from "../../core/location/nearby.js";
 import {maintainOpenEndedTargetQuery} from './open-ended-target.js';
 import type {
   RestaurantBookingIntent,
@@ -12,14 +13,14 @@ export function missingBlockingFields(input: {
   date?: unknown;
   timeWindow?: unknown;
   partySize?: unknown;
-  area?: { unresolvedLandmark?: true };
+  area?: { query?: unknown; unresolvedLandmark?: true };
   target?: RestaurantIntentDraft["target"];
 }): RestaurantBlockingField[] {
   return [
     ...(input.date === undefined ? (["date"] as const) : []),
     ...(input.timeWindow === undefined ? (["timeWindow"] as const) : []),
     ...(input.partySize === undefined ? (["partySize"] as const) : []),
-    ...((input.area === undefined&&!namedOutletWithoutArea(input) || input.area?.unresolvedLandmark) ? (["area"] as const) : []),
+    ...((input.area === undefined&&!namedOutletWithoutArea(input) || (input.area?.unresolvedLandmark && !isDeviceNearbyArea(input.area.query))) ? (["area"] as const) : []),
   ];
 }
 
@@ -33,11 +34,9 @@ export function missingSearchFields(input: {
   area?: { query?: unknown; coordinates?: unknown; unresolvedLandmark?: true };
   target?: RestaurantIntentDraft["target"];
 }): Array<"area"> {
-  const nearbyNeedsLocation = typeof input.area?.query === "string"
-    && input.area.query.trim().toLocaleLowerCase("en-US") === "nearby"
-    && input.area.coordinates === undefined;
+  const nearbyNeedsLocation = isDeviceNearbyArea(input.area?.query) && input.area?.coordinates === undefined;
   return [
-    ...((input.area === undefined&&!namedOutletWithoutArea(input)) || nearbyNeedsLocation || input.area?.unresolvedLandmark ? (["area"] as const) : []),
+    ...((input.area === undefined&&!namedOutletWithoutArea(input)) || nearbyNeedsLocation || (input.area?.unresolvedLandmark && !isDeviceNearbyArea(input.area.query)) ? (["area"] as const) : []),
   ];
 }
 
@@ -160,7 +159,10 @@ export function applyRestaurantIntentPatch(
   }
   if (hasOwn(patch, "area")) {
     if (patch.area === null) delete next.area;
-    else if (patch.area) next.area = structuredClone(patch.area);
+    else if (patch.area) {
+      next.area = structuredClone(patch.area);
+      if (isDeviceNearbyArea(next.area.query)) delete next.area.unresolvedLandmark;
+    }
   }
   if (hasOwn(patch, "budgetPerPerson")) {
     if (patch.budgetPerPerson === null) delete next.budgetPerPerson;

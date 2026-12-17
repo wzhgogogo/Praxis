@@ -2,7 +2,7 @@ import { inJapan, observedJapanCountry, possiblyJapaneseCoordinates } from "../r
 import {restaurantReserveCancelled} from "../../domains/restaurant/read-time-reserve.js";
 import {generalDiscoveryCategory} from "../../domains/restaurant/discovery-planner.js";
 import { restaurantFailureCode, type RestaurantFailureCode } from "../../domains/restaurant/failure-codes.js";
-import { DEFAULT_NEARBY_RADIUS_METERS } from "../../core/location/nearby.js";
+import { DEFAULT_NEARBY_RADIUS_METERS, isDeviceNearbyArea } from "../../core/location/nearby.js";
 import { createHash } from "node:crypto";
 
 import type { RestaurantCandidateFactPort, RestaurantSearchPort } from "../../application/restaurant-execution-router.js";
@@ -85,16 +85,20 @@ function rawObservation(place: GooglePlacesRawPlace): UntrustedGooglePlaceObserv
 
 /** Domain-safe query construction: only retrieval words vary; intent schedule remains untouched. */
 export function buildGooglePlacesTextQuery(request: RestaurantSearchRequest): string {
-  if (request.discoveryQuery?.keyword) {
+  const area = request.intent.area?.query ?? "";
+  const planned = request.discoveryQuery;
+  const knownPlace = planned?.location.label ?? area;
+  const place = isDeviceNearbyArea(area) && isDeviceNearbyArea(knownPlace) ? "" : knownPlace;
+  if (planned?.keyword) {
     // The retrieval proposal has passed the request restriction checks.
     // Do not reintroduce the full task sentence (date, party, exclusions) as
     // a Places text query.
-    return `${request.discoveryQuery.keyword} ${request.discoveryQuery.location.label}`.trim();
+    return `${planned.keyword} ${place}`.trim();
   }
-  if(request.discoveryQuery)return `${request.discoveryQuery.category} ${request.discoveryQuery.location.label}`.trim();
-  const area=request.intent.area?.query.trim().toLowerCase()==='nearby'?'':request.intent.area?.query??'';
-  if(request.discoveryRetrieval)return `${request.discoveryRetrieval.keyword??generalDiscoveryCategory(request.intent)} ${area}`.trim();
-  return [request.intent.target?.query,'restaurant',area,request.retrievalHint?.trim()].filter(Boolean).join(' ');
+  if (planned) return `${planned.category} ${place}`.trim();
+  if (request.discoveryRetrieval) return `${request.discoveryRetrieval.keyword ?? generalDiscoveryCategory(request.intent)} ${place}`.trim();
+  if (isDeviceNearbyArea(area)) return request.intent.target?.topic ?? generalDiscoveryCategory(request.intent);
+  return [request.intent.target?.query,'restaurant',place,request.retrievalHint?.trim()].filter(Boolean).join(' ');
 }
 
 export const NAMED_PLACE_NEARBY_RADIUS_METERS = DEFAULT_NEARBY_RADIUS_METERS;
@@ -119,7 +123,7 @@ type GoogleRequestUsage = {
 
 function namedNearbyQuery(value: string): string | undefined {
   const trimmed = value.trim();
-  if (!trimmed || trimmed.toLocaleLowerCase("en-US") === "nearby") return undefined;
+  if (!trimmed || isDeviceNearbyArea(trimmed)) return undefined;
   // AREA names a place independently of whether its relation word survived
   // semantic interpretation. Strip existing relation wording when present;
   // only the unanchored "nearby" request needs a separate coordinate context.
@@ -528,10 +532,10 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
       ? { ...plannedLocation }
       : taskLocation
       ? { latitude: taskLocation.latitude, longitude: taskLocation.longitude, radiusMeters: request.intent.area.radiusMeters ?? DEFAULT_NEARBY_RADIUS_METERS, label: request.intent.area.query, areaMatchBasis: "TASK_LOCATION_RADIUS" as const }
-      : request.continuation?.locationContext ?? namedLocation.location ?? (request.intent.area.query.trim().toLowerCase() === "nearby" && this.options.evaluationLocation
+      : request.continuation?.locationContext ?? namedLocation.location ?? (isDeviceNearbyArea(request.intent.area.query) && this.options.evaluationLocation
         ? { latitude: this.options.evaluationLocation.latitude, longitude: this.options.evaluationLocation.longitude, radiusMeters: this.options.evaluationLocation.radiusMeters ?? DEFAULT_NEARBY_RADIUS_METERS, label: this.options.evaluationLocation.label ?? "explicit evaluation location", areaMatchBasis: "EVALUATION_LOCATION_RADIUS" as const }
         : undefined);
-    if (usesNearbySearch && !locationContext) {
+    if (!locationContext && (usesNearbySearch || isDeviceNearbyArea(request.intent.area.query))) {
       throw new GooglePlacesError("GOOGLE_LOCATION_UNRESOLVED", "Google Nearby Search requires the planner's resolved circle");
     }
     const firstPageToken = request.continuation?.nextPageToken;

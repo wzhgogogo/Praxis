@@ -14,7 +14,8 @@ export function restaurantCandidateReadPriority(state:Readonly<RestaurantTaskSta
  const discovery = state.readEvidence.filter(e => e.candidateId === id && e.kind === "DISCOVERY");
  const categories = [...discoveryCategoryLeads(discovery), ...facts.flatMap(e => e.entityMatch?.confidence === "HIGH"
    ? (e.sourceFieldQuotes ?? []).filter(q => q.field === "CATEGORY" && q.sourceUrl === e.sourceUrl).map(q => q.quote) : [])];
- if (criteria.length && criteria.every(item => discoveryCategoryMatches(categories, item.text))) return 1;
+ const rankingCriteria = hard.length ? hard : criteria;
+ if (rankingCriteria.length && rankingCriteria.every(item => discoveryCategoryMatches(categories, item.text))) return 1;
  const target = draft?.target;
  const fastFood = discovery.findLast(e => e.provider === "GOOGLE_PLACES")?.claims.primaryType === "fast_food_restaurant";
  const requestedFastFood = [target?.query ?? "", ...criteria.map(item => item.text)].some(text => /\b(?:fast food|quick service)\b/iu.test(restaurantCategoryKey(text)));

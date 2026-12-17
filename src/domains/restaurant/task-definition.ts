@@ -1,3 +1,4 @@
+import { isDeviceNearbyArea } from "../../core/location/nearby.js";
 import {canAskPageQuestion,canSettlePageQuestion,restaurantInvestigationReadRunId,restaurantReadyCandidateIds} from './read-assessment.js';
 import {RESTAURANT_READ_ADMISSION_MS} from "./read-time-reserve.js";
 import { assessRestaurantConditions } from "./condition-states.js";
@@ -393,19 +394,20 @@ function transition(
     case "EVALUATION_LOCATION_BOUND": {
       requirePhase(state, ["UNDERSTANDING", "NEEDS_INPUT"], event.type);
       const area = state.intentDraft?.area;
-      if (!area || area.query.trim().toLocaleLowerCase("en-US") !== "nearby") {
+      if (!area || !isDeviceNearbyArea(area.query)) {
         throw new Error("An evaluation location may be bound only to an explicit nearby request");
       }
       if (area.coordinates !== undefined) {
         throw new Error("An evaluation location must not replace an already bound location");
       }
+      const { unresolvedLandmark: _unresolvedLandmark, ...resolvedArea } = area;
       return {
         state: {
           ...state,
           intentDraft: {
             ...state.intentDraft!,
             area: {
-              ...area,
+              ...resolvedArea,
               ...(event.coordinates.radiusMeters !== undefined ? { radiusMeters: event.coordinates.radiusMeters } : {}),
               coordinates: {
                 latitude: event.coordinates.latitude,

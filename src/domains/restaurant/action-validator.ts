@@ -126,6 +126,16 @@ export function defaultBatchDeliveryCandidateIds(state: Readonly<RestaurantTaskS
   return eligible.length >= 1 && eligible.length <= 2 ? eligible : [];
 }
 
+/** After discovery is exhausted, optional fact reads on already qualified cards need not delay delivery. */
+export function exhaustedDefaultBatchCandidateIds(state: Readonly<RestaurantTaskState>, now: string): string[] {
+  if (state.searchContinuation?.exhausted !== true) return [];
+  const eligible = defaultBatchDeliveryCandidateIds(state, now);
+  if (!eligible.length) return [];
+  const assessment = assessRestaurantRead(state, now);
+  return [...assessment.factInvestigableCandidateIds, ...assessment.checkableCandidateIds]
+    .every(id => eligible.includes(id)) ? eligible : [];
+}
+
 /** Stop the first availability batch when only name lookups remain. */
 export function defaultBatchHasOnlyNameResolutionRemaining(state: Readonly<RestaurantTaskState>, now: string): boolean {
   if (state.intentDraft?.target?.goal !== "AVAILABILITY") return false;
@@ -327,7 +337,11 @@ export function validateRestaurantAction(
       if (action.candidateIds.length > state.pendingResultBatchTarget) {
         return rejected("PRESENTATION_EVIDENCE_MISSING", `The current result target allows at most ${state.pendingResultBatchTarget} qualified restaurants`);
       }
-      if (action.candidateIds.length < state.pendingResultBatchTarget && !defaultBatchDeliveryWindowActive(state, now)
+      const short = action.candidateIds.length < state.pendingResultBatchTarget;
+      const settledDefaultBatch = short ? exhaustedDefaultBatchCandidateIds(state, now) : [];
+      const fullShortBatch = settledDefaultBatch.length === action.candidateIds.length
+        && action.candidateIds.every(id => settledDefaultBatch.includes(id));
+      if (short && !fullShortBatch && !defaultBatchDeliveryWindowActive(state, now)
         && !resultTargetCannotBeMetWithFurtherRead(state, now) && !discoveryShortBatchDeliveryReady(state, now)) {
         return rejected("PRESENTATION_EVIDENCE_MISSING", `The requested next batch requires ${state.pendingResultBatchTarget} distinct qualified restaurants before it can be presented`);
       }

@@ -383,9 +383,19 @@ for (const action of ["shortlist", "questions"] as const) {
   });
 }
 
-for (const permitted of [true, false]) {
-  test(`Round10 UI: nearby ${permitted ? "accepts device coordinates" : "recovers from denied location with a typed area"}`, { timeout: 30_000 }, async () => {
-    await fixture({}, async (page, host) => {
+for (const {permitted,query,unresolved} of [
+  {permitted:true,query:"nearby",unresolved:false},
+  {permitted:true,query:" NeAr Me ",unresolved:true},
+  {permitted:false,query:"near me",unresolved:false},
+]) {
+  test(`Round10 UI: ${query.trim()} ${permitted ? "accepts device coordinates" : "recovers from denied location with a typed area"}`, { timeout: 30_000 }, async () => {
+    await fixture({semanticProposal:message => {
+      const area = message === "Higashi-Ginza" ? {query:"Higashi-Ginza"}
+        : message.includes("Use my current position") ? {query,...(unresolved?{unresolvedLandmark:true as const}:{})} : undefined;
+      return area ? {schemaVersion:"5",scope:"IN_SCOPE",scopeReason:null,facts:[
+        {field:"AREA",operation:"CORRECT",value:{kind:"AREA",...area}},
+      ]}:undefined;
+    }}, async (page, host) => {
       await page.addInitScript(permitted => {
         Object.defineProperty(navigator.geolocation, "getCurrentPosition", {
           value(success: PositionCallback, error?: PositionErrorCallback) {
@@ -399,11 +409,12 @@ for (const permitted of [true, false]) {
       assert.match(await page.evaluate(() => navigator.geolocation.getCurrentPosition.toString()), /Fixture permission denied/);
       const { view } = await createPlan(page, "Dinner in Tokyo");
       const locations = trackRequests(page, "POST", pathFor(view) + "/location");
-      await updateRequirement(page, "Change Tokyo to nearby");
+      await updateRequirement(page, "Use my current position");
       const useLocation = page.getByRole("button", { name: "Use my location", exact: true });
       await useLocation.waitFor();
       const waiting = await host.application.getCase(userId, view.case.caseId);
-      assert.equal(waiting.restaurant.intentDraft?.area?.query, "nearby");
+      assert.equal(waiting.restaurant.intentDraft?.area?.query, query.trim());
+      assert.equal(host.searches.length,1,"wait for device permission before searching");
       assert.equal(waiting.restaurant.intentDraft?.area?.coordinates, undefined);
       assert.ok(!(waiting.restaurant.missingRequiredFields as readonly string[]).includes("location"));
       if (permitted) await screenshot(page, "round10-nearby-location");
@@ -417,7 +428,15 @@ for (const permitted of [true, false]) {
         const coordinates = (await host.application.getCase(userId, view.case.caseId)).restaurant.intentDraft?.area?.coordinates;
         assert.ok(coordinates);
         assert.deepEqual([coordinates.latitude, coordinates.longitude, coordinates.accuracyMeters, coordinates.source], [35.668, 139.767, 18, "DEVICE"]);
+        await ready(page);
+        assert.equal(host.searches.length,2);
+        assert.equal(host.searches[1]!.intent.area?.coordinates?.source,"DEVICE");
+        assert.equal(host.searches[1]!.intent.area?.unresolvedLandmark,undefined);
         assert.equal(locations.length, 1);
+        await updateRequirement(page, "Higashi-Ginza");
+        await ready(page);
+        assert.equal(host.searches.at(-1)?.intent.area?.query,"Higashi-Ginza");
+        assert.equal(host.searches.at(-1)?.intent.area?.coordinates,undefined);
       } else {
         await useLocation.click();
         await page.getByText("Type a nearby station, address, or district instead.", { exact: true }).waitFor();

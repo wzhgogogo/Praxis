@@ -6,7 +6,7 @@ import {
 import { RESTAURANT_SCOPE_REASONS, type RestaurantScopeReason } from "./restaurant-scope.js";
 
 export const RESTAURANT_SEMANTIC_PROPOSAL_PURPOSE = "restaurant_semantic_interpret";
-export const RESTAURANT_SEMANTIC_PROPOSAL_PROMPT_VERSION = "v33";
+export const RESTAURANT_SEMANTIC_PROPOSAL_PROMPT_VERSION = "v34";
 export const RESTAURANT_SEMANTIC_PROPOSAL_SCHEMA = {
   name: "restaurant-semantic-proposal",
   version: "5",

@@ -1,3 +1,5 @@
+// The isolated workspace bundle uses the same exact structured AREA labels as the server.
+const isDeviceNearbyArea = (query: string) => /^(?:nearby|near me)$/i.test(query.trim());
 import type { ConditionRemoval } from "./view-contracts.js";
 import { pilotView } from "./pilot-telemetry.js";
 import { renderPilotBookingFeedback } from "./pilot-feedback.js";
@@ -129,7 +131,7 @@ function distanceLabel(distance: NonNullable<Candidate['distanceObservation']>, 
   const label=restaurant.searchLocation?.label?.trim();
   if(label)return `${meters} m from ${label}`;
   const area=restaurant.intentDraft?.area?.query.trim().replace(/^(?:near|in)\s+/i,'').trim();
-  if(area&&area.toLowerCase()!=='nearby')return `${meters} m from ${area}`;
+  if(area&&!isDeviceNearbyArea(area))return `${meters} m from ${area}`;
  }
  return `${meters} m away`;
 }
@@ -502,7 +504,7 @@ export function render(){
   text('clarification-reply',reply);show('clarification-reply',!!reply);
   const message=clarifying?r.clarificationQuestion||'':!busy&&mode==='CANDIDATES'&&r.progress.stopped&&!r.readStatus.replenishmentNotice?'Search stopped.':'';
   text('messages',message);show('messages',!!message);
-  const area=r.intentDraft?.area,needsLocation=!!area&&area.query.trim().toLocaleLowerCase('en-US')==='nearby'&&!area.coordinates;
+  const area=r.intentDraft?.area,needsLocation=!!area&&isDeviceNearbyArea(area.query)&&!area.coordinates;
   show('use-location',mode==='CANDIDATES'&&!busy&&((r.missingRequiredFields||[]).includes('location')||needsLocation));
   $('use-location').disabled=!!state.locating;
   if(mode!=='CANDIDATES'){

@@ -1,3 +1,4 @@
+import { isDeviceNearbyArea } from "../core/location/nearby.js";
 import { restaurantDiscoveryMissingFields } from "../domains/restaurant/intent-state.js";
 import { restaurantIntentPatchHasChanges } from "../domains/restaurant/semantic-compiler.js";
 import { StaleTaskVersionError } from "../core/task-runtime/errors.js";
@@ -21,7 +22,7 @@ import {
   projectRestaurantAgentContext,
   type RestaurantAgentContext,
 } from "../domains/restaurant/agent-context.js";
-import { defaultBatchDeliveryCandidateIds, defaultBatchHasOnlyNameResolutionRemaining, validateRestaurantAction } from "../domains/restaurant/action-validator.js";
+import { defaultBatchDeliveryCandidateIds, defaultBatchHasOnlyNameResolutionRemaining, exhaustedDefaultBatchCandidateIds, validateRestaurantAction } from "../domains/restaurant/action-validator.js";
 import { assessRestaurantRead, canSettlePageQuestion, nextAuthorizedRestaurantArea, restaurantInvestigationReadRunId, restaurantPresentableCandidateIds } from "../domains/restaurant/read-assessment.js";
 import { restaurantReadStopIsSystem } from "../domains/restaurant/read-loop-termination.js";
 import type {
@@ -50,11 +51,15 @@ function firstVisitRecheckCandidateIds(state: RestaurantTaskState, now: string):
 function determinedReadConclusion(state: RestaurantTaskState, context: RestaurantAgentContext): RestaurantAgentAction | undefined {
   const draft = state.intentDraft;
   const missing = restaurantDiscoveryMissingFields(draft);
-  if (draft?.area?.unresolvedLandmark) {
+  const area = draft?.area;
+  const deviceNearby = isDeviceNearbyArea(area?.query);
+  if (deviceNearby && !area?.coordinates) {
+    return { type: "ASK_USER", relatedFields: ["area"], question: "Use your current location, or type a station, address, or district." };
+  }
+  if (area?.unresolvedLandmark && !deviceNearby) {
     return { type: "ASK_USER", relatedFields: ["area"], question: "What's the name or address of that place, or its nearest station?" };
   }
-  if (draft?.target?.goal === "AVAILABILITY" && !draft.target.independentFactRequest && (draft.target.selectionScope === "OPEN_ENDED" || draft.target.requireCompleteVisit) && missing.some(field => field !== "area")
-    && !(draft.area?.query === "nearby" && !draft.area.coordinates)) {
+  if (draft?.target?.goal === "AVAILABILITY" && !draft.target.independentFactRequest && (draft.target.selectionScope === "OPEN_ENDED" || draft.target.requireCompleteVisit) && missing.some(field => field !== "area")) {
     return { type: "ASK_USER", relatedFields: missing, question: missing.length === 1 && missing[0] === "partySize"
       ? "How many guests?" : "What " + missing.map(field => ({ area: "area", date: "date", timeWindow: "time", partySize: "party size" })[field]).join(", ") + " should I use?" };
   }
@@ -63,7 +68,8 @@ function determinedReadConclusion(state: RestaurantTaskState, context: Restauran
   if (!canContinue && !legal.presentResults.length && legal.endRead) return { type: "END_READ" };
   const count = context.resultBatchTarget?.candidateCount;
   if (!count || !legal.presentResults.length || legal.presentResults.length > count) return undefined;
-  if (legal.checkAvailability.length || legal.investigateCandidateFacts.length || legal.answerPageQuestion) return undefined;
+  const readyShortBatch = exhaustedDefaultBatchCandidateIds(state, context.now);
+  if (!readyShortBatch.length && (legal.checkAvailability.length || legal.investigateCandidateFacts.length || legal.answerPageQuestion)) return undefined;
   const action = { type: "PRESENT_RESULTS" as const, candidateIds: legal.presentResults };
   if (validateRestaurantAction(state, action, context.now).status === "ALLOWED") return action;
   return undefined;

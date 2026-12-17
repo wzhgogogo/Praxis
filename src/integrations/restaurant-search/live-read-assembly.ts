@@ -1,3 +1,4 @@
+import { isDeviceNearbyArea } from "../../core/location/nearby.js";
 import { inJapan } from "./japan-geography.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { PhotoHttpPort } from "../restaurant-photos/public-photo-http.js";
@@ -167,7 +168,7 @@ export function createLiveReadAssembly(config: LiveReadAssemblyConfig, transport
     executionRoute:google.executionRoute,
     googleRequestUsage:google.googleRequestUsage.bind(google),
     async search(request:RestaurantSearchRequest,signal:AbortSignal):Promise<RestaurantSearchRead>{
-      const locationName=request.intent.area?.query.trim().toLowerCase()==='nearby'?'':request.intent.area?.query??'';
+      const locationName=isDeviceNearbyArea(request.intent.area?.query) ? '' : request.intent.area?.query ?? '';
       if (request.intent.target?.selectionScope === 'SPECIFIC_OUTLET') return google.search(request, signal);
       const selection = request.continuation?.structuredRetrieval ?? await initialDiscoveryRetrieval(retrievalPlanner, {
         taskId: request.readRunId ?? 'discovery', intent: request.intent, locationName,

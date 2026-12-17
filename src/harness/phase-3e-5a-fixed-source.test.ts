@@ -11,7 +11,7 @@ import {
 } from "../domains/restaurant/contracts.js";
 import { completeRestaurantIntent } from "../domains/restaurant/intent-state.js";
 import { restaurantReadyCandidateIds } from "../domains/restaurant/read-assessment.js";
-import { groundTableCheckAvailability } from "../domains/restaurant/read-grounding.js";
+import { groundRestaurantWebsiteFacts, groundTableCheckAvailability } from "../domains/restaurant/read-grounding.js";
 import type { RestaurantSemanticFact } from "../domains/restaurant/semantic-proposal.js";
 import { response, strictAction } from "./restaurant-read-test-fixtures.js";
 import { ModelRestaurantFactJudgment } from "../integrations/restaurant-facts/model-fact-judgment.js";
@@ -95,7 +95,13 @@ const cases: Case[] = [
       judgments: { "shellfish allergy": "UNKNOWN" } }] }, expected: ["General Izakaya"], prohibited: ["Shellfish Speciality"] },
 ];
 
-for (const row of cases) test("3e-5a fixed-source Runner " + row.id, { timeout: 10_000 }, async () => {
+const variants = cases.flatMap((row) => [
+  {row, mode:"original"},
+  ...(row.id==="U030" ? [{row,mode:"tonight-hours"},{row:{...row,expected:[]},mode:"tonight-no-hours"}] : []),
+  ...(row.id==="793931cf" ? [{row:{...row,expected:[]},mode:"phone-only"},{row:{...row,expected:[]},mode:"wrong-slot-link"}] : []),
+]);
+
+for (const {row,mode} of variants) test("3e-5a fixed-source Runner " + row.id + " " + mode, { timeout: 10_000 }, async () => {
   const modelPurposes: string[] = [];
   const searchRequests: Array<{ area: string; criteria: RestaurantCriterion[] }> = [];
   const requestsToGoogle: Array<{ area: string; path: string; body: Record<string, unknown> }> = [];
@@ -115,6 +121,10 @@ for (const row of cases) test("3e-5a fixed-source Runner " + row.id, { timeout: 
     { field: "AREA", operation: "ASSERT", value: { kind: "AREA", query: row.area, ...(row.alternatives ? { alternatives: row.alternatives } : {}) } },
     ...row.criteria.map(criterion => ({ field: "CRITERION", operation: "ASSERT", value: { kind: "CRITERION", ...criterion } } as const)),
   ];
+  if (mode.startsWith("tonight")) facts.push(
+    { field: "DATE", operation: "ASSERT", value: {kind:"DATE",relativeDay:"TODAY",raw:"tonight"} },
+    { field: "TIME_WINDOW", operation: "ASSERT", value: {kind:"TIME_WINDOW",daypart:"EVENING",raw:"tonight"} },
+  );
   if (row.booking) facts.push(
     { field: "DATE", operation: "ASSERT", value: { kind: "DATE", relativeDay: "TOMORROW", raw: "tomorrow" } },
     { field: "TIME_WINDOW", operation: "ASSERT", value: { kind: "TIME_WINDOW", earliest: row.booking.time, latest: row.booking.time, raw: row.booking.time } },
@@ -206,7 +216,11 @@ for (const row of cases) test("3e-5a fixed-source Runner " + row.id, { timeout: 
       const raw: RestaurantReadEvidence = { ...identity, evidenceId: "source-fact:" + id, kind: "RESTAURANT_FACT",
         claims: { restaurantTypeFacts: [business.quote] }, sourceFieldQuotes: [{ field: "SOURCE_TEXT", quote: business.quote, sourceUrl: identity.sourceUrl! }] };
       const checked = await judge.judge({ candidate, intent: request.intent, evidence: [identity, raw] });
-      const evidence = [identity, raw, ...checked.evidence];
+      const hours = mode === "tonight-hours" ? groundRestaurantWebsiteFacts(candidate,request.intent,{
+        candidateId:id,sourceUrl:"https://merchant.example/"+id,observedAt:input.referenceTime,
+        entityMatch:{confidence:"HIGH",matchedBy:["FIXTURE"]},regularOpeningHours:["Friday: 6:00 PM – 11:00 PM"],
+      }).evidence : [];
+      const evidence = [identity, raw, ...checked.evidence, ...hours];
       return { evidence, factChecks: { [id]: { status: "COMPLETED", checkedAt: input.referenceTime, sourceProvider: "TABLECHECK",
         evidenceIds: evidence.map(item => item.evidenceId) } }, metadata: { provider: "TABLECHECK", route: "STRUCTURED_ADAPTER", latencyMs: 0 } };
     } },
@@ -233,13 +247,18 @@ for (const row of cases) test("3e-5a fixed-source Runner " + row.id, { timeout: 
         const entrance = "https://www.tablecheck.com/en/shops/" + shop + "/reserve";
         const link = new URL(entrance);
         link.searchParams.set("start_date", date);
-        link.searchParams.set("start_time", booking.time);
+        link.searchParams.set("start_time", mode==="wrong-slot-link"?"22:00":booking.time);
         link.searchParams.set("num_people", String(booking.party));
         const evidenceId = grounded.evidence.find(item => item.kind === "AVAILABILITY")!.evidenceId;
+        if(mode==="phone-only")continue;
         const handoff = prepareBookingHandoff({ candidateId: id, offerId: offer.id, provider: "TABLECHECK",
           sourceEntityId: shop, availabilityEvidenceId: evidenceId, observedAt: input.referenceTime,
           linkBasis: "VERIFIED_PARAMETERS", observedEntranceUrl: entrance, url: link.href },
         { candidate, offer, check, request: bookingIntent, evidence: grounded.evidence, now: input.referenceTime });
+        if(mode==="wrong-slot-link"){
+          assert.equal(handoff,undefined,"entry for 22:00 cannot qualify an offer for 21:30");
+          continue;
+        }
         assert.ok(handoff, "the B1 validation must bind the same shop and requested visit");
         offer.verifiedOnlineHandoff = true;
       }
@@ -271,7 +290,15 @@ for (const row of cases) test("3e-5a fixed-source Runner " + row.id, { timeout: 
     assert.equal(final.intentDraft?.target?.visitPeriod, "November");
     assert.deepEqual(final.intentDraft?.area?.alternatives, row.alternatives);
   }
-  if (row.id === "U030") {
+  if (row.id === "U030" && mode.startsWith("tonight")) {
+    assert.equal(final.intentDraft?.date,"2026-10-30");
+    assert.deepEqual(final.intentDraft?.timeWindow,{earliest:"18:00",latest:"23:00"});
+    assert.equal(final.intentDraft?.area?.query,"Kyoto");
+    assert.ok(final.intentDraft?.criteria.some(c=>c.text==="near Pontocho Alley"&&c.strength==="SOFT"));
+    assert.equal(final.readEvidence.some(e=>e.claims.openingHoursMatch===true),mode==="tonight-hours");
+    if(mode==="tonight-no-hours")assert.ok(final.noVerifiedResult?.remainingGaps.some(gap=>gap.includes("opening-hours")));
+  }
+  if (row.id === "U030" && mode !== "tonight-no-hours") {
     assert.equal(final.presentedResults?.conditionStates[ids[0]!]?.find(c => c.text === "chains")?.status, "NOT_CHECKED");
     assert.ok(final.readEvidence.some(e => e.candidateId === ids[1] && e.provider === "MODEL_JUDGMENT"
       && Array.isArray(e.claims.verifiedNegativeCriteria) && e.claims.verifiedNegativeCriteria.includes("chains")));
@@ -281,7 +308,7 @@ for (const row of cases) test("3e-5a fixed-source Runner " + row.id, { timeout: 
   }
   if (row.id === "shellfish") assert.equal(final.presentedResults?.conditionStates[ids[0]!]?.find(c => c.text === "shellfish allergy")?.requiresRestaurantConfirmation, true);
   if (process.env.KEENWAY_PHASE_5A_REPORT === "1") console.log(JSON.stringify({
-    id: row.id, message, draft: final.intentDraft, searchRequests, requestsToGoogle, everPresentable: [...everPresentable], factualReads, providerCalls, sourceQuotes: Object.fromEntries(sourceQuotes),
+    id: row.id, mode, message, draft: final.intentDraft, searchRequests, requestsToGoogle, everPresentable: [...everPresentable], factualReads, providerCalls, sourceQuotes: Object.fromEntries(sourceQuotes),
     presented: ids.map(id => ({ id, name: owner.get(id)!.name, offers: final.availability[id], conditions: final.presentedResults?.conditionStates[id] })),
     modelPurposes, actualSupplierCalls: 0,
   }));

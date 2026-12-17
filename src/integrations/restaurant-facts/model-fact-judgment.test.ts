@@ -261,7 +261,9 @@ test("a locality-cuisine UNKNOWN remains unverified while receiving authoritativ
     evidence: [{ ...sourceEvidence[0]!, claims: { restaurantTypeFacts: ["Tokyo regional cuisine restaurant"] } }],
   });
   assert.deepEqual(result.evidence, []);
-  assert.equal(calls[0]?.promptVersion, "18");
+  assert.equal(calls[0]?.promptVersion, "19");
+  assert.match(calls[0]!.messages[0]!.content, /makes safety UNKNOWN, even with an accommodation claim/);
+  assert.match(calls[0]!.messages[0]!.content, /even if optional set courses are also offered/);
   assert.match(calls[0]?.messages[0]?.content ?? "", /direct textual entailment/i);
   assert.match(calls[0]?.messages[0]?.content ?? "", /destination's native culinary context/i);
   assert.match(calls[0]?.messages[0]?.content ?? "", /broader national or destination-compatible cuisine does not establish that narrower condition/i);
@@ -446,6 +448,9 @@ test("dietary support, conflicts and safety uncertainty preserve exact source an
     ["celiac", "Gluten-free ramen available", "UNKNOWN", "SAFETY_ALLERGY", "NOT_CHECKED", true],
     ["celiac", "We accommodate celiac disease and use separate equipment", "SUPPORTED", "SAFETY_ALLERGY", "MET", false],
     ["celiac", "Ordinary wheat ramen", "CONFLICT", "SAFETY_ALLERGY", "NOT_MET", false],
+    ["celiac", "We can accommodate guests with celiac disease. We use a shared kitchen and cannot guarantee no cross-contact.", "UNKNOWN", "SAFETY_ALLERGY", "NOT_CHECKED", true],
+    ["shellfish allergy", "Shared kitchen; we cannot guarantee no cross-contact.", "UNKNOWN", "SAFETY_ALLERGY", "NOT_CHECKED", true],
+    ["shellfish allergy", "We cannot accommodate shellfish allergies.", "CONFLICT", "SAFETY_ALLERGY", "NOT_MET", false],
     ["private room", "Italian restaurant", "UNKNOWN", "OTHER", "NOT_CHECKED", false],
   ] as const;
   for (const [criterion, quote, outcome, scope, status, warning] of examples) {

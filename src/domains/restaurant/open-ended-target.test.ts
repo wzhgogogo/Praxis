@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {applyRestaurantIntentPatch,missingBlockingFields} from './intent-state.js';
+import {applyRestaurantIntentPatch,missingBlockingFields,restaurantDiscoveryMissingFields} from './intent-state.js';
 import type {RestaurantIntentDraft} from './contracts.js';
 const omakase={text:'omakase',polarity:'POSITIVE' as const,strength:'HARD' as const};
 const draft:RestaurantIntentDraft={schemaVersion:'3',timezone:'Asia/Tokyo',target:{goal:'RECOMMENDATION',selectionScope:'OPEN_ENDED',query:'omakase restaurant in Ginza',requestedResultCount:3},area:{query:'Ginza'},criteria:[omakase]};
@@ -106,4 +106,26 @@ test("Deleting a preference from a legacy draft keeps its explicitly retained co
   assert.equal(revised.target?.topic, cuisine.text);
   assert.equal(revised.target?.query, "authentic local izakaya in Shinjuku");
   assert.deepEqual(revised.criteria, [cuisine]);
+});
+
+test("structured summaries remove repeated phrases and preserve the area relation",()=>{
+ const state=applyRestaurantIntentPatch(undefined,{
+  schemaVersion:"3",area:{query:"near our office",unresolvedLandmark:true},
+  target:{goal:"RECOMMENDATION",query:"Italian restaurants",selectionScope:"OPEN_ENDED",topic:"Italian restaurants"},
+  addCriteria:[{text:"Italian restaurants",polarity:"POSITIVE",strength:"HARD"},{text:"quiet room",polarity:"POSITIVE",strength:"SOFT"}],
+ });
+ assert.equal(state.target?.query,"Italian restaurants quiet room near our office");
+ const edited=applyRestaurantIntentPatch(state,{schemaVersion:"3",area:{query:"near me"}});
+ assert.equal(edited.target?.query,"Italian restaurants quiet room near me");
+ const exact=applyRestaurantIntentPatch(state,{schemaVersion:"3",area:{query:"Ginza"}, target:{...state.target!,topic:"Italian restaurants in Ginza"}});
+ assert.equal(exact.target?.query,"Italian restaurants quiet room in Ginza");
+});
+
+test("an unspecified personal landmark remains unresolved independently of device-relative areas",()=>{
+ for(const query of ["near my hotel","near our office"]){
+  const draft=applyRestaurantIntentPatch(undefined,{schemaVersion:"3",
+   target:{goal:"RECOMMENDATION",query:"dinner"},area:{query,unresolvedLandmark:true}});
+  assert.equal(draft.area?.unresolvedLandmark,true);
+  assert.deepEqual(restaurantDiscoveryMissingFields(draft),["area"]);
+ }
 });

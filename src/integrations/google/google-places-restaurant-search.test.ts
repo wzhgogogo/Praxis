@@ -587,8 +587,24 @@ test("nearby defaults to 1000 meters, preserves explicit radius and admits only 
   const evaluation = await search.search({ intent }, new AbortController().signal);
   assert.equal(evaluation.metadata.googleGeoDiagnostics?.radiusMeters, 1000);
   assert.deepEqual(evaluation.candidates.map(c => c.restaurant.sourceIds.googlePlaces), ["distance-999"]);
-  const task = await search.search({ intent: { ...intent, area: { query: "nearby", coordinates: { ...center, observedAt: "2026-10-11T00:00:00Z", source: "DEVICE" } } } }, new AbortController().signal);
-  assert.equal(task.metadata.googleGeoDiagnostics?.radiusMeters, 1000);
+  for(const query of ["nearby"," NeAr Me "]){
+    const signal=new AbortController().signal;
+    const area={query,coordinates:{...center,observedAt:"2026-10-11T00:00:00Z",source:"DEVICE" as const}};
+    const discoveryQuery={category:"restaurant",keyword:"izakaya",positiveCriteria:[],location:{
+      ...center,radiusMeters:1000,label:query,areaMatchBasis:"TASK_LOCATION_RADIUS" as const}};
+    const planned=await search.search({intent:{...intent,area},discoveryQuery},signal);
+    assert.deepEqual(planned.metadata.googleGeoDiagnostics?.center,center);
+    assert.equal(planned.metadata.googleGeoDiagnostics?.radiusMeters,1000);
+    assert.deepEqual(planned.candidates.map(c=>c.restaurant.sourceIds.googlePlaces),["distance-999"]);
+    assert.equal((requests.at(-1) as {textQuery:string}).textQuery,"izakaya");
+    const direct=await search.search({intent:{...intent,area},discoveryRetrieval:{accepted:true,reason:"fixture",keyword:"izakaya"}},signal);
+    assert.equal(direct.metadata.googleGeoDiagnostics?.radiusMeters,1000);
+    assert.equal((requests.at(-1) as {textQuery:string}).textQuery,"izakaya");
+    const before=requests.length;
+    const unbound=new GooglePlacesRestaurantSearch(client);
+    await assert.rejects(unbound.search({intent:{...intent,area:{query}}},signal),{code:"GOOGLE_LOCATION_UNRESOLVED"});
+    assert.equal(requests.length,before,"no named area or discovery request for the device-relative phrase");
+  }
   const explicit = await search.search({ intent: { ...intent, area: { query: "nearby", radiusMeters: 2000, coordinates: { ...center, observedAt: "2026-10-11T00:00:00Z", source: "DEVICE" } } } }, new AbortController().signal);
   assert.equal(explicit.metadata.googleGeoDiagnostics?.radiusMeters, 2000);
   assert.equal(explicit.candidates.length, 2);

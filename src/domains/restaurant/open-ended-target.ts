@@ -1,8 +1,15 @@
+import { isDeviceNearbyArea } from "../../core/location/nearby.js";
 import type { RestaurantIntentDraft, RestaurantIntentPatch } from "./contracts.js";
 
 const fold = (value: string) => value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 const normalize = (value: string) => fold(value).trim().replace(/\s+/g, " ");
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function areaSuffix(query: string): string {
+  const area = query.trim();
+  if (!area) return "";
+  return isDeviceNearbyArea(area) || /^(?:near|around|at|in)\s/i.test(area) ? area : "in " + area;
+}
 
 function criterionPhrase(text: string): string {
   const literal = escape(normalize(text)).replace(/\s+/g, "\\s+");
@@ -61,11 +68,15 @@ export function maintainOpenEndedTargetQuery(
         || next.criteria.some(item => item.polarity === "NEGATIVE" && normalize(item.text) === topicKey)) {
         topic = "restaurant";
       }
+      const location = areaSuffix(next.area?.query ?? "");
+      const topicWithoutLocation = location
+        ? removePhrase(topic, escape(normalize(location)).replace(/\s+/g, "\\s+") + "$").trim() : topic.trim();
+      topic = topicWithoutLocation || "restaurant";
       const summaryTopic = " " + normalize(topic) + " ";
-      const qualifiers = positives.filter(item => !summaryTopic.includes(" " + normalize(item.text) + " "))
-        .map(item => item.text);
+      const qualifiers = positives.filter(item => normalize(item.text) !== normalize(location)
+        && !summaryTopic.includes(" " + normalize(item.text) + " ")).map(item => item.text);
       const summary = topic === "restaurant" && qualifiers.length ? qualifiers : [topic, ...qualifiers];
-      next.target = { ...next.target, topic, query: [...summary, ...(next.area?.query ? ["in " + next.area.query] : [])].join(" ") };
+      next.target = { ...next.target, topic, query: [...summary, location].filter(Boolean).join(" ") };
       return;
     }
   }
@@ -106,6 +117,6 @@ export function maintainOpenEndedTargetQuery(
       query += " " + item.text.trim();
     }
   }
-  if (newArea) query += " in " + newArea.trim();
+  if (newArea) query += " " + areaSuffix(newArea);
   next.target = { ...next.target, query };
 }

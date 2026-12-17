@@ -1,3 +1,4 @@
+import {restaurantCandidateReadPriority} from "./candidate-read-priority.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -313,11 +314,17 @@ test("an open-ended result target rejects an early partial batch but records a s
   assert.equal(validateRestaurantAction(windowState, { type: "PRESENT_RESULTS", candidateIds: [candidateIds[0]!] }, now).status, "REJECTED", "a window cannot hide the second eligible restaurant");
   assert.equal(validateRestaurantAction(windowState, { type: "PRESENT_RESULTS", candidateIds }, now).status, "ALLOWED");
 
-  const exhausted = validateRestaurantAction({
-    ...base,
-    sourceReadState: { googlePlacesSearchBudget: "EXHAUSTED" },
-    searchContinuation: { intentFingerprint: "request", usedPageTokens: [], pagesRead: 1, exhausted: true },
-  }, { type: "PRESENT_RESULTS", candidateIds }, now);
+  const ended: RestaurantTaskState = {
+    ...base, searchContinuation: { intentFingerprint: "request", usedPageTokens: [], pagesRead: 1, exhausted: true },
+  };
+  assert.equal(validateRestaurantAction(ended, { type: "PRESENT_RESULTS", candidateIds }, now).status,"ALLOWED",
+    "optional facts for already eligible cards should not block the first delivery");
+  const third = {...structuredClone(base.candidates[0]!),restaurant:{...base.candidates[0]!.restaurant,id:"unread-cafe"}};
+  assert.equal(validateRestaurantAction({...ended,candidates:[...ended.candidates,third]}, {type:"PRESENT_RESULTS",candidateIds},now).status,"REJECTED");
+  assert.equal(validateRestaurantAction(ended, {type:"PRESENT_RESULTS",candidateIds:candidateIds.slice(0,1)},now).status,"REJECTED",
+    "do not hide the other eligible card");
+  const archivedBudget = {...ended,sourceReadState:{googlePlacesSearchBudget:"EXHAUSTED" as const}};
+  const exhausted = validateRestaurantAction(archivedBudget, { type: "PRESENT_RESULTS", candidateIds }, now);
   assert.deepEqual(exhausted, { status: "ALLOWED" });
 
   const transitioned = restaurantBookingTaskDefinition.transition({
@@ -1101,4 +1108,20 @@ test("A plain open availability target asks for the missing date and time withou
   const withFacts = { ...state, intentDraft: { ...draft, target: { ...draft.target!, independentFactRequest: true as const } } };
   assert.equal(projectRestaurantAgentContext(withFacts, now).legalActions.search, true);
   assert.equal(validateRestaurantAction(withFacts, { type: "SEARCH_RESTAURANTS" }, now).status, "ALLOWED");
+});
+
+test("classification ranking uses hard cuisine before unrelated soft preferences",()=>{
+  const candidateId="fixture-izakaya";
+  const state = { ...incompleteState, intentDraft: applyRestaurantIntentPatch(undefined,{
+    schemaVersion:"3", addCriteria:[
+      {text:"izakaya",polarity:"POSITIVE",strength:"HARD"},
+      {text:"hidden gem",polarity:"POSITIVE",strength:"SOFT"},
+    ],
+  }), readEvidence:[{evidenceId:"class",kind:"DISCOVERY" as const,provider:"GOOGLE_PLACES" as const,
+    candidateId,sourceEntityId:"place",observedAt:now,requestFingerprint:"fixture",claims:{primaryType:"izakaya"}}]};
+  assert.equal(restaurantCandidateReadPriority(state,candidateId),1);
+  state.intentDraft.criteria[0]!.strength="SOFT";
+  assert.equal(restaurantCandidateReadPriority(state,candidateId),3,"pure soft ranking still needs all preference leads");
+  state.intentDraft.criteria.pop();
+  assert.equal(restaurantCandidateReadPriority(state,candidateId),1);
 });

@@ -91,7 +91,10 @@ test("Semantic Interpreter sends the proposal schema and separates user data fro
   assert.equal(gateway.calls.length, 1);
   const request = gateway.calls[0]!;
   assert.equal(request.purpose, "restaurant_semantic_interpret");
-  assert.equal(request.promptVersion, "v33");
+  assert.equal(request.promptVersion, "v34");
+  assert.match(request.messages[0]!.content, /do not also emit that channel as a venue criterion/);
+  assert.match(request.messages[0]!.content, /SOFT criterion, not a second AREA/);
+  assert.match(request.messages[0]!.content, /nearby or near me and are not unresolvedLandmark/);
   assert.match(request.messages[0]!.content, /even with missing visit inputs/);
   assert.match(request.messages[0]!.content, /Without visit date\/time or booking wording/);
   assert.match(request.messages[0]!.content, /Filling missing visit inputs keeps the existing goal/);

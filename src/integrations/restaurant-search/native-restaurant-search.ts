@@ -5,7 +5,7 @@ import {restaurantReserveCancelled} from "../../domains/restaurant/read-time-res
 import type {DiscoveryRetrievalPlanner} from "./discovery-retrieval-planner.js";
 import { restaurantFailureCode, type RestaurantFailureCode } from "../../domains/restaurant/failure-codes.js";
 import type { BrowserReadLimits } from "../../infrastructure/browser/browser-task-executor.js";
-import { DEFAULT_NEARBY_RADIUS_METERS } from "../../core/location/nearby.js";
+import { DEFAULT_NEARBY_RADIUS_METERS, isDeviceNearbyArea } from "../../core/location/nearby.js";
 import { createHash, randomUUID } from "node:crypto";
 
 import { NATIVE_DIRECTORY_LISTING_MS, NATIVE_DIRECTORY_SOURCE_MS, NATIVE_DISCOVERY_SOURCE_MS } from "../../application/live-read-investigation-budget.js";
@@ -280,7 +280,7 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
       ? request.continuation.locationContext : await this.withAddressObservation(request.continuation.locationContext, request, signal) };
     const named = await this.locality.resolveNamedNearbyLocation(request, signal);
     if (named.location) return { location: named.location, ...(named.evidence ? { localityEvidence: named.evidence } : {}) };
-    if (area.query.trim().toLocaleLowerCase("en-US") === "nearby" && this.evaluationLocation) return { location: await this.withAddressObservation({
+    if (isDeviceNearbyArea(area.query) && this.evaluationLocation) return { location: await this.withAddressObservation({
       ...this.evaluationLocation, label: this.evaluationLocation.label, areaMatchBasis: "EVALUATION_LOCATION_RADIUS",
     }, request, signal) };
     throw Object.assign(new Error("Native search requires an observed coordinate context for exact geography"), { code: "NATIVE_LOCATION_UNRESOLVED" });
@@ -525,7 +525,7 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
     if (!discoveryPlan.textRetrieval) {
       const planningStarted = Date.now();
       discoveryPlan.textRetrieval = await initialDiscoveryRetrieval(this.retrievalPlanner, {
-        taskId: request.readRunId ?? 'discovery', intent: request.intent, locationName: location.label,
+        taskId: request.readRunId ?? 'discovery', intent: request.intent, locationName: isDeviceNearbyArea(request.intent.area?.query) && isDeviceNearbyArea(location.label) ? "" : location.label,
         attemptedRetrievals: [], rewrites: 0, timeoutMs: NATIVE_DISCOVERY_SOURCE_MS,
       });
       planningElapsedMs = Date.now() - planningStarted;

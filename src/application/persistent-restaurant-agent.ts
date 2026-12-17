@@ -1,3 +1,4 @@
+import { isDeviceNearbyArea } from "../core/location/nearby.js";
 import { RESTAURANT_SCOPE_NOTICE } from "../domains/restaurant/restaurant-scope.js";
 import {canAskPageQuestion,canSettlePageQuestion,restaurantInvestigationReadRunId,restaurantReadyCandidateIds,nextAuthorizedRestaurantArea} from '../domains/restaurant/read-assessment.js';
 import type { PilotReadQuota } from "./pilot-read-quota.js";
@@ -1111,7 +1112,7 @@ export class PersistentRestaurantAgentApplication {
       || input.accuracyMeters !== undefined && (!Number.isFinite(input.accuracyMeters) || input.accuracyMeters < 0)) throw new Error("Location requires valid coordinates");
     const originalArea = snapshot.domainState.intentDraft?.area;
     if (!originalArea) throw new Error("Location can be recorded after a location request is understood");
-    if (originalArea.query.trim().toLocaleLowerCase("en-US") !== "nearby") {
+    if (!isDeviceNearbyArea(originalArea.query)) {
       throw new WorkspaceRequestError(400,"LOCATION_NOT_NEARBY","Device location is accepted only for a nearby request; enter a place name to change an explicit area");
     }
     const originalScope = JSON.stringify(originalArea);
@@ -1121,7 +1122,7 @@ export class PersistentRestaurantAgentApplication {
       if (!validated) return this.project(record);
       if (validated.domainState.pageQuestion && !validated.domainState.pageQuestion.result) throw new Error("Finish or cancel the current restaurant question first");
       const area = validated.domainState.intentDraft?.area;
-      if (!area || area.query.trim().toLocaleLowerCase("en-US") !== "nearby") throw new Error("Device location is accepted only for a nearby request");
+      if (!area || !isDeviceNearbyArea(area.query)) throw new Error("Device location is accepted only for a nearby request");
       const now = this.clock.now().toISOString();
       const result = await this.runtime.dispatch(this.userEvent(validated, input.requestId, {
         type: "SEMANTIC_PROPOSAL_COMPILED",
