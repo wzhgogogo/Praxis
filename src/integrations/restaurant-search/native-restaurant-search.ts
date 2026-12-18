@@ -59,6 +59,17 @@ function candidateFailureCode(error: unknown, source: string): string {
   return typeof code === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : `${source}_DETAIL_FAILED`;
 }
 
+// Only a source-typed locality with its observed parent may supply an English
+// administrative suffix alias. Retain the complete name as well.
+function localityNames(location: {label:string;addressComponents?: Array<{longText:string;shortText?:string;types?:string[]}>}): string[] {
+  const component = location.addressComponents?.find(c => c.types?.includes("locality")
+    && normalized(c.longText) === normalized(location.label));
+  const parent = location.addressComponents?.find(c => c.types?.includes("administrative_area_level_1"));
+  if (!component || !parent) return [];
+  const names = [component.longText, component.shortText].filter((name): name is string => Boolean(name));
+  return [...new Set(names.flatMap(name => / City$/iu.test(name) ? [name, name.replace(/ City$/iu, "")] : [name]))];
+}
+
 function normalized(value: string): string {
   return value.normalize("NFKC").toLocaleLowerCase("en-US").replace(/[^\p{L}\p{N}]+/gu, "");
 }
@@ -93,11 +104,12 @@ function retainedPendingEntries(
 }
 
 export function sourceListingCompletion(pack: DiscoverySourcePack, current: BrowserSnapshot, _controls: readonly BrowserPageControl[], expression: string,
-  location: { label: string; queryLabel?: string; addressComponents?: Array<{ longText: string; shortText?: string }> } | undefined) {
+  location: { label: string; queryLabel?: string; addressComponents?: Array<{ longText: string; shortText?: string; types?: string[] }> } | undefined) {
   const listing = pack.parseListing(current), empty = pack.browser!.isExplicitEmptyListing(current);
   const words = (text: string) => [...new Intl.Segmenter(undefined, { granularity: "word" }).segment(normalizedTextKey(text.normalize("NFKD").replace(/\p{M}/gu, "")))].filter(segment => segment.isWordLike).map(segment => segment.segment);
   const base = location ? words(location.label).join("") : "";
   const names = new Set([base, location?.queryLabel ? words(location.queryLabel).join("") : ""].filter(Boolean));
+  if (location) for (const alias of localityNames(location)) names.add(words(alias).join(""));
   // A component belongs to this place's name only when one of its own names
   // corresponds to the resolved display name. Do not accept its parent city or
   // country merely because it occurs in the same address response.
@@ -140,6 +152,20 @@ export function sourceListingCompletion(pack: DiscoverySourcePack, current: Brow
     resultKey: JSON.stringify([current.url, listing.outlets.map(outlet => outlet.sourceUrl).sort(), empty]) };
 }
 
+function matchesNativeLocality(observed: string, location: Extract<Location, {areaMatchBasis:"ADMINISTRATIVE_AREA"}>): boolean {
+  if (normalized(observed) === normalized(location.label)) return true;
+  // Tabelog's English structured address may end with the locality and region,
+  // after a neighborhood. Compare complete words at the end of this field.
+  const key = (value:string) => value.normalize("NFKC").toLowerCase().trim().split(/[\s,]+/u).join(" ");
+  const value = key(observed);
+  for (const alias of localityNames(location)) {
+    if (value === key(alias)) return true;
+    const suffix = key(alias + " " + location.region);
+    if (value === suffix || value.endsWith(" " + suffix)) return true;
+  }
+  return false;
+}
+
 /** Only the current restaurant's JSON-LD geo can establish the exact area gate. */
 function pageCoordinates(page: BrowserSnapshot, outletName: string, location: Location): { latitude: number; longitude: number } | undefined {
   for (const match of page.html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
@@ -157,7 +183,7 @@ function pageCoordinates(page: BrowserSnapshot, outletName: string, location: Lo
           const address = item.address as {addressRegion?: unknown; addressLocality?: unknown} | undefined;
           if (typeof address?.addressRegion !== "string" || normalized(address.addressRegion) !== normalized(location.region)) continue;
           if (location.level === "locality" && (typeof address.addressLocality !== "string"
-            || normalized(address.addressLocality) !== normalized(location.label))) continue;
+            || !matchesNativeLocality(address.addressLocality, location))) continue;
         }
         const geo = item.geo;
         if (!geo || typeof geo !== "object" || Array.isArray(geo)) continue;

@@ -1,7 +1,7 @@
 # Integration Capability Matrix
 
 - Status: Accepted
-- Document revision: 2.1
+- Document revision: 2.2
 - Last updated: 2026-12-18
 - Source of truth for: 现役平台能力、用途和边界
 - Related ADRs: [ADR-0046](../decisions/0046-observed-actions-and-source-quoted-answers.md) · [ADR-0048](../decisions/0048-tabelog-calendar-response-evidence.md) · [ADR-0049](../decisions/0049-source-bound-b1-booking-handoff.md) · [ADR-0051](../decisions/0051-observed-actions-and-get-form-provenance.md)
@@ -43,7 +43,7 @@
 ### Tabelog
 
 - 原生英文目录发现从完成首页启动后给首轮列表交互最多 45 秒。启动和首轮列表合计限 60 秒，目录累计限 70 秒，预留 10 秒核验详情。超时保留已准入门店。
-- 地区联想沿用产品公开只读防护与可见控件。命名地区以列表当前地区为先，缺少该字段时核对结果标题或地区标识。输入值、菜单、单店名称无法证明地区。菜系、模型确认、详情坐标与门店身份分别核验。
+- 地区联想沿用产品公开只读防护与可见控件。命名地区以列表当前地区为先，缺少该字段时核对结果标题或地区标识。输入值、菜单、单店名称无法证明地区。菜系、模型确认、详情坐标与门店身份分别核验。英语 locality 采用有上级行政信息的来源名称及 City 后缀变体。详情复合地址在同店、同上级行政区前提下核对完整行政区尾部名称。
 - 英文公开目录覆盖日本 47 个都道府县。现有地区、公开列表及门店 GET 查询规则按路径和字段匹配。预约命名空间只接受逐条审核的只读日历请求。[ADR-0058](../decisions/0058-japan-restaurant-scope-boundary.md)
 - 公开目录或来源给出的同店详情支持发现与事实读取。私有 class 只可提示导航。日期级状态和时段库存必须来自与店、日期、人数匹配的已审核响应。[ADR-0048](../decisions/0048-tabelog-calendar-response-evidence.md)
 - 自动化浏览禁止进入预约性质的 `/reserve` 与提交、登录、支付及管理工作流。公开只读日历/库存端点由 [Tabelog 网络合同](../../src/integrations/tabelog/tabelog-public-query.ts) 指定。

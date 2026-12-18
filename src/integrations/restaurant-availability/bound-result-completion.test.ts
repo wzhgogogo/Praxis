@@ -73,6 +73,12 @@ test("the selected listing area overrides same-name cards, search words and alte
  const place={label:"Shinjuku City",queryLabel:"Shinjuku"};
  assert.equal(sourceListingCompletion(tabelogDiscoveryPack,shinjuku,[],"",place).complete,true);
  assert.equal(sourceListingCompletion(tabelogDiscoveryPack,shinjuku,[],"izakaya",place).complete,false);
+ const explicitCity={label:"Shinjuku City",queryLabel:"Shinjuku City",addressComponents:[
+   {longText:"Shinjuku City",types:["locality"]},{longText:"Tokyo",types:["administrative_area_level_1"]}]};
+ assert.equal(sourceListingCompletion(tabelogDiscoveryPack,shinjuku,[],"",explicitCity).complete,true);
+ for(const wrong of ["Tokyo","Nishishinjuku","Shibuya","Japan"]) {
+   assert.equal(sourceListingCompletion(tabelogDiscoveryPack,{...shinjuku,text:"Search by area\n"+wrong},[],"",explicitCity).complete,false);
+ }
 });
 
 test("native listing completion rejects unbound location even with restaurant cards",()=>{

@@ -12,19 +12,20 @@ import type {ModelGateway,ModelRequest} from "../../../../core/model/contracts.j
 import {replayHarPages} from "../../../../harness/browser/browser-read-test-fixtures.js";
 
 export type Mode="LINK"|"SCRIPT"|"NONE"|"AMBIGUOUS"|"OUTSIDE"|"MERCHANT_ONLY"|"HOME_CARDS"|"INERT_SUBMIT";
-export async function locationSuggestionAssembly(mode:Mode, restrictPublicReads=false){
+export async function locationSuggestionAssembly(mode:Mode, restrictPublicReads=false, submitDirectly=false){
   const saved=JSON.parse(await readFile(new URL("./d4-menu.json",import.meta.url),"utf8"));
   const origin="https://tabelog.com",home=origin+"/en/",root=origin+"/en/tokyo/rstLst/",menu=origin+"/en/tokyo/";
   const result=origin+"/en/tokyo/A1323/A132305/rstLst/?sw=kushikatsu",wrong=origin+"/en/tokyo/A1322/";
   const station="Akabane Sta. (Tokyo)";
+  const nationwide=origin+"/en/rstLst/?location=Akabane&sw=kushikatsu";
   const optionResult=origin+"/en/tokyo/A1323/A132305/rstLst/?location=Akabane&sw=kushikatsu";
   const menuHtml=`<title>Tokyo restaurants</title>${Array.from({length:3},()=>`<a href="${home}"><img alt="Tabelog"></a>`).join(" ")}<main>${saved.regions.map((r:{label:string;href:string})=>`<a href="${r.href}">${r.label}</a>`).join(" ")}</main>`;
   const locationChoices=mode==="NONE"||mode==="MERCHANT_ONLY"?[]:[{name:station,href:result},...(mode==="AMBIGUOUS"?[{name:"Akabane Station (Tokyo)",href:origin+"/en/tokyo/R99999/rstLst/"}]:[])];
   const locationHtml=locationChoices.map(c=>mode==="SCRIPT"?`<a href="${home}#">${c.name}</a>`:`<a href="${c.href}">${c.name}</a>`).join("");
   const suggestions=`<section role="group" aria-label="Locations">${locationHtml}<a href="${origin}/en/aichi/R88888/rstLst/">Michi no Eki Akabane Roko Station [Aichi]</a></section><section role="group" aria-label="Restaurants"><a href="${origin}/en/tokyo/A1323/A132305/13999999/">Akabane</a><a href="${origin}/en/tokyo/A1323/A132305/13999998/">Akabane Sta. (Tokyo)</a></section>`;
-  const homeHtml=`<title>Tabelog public search</title><a href="${menu}">Tokyo</a><form aria-label="Public restaurant search" method="GET" action="${origin}/en/tokyo/A1323/A132305/rstLst/"><label>Area / Station<input role="combobox" aria-label="Area / Station" type="search" name="location" aria-expanded="false" aria-controls="choices"></label><input type="hidden" name="sw" value="kushikatsu"><div id="choices" role="listbox" aria-label="Search suggestions"></div><button type="button" onclick="${mode==='INERT_SUBMIT'?'void 0':'this.form.requestSubmit()'}">Search</button></form><script>
+  const homeHtml=`<title>Tabelog public search</title><a href="${menu}">Tokyo</a><form aria-label="Public restaurant search" method="GET" action="${mode==="SCRIPT"?origin+"/en/rstLst/":origin+"/en/tokyo/A1323/A132305/rstLst/"}"><label>Area / Station<input role="combobox" aria-label="Area / Station" type="search" name="location" aria-expanded="false" aria-controls="choices"></label><input type="hidden" name="sw" value="kushikatsu"><div id="choices" role="listbox" aria-label="Search suggestions"></div><button type="button" onclick="${mode==='INERT_SUBMIT'?'void 0':'this.form.requestSubmit()'}">Search</button></form><script>
     const field=document.querySelector('input[type=search]'),list=document.getElementById('choices');
-    const show=html=>{list.innerHTML=html;for(const option of list.querySelectorAll('a'))if(option.getAttribute('href')===${JSON.stringify(home+'#')})option.addEventListener('click',e=>{e.preventDefault();const tag=document.createElement('span');tag.textContent=option.textContent;field.before(tag);field.setAttribute('aria-expanded','false');list.hidden=true;});};
+    const show=html=>{list.innerHTML=html;for(const option of list.querySelectorAll('a'))if(option.getAttribute('href')===${JSON.stringify(home+'#')})option.addEventListener('click',e=>{e.preventDefault();field.form.action=${JSON.stringify(origin+'/en/tokyo/A1323/A132305/rstLst/')};const tag=document.createElement('span');tag.textContent=option.textContent;field.before(tag);field.setAttribute('aria-expanded','false');list.hidden=true;});};
     field.addEventListener('input',()=>{field.setAttribute('aria-expanded','true');setTimeout(()=>{
       if(!${mode==="SCRIPT"})return show(${JSON.stringify(suggestions)});
       const xhr=new XMLHttpRequest();
@@ -51,6 +52,7 @@ export async function locationSuggestionAssembly(mode:Mode, restrictPublicReads=
     const url=origin+`/en/tokyo/A1322/A132201/${13123550+i}/`;wrongLinks.push(`<a class="list-rst__rst-name-target" href="${url}">Outside restaurant ${i}</a>`);
     pages[url]=`<script type="application/ld+json">${JSON.stringify({"@type":"Restaurant",name:"Outside restaurant "+i,address:"東京都板橋区",geo:{latitude:35.74,longitude:139.72}})}</script><h1>Outside restaurant ${i}</h1>`;
   }
+  pages[nationwide]="<h1>Search results for kushikatsu</h1><p>Search by area</p><p>Japan</p><p>Akabane</p>"+list+wrongLinks.join("");
   pages[wrong]=wrongLinks.join("");
   pages[wrong+"?sw=kushikatsu"]=pages[wrong]!;
   const folder=await mkdtemp(join(tmpdir(),"praxis-location-suggestions-")),har=join(folder,"source.har");await writeFile(har,replayHarPages(pages));
@@ -83,7 +85,9 @@ export async function locationSuggestionAssembly(mode:Mode, restrictPublicReads=
       }
       else if(context.observation.url===home){
         const choices=targets.filter((t:{label:string;controlGroupLabel?:string})=>["Akabane Sta. (Tokyo)","Akabane Station (Tokyo)"].includes(t.label)&&t.controlGroupLabel==="Locations");
-        if(context.observation.visibleText.includes("Suggestions unavailable"))body=wire("REQUEST_HUMAN_HELP");
+        if(mode==="SCRIPT"&&(submitDirectly||context.observation.visibleText.includes("Suggestions unavailable"))){
+          const submit=targets.find((t:{label:string})=>t.label==="Search");body=submit?wire("CLICK",submit.ref):wire("REQUEST_HUMAN_HELP");
+        }
         else if(context.observation.visibleText.includes(station)&&!choices.length&&mode==="SCRIPT"){
           const submit=targets.find((t:{label:string})=>t.label==="Search");body=submit?wire("CLICK",submit.ref):wire("REQUEST_HUMAN_HELP");
         }else if(choices.length===1)body=wire(choices[0].availableActions?.includes("CLICK")?"CLICK":"OPEN_LINK",choices[0].ref);
@@ -101,5 +105,5 @@ export async function locationSuggestionAssembly(mode:Mode, restrictPublicReads=
   const assembly=createLiveReadAssembly({...LIVE_READ_DEBUG_INVESTIGATION_BUDGET,packs:[tabelogDiscoveryPack]}, {model,browser,clock:{now:()=>new Date(now)},google:new GooglePlacesClient({apiKey:"fixture-unused",fetchImplementation:async()=>{throw Error("No external Google request permitted");}}),onBrowserDiagnostic:d=>diagnostics.push(d)});
   const intent:RestaurantSearchIntent={timezone:"Asia/Tokyo",target:{goal:"RECOMMENDATION",selectionScope:"OPEN_ENDED",query:"Restaurants near Akabane"},area:{query:"near Akabane",radiusMeters:1000},criteria:[{text:"kushikatsu",strength:"HARD",polarity:"POSITIVE"}]};
   const locationContext={latitude:saved.goal.location.latitude,longitude:saved.goal.location.longitude,radiusMeters:1000,label:"Akabane",areaMatchBasis:"NAMED_PLACE_RADIUS" as const,addressComponents:saved.goal.location.addressComponents};
-  return {saved,actions,models,diagnostics,suggestionReads,result,root,home,async search(){return assembly.search.search({intent,readRunId:"location-fixture",continuation:{intentFingerprint:JSON.stringify(intent),usedPageTokens:[],pagesRead:0,exhausted:false,locationContext}},new AbortController().signal);},async close(){for(const s of sessions)await s.close();await rm(folder,{recursive:true,force:true});}};
+  return {saved,actions,models,diagnostics,suggestionReads,result,optionResult,nationwide,root,home,async search(){return assembly.search.search({intent,readRunId:"location-fixture",continuation:{intentFingerprint:JSON.stringify(intent),usedPageTokens:[],pagesRead:0,exhausted:false,locationContext}},new AbortController().signal);},async close(){for(const s of sessions)await s.close();await rm(folder,{recursive:true,force:true});}};
 }

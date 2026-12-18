@@ -215,7 +215,7 @@ for (const boundary of ["listing","source-before-list","details"] as const) test
   }
 });
 
-test("native city details require matching structured address and coordinates on the same outlet", async () => {
+for (const city of ["Tokyo","Shinjuku City"] as const) test("native city details require matching structured address and coordinates on the same outlet: "+city, async () => {
   const browser = sourcePages("TABELOG_DELIVERS", [], undefined, undefined, undefined, {guardedReadBoundary:true});
   const locality = new GooglePlacesRestaurantSearch(new GooglePlacesClient({
     apiKey:"fixture", fetchImplementation:async()=>{throw new Error("no Google read in this fixture");},
@@ -226,8 +226,9 @@ test("native city details require matching structured address and coordinates on
       const snapshot = session.snapshot.bind(session);
       session.snapshot = async () => {
         const page = await snapshot();
-        const addressRegion = page.url.endsWith("/101/") ? "Kanagawa" : "Tokyo";
-        const html = page.html.replace(/"address":"[^"]+"/, JSON.stringify({address:{addressRegion}}).slice(1,-1));
+        const addressRegion = page.url.endsWith("/101/") && city==="Tokyo" ? "Kanagawa" : "Tokyo";
+        const addressLocality = page.url.endsWith("/101/") ? "Shinjuku Shibuya Tokyo" : "Nishishinjuku Shinjuku Tokyo";
+        const html = page.html.replace(/"address":"[^"]+"/, JSON.stringify({address:{addressRegion,addressLocality}}).slice(1,-1));
         return {...page, html, visibleHtml:html};
       };
       return session;
@@ -235,13 +236,14 @@ test("native city details require matching structured address and coordinates on
   },locality,fixtureRetrieval,()=>reference.toISOString(),undefined,undefined,undefined,undefined,
     {maxAutomaticElapsedMs:300_000,maxModelCallsPerCandidate:6,maxModelCallsTotal:12,maxOperationsPerCandidate:24},
     discoveryPackNetworkPolicy([tabelogDiscoveryPack]), [tabelogDiscoveryPack]);
-  const intent = {timezone:"Asia/Tokyo" as const, target:{goal:"RECOMMENDATION" as const,query:"dinner"},area:{query:"Tokyo"},criteria:[]};
+  const intent = {timezone:"Asia/Tokyo" as const, target:{goal:"RECOMMENDATION" as const,query:"dinner"},area:{query:city},criteria:[]};
   const entries = [100,101].map(id=>({sourceEntityId:"tokyo/A1304/A130401/"+id,
     sourceUrl:"https://tabelog.com/tokyo/A1304/A130401/"+id+"/",observedAt:reference.toISOString()}));
   const result = await native.search({intent,continuation:{
     intentFingerprint:restaurantSearchIntentFingerprint(intent),usedPageTokens:[],pagesRead:1,exhausted:false,
-    locationContext:{...center,latitude:center.latitude+0.04,label:"Tokyo",areaMatchBasis:"ADMINISTRATIVE_AREA",
-      level:"administrative_area_level_1",region:"Tokyo"},
+    locationContext:{...center,latitude:center.latitude+0.04,label:city,areaMatchBasis:"ADMINISTRATIVE_AREA",
+      level:city==="Tokyo"?"administrative_area_level_1":"locality",region:"Tokyo",
+      addressComponents:[{longText:"Tokyo",types:["administrative_area_level_1"]},{longText:"Shinjuku City",types:["locality"]}]},
     sourceProgress:{sourceId:"tabelog",inspectedSourceIds:[],detailAttempts:0,pagesRead:1,
       pendingSourceEntries:entries,pendingSourceIds:entries.map(e=>e.sourceEntityId)},
   }},new AbortController().signal);

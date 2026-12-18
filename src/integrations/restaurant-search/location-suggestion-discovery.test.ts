@@ -22,6 +22,7 @@ for(const mode of ["LINK","SCRIPT","NONE","AMBIGUOUS","OUTSIDE","MERCHANT_ONLY"]
       assert.ok(decisions.some(d=>d.observation.targets.some((t:{label:string;controlGroupLabel:string})=>
         t.label==="Akabane Sta. (Tokyo)" && t.controlGroupLabel==="Locations")));
       assert.ok(f.actions.filter(a=>a.operation==="click").length>=2,"selected suggestion then submitted the observed form");
+      assert.ok(decisions.some(d=>d.observation.url===f.optionResult));
     }
     if(mode==="LINK"||mode==="SCRIPT"){
       assert.equal(read.candidates.length,5,"Exact Tokyo station choice must reach in-radius source results");
@@ -44,12 +45,15 @@ for(const mode of ["HOME_CARDS","INERT_SUBMIT"] as const)test(`native discovery 
  finally{await f.close();}
 });
 
-test("the extra restricted policy blocks the same suggestion before the model can select it", async () => {
-  const f=await locationSuggestionAssembly("SCRIPT",true);
+for(const restricted of [false,true])test("directly submitting the unselected field lands on the nationwide list: "+restricted, async () => {
+  const f=await locationSuggestionAssembly("SCRIPT",restricted,true);
   try{
     const read=await f.search();
-    assert.deepEqual([...f.suggestionReads],["BLOCKED"]);
+    assert.deepEqual([...f.suggestionReads],[restricted?"BLOCKED":"ADMITTED"]);
     assert.equal(read.candidates.length,0);
-    assert.ok(!f.models.some(m=>m.messages.some(msg=>msg.role==="user"&&msg.content.includes("Akabane Sta. (Tokyo)"))));
+    const decisions=f.models.filter(m=>m.purpose==="browser_read_decide").map(m=>JSON.parse(m.messages.find(x=>x.role==="user")!.content));
+    assert.ok(decisions.some(d=>d.observation.url===f.nationwide&&d.observation.visibleText.includes("Japan")));
+    assert.ok(f.actions.some(a=>a.operation==="click"), "the unselected field really was submitted");
+    if(restricted)assert.ok(!f.models.some(m=>m.messages.some(msg=>msg.role==="user"&&msg.content.includes("Akabane Sta. (Tokyo)"))));
   }finally{await f.close();}
 });
