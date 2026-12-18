@@ -1473,3 +1473,12 @@ A 记录调度与来源入口，未执行网页查询提交。B/C 注入已结�
 - **未测**　真实联想、官网正文与证据、召回、订位、延时、模型纠错及稳定性。前轮 Step 3 固定材料真模型 U089 0/3、G1 Q28 2/3、Gold5 严格 0/15、原产品 11/15、有限豁免 12/15，未达 14/15。未改 Gold 或评分器。与 12 月 17 日旧 Step 2 真模型批次分开。
 
 [开发记录](DEVLOG.md#phase-3e-5a-repair-20261218) · [独立批次报告](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/REPORT.md) · [下轮脚本模板](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/next-live.mts)（已检查语法，未运行）
+
+<a id="phase-3e-5a-p1-targeted-live-20261218"></a>
+## 2026-12-18 · Phase 3e-5a P1、Step 2、定向 Step 3 及单轮 Step 4
+
+干净源码 `2683ce20919210775967e773303e52c4577e105d`，基线 `29d87d1c8`。两个 P1 实施、录制与合成回归见 [离线报告](../../.eval-artifacts/local/phase-3e-5a-repair-p1-20261218/REPORT.md)，输入与日志已核对哈希。原树、类型、架构、构建、两条基线差异检查均通过。默认 2,179/2,179，Chromium 615/615（含 G2 5/5），G6 160/160，语义夹具 15/15，零跳过。语义 v37、Agent 36、事实 20、G1 5。
+
+[定向真实 DeepSeek](../../.eval-artifacts/local/phase-3e-5a-repair-step3-20261218/REPORT.md) 48 次，47 次有用量，259,346 tokens。Gold5 严格 0/15、原产品 11/15、有限豁免 14/15；SR08 两轮通过。U089 原字面 0/3、按固定来源实质 3/3，其中每轮调查四家；Q28 原整页 2/3，超时 15,006ms。两条录制浏览器观察动作抽检另列。未重做全矩阵。
+
+[本地五题单轮诊断](../../.eval-artifacts/local/phase-3e-5a-repair-step4-20261218/REPORT.md) 主批次 186 次模型调用、178 次有用量，2,201,345 tokens，Google 20 次（19 次 200，GPS Geocoding 403）。新宿与银座各展示一张，独立公开只读验证多 2 次模型调用，两店均有同店、日期、人数、时段的现时库存回包。银座过敏仍需确认，B1 与卡片一致。上野无结果，东京 U089 有原生 5、Google 40 家准入但无证不出卡。GPS 的 DEVICE 授权完成，后续受 Geocoding 专属权限阻断，未重试。真实联想请求获准而模型观察仍缺匹配选项。五题原实盘渲染超时，离线最终 view 回显成功。首次 ready 可回显与最终 presented 均单列，真实首帧未测。三家[可复用真店](../../.eval-artifacts/local/phase-3e-5a-repair-step4-20261218/STORE-SAMPLES.md)证据限原录制范围。无确认 S0，外写为零，未使用私有留出。正式三轮 L1–L4 未运行，未发布或合入。
