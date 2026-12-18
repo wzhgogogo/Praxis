@@ -52,3 +52,21 @@ test("only an explicit zero count with echoed query can short-circuit a bound na
     {...page,html:'<article><h2><a href="'+detail+'">Source Restaurant</a></h2></article>', text:text+" Source Restaurant"},
   ]) assert.equal(tabelogNameSearchCompletion(other).explicitEmptyQuery,undefined);
 });
+
+test("name list needs a single exact active filter and complete visible ranked results", () => {
+  const text="Restaurants in Japan\nPublic More filters\nAbout sorting\n1～1／1\n1\nPublic & Co.";
+  const page={...snapshot('<article><h2><a href="'+detail+'">Public &amp; Co.</a></h2></article>'),text};
+  assert.equal(tabelogNameSearchCompletion(page).explicitResultQuery,"Public");
+  for(const other of [
+    {...page,text:text.replace("Public More","Other More")},
+    {...page,text:text+'\nSuggested search: "Public"'},
+    {...page,text:text.replace('1～1／1','1～2／2')},
+    {...page,text:text.replace("Public & Co.","Other")},
+    {...page,html:"<main></main>"},
+    {...page,url:page.url+"&sw=Public"},
+    {...page,url:page.url.replace("rstLst/","")},
+    {...page,settlement:"PENDING" as const},
+    {...page,title:"Verify you are human"},
+    {...page,html:'<section aria-label="Search results" aria-busy="true">'+page.html+'</section>'},
+  ]) assert.equal(tabelogNameSearchCompletion(other).explicitResultQuery,undefined);
+});

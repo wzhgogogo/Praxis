@@ -75,3 +75,12 @@ test("source selection preserves a shared model budget failure instead of swallo
  const gateway:ModelGateway={async complete(){throw Object.assign(new Error("budget"),{code:"BROWSER_GLOBAL_MODEL_BUDGET_EXCEEDED"});}};
  await assert.rejects(readQuotedRestaurantSourceFacts(gateway,input(),()=>time,signal()),{code:"BROWSER_GLOBAL_MODEL_BUDGET_EXCEEDED"});
 });
+
+test("source extraction uses the 15-second ceiling and preserves the caller's cancellation", async () => {
+  const abort = new AbortController();
+  await assert.rejects(readQuotedRestaurantSourceFacts(model(request => {
+    assert.equal(request.timeoutMs, 15_000);
+    abort.abort();
+    return selection(request);
+  }), input(), () => time, abort.signal), {name: "AbortError"});
+});

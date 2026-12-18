@@ -76,10 +76,11 @@ export function createLiveReadAssembly(config: LiveReadAssemblyConfig, transport
     ],
   };
   const runBudgets = new AsyncLocalStorage<{ budget: BrowserExecutionBudget; scopeId?: string }>();
-  const newBudget = () => ({ totalModelCalls: 0, maxModelCalls: config.maxBrowserModelCallsTotal });
+  const newBudget = () => ({ totalModelCalls: 0, maxModelCalls: config.maxBrowserModelCallsTotal, rateLimitedSources: new Set<string>() });
   const standaloneBudget = newBudget();
   // All concrete readers keep this same reference; its counters belong to the current async read.
   const browserBudget: BrowserExecutionBudget = {
+    get rateLimitedSources() { return runBudgets.getStore()?.budget.rateLimitedSources ?? standaloneBudget.rateLimitedSources; },
     get totalModelCalls() { return (runBudgets.getStore()?.budget ?? standaloneBudget).totalModelCalls; },
     set totalModelCalls(value: number) { (runBudgets.getStore()?.budget ?? standaloneBudget).totalModelCalls = value; },
     get maxModelCalls() { return (runBudgets.getStore()?.budget ?? standaloneBudget).maxModelCalls ?? config.maxBrowserModelCallsTotal; },
@@ -215,12 +216,12 @@ export function createLiveReadAssembly(config: LiveReadAssemblyConfig, transport
     },
   };
   const facts:RestaurantCandidateFactPort={...native.facts,executionRoute:native.facts.executionRoute,
-    inspectFacts:(request,signal,identityOnly)=>sourceNames.capture(()=>{
+    inspectFacts:(request,signal,identityOnly,onSafetyUnknown)=>sourceNames.capture(()=>{
       const {date,timeWindow,partySize}=request.intent;
       return identityOnly&&date&&timeWindow&&partySize!==undefined?sourceAvailability.identify({candidateIds:request.candidateIds,candidates:request.candidates,
         ...(request.intent.target?{selectionScope:request.intent.target.selectionScope}:{}),
         date,timeWindow,partySize,
-        hardCriteria:[]},signal,request.readRunId,request.intent.target?.selectionScope==="SPECIFIC_OUTLET"?request.intent.target.query:undefined):native.facts.inspectFacts(request,signal);
+        hardCriteria:[]},signal,request.readRunId,request.intent.target?.selectionScope==="SPECIFIC_OUTLET"?request.intent.target.query:undefined):native.facts.inspectFacts(request,signal,false,onSafetyUnknown);
     })};
   return { ...native, facts, questions, search, google, photos, availability, bookingHandoffs, router, loop, browserBudget, runCeilings };
 }

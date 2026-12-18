@@ -1506,7 +1506,7 @@ test("source-bound exact documents can open without a homepage or model search, 
 
 
 test("named query receipts bind unnamed inputs, normalized values and complete field multisets without admitting stale or conflicting results",async()=>{
- for(const mode of ["BOUND","NORMALIZED","EMPTY","WRONG_ECHO","MISSING","STALE","ORIGIN","PATH","EXTRA_FIELD","REPEATED_FIELD","CONFLICT","DETAIL"] as const){
+ for(const mode of ["BOUND","NORMALIZED","EMPTY","LIST","OTHER_LIST","WRONG_ECHO","MISSING","STALE","ORIGIN","PATH","EXTRA_FIELD","REPEATED_FIELD","CONFLICT","DETAIL"] as const){
   const origin="https://public.example",query="Source Restaurant",field="arbitrary_keyword";
   let submitted=false;
   const url=new URL("/results",origin);url.searchParams.set(field,mode==="NORMALIZED"?"Ｓｏｕｒｃｅ   Restaurant":query);
@@ -1530,10 +1530,10 @@ test("named query receipts bind unnamed inputs, normalized values and complete f
   try{
    await executor.acquire(signal,"fixture","DISCOVERY",{documentOrigins:[origin],startupDocuments:[origin+"/start"],staticResources:[],dynamicReads:[]});
    const read=await executor.search({source:"fixture",signal,session,allowedOrigins:[origin],url:origin+"/start",query,completion:()=>({complete:submitted,resultKey:"list",resultUrls:["EMPTY","WRONG_ECHO","STALE","MISSING"].includes(mode)?[]:[result.toString()],resultBusy:false,
-      explicitEmptyQuery:mode==="WRONG_ECHO"?"other":query,reason:"Observed source list"})});
-   const bound = ["BOUND","NORMALIZED","EMPTY","WRONG_ECHO"].includes(mode);
+      explicitEmptyQuery:mode==="WRONG_ECHO"?"other":query,explicitResultQuery:["LIST","CONFLICT","DETAIL"].includes(mode)?query:"other",reason:"Observed source list"})});
+   const bound = ["BOUND","NORMALIZED","EMPTY","LIST","OTHER_LIST","WRONG_ECHO"].includes(mode);
    assert.equal(read.status,bound?"COMPLETED":"NO_SAFE_ACTION",mode);
-   if (bound) assert.equal(confirmations,mode==="EMPTY"?0:1,mode);
+   if (bound) assert.equal(confirmations,mode==="EMPTY"||mode==="LIST"?0:1,mode);
    assert.equal(read.reasonCode,mode==="CONFLICT"?"OBSERVED_QUERY_CONFLICT":mode==="DETAIL"?"OBSERVED_QUERY_NOT_LIST":bound?undefined:"OBSERVED_QUERY_UNBOUND",mode);
   }finally{await executor.closeAll();}
  }
@@ -1877,4 +1877,63 @@ test("discovery compacts only fully unavailable groups without renumbering other
   assert.equal(targets[0]?.options?.length,2);
   targets[2]!.availableActions = ["CHOOSE_OPTION:RETRIEVAL"];
   assert.deepEqual(projectDiscoveryControls(targets),targets);
+});
+
+test("Tabelog 429 stops sibling workers for this investigation beyond cooldown, never another run", async t => {
+  const started = Date.now() - 60_000; // Do not leave the shared cooldown active in the real clock.
+  let elapsed = 0;
+  t.mock.method(Date,"now",()=>started+elapsed);
+  const budget={totalModelCalls:0,rateLimitedSources:new Set<string>()};
+  const diagnostics:string[]=[];
+  let opens = 0;
+  const runtime: BrowserRuntime = {async openSession(){
+    opens++;
+    return new FixtureSession([{url:"https://tabelog.com/en/",title:"429 Too Many Requests",text:"",html:""}]);
+  }};
+  const options={...reuseLimits,budget,onDiagnostic:(event:import("./browser-task-executor.js").BrowserExecutionDiagnostic)=>{
+    if(event.detail) diagnostics.push(event.detail);
+  }};
+  const signal = new AbortController().signal;
+  const [first,second,fresh]=[new BrowserTaskExecutor(runtime,options),new BrowserTaskExecutor(runtime,options),
+    new BrowserTaskExecutor(runtime,{...options,budget:{totalModelCalls:0,rateLimitedSources:new Set()}})] as const;
+  try {
+    const session=await first.acquire(signal,"TABELOG","DISCOVERY");
+    await assert.rejects(first.snapshot({...input(session,signal),source:"TABELOG"}),{code:"RATE_LIMITED"});
+    assert.equal(diagnostics.filter(x=>x==="RATE_LIMITED_HTTP_429").length,1);
+    elapsed=5_000;
+    await assert.rejects(second.acquire(signal,"TABELOG","FACTS"),{code:"RATE_LIMITED"});
+    assert.equal(opens,1);
+    await second.acquire(signal,"TABLECHECK","FACTS");
+    await fresh.acquire(signal,"TABELOG","DISCOVERY");
+    assert.equal(opens,3);
+  } finally {await first.closeAll();await second.closeAll();await fresh.closeAll();}
+});
+
+for (const pending of [true,false]) test("one location re-observation only for a newly admitted in-flight suggestion " + pending, async () => {
+  const url="https://tabelog.com/en/",path="/en/suggest/keyword_suggest";
+  const page={url,title:"Area",text:"Choose area",html:""};
+  const session=new FixtureSession([page],false,true);
+  const details:string[]=[];
+  let filled=false,afterFill=0;
+  session.fill=async()=>{filled=true;};
+  session.snapshot=async()=>{
+    if(!filled)return page;
+    afterFill++;
+    return {...page,text:afterFill===1?"Waiting":"Location suggestion",networkRequests:[{
+      outcome:"ADMITTED",origin:"https://tabelog.com",pathname:path,method:"GET",resourceType:"xhr",queryKeys:["keyword"],...(pending?{inFlight:true as const}:{})}]};
+  };
+  session.observeControls=async()=>[{id:"area",stableKey:"location",kind:"INPUT",role:"textbox",label:"Station or area",type:"search",visible:true,disabled:false,
+    structure:{tag:"INPUT",name:"location",classes:[],dialogLabel:"",formClass:"",sliderCount:0}}];
+  const executor=new BrowserTaskExecutor({openSession:async()=>session},{...reuseLimits,onDiagnostic:event=>{if(event.detail)details.push(event.detail);},
+    modelDecision:decisions(async d=>({type:"FILL_AUTHORITATIVE",targetRef:d.observation.targets[0]!.ref,field:"LOCATION",reason:"Use the unchanged name"}),
+      async()=>({type:"REQUEST_HUMAN_HELP",reason:"Stop after one fill"}))});
+  const signal=new AbortController().signal;
+  try {
+    const acquired=await executor.acquire(signal,"TABELOG","DISCOVERY");
+    await executor.runSkill({...input(acquired,signal),source:"TABELOG",allowedOrigins:["https://tabelog.com"],locationSuggestionPath:path,
+      goal:{outlet:{name:"Restaurants"},location:{name:"Ebisu Station",latitude:35.66,longitude:139.7,radiusMeters:1000},hardCriteria:[]},
+      completion:()=>({complete:false,reason:"No choice selected"})});
+    assert.equal(details.filter(x=>x==="LOCATION_SUGGEST_IN_FLIGHT").length,pending?1:0);
+    assert.equal(afterFill,pending?2:1);
+  }finally{await executor.closeAll();}
 });

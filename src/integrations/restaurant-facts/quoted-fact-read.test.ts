@@ -165,3 +165,15 @@ test("late extracted exclusion and qualifiers reach HARD judgment under the orig
     criteria:[{text:"a la carte",strength:"HARD",polarity:"POSITIVE"}]}},new AbortController().signal);
   assert.deepEqual(seen.slice(0,2),[late,"Dinner only."]);
 });
+
+test("a cited allergy refusal ends native investigation before a subsequent call can hit reserve", async () => {
+  let followUps=0;
+  const refusal = { evidenceId:"merchant-refusal", candidateId:candidate.restaurant.id, kind:"RESTAURANT_FACT" as const,
+    provider:"MODEL_JUDGMENT" as const, observedAt:time, requestFingerprint:"refusal", claims:{violatedHardCriteria:["shellfish allergy"]} };
+  const reader = new NativeSourceFactRead(limits,runtime,{async judge(){return {evidence:[refusal]};}},()=>time,
+    {async decide(){followUps++;throw Error("No further action after refusal");}});
+  const result = await reader.inspectFacts({candidateIds:[candidate.restaurant.id],candidates:[candidate],intent:{
+    ...intent,criteria:[...intent.criteria,{text:"shellfish allergy",strength:"HARD",polarity:"POSITIVE"}]}},new AbortController().signal);
+  assert.equal(followUps,0);
+  assert.ok(result.evidence.some(item=>item.evidenceId===refusal.evidenceId));
+});

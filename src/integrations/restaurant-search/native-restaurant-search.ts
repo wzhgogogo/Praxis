@@ -452,6 +452,7 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
                 const expression=query.keyword;
                 const read=await executor.runSkill({taskId:request.readRunId??`native-discovery:${source}`,source:provider,stage:"DISCOVERY",signal:listingSignal,session,allowedOrigins:pack.documentOrigins,
                   ...(pack.skillPath?{sourceSkillPath:pack.skillPath}:{}),requireModelConfirmation:true,
+                  ...(provider === "TABELOG" ? { locationSuggestionPath: "/en/suggest/keyword_suggest" } : {}),
                   goal:{outlet:{name:request.intent.target?.query??""},location:{...location,name:location.label},...(expression?{retrievalExpression:expression,retrievalSource:"CUISINE" as const}:{}),hardCriteria:request.intent.criteria.filter(c=>c.polarity==="POSITIVE"&&c.strength==="HARD").map(c=>c.text)},
                   objective:"Find the current public restaurant list for the authoritative location and criteria. Choose each page action from the observation; If the page offers a location setting, establish and confirm the authoritative location in visible page state before submitting. Complete only when the current list confirms the location and the retrieval expression has been applied to the whole result scope. A broad parent category or a matching merchant card does not establish that scope. When the current menu lacks the exact retrieval expression and no keyword input is available, follow a relevant observed parent category link to inspect its finer categories; after navigation, reopen the current category menu if it is collapsed and continue drilling down. When an expanded category menu still offers unexplored broader or catch-all category links, prefer following those observed category links to inspect finer choices rather than toggling an unrelated auxiliary filter that closes the menu. If a filter dialog or panel offers no usable filtering control, close it using its own visible close button before interacting with the page behind it. Continue using currently observed query controls or category links until the source query, document title or visible primary heading confirms the requested scope. Do not construct URLs. Source-provided merchant links will be read and independently checked for identity and exact distance.",
                   onQuerySubmitted: owner => { submittedOwners.add(owner); },
@@ -518,9 +519,11 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
               if(grounded){admitted.set(grounded.candidate.restaurant.id,grounded);identities.push(identity);}
               else rejected.push({sourceUrl:page.url,reasonCode:"OUTSIDE_EXACT_RADIUS"});
             }catch(error){
-              if(taskLevelFailure(error,signal)||!inspected.has(entry.sourceEntityId))throw error;
+              const reasonCode = candidateFailureCode(error, provider);
+              if (taskLevelFailure(error, signal) || !inspected.has(entry.sourceEntityId)
+                || provider === "TABELOG" && reasonCode === "RATE_LIMITED") throw error;
               await executor.close();
-              const reasonCode=candidateFailureCode(error,pack.browser!.provider);candidateFailures.push({sourceUrl:entry.sourceUrl,reasonCode});rejected.push({sourceUrl:entry.sourceUrl,reasonCode});
+              candidateFailures.push({sourceUrl:entry.sourceUrl,reasonCode});rejected.push({sourceUrl:entry.sourceUrl,reasonCode});
               if (elapsed() >= sourceLimitMs) throw sourceTimeout();
               if (++identityStalls >= MAX_CONSECUTIVE_IDENTITY_STALLS) { noProgress = true; throw error; }
             }
@@ -640,6 +643,9 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
       }
       failureCode = error && typeof error === "object" && "code" in error && typeof error.code === "string"
         ? restaurantFailureCode(error.code, "SEARCH_FAILED") : restaurantFailureCode(`${source}_NATIVE_DISCOVERY_FAILED`, "SEARCH_FAILED");
+    }
+    if (pack?.browser?.provider === "TABELOG" && failureCode === "RATE_LIMITED") {
+      batch.funnel = {...batch.funnel, sourceEnded:true, sourceExhausted:"UNKNOWN"};
     }
     if (restaurantReserveCancelled(signal)) {
       failureCode = 'DELIVERY_RESERVE_REACHED';

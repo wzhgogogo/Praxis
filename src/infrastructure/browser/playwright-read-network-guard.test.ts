@@ -672,3 +672,28 @@ for (const mode of ["HEADERS", "BODY", "FINISHED"] as const) {
     guard.endClickSubmitObservation(page, clickId);
   });
 }
+
+test("generic Tabelog suggestion tracks only admitted pending reads without granting a source receipt", async () => {
+  for (const replay of [false, true]) {
+    let http: (route: any) => Promise<void> = async () => assert.fail("missing route");
+    const events = new EventEmitter();
+    const guard = new PlaywrightReadNetworkGuard({...tabelogPublicReadNetworkPolicy, genericPublicRead:true});
+    await guard.install(fakeContext({ on: events.on.bind(events), route: async (_:string, h:typeof http) => { http = h; },
+      routeWebSocket: async () => {} }), { replay });
+    guard.prepareNavigation("https://tabelog.com/en/");
+    for (const type of ["xhr", "fetch"]) {
+      const {route} = fakeRoute({url:"https://tabelog.com/en/suggest/keyword_suggest?keyword=Ginza", type});
+      const request = route.request();
+      events.emit("request", request);
+      await http({...route, request: () => request});
+      const pending = guard.snapshotRequests().at(-1)!;
+      assert.equal(pending.outcome, "ADMITTED");
+      assert.equal(pending.inFlight, true);
+      assert.equal(pending.dynamicRead, undefined);
+      events.emit("response", {request: () => request, status: () => 200});
+      events.emit(type === "xhr" ? "requestfinished" : "requestfailed", request);
+      assert.equal(guard.snapshotRequests().at(-1)?.inFlight, undefined);
+      assert.equal(guard.snapshotRequests().at(-1)?.dynamicRead, undefined);
+    }
+  }
+});

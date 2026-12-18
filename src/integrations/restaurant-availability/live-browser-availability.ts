@@ -112,6 +112,7 @@ export class LiveBrowserAvailability {
   /** Called by the Router once per Agent loop, not once per candidate batch. */
   beginReadRun(): void {
     if (this.readExecutor) throw new Error("A browser read run is already active");
+    (this.browserBudget.rateLimitedSources ??= new Set()).clear();
     this.browserBudget.totalModelCalls = 0;
     this.tableCheckEntryLedger = new TableCheckEntryLedger();
     this.namedQueries.clear();

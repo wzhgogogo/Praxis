@@ -75,7 +75,7 @@ export async function readQuotedRestaurantSourceFacts(model: ModelGateway | unde
             role: { type: "string", enum: ["COURSE", "DINNER_BUDGET", "LUNCH_BUDGET", "CATEGORY"] },
           },
         } } },
-      } }, timeoutMs: 8000, fallback: "FAIL_CLOSED", maxOutputTokens: 4096, temperature: 0, thinking: "disabled" });
+      } }, timeoutMs: 15_000, fallback: "FAIL_CLOSED", maxOutputTokens: 4096, temperature: 0, thinking: "disabled" });
     signal.throwIfAborted();
     if (response.finishReason !== "TOOL_CALLS") return undefined;
     output = JSON.parse(response.outputText);

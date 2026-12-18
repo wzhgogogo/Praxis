@@ -351,11 +351,11 @@ function hardFactsResolved(
     : verifiedNegative.has(normalizedCriterion(criterion.text)) || conflicts.has(normalizedCriterion(criterion.text)) || categoryUnknown.has(normalizedCriterion(criterion.text)));
 }
 
-function hasConfirmedNegativeConflict(intent: RestaurantCandidateFactRequest["intent"], evidence: readonly RestaurantCandidateFactRead["evidence"][number][]): boolean {
-  const excluded = new Set(intent.criteria.filter((criterion) => criterion.strength === "HARD" && criterion.polarity === "NEGATIVE")
-    .map((criterion) => normalizedCriterion(criterion.text)));
-  return evidence.some((item) => Array.isArray(item.claims.violatedNegativeCriteria)
-    && item.claims.violatedNegativeCriteria.some((value) => typeof value === "string" && excluded.has(normalizedCriterion(value))));
+export function hasConfirmedHardConflict(intent: RestaurantCandidateFactRequest["intent"], evidence: readonly RestaurantCandidateFactRead["evidence"][number][]): boolean {
+  return intent.criteria.some(criterion => criterion.strength === "HARD" && evidence.some(item => {
+    const rejected = criterion.polarity === "NEGATIVE" ? item.claims.violatedNegativeCriteria : item.claims.violatedHardCriteria;
+    return Array.isArray(rejected) && rejected.some(value => typeof value === "string" && normalizedCriterion(value) === normalizedCriterion(criterion.text));
+  }));
 }
 
 /** Source fields and cited HARD judgments both have to be current before the reader may finish. */
@@ -539,7 +539,7 @@ export class GoogleListedWebsiteFactRead implements RestaurantCandidateFactPort 
           // a real HARD gap. The executor keeps the same 45/30/4/24 budget.
           for (let followUps = 0; followUps < 2
             && !requestedFactsResolved(request, currentSourceEvidence, judgedEvidence)
-            && !hasConfirmedNegativeConflict(request.intent, judgedEvidence)
+            && !hasConfirmedHardConflict(request.intent, judgedEvidence)
             && this.modelDecision; followUps += 1) {
             const documentIdsBefore = new Set(currentSourceEvidence
               .filter(item => item.kind === "ENTITY_MATCH")

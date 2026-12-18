@@ -299,6 +299,7 @@ export class PlaywrightReadNetworkGuard {
   beginReadScope(page:Page):void {this.forms.beginReadScope(page);this.readScopes.set(page,`read:${++this.readSequence}`);}
   readBoundary(page:Page):BrowserReadBoundary|undefined {const readScopeId=this.readScopes.get(page);return readScopeId?{readScopeId,pageId:this.pageId(page),requestSequence:this.requestSequence}:undefined;}
   private readonly pending = new Map<Request, number>();
+  private readonly admittedReads = new WeakMap<Request, BrowserReadNetworkObservation>();
   private activityRevision = 0;
   settlementActivity(): { pending: number; revision: number; pendingByType: Record<string, number>; oldestPendingMs: number } {
     let pending = 0, oldestPendingMs = 0;
@@ -771,7 +772,10 @@ export class PlaywrightReadNetworkGuard {
 
   snapshotDiagnostics(): NetworkDiagnostic[] { return [...this.diagnostics]; }
   async observeUrlQueryValues(page:Page,value:string) { return observeQueryValues(new URL(value),await this.forms.authoritativeInputs(page)); }
-  snapshotRequests(): BrowserReadNetworkObservation[] { return [...this.requests]; }
+  snapshotRequests(): BrowserReadNetworkObservation[] {
+    const pending = new Set([...this.pending.keys()].map(request => this.admittedReads.get(request)));
+    return this.requests.map(request => pending.has(request) ? { ...request, inFlight: true } : request);
+  }
   snapshotResourceTypes(): BrowserReadResourceTypeObservation[] { return [...this.resourceTypes]; }
 
   private blocked(code: NetworkDiagnosticCode, url: URL, method: string, resourceType: string, error?: unknown): void {
@@ -863,13 +867,24 @@ export class PlaywrightReadNetworkGuard {
       await route.abort("blockedbyclient");
       return;
     }
+    const trackRead = () => {
+      if (method !== "GET" || !["fetch","xhr"].includes(type)) return;
+      const observation = this.requests[this.requests.length-1]!;
+      // Generic reads expose pending state only. A receipt still needs
+      // both a source rule and the current observed read boundary.
+      this.admittedReads.set(request, observation);
+      const ruleIndex = ruleMatches.slice(this.policy.staticResources.length).findIndex(Boolean);
+      if (boundary && ruleIndex >= 0) this.dynamicReads.set(request, { observation, receipt: {
+        ...boundary, requestSequence, startedAt, ruleIndex,
+        fields: [...url.searchParams].map(([key,value]) => ({ key, normalizedValueSha256:createHash("sha256").update(normalizedTextKey(value)).digest("hex") })),
+      } });
+    };
     // HAR routing is installed before this boundary. Falling through only after
     // admission preserves the same policy in replay and lets routeFromHAR abort
     // every missing entry without a route.fetch network escape.
     if (replay) {
       this.requests.push({ outcome: "ADMITTED", origin: url.origin, pathname: url.pathname, method, resourceType: type, resourceTypeDetails: { selectedFrom: "PLAYWRIGHT", playwright: type }, queryKeys: [...new Set(url.searchParams.keys())].sort(), ...this.queryMetadata(url), ...(formSubmission ? { formSubmission } : {}) });
-      const ruleIndex=ruleMatches.slice(this.policy.staticResources.length).findIndex(Boolean);
-      if(boundary&&ruleIndex>=0&&method==="GET"&&["fetch","xhr"].includes(type))this.dynamicReads.set(request,{observation:this.requests[this.requests.length-1]!,receipt:{...boundary,requestSequence,startedAt,ruleIndex,fields:[...url.searchParams].map(([key,value])=>({key,normalizedValueSha256:createHash("sha256").update(normalizedTextKey(value)).digest("hex")}))}});
+      trackRead();
       if (formAdmission?.load) formAdmission.load.terminal = true;
       if (form) form.stage = "COMMIT_WAIT";
       await route.fallback();
@@ -880,8 +895,7 @@ export class PlaywrightReadNetworkGuard {
     const native=reviewedStaticNative||this.admittedGetTransport==="BROWSER_GET_HEAD"&&["GET","HEAD"].includes(method);
     try {
       this.requests.push({ outcome: "ADMITTED", origin: url.origin, pathname: url.pathname, method, resourceType: type, transport:native?"BROWSER_GET_HEAD":"NODE_FETCH",...staticAdmission,resourceTypeDetails: { selectedFrom: "PLAYWRIGHT", playwright: type }, queryKeys: [...new Set(url.searchParams.keys())].sort(), ...this.queryMetadata(url), ...(formSubmission ? { formSubmission } : {}) });
-      const ruleIndex=ruleMatches.slice(this.policy.staticResources.length).findIndex(Boolean);
-      if(boundary&&ruleIndex>=0&&method==="GET"&&["fetch","xhr"].includes(type))this.dynamicReads.set(request,{observation:this.requests[this.requests.length-1]!,receipt:{...boundary,requestSequence,startedAt,ruleIndex,fields:[...url.searchParams].map(([key,value])=>({key,normalizedValueSha256:createHash("sha256").update(normalizedTextKey(value)).digest("hex")}))}});
+      trackRead();
       if (native) {
         this.nativeRequests.add(request);
         // A native request has no Route.abort capability after continue(). Keep

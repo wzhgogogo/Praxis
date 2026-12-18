@@ -102,6 +102,8 @@ export interface BrowserReadNetworkObservation {
   formSubmission?: import("./playwright-observed-get-forms.js").ObservedGetFormSubmission;
   /** Reviewed dynamic GET that finished in the browser; values are hashes only. */
   dynamicRead?: BrowserDynamicReadReceipt;
+  /** Current guarded request, observed before completion. Never a success receipt. */
+  inFlight?: true;
   outcome: "ADMITTED" | "BLOCKED" | "REDIRECT_BLOCKED" | "FAILED" | "TIMED_OUT";
   origin: string;
   pathname: string;

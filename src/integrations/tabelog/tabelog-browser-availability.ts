@@ -51,8 +51,22 @@ export function tabelogNameSearchCompletion(page: BrowserSnapshot): BrowserCompl
   const challenge = hasBotChallenge(page);
   const explicitEmptyQuery = !outlets.length && !resultBusy && !challenge && counts.length === 1
     && page.text.match(/\bNo restaurants match\b/giu)?.length === 1 ? empty : undefined;
+  // A suggested rewrite can repeat the requested term while using different
+  // filters. Only an exact active filter and a complete ranked list qualify.
+  const filters = [...page.text.matchAll(/^([^\r\n]+?) +More filters[ \t]*$/gimu)];
+  const ranges = [...page.text.matchAll(/^1[～~](\d+)[／/](\d+)[ \t]*$/gmu)];
+  const resultPage = URL.parse(page.url);
+  const values = resultPage?.searchParams.getAll("sw") ?? [];
+  const lines = page.text.slice(ranges[0]?.index).split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
+  const explicitResultQuery = resultPage?.pathname.endsWith("/rstLst/") && page.settlement !== "PENDING"
+    && !challenge && !resultBusy && !counts.length && !/\bSuggested search\b|\bNo restaurants match\b/iu.test(page.text)
+    && values.length === 1 && filters.length === 1 && filters[0]![1] === values[0]
+    && ranges.length === 1 && Number(ranges[0]![1]) === outlets.length && Number(ranges[0]![2]) === outlets.length
+    && outlets.length > 0 && outlets.every((outlet, i) => lines.some((line, j) => line === String(i+1) && lines[j+1] === outlet.outletName))
+    ? values[0] : undefined;
   return { complete: !challenge, resultBusy, ...(explicitEmptyQuery ? { explicitEmptyQuery } : {}),
-    resultKey: JSON.stringify([page.url, outlets, explicitEmptyQuery]), resultUrls: outlets.map(outlet => outlet.sourceUrl),
+    ...(explicitResultQuery ? { explicitResultQuery } : {}),
+    resultKey: JSON.stringify([page.url, outlets, explicitEmptyQuery, explicitResultQuery]), resultUrls: outlets.map(outlet => outlet.sourceUrl),
     reason: "Confirm the current source search result, including a page with no outlet cards. Code separately requires a current query binding; no identity or inventory follows from completion." };
 }
 
