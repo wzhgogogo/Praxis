@@ -68,6 +68,8 @@ function determinedReadConclusion(state: RestaurantTaskState, context: Restauran
   if (!canContinue && !legal.presentResults.length && legal.endRead) return { type: "END_READ" };
   const count = context.resultBatchTarget?.candidateCount;
   if (!count || !legal.presentResults.length || legal.presentResults.length > count) return undefined;
+  // A qualified short batch is an option while a recommendation can still be enriched.
+  if (draft?.target?.goal === "RECOMMENDATION" && legal.investigateCandidateFacts.length) return undefined;
   const readyShortBatch = exhaustedDefaultBatchCandidateIds(state, context.now);
   if (!readyShortBatch.length && (legal.checkAvailability.length || legal.investigateCandidateFacts.length || legal.answerPageQuestion)) return undefined;
   const action = { type: "PRESENT_RESULTS" as const, candidateIds: legal.presentResults };

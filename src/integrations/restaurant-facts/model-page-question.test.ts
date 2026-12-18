@@ -293,7 +293,9 @@ test("G1 revision returns a short English answer with Japanese table label and v
   assert.equal(result.status, "ANSWERED");
   assert.equal(result.answer, answer);
   assert.deepEqual(result.citations.map(c => c.text), lines);
-  assert.equal(calls[0]!.promptVersion, "4");
+  assert.equal(calls[0]!.promptVersion, "5");
+  assert.match(calls[0]!.messages[0]!.content, /start with direct attribution in the question’s language/);
+  assert.match(calls[0]!.messages[0]!.content, /Never lead with Yes or No.*safety verdict/);
   assert.equal(calls[0]!.outputSchema.version, "4");
 });
 

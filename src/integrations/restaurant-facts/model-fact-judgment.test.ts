@@ -322,6 +322,8 @@ test("negative category raw judgments reach conversion and the current presentat
     ];
     const result = await new ModelRestaurantFactJudgment(model(raw), now).judge({ candidate, intent: factIntent, evidence });
     assert.deepEqual(result.evidence[0]?.claims[control.claim], [criterion], control.name);
+    const status = assessRestaurantConditions(factIntent, [...evidence, ...result.evidence], now())[0]!.status;
+    assert.equal(status, control.outcome === "CONFLICT" ? "NOT_MET" : "NOT_CHECKED", "no merchant quotation for " + control.name);
     const state: RestaurantTaskState = {
       schemaVersion: "25", phase: "SEARCHING", candidates: [candidate], availability: {}, availabilityChecks: {}, searchRevision: 0,
       intentDraft: applyRestaurantIntentPatch(undefined, { schemaVersion: "3", target: { goal: "RECOMMENDATION", query: "restaurant" }, area: { query: "Tokyo" }, addCriteria: [{ text: criterion, polarity: "NEGATIVE", strength: "HARD" }] }),
@@ -329,6 +331,40 @@ test("negative category raw judgments reach conversion and the current presentat
     };
     assert.equal(validateRestaurantAction(state, { type: "PRESENT_RESULTS", candidateIds: ["a"] }, now()).status, control.eligible ? "ALLOWED" : "REJECTED", control.name);
   }
+});
+
+test("each verified exclusion cites only its applicable merchant evidence in the same service", async () => {
+  const criteria = ["smoking", "mandatory course"].map(text => ({ text, polarity: "NEGATIVE" as const, strength: "HARD" as const }));
+  const request = { ...intent, criteria, target: { ...intent.target!, goal: "AVAILABILITY" as const },
+    timeWindow: { earliest: "19:00", latest: "19:00" } };
+  const sourceUrl = "https://venue.example/dinner";
+  const sources: RestaurantReadEvidence[] = ["All seats are non-smoking.", "Diners can order à la carte without a course."].map((quote, i) => ({
+    ...sourceEvidence[0]!, evidenceId: "menu-" + i, provider: "RESTAURANT_WEBSITE", sourceUrl,
+    claims: { restaurantTypeFacts: [quote] }, sourceFieldQuotes: [{ field: "SOURCE_TEXT", quote, sourceUrl }],
+  }));
+  const judgments = criteria.map(({ text }, i) => ({ criterion: text, outcome: "SUPPORTED", scope: "OTHER", evidenceIds: [sources[i]!.evidenceId] }));
+  const judged = await new ModelRestaurantFactJudgment(model({ judgments }), now).judge({ candidate, intent: request, evidence: sources });
+  const facts = [...sources, ...judged.evidence];
+  const shown = assessRestaurantConditions(request, facts, now());
+  for (const [i, source] of sources.entries()) {
+    assert.equal(shown[i]!.status, "MET");
+    assert.deepEqual(shown[i]!.sources, [{ ...source.sourceFieldQuotes![0], evidenceId: source.evidenceId }]);
+    assert.ok(!shown[i]!.evidenceIds.includes(sources[1 - i]!.evidenceId));
+  }
+  const first = sources[0]!;
+  const quote = first.sourceFieldQuotes![0]!;
+  for (const invalid of [
+    { candidateId: "another" }, { sourceExpiresAt: now() }, { sourceFieldQuotes: [] },
+    { sourceFieldQuotes: [{ ...quote, field: "CUSTOMER_REVIEW" as const }] },
+    { sourceFieldQuotes: [{ ...quote, meal: "LUNCH" as const }] },
+  ]) {
+    assert.equal(assessRestaurantConditions(request, [{ ...first, ...invalid }, ...facts.slice(1)], now())[0]!.status, "NOT_CHECKED");
+  }
+  const admitted = facts.slice(1).map(f => f.evidenceId);
+  assert.deepEqual(assessRestaurantConditions(request, facts, now(), admitted).map(c => c.status), ["NOT_CHECKED", "MET"]);
+  const conflict = { ...first, evidenceId: "policy", claims: { violatedNegativeCriteria: ["smoking"] },
+    sourceFieldQuotes: [{ ...quote, quote: "Smoking is permitted." }] };
+  assert.equal(assessRestaurantConditions(request, [...facts, conflict], now())[0]!.status, "NOT_MET");
 });
 
 function now(): string { return "2026-09-24T09:00:00.000Z"; }

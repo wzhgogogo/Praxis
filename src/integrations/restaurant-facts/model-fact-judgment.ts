@@ -256,9 +256,10 @@ export class ModelRestaurantFactJudgment implements RestaurantFactJudgmentPort {
     const observedAt = this.now();
     const grouped = new Map<string, AcceptedJudgment[]>();
     for (const judgment of acceptedJudgments) {
-      // Keep the source mapping for each safety condition rather than borrowing
-      // a citation selected for an unrelated condition in the same range.
-      const key = judgment.kind === "SAFETY_UNKNOWN" ? JSON.stringify([judgment.scopeKey, judgment.criterion]) : judgment.scopeKey;
+      // Exclusions can share a service range without sharing their source quotations.
+      const key = judgment.kind === "SAFETY_UNKNOWN" ? JSON.stringify([judgment.scopeKey, judgment.criterion])
+        : hasNegativeHardCriterion ? JSON.stringify([judgment.scopeKey, [...new Set(judgment.evidenceIds)].sort()])
+        : judgment.scopeKey;
       grouped.set(key, [...(grouped.get(key) ?? []), judgment]);
     }
     const derived = [...grouped.values()].map((judgments) => {

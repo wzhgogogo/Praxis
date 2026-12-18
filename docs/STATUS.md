@@ -1,7 +1,7 @@
 # Praxis 当前状态
 
 - Status: Accepted
-- Last updated: 2026-12-17
+- Last updated: 2026-12-18
 - Phase 3e-4.1 的生产发布已归档。发布代码 `8cc21c3f9` 已合入 `main`，冻结源码为 `787c28078`。实际运行的 `KEENWAY_APP_SHA` 与上线时的 `origin/main` 见[生产发布归档](../.eval-artifacts/local/phase-3e-4-1-release-20261210/release.json)。
 - 阅读入口：[文档索引](INDEX.md) · [路线图](roadmap.md) · [用户流程](product/USER-FLOWS.md)
 
@@ -12,6 +12,8 @@
 工作区保留计划恢复、条件编辑、收藏、About 与相册、来源问答和取消读取。用户从卡片进入经服务端核验的来源，自行提交预约，返回后可选自报。[B1 合同](decisions/0049-source-bound-b1-booking-handoff.md)
 
 ## 验收证据
+
+**2026-12-17 评测口径（本地待审）。** [四维评价](skills/eval/SKILL.md#product-evaluation) 区分阶段预期价值与端到端实际交付，规划和指令遵循用于追查原因。本次只更新方法，自动评分器、既有门槛与历史成绩未变。首次检索决策的三组对照尚未运行。[文档核对](history/TEST-LOG.md#product-eval-method-20261217)
 
 ### Offline / Fixture / 录制回归
 
@@ -41,7 +43,8 @@ Phase 3e-4.1 已发布，验收冻结源码为 `787c28078`。默认测试 2,118/
 
 后续切片按以下顺序推进。
 
-1. [3e-5 · 真实用户语义与店规抽取](roadmap.md#phase-3e-5)。3e-5a Step 0–1 在冻结源码 `9f1c1c5c6` 通过八项离线门禁，本地待独立复核。旧真模型 Gold5 产品分 9/15，八题独立复算为四题已交付、四题受阻。v34 语义、事实 19 与端到端真模型效果待下一轮授权复验。之后依次做 3e-5b 证据与选店理由、3e-5c 外币与同桌规则。[收口验收](history/TEST-LOG.md#phase-3e-5a-closeout-20261217)
+1. [3e-5 · 真实用户语义与店规抽取](roadmap.md#phase-3e-5)。3e-5a Part 2 已修复推荐决策与排除项展示，语义 Prompt v35 和 G1 Prompt 5 仅完成离线合同检查。本轮 Step 2 待冻结验收。真模型复验留待 Step 3 另行授权。之后依次做 3e-5b 证据与选店理由、3e-5c 外币与同桌规则。[本轮记录](history/TEST-LOG.md#phase-3e-5a-part2-20261218)
+   - [上轮 Step 0–1](history/TEST-LOG.md#phase-3e-5a-closeout-20261217) 的源码 `9f1c1c5c6` 通过八项离线门禁。更早的真模型 Gold5 原产品分 9/15，八题独立复算四题交付。12 月 17 日[旧 Step 2 真模型复验](../.eval-artifacts/local/phase-3e-5a-step2-20261217/REPORT.md)用语义 v34、事实 19，Gold5 严格 0/15、原产品 11/15、复算 13/15，低于 14/15。八题字面断言 1/8，客观交付 6/8。
 2. [3e-6 · 连续日期](roadmap.md#phase-3e-6)。交付 `3e-dev-08` 与 `3e-dev-08-guard`。
 3. [3e-7 · 遗留提速与模型底座](roadmap.md#phase-3e-7)。继续处理多 HARD 查位漏斗、价格证据、缓存及模型路由。
 4. [3e-8 · 浏览器执行与校验](roadmap.md#phase-3e-8)。按两批推进，保留 Fixture 与 G2 验证。

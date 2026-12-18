@@ -97,6 +97,7 @@ const cases: Case[] = [
 
 const variants = cases.flatMap((row) => [
   {row, mode:"original"},
+  ...(row.id === "U117" ? [{ row, mode: "present-now" }] : []),
   ...(row.id==="U030" ? [{row,mode:"tonight-hours"},{row:{...row,expected:[]},mode:"tonight-no-hours"}] : []),
   ...(row.id==="793931cf" ? [{row:{...row,expected:[]},mode:"phone-only"},{row:{...row,expected:[]},mode:"wrong-slot-link"}] : []),
 ]);
@@ -105,6 +106,7 @@ for (const {row,mode} of variants) test("3e-5a fixed-source Runner " + row.id + 
   const modelPurposes: string[] = [];
   const searchRequests: Array<{ area: string; criteria: RestaurantCriterion[] }> = [];
   const requestsToGoogle: Array<{ area: string; path: string; body: Record<string, unknown> }> = [];
+  const optionalReads = new Set<string>();
   const everPresentable = new Set<string>();
   const providerCalls: Array<{ candidateId: string; party: number; date: string; time: string }> = [];
   const factualReads: string[] = [];
@@ -153,11 +155,15 @@ for (const {row,mode} of variants) test("3e-5a fixed-source Runner " + row.id + 
       const state = composition.runtime.snapshot(taskId).domainState;
       visibleDuringDecision.push(restaurantReadyCandidateIds(state, input.referenceTime));
       for (const id of actions.presentResults) everPresentable.add(owner.get(id)!.name);
+      for (const id of actions.investigateCandidateFacts) {
+        if (actions.presentResults.includes(id)) optionalReads.add(id);
+      }
       const ranked = context.candidates.filter(candidate => actions.presentResults.includes(candidate.id));
       if (row.id === "U037") ranked.sort((a, b) =>
         b.sourceCategories.flatMap(c => c.values).length - a.sourceCategories.flatMap(c => c.values).length);
       const selection = (row.id === "U024" ? ranked.at(-1) : ranked[0])?.id;
       body = !context.candidates.length && actions.search ? strictAction("SEARCH_RESTAURANTS")
+        : mode === "present-now" && selection ? strictAction("PRESENT_RESULTS", [selection])
         : actions.investigateCandidateFacts.length ? strictAction("INVESTIGATE_CANDIDATE_FACTS", actions.investigateCandidateFacts.slice(0, 1))
         : actions.checkAvailability.length ? strictAction("CHECK_AVAILABILITY", actions.checkAvailability.slice(0, 1))
         : selection ? strictAction("PRESENT_RESULTS", [selection])
@@ -289,6 +295,16 @@ for (const {row,mode} of variants) test("3e-5a fixed-source Runner " + row.id + 
     assert.equal(factualReads[0], "Shared Venue");
     assert.equal(final.intentDraft?.target?.visitPeriod, "November");
     assert.deepEqual(final.intentDraft?.area?.alternatives, row.alternatives);
+  }
+  if (row.id === "U117") {
+    assert.ok(optionalReads.has(ids[0]!), "the decision model must see both legal choices");
+    assert.deepEqual(factualReads, mode === "present-now" ? [] : ["Fukuoka Dining"]);
+  }
+  if (row.id === "793931cf" && mode === "original") {
+    const conditions = final.presentedResults!.conditionStates[ids[0]!]!;
+    const quote = row.providers.Akihabara![0]!.quote;
+    assert.deepEqual(conditions.map(c => [c.text, c.status, c.sources.map(q => q.quote)]),
+      [["ramen shops", "MET", [quote]], ["rice bowl restaurants", "MET", [quote]]]);
   }
   if (row.id === "U030" && mode.startsWith("tonight")) {
     assert.equal(final.intentDraft?.date,"2026-10-30");
