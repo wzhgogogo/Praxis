@@ -1,7 +1,7 @@
 # Praxis 当前状态
 
 - Status: Accepted
-- Last updated: 2026-12-18
+- Last updated: 2026-12-19
 - Phase 3e-4.1 的生产发布已归档。发布代码 `8cc21c3f9` 已合入 `main`，冻结源码为 `787c28078`。实际运行的 `KEENWAY_APP_SHA` 与上线时的 `origin/main` 见[生产发布归档](../.eval-artifacts/local/phase-3e-4-1-release-20261210/release.json)。
 - 阅读入口：[文档索引](INDEX.md) · [路线图](roadmap.md) · [用户流程](product/USER-FLOWS.md)
 
@@ -43,7 +43,7 @@ Phase 3e-4.1 已发布，验收冻结源码为 `787c28078`。默认测试 2,118/
 
 后续切片按以下顺序推进。
 
-1. [3e-5 · 真实用户语义与店规抽取](roadmap.md#phase-3e-5)。**5a 尚未通过，暂不进入正式 L1–L4。** 源码 `8d72f8eb3` 离线全过，定向真模型 Gold5 有限豁免 13/15、原整页 Q28 2/3。五题单轮实盘新宿出卡两张、上野一张，已核对当时库存。上野排除项未核实，银座有位未交付，东京未证实自由单点，GPS Geocoding 403。[本轮记录](history/TEST-LOG.md#phase-3e-5a-execution-20261218) · [上一轮 P1](history/TEST-LOG.md#phase-3e-5a-p1-targeted-live-20261218)。后续 5b 证据与选店理由、5c 外币与同桌规则。
+1. [3e-5 · 真实用户语义与店规抽取](roadmap.md#phase-3e-5)。**5a 尚未通过，暂不进入正式 L1–L4。** 本地源码 `a3a01b45d` 离线全过，定向真模型固定题严格 1/2。单轮实盘前四题从 3 张增至 5 张，总耗时降 27.1%，已报输入增 36.1%。上野、银座各尝试 46 次，东京烧鸟无卡。GPS 改查明天中午，另交付 555 米处一家韩餐。六张卡均独立核对当时库存，银座过敏仍须订前确认。未见 S0。[本轮记录](history/TEST-LOG.md#phase-3e-5a-close-20261219) · [上轮记录](history/TEST-LOG.md#phase-3e-5a-execution-20261218)。后续 5b 证据与选店理由、5c 外币与同桌规则。
    - [Part 2 离线 Step 2](history/TEST-LOG.md#phase-3e-5a-part2-20261218) 源码 `e976ddc33` 通过八项。随后 [Step 3 固定材料真模型](../.eval-artifacts/local/phase-3e-5a-step3-20261218/INDEX.md) Gold5 严格 0/15、原产品 11/15、有限豁免 12/15，未达 14/15。保留原评分，继续诊断。
    - [上轮 Step 0–1](history/TEST-LOG.md#phase-3e-5a-closeout-20261217) 的源码 `9f1c1c5c6` 通过八项离线门禁。更早的真模型 Gold5 原产品分 9/15，八题独立复算四题交付。12 月 17 日[旧 Step 2 真模型复验](../.eval-artifacts/local/phase-3e-5a-step2-20261217/REPORT.md)用语义 v34、事实 19，Gold5 严格 0/15、原产品 11/15、复算 13/15，低于 14/15。八题字面断言 1/8，客观交付 6/8。
 2. [3e-6 · 连续日期](roadmap.md#phase-3e-6)。交付 `3e-dev-08` 与 `3e-dev-08-guard`。
