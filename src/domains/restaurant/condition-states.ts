@@ -113,7 +113,7 @@ export function assessRestaurantConditions(intent: Pick<RestaurantSearchIntent, 
     ].filter(q => q.sourceUrl === fact.sourceUrl && q.quote.trim()).map(q => ({ ...q, evidenceId: fact.evidenceId })));
     // The cited merchant statement can rule out an exclusion in different words.
     // Category uncertainty and the absence of a conflict are never confirmation.
-    if (criterion.polarity === "NEGATIVE" && !contradicted.length && !safety.length) {
+    if (criterion.polarity === "NEGATIVE" && negative.length && !contradicted.length && !safety.length) {
       const sources = fieldQuotes.filter(q => q.sourceUrl && ["SOURCE_TEXT", "CATEGORY", "COURSE_TITLE", "COURSE_DESCRIPTION"].includes(q.field)
         && (!q.meal || q.meal === "UNSPECIFIED" || q.meal === meal));
       if (!sources.length) return base;
