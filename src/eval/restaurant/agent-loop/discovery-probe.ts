@@ -8,7 +8,7 @@ import type { BrowserExecutionDiagnostic } from "../../../infrastructure/browser
 import { createLiveReadAssembly, type LiveReadAssemblyConfig, type LiveReadTransports } from "../../../integrations/restaurant-search/live-read-assembly.js";
 import { restaurantDiscoveryPacks, type DiscoverySourcePack } from "../../../integrations/restaurant-search/source-packs.js";
 
-type Location = NonNullable<RestaurantSearchContinuation["locationContext"]>;
+type Location = Extract<RestaurantSearchContinuation["locationContext"], {radiusMeters:number}>;
 export interface DiscoveryProbeInput {
   caseId: string;
   role: "TARGET" | "CONTROL";

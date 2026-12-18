@@ -9,6 +9,7 @@ import type {
   RestaurantReceptionMode,
   RestaurantServiceScope,
   RestaurantSearchIntent,
+  RestaurantDiscoveryLocation,
 } from "./contracts.js";
 import { availabilityFreshnessWindow, isDisplayFresh } from "./availability-freshness.js";
 
@@ -75,7 +76,7 @@ export interface GoogleDiscoveryGroundingInput {
   requestFingerprint: string;
   observedAt: string;
   areaQuery: string;
-  evaluationLocation?: {
+  evaluationLocation?: Extract<RestaurantDiscoveryLocation, {areaMatchBasis:"ADMINISTRATIVE_AREA"}> | {
     latitude: number;
     longitude: number;
     radiusMeters: number;
@@ -418,19 +419,29 @@ export function groundGoogleDiscovery(
   if (!observation.displayName?.trim()) return { accepted: false, reasonCode: "GOOGLE_NAME_MISSING" };
   if (!observation.formattedAddress?.trim()) return { accepted: false, reasonCode: "GOOGLE_ADDRESS_MISSING" };
   if (!usableRestaurant(observation,input)) return { accepted: false, reasonCode: "GOOGLE_PLACE_TYPE_UNUSABLE" };
-  const areaComponent = matchingAddressComponent(observation, input.areaQuery);
+  const location = input.evaluationLocation;
+  const administrative = location?.areaMatchBasis === "ADMINISTRATIVE_AREA" ? location : undefined;
+  const areaComponent = administrative
+    ? observation.addressComponents?.find(c => c.types.includes(administrative.level)
+        && normalized(c.longText) === normalized(administrative.label))
+    : matchingAddressComponent(observation, input.areaQuery);
+  if (administrative && (!areaComponent || !observation.addressComponents?.some(c =>
+    c.types.includes("administrative_area_level_1") && normalized(c.longText) === normalized(administrative.region)))) {
+    return { accepted: false, reasonCode: "DISCOVERY_SOURCE_LOCATION_UNGROUNDED" };
+  }
   const geo = googleDiscoveryGeoDiagnostics(observation, input);
   const rawDistanceMeters = geo.distanceMeters;
-  const locationMatch = rawDistanceMeters !== undefined && input.evaluationLocation !== undefined && rawDistanceMeters <= input.evaluationLocation.radiusMeters;
+  const locationMatch = rawDistanceMeters !== undefined && location !== undefined && location.areaMatchBasis !== "ADMINISTRATIVE_AREA" && rawDistanceMeters <= location.radiusMeters;
   const distanceMeters = rawDistanceMeters === undefined ? undefined : Math.round(rawDistanceMeters);
   const areaMatch = areaComponent !== undefined || locationMatch;
   // A coordinate-backed nearby request is an explicit hard geographic bound.
   // Address text may remain useful evidence, but cannot bypass a missing or
   // out-of-radius source coordinate.
+  if (administrative && !geo.sourceCoordinates) return { accepted: false, reasonCode: "DISCOVERY_SOURCE_LOCATION_UNGROUNDED" };
   if (input.evaluationLocation && !geo.sourceCoordinates) {
     return { accepted: false, reasonCode: "GOOGLE_LOCATION_REQUIRED_FOR_RADIUS" };
   }
-  if (input.evaluationLocation && !locationMatch) {
+  if (location && !administrative && !locationMatch) {
     return { accepted: false, reasonCode: "GOOGLE_OUTSIDE_REQUESTED_RADIUS" };
   }
   const candidateId = stableCandidateId(observation.placeId);

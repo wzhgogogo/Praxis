@@ -39,8 +39,10 @@ export const LIVE_READ_DEBUG_INVESTIGATION_BUDGET = {
 
 /** Shared retrieval planning and native venue search retain their existing window. */
 export const NATIVE_DISCOVERY_SOURCE_MS = 60_000;
-export const NATIVE_DIRECTORY_LISTING_MS = 25_000;
-export const NATIVE_DIRECTORY_SOURCE_MS = 50_000;
+export const NATIVE_DIRECTORY_LISTING_MS = 45_000;
+export const NATIVE_DIRECTORY_SOURCE_MS = 70_000;
+/** The first list, including a cold start, cannot consume the detail window. */
+export const NATIVE_DIRECTORY_DETAIL_RESERVE_MS = 10_000;
 
 /** Overrides are explicit run/test configuration, never a second default. */
 export type LiveReadInvestigationBudget = { [Key in keyof typeof LIVE_READ_DEBUG_INVESTIGATION_BUDGET]: number };

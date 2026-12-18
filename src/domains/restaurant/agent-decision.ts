@@ -12,13 +12,14 @@ import {
   RESTAURANT_AGENT_ACTION_SCHEMA,
   RESTAURANT_AGENT_ACTION_STRICT_WIRE_JSON_SCHEMA,
   type RestaurantAgentAction,
+  STRICT_ACTION_NAME_ERROR,
   normalizeRestaurantAgentActionStrictWire,
   validateRestaurantAgentAction,
 } from "./agent-action.js";
 import type { RestaurantAgentCapability } from "./restaurant-capabilities.js";
 
 export const RESTAURANT_AGENT_DECISION_PURPOSE = "restaurant_agent_decide" as const;
-export const RESTAURANT_AGENT_DECISION_PROMPT_VERSION = "35" as const;
+export const RESTAURANT_AGENT_DECISION_PROMPT_VERSION = "36" as const;
 export const RESTAURANT_AGENT_ACTION_FIELDS_INSTRUCTION = "Every field unrelated to the selected action MUST be empty. CHECK_AVAILABILITY and INVESTIGATE_CANDIDATE_FACTS use candidateIds only: retrievalHint, question, candidateId and offerId must be empty strings, relatedFields must be an empty array. Put explanations only in decisionSummary; never copy a search hint into another action.";
 export const RESTAURANT_AGENT_AVAILABILITY_PATH_INSTRUCTION = "candidateStates[id].availabilityPath is a source-derived advisory fact. DIRECT_SOURCE_PAGE can be opened for availability without name search and is usually faster and more reliable; NAME_RESOLUTION requires confirming the same outlet through source name search; NONE has no currently supported path. Among legal in-radius candidates consistent with the requested HARD conditions, prefer DIRECT_SOURCE_PAGE for availability. Missing HARD facts may be investigated on those candidates; identity, all HARD conditions and exact-request inventory still require their own evidence. Do not infer eligibility or a successful result from this hint.";
 export const RESTAURANT_AGENT_SOURCE_CATEGORY_INSTRUCTION = "Candidate sourceCategories are source-attributed observations, not verified HARD facts or eligibility. Among currently legal candidates, prioritize those whose observed categories agree with the HARD request; leave obvious category conflicts with HARD exclusions until last. Category observations never authorize excluding or accepting a candidate, changing constraints, or claiming a result.";
@@ -110,7 +111,7 @@ function toAttempt(response: ModelResponse): RestaurantAgentModelAttempt {
 }
 
 export function buildRestaurantAgentDecisionSystemPrompt(): string {
-  return `You are the single Restaurant Agent deciding one next business action.
+  return `You are the single Restaurant Agent deciding one next business action. Use "type" for the action name, never "action".
 
 When context.pageQuestion is present, the user has explicitly selected an already displayed outlet and asked a follow-up. Only ANSWER_PAGE_QUESTION is legal. This action takes NO business fields: do not supply question, candidateId(s), URL, run, or conditions. Code binds the original user question, outlet, pages and run. It returns a short answer with verified literal citations, NOT_STATED, or UNVERIFIED; it never changes HARD eligibility or availability. Do not turn the question into a search or a condition edit.
 
@@ -220,7 +221,8 @@ export class RestaurantAgentDecision implements RestaurantAgentDecisionPort {
       }
       const wire = normalizeRestaurantAgentActionStrictWire(parsed);
       if (!wire.valid) {
-        if (attempt === 0 && wire.errors.length > 0 && wire.errors.every((error) => error.includes("contains non-placeholder fields:"))) {
+        if (attempt === 0 && wire.errors.length > 0 && wire.errors.every((error) => error.includes("contains non-placeholder fields:")
+          || error === STRICT_ACTION_NAME_ERROR)) {
           correction = `The prior action was rejected before execution: ${wire.errors.join("; ")}. `
             + "Regenerate one complete strict action object. Keep only fields for the selected action meaningful; "
             + "set every other wire field to an empty string or empty array. Do not change the user's conditions or bypass legalActions.";

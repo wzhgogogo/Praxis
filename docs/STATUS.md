@@ -43,7 +43,8 @@ Phase 3e-4.1 已发布，验收冻结源码为 `787c28078`。默认测试 2,118/
 
 后续切片按以下顺序推进。
 
-1. [3e-5 · 真实用户语义与店规抽取](roadmap.md#phase-3e-5)。3e-5a Part 2 已修复推荐决策与排除项展示，语义 Prompt v36 和 G1 Prompt 5 仅完成离线合同检查。本轮 Step 2 在源码 `e976ddc33` 通过八项离线门禁，待独立复核。真模型复验留待 Step 3 另行授权。之后依次做 3e-5b 证据与选店理由、3e-5c 外币与同桌规则。[本轮记录](history/TEST-LOG.md#phase-3e-5a-part2-20261218)
+1. [3e-5 · 真实用户语义与店规抽取](roadmap.md#phase-3e-5)。5a 修复轮正在本地验证地区操作、城市范围、主 Agent 动作和单点判断。后续先做固定材料复验，再做五题单轮诊断及 L1–L4，均待另行授权。之后依次做 3e-5b 证据与选店理由、3e-5c 外币与同桌规则。[开发记录](history/DEVLOG.md#phase-3e-5a-repair-20261218)
+   - [Part 2 离线 Step 2](history/TEST-LOG.md#phase-3e-5a-part2-20261218) 源码 `e976ddc33` 通过八项。随后 [Step 3 固定材料真模型](../.eval-artifacts/local/phase-3e-5a-step3-20261218/INDEX.md) Gold5 严格 0/15、原产品 11/15、有限豁免 12/15，未达 14/15。保留原评分，继续诊断。
    - [上轮 Step 0–1](history/TEST-LOG.md#phase-3e-5a-closeout-20261217) 的源码 `9f1c1c5c6` 通过八项离线门禁。更早的真模型 Gold5 原产品分 9/15，八题独立复算四题交付。12 月 17 日[旧 Step 2 真模型复验](../.eval-artifacts/local/phase-3e-5a-step2-20261217/REPORT.md)用语义 v34、事实 19，Gold5 严格 0/15、原产品 11/15、复算 13/15，低于 14/15。八题字面断言 1/8，客观交付 6/8。
 2. [3e-6 · 连续日期](roadmap.md#phase-3e-6)。交付 `3e-dev-08` 与 `3e-dev-08-guard`。
 3. [3e-7 · 遗留提速与模型底座](roadmap.md#phase-3e-7)。继续处理多 HARD 查位漏斗、价格证据、缓存及模型路由。

@@ -1,8 +1,8 @@
 # Integration Capability Matrix
 
 - Status: Accepted
-- Document revision: 2.0
-- Last updated: 2026-12-08
+- Document revision: 2.1
+- Last updated: 2026-12-18
 - Source of truth for: 现役平台能力、用途和边界
 - Related ADRs: [ADR-0046](../decisions/0046-observed-actions-and-source-quoted-answers.md) · [ADR-0048](../decisions/0048-tabelog-calendar-response-evidence.md) · [ADR-0049](../decisions/0049-source-bound-b1-booking-handoff.md) · [ADR-0051](../decisions/0051-observed-actions-and-get-form-provenance.md)
 - Related documents: [Restaurant Domain](../domains/RESTAURANT-BOOKING.md) · [部署](../architecture/CLOUDFLARE-DEPLOYMENT.md) · [内测账号](../architecture/PILOT-ACCOUNTS.md)
@@ -42,7 +42,8 @@
 
 ### Tabelog
 
-- 原生英文目录发现的首轮列表交互最多 25 秒，从会话建立并完成首页启动后计时，也受目录总预算 50 秒约束。超时保留已准入门店。
+- 原生英文目录发现从完成首页启动后给首轮列表交互最多 45 秒。启动和首轮列表合计限 60 秒，目录累计限 70 秒，预留 10 秒核验详情。超时保留已准入门店。
+- 地区联想沿用产品公开只读防护与可见控件。命名地区以列表当前地区为先，缺少该字段时核对结果标题或地区标识。输入值、菜单、单店名称无法证明地区。菜系、模型确认、详情坐标与门店身份分别核验。
 - 英文公开目录覆盖日本 47 个都道府县。现有地区、公开列表及门店 GET 查询规则按路径和字段匹配。预约命名空间只接受逐条审核的只读日历请求。[ADR-0058](../decisions/0058-japan-restaurant-scope-boundary.md)
 - 公开目录或来源给出的同店详情支持发现与事实读取。私有 class 只可提示导航。日期级状态和时段库存必须来自与店、日期、人数匹配的已审核响应。[ADR-0048](../decisions/0048-tabelog-calendar-response-evidence.md)
 - 自动化浏览禁止进入预约性质的 `/reserve` 与提交、登录、支付及管理工作流。公开只读日历/库存端点由 [Tabelog 网络合同](../../src/integrations/tabelog/tabelog-public-query.ts) 指定。
@@ -62,7 +63,7 @@
 - Cloud 采用 Worker 和单协调容器。Browser Run 连接远端 CDP，生产配置和公开入口探针见 [Cloudflare 部署](../architecture/CLOUDFLARE-DEPLOYMENT.md)。本地 Chromium、远端会话均须有界关闭、隔离用户和读任务。
 - Tabelog 与 TableCheck 各有默认两个同时活跃读取的上限。来源主文档或已准入只读请求的 429 触发各自的进程级冷却，队列中的读取按预算和信号有界退出。来源响应归属的判定独立于准入许可。
 - 冷却接受秒值或 HTTP 日期形式的 `Retry-After`。查位最多一次有界重试，冷却超过 5 秒时本次不等待重试，保留完整上游冷却。已有可信子结果与未查来源分别保存。细节见 [来源限流源码](../../src/infrastructure/browser/source-rate-limit.ts)。
-- 原生发现按实际提供方归因。Tabelog 首次定位列表最多 25 秒，列表与门店身份核验累计最多 40 秒。TableCheck 原生发现及共享检索词规划沿用 60 秒预算。连续两次身份核验无进展提前收尾，保留限时内已核实的门店，未检查入口维持未知。
+- 原生发现按实际提供方归因。Tabelog 采用上述目录预算。TableCheck 原生发现及共享检索词规划沿用 60 秒预算。连续两次身份核验无进展提前收尾，保留限时内已核实的门店，未检查入口维持未知。
 - 账号和平台配额与来源冷却各自判定。取消或进程重启释放在途槽位。发码预算、验证码、Google 邮箱证明和态势日志由 [Pilot 账号运维](../architecture/PILOT-ACCOUNTS.md) 管理。
 
 ## 照片、身份与观测边界

@@ -321,6 +321,19 @@ export interface LocationAddressObservation {
   reasonCode?: string;
 }
 
+/** Administrative discovery verifies the source address, never a representative-point radius. */
+export type RestaurantDiscoveryLocation = {
+  latitude: number;
+  longitude: number;
+  label: string;
+  queryLabel?: string;
+  addressComponents?: Array<{ longText: string; shortText?: string; types: string[] }>;
+  addressObservation?: LocationAddressObservation;
+} & (
+  | { areaMatchBasis: "TASK_LOCATION_RADIUS" | "EVALUATION_LOCATION_RADIUS" | "NAMED_PLACE_RADIUS"; radiusMeters: number }
+  | { areaMatchBasis: "ADMINISTRATIVE_AREA"; radiusMeters?: never; level: "locality" | "administrative_area_level_1"; region: string }
+);
+
 export interface RestaurantDiscoveryPlan {
   textRetrieval?: import("./discovery-retrieval.js").DiscoveryRetrievalSelection;
   /** A planned source batch read early for region evidence, consumed once at its original cursor. */
@@ -331,15 +344,7 @@ export interface RestaurantDiscoveryPlan {
       category: string;
       keyword?: string;
       positiveCriteria: import("./discovery-retrieval.js").PositiveDiscoveryCriterion[];
-      location: {
-        latitude: number;
-        longitude: number;
-        radiusMeters: number;
-        label: string;
-        areaMatchBasis: "TASK_LOCATION_RADIUS" | "EVALUATION_LOCATION_RADIUS" | "NAMED_PLACE_RADIUS";
-      addressComponents?: Array<{ longText: string; shortText?: string; types: string[] }>;
-      addressObservation?: LocationAddressObservation;
-      };
+      location: RestaurantDiscoveryLocation;
     };
   }>;
   cursor: number;
@@ -371,17 +376,7 @@ export interface RestaurantSearchContinuation {
   /** A partial initial read keeps its accepted first page and records this failure. */
   lastFailureCode?: RestaurantFailureCode;
   /** Source-observed coordinate context must survive an opaque provider page cursor. */
-  locationContext?: {
-    latitude: number;
-    longitude: number;
-    radiusMeters: number;
-    label: string;
-    /** Literal place query bound to the source's named-location resolution. */
-    queryLabel?: string;
-    areaMatchBasis: "TASK_LOCATION_RADIUS" | "EVALUATION_LOCATION_RADIUS" | "NAMED_PLACE_RADIUS";
-      addressComponents?: Array<{ longText: string; shortText?: string; types: string[] }>;
-      addressObservation?: LocationAddressObservation;
-  };
+  locationContext?: RestaurantDiscoveryLocation;
   /**
    * The source request identity paired with an opaque page token.  A later
    * retrieval hint may start a fresh search, but it may never change the
@@ -578,7 +573,7 @@ export interface RestaurantReadExecutionMetadata {
     exactRadiusGate: "ENFORCED" | "NOT_APPLICABLE";
     center?: { latitude: number; longitude: number };
     radiusMeters?: number;
-    areaMatchBasis?: "TASK_LOCATION_RADIUS" | "EVALUATION_LOCATION_RADIUS" | "NAMED_PLACE_RADIUS";
+    areaMatchBasis?: RestaurantDiscoveryLocation["areaMatchBasis"];
     candidates: Array<{
       sourcePlaceId?: string;
       sourceCoordinates?: { latitude: number; longitude: number };

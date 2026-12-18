@@ -761,3 +761,60 @@ test("3e-dev-09 a resolved named area with an overseas address cannot seed disco
   await assert.rejects(resolve("Seoul",undefined,37.56,126.97),{code:"GOOGLE_LOCATION_UNRESOLVED"});
   assert.equal((await resolve("Sapporo","\u5317\u6d77\u9053\u672d\u5e4c\u5e02",43.0687,141.3508)).location?.label,"Sapporo");
 });
+
+test("bare administrative searches require same-level address evidence beyond the center, even on later pages", async () => {
+  for (const name of ["Tokyo", "Kyoto", "Osaka"]) {
+    const calls: Array<{textQuery:string;locationRestriction?:unknown;pageToken?:string}> = [];
+    const center = { latitude: 35.01, longitude: 135.76 };
+    const component = (longText:string, type:string) => ({longText,types:[type,"political"]});
+    const parts = (city:string, region:string) => [component(city,"locality"),component(region,"administrative_area_level_1"),component("Japan","country")];
+    const place = { id:"region",displayName:{text:name},formattedAddress:name+", Japan",location:center,
+      types:[name==="Tokyo"?"administrative_area_level_1":"locality"],
+      addressComponents:parts(name,name).slice(name==="Tokyo"?1:0) };
+    const candidate = (id:string, city:string, region:string, delta:number) => ({
+      id, displayName:{text:name+" "+id}, formattedAddress:city+", "+region+", Japan",
+      addressComponents:parts(city,region),location:{...center,latitude:center.latitude+delta},types:["restaurant"] });
+    const client = new GooglePlacesClient({apiKey:"fixture",fetchImplementation:async (url,init)=>{
+      assert.match(String(url),/searchText/);
+      const body=JSON.parse(String(init!.body));calls.push(body);
+      return new Response(JSON.stringify(calls.length===1 ? {places:[place]} : body.pageToken
+        ? {places:[candidate("foreign",name,"Outside",0)]}
+        : {places:[candidate("far",name==="Tokyo"?"Ward":name,name,0.04),
+          candidate("other","Other",name==="Tokyo"?"Outside":name,0)],nextPageToken:"p2"}));
+    }});
+    const result=await new GooglePlacesRestaurantSearch(client).search({
+      intent:{timezone:"Asia/Tokyo",area:{query:name},target:{goal:"RECOMMENDATION",query:"dinner"},criteria:[]},
+      discoveryRetrieval:{accepted:true,reason:"fixture",...(name==="Tokyo"?{}:{keyword:"ramen"})},
+    },new AbortController().signal);
+    assert.deepEqual(calls.map(c=>c.textQuery),[name,...Array(2).fill((name==="Tokyo"?"restaurant":"ramen")+" "+name)]);
+    assert.ok(calls.every(c=>!c.locationRestriction));
+    assert.equal(result.metadata.googleGeoDiagnostics?.exactRadiusGate,"NOT_APPLICABLE");
+    assert.equal(result.continuation?.locationContext?.areaMatchBasis,"ADMINISTRATIVE_AREA");
+    assert.deepEqual(result.candidates.map(c=>c.restaurant.sourceIds.googlePlaces),["far"]);
+    const evidence=result.evidence.find(e=>e.kind==="DISCOVERY"&&e.candidateId);
+    assert.equal(evidence?.claims.areaMatchBasis,"GOOGLE_ADDRESS_COMPONENT");
+    assert.equal(evidence?.claims.areaMatch,true);
+  }
+});
+
+test("district resolved as a wider locality, a station and explicit distances retain circular admission", async () => {
+  for(const [query,label,type,radius] of [
+    ["Shinjuku","Shinjuku City","locality",undefined],["Kyoto","Kyoto","locality",500],
+    ["near Kyoto","Kyoto","locality",undefined],["Kyoto Station","Kyoto Station","train_station",undefined],
+  ] as const){
+    const point={latitude:35.01,longitude:135.76};
+    const addressComponents=[{longText:label,types:["locality"]},{longText:"Tokyo",types:["administrative_area_level_1"]}];
+    let calls=0;
+    const client=new GooglePlacesClient({apiKey:"fixture",fetchImplementation:async(url,init)=>{
+      calls++;
+      if(calls===2) assert.equal(JSON.parse(String(init!.body)).locationRestriction.circle.radius,radius??1000);
+      return new Response(JSON.stringify({places:[{id:"place-"+calls,displayName:{text:label},formattedAddress:"Tokyo, Japan",addressComponents,
+        types:[calls===1?type:"restaurant"],location:calls===1?point:{...point,latitude:35.03}}]}));
+    }});
+    const result=await new GooglePlacesRestaurantSearch(client).search({intent:{timezone:"Asia/Tokyo",target:{goal:"RECOMMENDATION",query:"dinner"},
+      area:{query,...(radius?{radiusMeters:radius}:{})},criteria:[]},discoveryRetrieval:{accepted:true,reason:"fixture"}},new AbortController().signal);
+    assert.equal(calls,2);
+    assert.equal(result.continuation?.locationContext?.areaMatchBasis,"NAMED_PLACE_RADIUS");
+    assert.equal(result.candidates.length,0);
+  }
+});

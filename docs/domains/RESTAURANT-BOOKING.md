@@ -1,8 +1,8 @@
 # Restaurant Booking Domain
 
 - Status: Accepted
-- Document revision: 4.0
-- Last updated: 2026-12-02
+- Document revision: 4.1
+- Last updated: 2026-12-18
 - Source of truth for: 餐厅读取、候选资格、预约准备与安全边界
 - Related ADRs: [ADR 索引](../decisions/README.md) · [ADR-0044](../decisions/0044-recommendation-availability-boundary.md) · [ADR-0049](../decisions/0049-source-bound-b1-booking-handoff.md)
 - Related documents: [MVP PRD](../product/MVP-PRD.md) · [User Flows](../product/USER-FLOWS.md) · [Capability Matrix](../integrations/CAPABILITY-MATRIX.md)
@@ -15,6 +15,8 @@
 - `RECOMMENDATION` 完成当前要求下的合格推荐，证据不足可追查事实。明确订位或空位措辞，或具备 ADR 规定明确到访时段的请求，进入 `AVAILABILITY`。后者需实际同店库存证据。缺必要日期、时段、人数或地点时依合同澄清。具名店的地点例外、来源身份和用户选择不能扩展到模糊同名分店。 [ADR-0044](../decisions/0044-recommendation-availability-boundary.md) · [请求合同](../../src/domains/restaurant/contracts.ts)
 - `HARD` 是资格条件。 `SOFT` 与 `UNSPECIFIED` 可影响排序，保持原比较方向、限制数值与限定词。不得扩大、丢弃或把普通偏好解释为用户已放弃的硬要求。 [ADR-0029](../decisions/0029-criterion-strength-and-nonblocking-preferences.md)
 - 正向非价格 HARD 可由当前请求内已确认同店的商户菜单、官网或来源介绍中的原文，或受认可的来源类别支持。可接受的角色取自代码有权使用的字段或可观察结构。模型的正向判断须依赖仍有效的原始证据。不用用户评论、模型自评、附近其他分店和无来源价格推断充当证据。负向与价格条件保留自己的准入规则。 [条件证据](../../src/domains/restaurant/condition-states.ts) · [当前来源准入](../../src/domains/restaurant/read-grounding.ts)
+
+- 用户只给城市、没有坐标或指定距离且未指定分店时，只有地名和来源行政名称、层级一致且能确认所属都道府县，才按行政区检索。后续列表和详情同样要求同店坐标和对应层级的结构化地址，代表点距离及地图视窗都不能证明归属。商圈、车站、附近、定位和明确距离继续按半径核验。
 
 ## 东京时间、调查预算与交付
 

@@ -16,6 +16,13 @@ for(const mode of ["LINK","SCRIPT","NONE","AMBIGUOUS","OUTSIDE","MERCHANT_ONLY"]
     const navigated=f.actions.flatMap(a=>a.operation==="navigate"?[a.args[0]]:a.operation==="openLink"?[a.args[1]]:[]);
     assert.ok(navigated.includes(f.home),"Search home must be an observed entrance");
     assert.ok(!navigated.some(url=>typeof url==="string"&&/1399999[89]|aichi|R88888/.test(url)),"Merchant suggestions and the foreign namesake never selected");
+    if(mode==="SCRIPT"){
+      assert.deepEqual([...f.suggestionReads],["ADMITTED"]);
+      const decisions=f.models.filter(m=>m.purpose==="browser_read_decide").map(m=>JSON.parse(m.messages.find(x=>x.role==="user")!.content));
+      assert.ok(decisions.some(d=>d.observation.targets.some((t:{label:string;controlGroupLabel:string})=>
+        t.label==="Akabane Sta. (Tokyo)" && t.controlGroupLabel==="Locations")));
+      assert.ok(f.actions.filter(a=>a.operation==="click").length>=2,"selected suggestion then submitted the observed form");
+    }
     if(mode==="LINK"||mode==="SCRIPT"){
       assert.equal(read.candidates.length,5,"Exact Tokyo station choice must reach in-radius source results");
       assert.ok(read.candidates.every(c=>c.restaurant.sourceIds.tabelog?.includes("A1323/A132305")));
@@ -35,4 +42,14 @@ for(const mode of ["HOME_CARDS","INERT_SUBMIT"] as const)test(`native discovery 
  const f=await locationSuggestionAssembly(mode);
  try{const read=await f.search();assert.equal(read.candidates.length,0,"Typed suggestion/footer name and homepage cards are not submitted search results");assert.ok(f.actions.some(action=>action.operation==='fill'));}
  finally{await f.close();}
+});
+
+test("the extra restricted policy blocks the same suggestion before the model can select it", async () => {
+  const f=await locationSuggestionAssembly("SCRIPT",true);
+  try{
+    const read=await f.search();
+    assert.deepEqual([...f.suggestionReads],["BLOCKED"]);
+    assert.equal(read.candidates.length,0);
+    assert.ok(!f.models.some(m=>m.messages.some(msg=>msg.role==="user"&&msg.content.includes("Akabane Sta. (Tokyo)"))));
+  }finally{await f.close();}
 });

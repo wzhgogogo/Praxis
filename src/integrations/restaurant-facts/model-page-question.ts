@@ -172,7 +172,7 @@ export class ModelRestaurantPageQuestion {
               } } },
           },
         } },
-        timeoutMs: 8_000, fallback: "FAIL_CLOSED", maxOutputTokens: 4_096, temperature: 0, thinking: "disabled",
+        timeoutMs: 15_000, fallback: "FAIL_CLOSED", maxOutputTokens: 4_096, temperature: 0, thinking: "disabled",
       });
       modelUsage = { calls: 1, ...(response.usage ? { usage: response.usage } : {}) };
       signal.throwIfAborted();

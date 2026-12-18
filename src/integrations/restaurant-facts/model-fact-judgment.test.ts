@@ -261,8 +261,10 @@ test("a locality-cuisine UNKNOWN remains unverified while receiving authoritativ
     evidence: [{ ...sourceEvidence[0]!, claims: { restaurantTypeFacts: ["Tokyo regional cuisine restaurant"] } }],
   });
   assert.deepEqual(result.evidence, []);
-  assert.equal(calls[0]?.promptVersion, "19");
+  assert.equal(calls[0]?.promptVersion, "20");
   assert.match(calls[0]!.messages[0]!.content, /makes safety UNKNOWN, even with an accommodation claim/);
+  assert.equal(calls[0]!.timeoutMs, 15_000);
+  assert.match(calls[0]!.messages[0]!.content, /NEGATIVE mandatory course, a required set menu is CONFLICT, never SUPPORTED/);
   assert.match(calls[0]!.messages[0]!.content, /even if optional set courses are also offered/);
   assert.match(calls[0]?.messages[0]?.content ?? "", /direct textual entailment/i);
   assert.match(calls[0]?.messages[0]?.content ?? "", /destination's native culinary context/i);

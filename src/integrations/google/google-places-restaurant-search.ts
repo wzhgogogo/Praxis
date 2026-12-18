@@ -356,7 +356,7 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
   async resolveNamedNearbyLocation(
     request: RestaurantSearchRequest,
     signal: AbortSignal,
-  ): Promise<{ location?: { latitude: number; longitude: number; radiusMeters: number; label: string; queryLabel: string; areaMatchBasis: "NAMED_PLACE_RADIUS"; addressComponents?: Array<{ longText: string; shortText?: string; types: string[] }> }; evidence?: import("../../domains/restaurant/contracts.js").RestaurantReadEvidence; publicLocationObservation?: PublicNamedLocationObservation }> {
+  ): Promise<{ location?: RestaurantSearchContinuation["locationContext"]; evidence?: import("../../domains/restaurant/contracts.js").RestaurantReadEvidence; publicLocationObservation?: PublicNamedLocationObservation }> {
     if(!request.intent.area)return {};
     const query = namedNearbyQuery(request.intent.area.query);
     if (!query) return {};
@@ -415,10 +415,21 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
       throw namedLocationResolutionError("GOOGLE_LOCATION_UNRESOLVED", "Google did not confirm the requested place is in Japan", places);
     }
     const observedAt = this.now();
-    const radiusMeters = request.intent.area.radiusMeters ?? NAMED_PLACE_NEARBY_RADIUS_METERS;
-    const requestFingerprint = createHash("sha256").update(JSON.stringify({ namedLocation: query, placeId, radiusMeters })).digest("hex");
+    // Bare, exact administrative names only. A broader resolved label (e.g. a ward
+    // suffix added by the provider) does not expand a district or nearby request.
+    const components = address.addressComponents;
+    const region = components?.find(c => c.types.includes("administrative_area_level_1"))?.longText;
+    const level: "locality" | "administrative_area_level_1" = address.types?.includes("locality") ? "locality" : "administrative_area_level_1";
+    const bareName = request.intent.area.query.trim().toLowerCase() === label.toLowerCase();
+    const boundary = region && bareName && !request.intent.area.radiusMeters && !request.intent.area.coordinates
+      && request.intent.target?.selectionScope !== "SPECIFIC_OUTLET" && address.types?.includes(level)
+      && components?.some(c => c.types.includes(level) && c.longText === label)
+      ? { areaMatchBasis: "ADMINISTRATIVE_AREA", level, region } as const
+      : { areaMatchBasis: "NAMED_PLACE_RADIUS" as const, radiusMeters: request.intent.area.radiusMeters ?? NAMED_PLACE_NEARBY_RADIUS_METERS };
+    const requestFingerprint = createHash("sha256").update(JSON.stringify({ namedLocation: query, placeId, ...boundary })).digest("hex");
     return {
-      location: { latitude: resolved.latitude!, longitude: resolved.longitude!, radiusMeters, label, queryLabel:query, areaMatchBasis: "NAMED_PLACE_RADIUS", ...(addressComponents(place) ? { addressComponents: addressComponents(place)! } : {}) },
+      location: { latitude: resolved.latitude!, longitude: resolved.longitude!, label, queryLabel:query, ...boundary,
+        ...(components ? { addressComponents: components } : {}) },
       ...(publicNamedLocationObservations([place])[0] ? { publicLocationObservation: publicNamedLocationObservations([place])[0]! } : {}),
       evidence: {
         evidenceId: createHash("sha256").update(JSON.stringify({ namedLocation: placeId, observedAt, requestFingerprint })).digest("hex"),
@@ -435,7 +446,7 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
           resolvedPlaceId: placeId,
           latitude: resolved.latitude!,
           longitude: resolved.longitude!,
-          radiusMeters,
+          ...(boundary.areaMatchBasis === "ADMINISTRATIVE_AREA" ? { administrativeLevel: boundary.level, region: boundary.region } : { radiusMeters: boundary.radiusMeters }),
           locationResolutionSource: "GOOGLE_TEXT_SEARCH",
         },
       },
@@ -515,7 +526,6 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
     if(!request.intent.area)throw new GooglePlacesError("GOOGLE_LOCATION_UNRESOLVED","Open-ended search requires a user area");
     const nearbyCategory = request.discoveryQuery?.keyword||request.discoveryRetrieval?.keyword ? undefined
       : request.discoveryQuery?.category ?? (request.discoveryRetrieval ? generalDiscoveryCategory(request.intent) : undefined);
-    const usesNearbySearch = nearbyCategory !== undefined;
     // Google page tokens are bound to the original request.  The Agent may
     // change a retrieval hint only for a new search; a continuation must keep
     // the first page's query exactly, alongside its persisted geography.
@@ -535,6 +545,8 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
       : request.continuation?.locationContext ?? namedLocation.location ?? (isDeviceNearbyArea(request.intent.area.query) && this.options.evaluationLocation
         ? { latitude: this.options.evaluationLocation.latitude, longitude: this.options.evaluationLocation.longitude, radiusMeters: this.options.evaluationLocation.radiusMeters ?? DEFAULT_NEARBY_RADIUS_METERS, label: this.options.evaluationLocation.label ?? "explicit evaluation location", areaMatchBasis: "EVALUATION_LOCATION_RADIUS" as const }
         : undefined);
+    const circle = locationContext?.areaMatchBasis === "ADMINISTRATIVE_AREA" ? undefined : locationContext;
+    const usesNearbySearch = nearbyCategory !== undefined && locationContext?.areaMatchBasis !== "ADMINISTRATIVE_AREA";
     if (!locationContext && (usesNearbySearch || isDeviceNearbyArea(request.intent.area.query))) {
       throw new GooglePlacesError("GOOGLE_LOCATION_UNRESOLVED", "Google Nearby Search requires the planner's resolved circle");
     }
@@ -557,7 +569,7 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
         if (pageToken) throw new GooglePlacesError("GOOGLE_MALFORMED_RESPONSE", "Google Nearby Search does not accept a page cursor");
         return { places: await this.client.nearbySearch({
           includedTypes: [nearbyCategory],
-          location: locationContext!,
+          location: circle!,
           maxResultCount: 20,
         }, signal) };
       }
@@ -565,7 +577,7 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
         textQuery,
         pageSize: 20,
         ...(pageToken ? { pageToken } : {}),
-        ...(locationContext ? { locationRestriction: geographicRectangle(locationContext) } : {}),
+        ...(circle ? { locationRestriction: geographicRectangle(circle) } : {}),
       }, signal);
     };
     const first = await readPage(firstPageToken);
@@ -648,11 +660,11 @@ export class GooglePlacesRestaurantSearch implements RestaurantSearchPort, Resta
         ...(restaurantReserveCancelled(signal) ? {reserveReached:{reason:'DELIVERY_TIME' as const,completedCandidateIds:acceptedGrounded.map(result=>result.candidate.restaurant.id)},failureCode:'DELIVERY_RESERVE_REACHED' as const} : {}),
         googleGeoDiagnostics: {
           providerMode: usesNearbySearch ? "GOOGLE_NEARBY_SEARCH" as const : "GOOGLE_TEXT_SEARCH" as const,
-          requestMode: usesNearbySearch ? "LOCATION_RESTRICTION_CIRCLE" as const : locationContext ? "LOCATION_RESTRICTION_RECTANGLE" as const : "UNRESTRICTED" as const,
-          exactRadiusGate: locationContext ? "ENFORCED" as const : "NOT_APPLICABLE" as const,
+          requestMode: usesNearbySearch ? "LOCATION_RESTRICTION_CIRCLE" as const : circle ? "LOCATION_RESTRICTION_RECTANGLE" as const : "UNRESTRICTED" as const,
+          exactRadiusGate: circle ? "ENFORCED" as const : "NOT_APPLICABLE" as const,
           ...(locationContext ? {
             center: { latitude: locationContext.latitude, longitude: locationContext.longitude },
-            radiusMeters: locationContext.radiusMeters,
+            ...(circle ? { radiusMeters: circle.radiusMeters } : {}),
             areaMatchBasis: locationContext.areaMatchBasis,
           } : {}),
           candidates: grounded.map(({ result, sourcePlaceId, diagnostics }) => ({

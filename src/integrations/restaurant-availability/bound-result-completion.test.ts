@@ -58,6 +58,23 @@ for (const item of cases) {
 }
 
 // A visible source location is required; a typed input alone is not evidence.
+test("the selected listing area overrides same-name cards, search words and alternate area links", () => {
+ const page = {url:"https://tabelog.com/en/rstLst/?sw=Ginza",title:"Ginza restaurants",
+   text:"Search by area\n\nJapan\nGinza\nSearch by category\nAll\nGinza Hotel",
+   html:'<input value="Ginza"><a href="/en/osaka/A2701/A270101/27012345/">Ginza Hotel</a>'};
+ const complete = (text:string, label:string, expression="") =>
+   sourceListingCompletion(tabelogDiscoveryPack,{...page,text},[],expression,{label}).complete;
+ assert.equal(complete(page.text,"Ginza"),false);
+ const unscoped={...page,title:"Results",text:"Ginza"};
+ assert.equal(sourceListingCompletion(tabelogDiscoveryPack,unscoped,[],"",{label:"Ginza"}).complete,false);
+ assert.equal(sourceListingCompletion(tabelogDiscoveryPack,{...unscoped,text:"Menu\nGinza\nUeno\nGinza Hotel"},[],"",{label:"Ginza"}).complete,false);
+ assert.equal(complete("Search by area\nGinza\nGinza Hotel","Ginza"),true);
+ const shinjuku={...page,url:"https://tabelog.com/en/rstLst/?sw=Shinjuku+City",title:"Best Restaurants in Shinjuku",text:"Search by area\nShinjuku\nIzakaya"};
+ const place={label:"Shinjuku City",queryLabel:"Shinjuku"};
+ assert.equal(sourceListingCompletion(tabelogDiscoveryPack,shinjuku,[],"",place).complete,true);
+ assert.equal(sourceListingCompletion(tabelogDiscoveryPack,shinjuku,[],"izakaya",place).complete,false);
+});
+
 test("native listing completion rejects unbound location even with restaurant cards",()=>{
  const pack=tabelogDiscoveryPack;
  const page:BrowserSnapshot={url:"https://tabelog.com/en/rstLst/",title:"Results",text:"Restaurants",html:'<a href="/en/tokyo/A1323/A132305/13108466/">Dengana</a>',settlement:"SETTLED"};
