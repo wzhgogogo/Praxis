@@ -1432,3 +1432,20 @@ A 记录调度与来源入口，未执行网页查询提交。B/C 注入已结�
 `choices-before.log` 三项失败，`choices-dev-final.log` 三项通过。回放后续决策与读页为替身，单独的固定源 Runner 使用手写回包。定向回归修前 212/216，失败四项均命中上述机制。修后 216/216，含候选准入反例的最终定向检查 258/258。原覆盖未检查决策选项和每项排除的展示。未重评历史样本，未读取私有留出集。真实模型、外站和外部写入均为 0。
 
 首轮冻结 `8cd7971f55e6670c01f09bad5db8c79360527546`（语义 v35）默认测试 2,170/2,171，零跳过。`h-05` 两个未核实项的解释被提前返回改写，原断言拦截。其余七项通过，含 Chromium 615/615、G6 160/160 和语义夹具 15/15。[首轮日志](../../.eval-artifacts/local/phase-3e-5a-part2-offline-20261218/frozen-8cd7971f5/05-default.log)保留。另据 SR08 两轮既有 Gold 和阶段判据，收窄 v35 对 omakase 的泛化，语义升至 v36。修正后定向 269/269，旧事件检查 3/3。Gold、历史样本和原展示断言未改。
+
+### Part 2 Step 2 最终离线门禁
+
+冻结源码 `e976ddc337490be31fc09246a3a720caa27cb971`（语义 Prompt v36、G1 Prompt 5）。两次冻结的独立日志均保留。最终八项按下表顺序执行，各项前后 HEAD 未变，`git status --porcelain` 为空。测试零失败、零跳过、零取消。语义夹具为已暴露的开发集，15 轮全部执行，零阻塞。真实外部调用为 0。
+
+| 命令 | 退出码 | 最终结果 |
+| --- | --- | --- |
+| `npm run check:worktree` | 0 | 稀疏检出开启 |
+| `npm run typecheck` | 0 | 通过 |
+| `npm run arch:check` | 0 | 禁止依赖 0 |
+| `npm run build` | 0 | 通过 |
+| `npm test` | 0 | 2,171/2,171，含 h-05 |
+| `npm run test:browser:fixture` | 0 | Chromium 615/615（G2 5/5，其余 610/610），G6 160/160 |
+| `npm run eval:restaurant:semantic:fixture` | 0 | 15/15 |
+| `git diff --check 0f2f09c19 HEAD` | 0 | 通过 |
+
+[命令、退出码与树状态](../../.eval-artifacts/local/phase-3e-5a-part2-offline-20261218/frozen-e976ddc33/commands.tsv) · [输入 SHA-256](../../.eval-artifacts/local/phase-3e-5a-part2-offline-20261218/inputs.sha256) · [两轮汇总](../../.eval-artifacts/local/phase-3e-5a-part2-offline-20261218/summary.json) · [事件回放](../../.eval-artifacts/local/phase-3e-5a-part2-offline-20261218/frozen-e976ddc33/replay.log)。门禁外的汇总命令最初按空格拆分 TSV，误将命令里的 `run` 读成退出码，返回 1。改用制表符复核并独立解析各项原日志，结果一致。最终验收提交仅补记 STATUS、TEST-LOG 与 12 月索引，源码和测试输入未变。
