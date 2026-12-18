@@ -1,7 +1,7 @@
 import {requestedCommercialFields} from "./google-listed-website-facts.js";
 import type { ModelGateway } from "../../core/model/contracts.js";
 import { readQuotedRestaurantSourceFacts, quotedRestaurantSourceEvidence, type QuotedRestaurantSourceFacts } from "./model-source-facts.js";
-import { createRestaurantFactSourceDocument as sourceDocument, bindRestaurantFactSourceRoles, type RestaurantFactPageObserver, type RestaurantFactPageObservation } from "./fact-source-document.js";
+import { createRestaurantFactSourceDocument as sourceDocument, bindRestaurantFactSourceRoles, retainQuotedStatementContext, type RestaurantFactPageObserver, type RestaurantFactPageObservation } from "./fact-source-document.js";
 import {isBrowserReadPathProhibited} from "../../infrastructure/browser/browser-read-policy.js";
 import type { BrowserReadLimits } from "../../infrastructure/browser/browser-task-executor.js";
 import { createHash } from "node:crypto";
@@ -297,7 +297,12 @@ export class NativeSourceFactRead implements RestaurantCandidateFactPort {
                 ...(prices.lunchBudgetRangeYen&&belongs(prices.lunchBudgetRangeYen.quote,frame)?{lunchBudgetRangeYen:prices.lunchBudgetRangeYen}:{})}:undefined;
               const part:QuotedRestaurantSourceFacts={readAt:quoted.readAt,sourceUrl:quoted.sourceUrl,listedCourseDetails:quoted.listedCourseDetails.filter(q=>belongs(q,frame)),sourceFieldQuotes:fields,
                 ...(priceFacts&&(priceFacts.listedCoursePricesYen.length||priceFacts.dinnerBudgetRangeYen||priceFacts.lunchBudgetRangeYen)?{priceFacts}:{})};
-              if(fields.length)frame.document.sourceFieldQuotes=[...(frame.document.sourceFieldQuotes??[]),...fields];
+              if (fields.length) {
+                frame.document.sourceFieldQuotes = [...(frame.document.sourceFieldQuotes ?? []), ...fields];
+                retainQuotedStatementContext(frame.document, frame.text, fields.map(field => field.quote));
+                bindRestaurantFactSourceRoles(frame.document, row.page,
+                  typeof row.identity.claims.outletName === "string" ? [row.identity.claims.outletName] : []);
+              }
               if(part.priceFacts)frame.document.priceFacts=part.priceFacts;
               const evidence=quotedRestaurantSourceEvidence(row.identity,part,frame.document.serviceScope);
               if(evidence&&!identities.some(item=>item.evidenceId===evidence.evidenceId))identities.push(evidence);

@@ -40,3 +40,15 @@ test("G3 busy result regions use public semantic ownership, excluding unrelated 
   const request = { date: "2026-11-03", partySize: 2, timeWindow: { earliest: "19:00", latest: "19:00" } };
   assert.equal(tabelogAvailabilityCompletion({ ...snapshot('<section aria-label="Availability" aria-busy="true">Checking availability</section>'), url: detail }, request).resultBusy, true);
 });
+
+test("only an explicit zero count with echoed query can short-circuit a bound name search", () => {
+  const text = '0 results／0 results\nNo restaurants match "Source Restaurant".';
+  const page = {...snapshot("<main>Search results</main>"), text};
+  assert.equal(tabelogNameSearchCompletion(page).explicitEmptyQuery,"Source Restaurant");
+  for (const other of [
+    {...page, text:"No restaurants match"}, {...page, text:text+" 1 result／1 result"},
+    {...page, text:text+' No restaurants match "another query"'},
+    {...page,title:"Verify you are human"}, {...page, html:'<section aria-label="Search results" aria-busy="true">Loading</section>'},
+    {...page,html:'<article><h2><a href="'+detail+'">Source Restaurant</a></h2></article>', text:text+" Source Restaurant"},
+  ]) assert.equal(tabelogNameSearchCompletion(other).explicitEmptyQuery,undefined);
+});

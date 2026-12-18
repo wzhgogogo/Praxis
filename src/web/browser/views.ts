@@ -303,12 +303,13 @@ export function renderReadState(end:boolean){
   if(empty){
     const message=outsideJapan
       ? "That location appears to be outside Japan. Keenway currently only supports restaurants in Japan — try a neighborhood, station, or city in Japan."
+      : status.emptyReason==='LOCATION_UNRESOLVED' ? "I couldn't verify the location. Enter a neighborhood, station, or address in Japan to continue."
       : failed ? (status.canRetry?"Couldn't complete this search. Try again or adjust your search.":"Couldn't complete this search. Try adjusting your search.")
       : status.kind==='ALL_SOURCES_FAILED' ? "Couldn't reach the sources. Try again?"
       : status.canContinue ? 'Nothing matched yet.'
       : "I couldn't confirm a restaurant matching all of your criteria this time. Other places nearby may still have availability — try adjusting the area, time, or filters to search again.";
     const alternative = r.searchAlternative;
-    const alternativeMessage = alternative && !outsideJapan
+    const alternativeMessage = alternative && !outsideJapan && status.emptyReason!=='LOCATION_UNRESOLVED'
       ? status.kind === 'NO_QUALIFIED_RESULTS' ? "I couldn't confirm a match in " + alternative.lastArea + "."
         : "I couldn't finish checking " + alternative.lastArea + "."
       : undefined;

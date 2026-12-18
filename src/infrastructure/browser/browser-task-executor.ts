@@ -118,8 +118,8 @@ export interface BrowserExecutionBudget {
 }
 
 export type BrowserCompletionAssessment =
-  | { complete: true; reason: string; resultKey: string; resultBusy: boolean; resultUrls?: readonly string[]; confirmedFields?: readonly ("DATE" | "PARTY_SIZE")[] }
-  | { complete: false; reason: string; resultKey?: string; resultBusy?: boolean; resultUrls?: readonly string[]; confirmedFields?: readonly ("DATE" | "PARTY_SIZE")[] };
+  | { complete: true; explicitEmptyQuery?: string; reason: string; resultKey: string; resultBusy: boolean; resultUrls?: readonly string[]; confirmedFields?: readonly ("DATE" | "PARTY_SIZE")[] }
+  | { complete: false; explicitEmptyQuery?: string; reason: string; resultKey?: string; resultBusy?: boolean; resultUrls?: readonly string[]; confirmedFields?: readonly ("DATE" | "PARTY_SIZE")[] };
 
 export interface BrowserSkillReadInput {
   taskId: string;
@@ -136,7 +136,7 @@ export interface BrowserSkillReadInput {
   /** Current method result; it is context for continuation, never a provider failure by itself. */
   methodReason?: string;
   /** Search completion is a model choice followed by the ordinary result check. */
-  requireModelConfirmation?: boolean;
+  requireModelConfirmation?: boolean | ((result: BrowserCompletionAssessment) => boolean);
   controlHints?(snapshot: Readonly<BrowserSnapshot>): readonly BrowserControlHint[];
   onObservation?(value: Pick<BrowserReadDecisionInput["observation"], "revision" | "url" | "targets">): void;
   /** Internal evidence of an actually dispatched, guarded public query. */
@@ -369,6 +369,28 @@ export function currentBrowserDecisionSnapshot(): BrowserSnapshot | undefined {
 /** Trace-only join key. The runtime session identifier stays private. */
 export function browserTraceSessionRef(sessionId: string): string {
   return createHash("sha256").update(sessionId).digest("hex").slice(0, 24);
+}
+
+/** Compress closed native selects only when all child actions are accounted
+ * for and unavailable. Raw controls remain authoritative for execution. */
+export function projectDiscoveryControls(targets: BrowserReadActionTarget[]): BrowserReadActionTarget[] {
+  const closed = new Set<string>();
+  for (const target of targets) {
+    if (target.kind !== "SELECT" || !target.options?.length || target.availableActions?.length
+      || target.rejectionReason !== "CHOOSE_AN_OBSERVED_OPTION") continue;
+    const children = targets.filter(child => child.ownerRef === target.ref);
+    if (children.length === target.options.length && children.every(child => child.kind === "OPTION"
+      && !child.availableActions?.length && (child.rejectionReason === "CONSTRAINT_MISMATCH" || child.rejectionReason === "DISABLED_OR_SELECTED"))) {
+      closed.add(target.ref);
+    }
+  }
+  if (!closed.size) return targets;
+  return targets.filter(target => !target.ownerRef || !closed.has(target.ownerRef)).map(target => {
+    if (!closed.has(target.ref)) return target;
+    const { options, formObservation, controlGroupLabel, ...summary } = target;
+    const choice = options?.find(option => option.selected);
+    return { ...summary, label: choice?.label ?? target.label };
+  });
 }
 
 export class BrowserTaskExecutor {
@@ -713,7 +735,8 @@ export class BrowserTaskExecutor {
     let selected: {boundary: BrowserReadBoundary; url: string} | undefined;
     let handoff:BrowserGenericReadResult["sourceHandoff"];
 
-    const result = await this.runSkill({ ...scoped, taskId: "observed-source-query", requireModelConfirmation: true,
+    const result = await this.runSkill({ ...scoped, taskId: "observed-source-query", requireModelConfirmation: assessment =>
+      !assessment.complete || assessment.resultUrls?.length !== 0 || assessment.explicitEmptyQuery !== input.query,
       pruneOrdinaryLinks: true, ...(initialObservation ? { initialObservation } : {}),
       goal: { outlet: { name: input.query }, retrievalExpression: input.query, retrievalSource: input.querySource ?? "G4_SOURCE_TERM", hardCriteria: [] },
       objective: targets => {
@@ -881,7 +904,8 @@ export class BrowserTaskExecutor {
     let modelConfirmed = false;
     let awaitingModelConfirmation = false;
     const requireConfirmation = (assessment: BrowserCompletionAssessment): BrowserCompletionAssessment => {
-      awaitingModelConfirmation = assessment.complete && input.requireModelConfirmation === true && !modelConfirmed;
+      const required = input.requireModelConfirmation;
+      awaitingModelConfirmation = assessment.complete && !modelConfirmed && (typeof required === "function" ? required(assessment) : required === true);
       return awaitingModelConfirmation
         ? { ...assessment, complete: false, reason: "The observed result is settled and satisfies the source checks. Choose COMPLETE to confirm that it answers the objective; waiting will not establish more evidence." }
         : assessment;
@@ -1040,6 +1064,8 @@ export class BrowserTaskExecutor {
         this.modelCalls += 1;
         this.budget.totalModelCalls += 1;
         this.record({ source: input.source, stage: input.stage, event: "MODEL_DECISION_STARTED", detail: "MODEL_DECISION" });
+        const modelTargets = actionTargets.flatMap(target => this.modelTarget(input, observation, target,
+          pendingOption !== undefined || pendingRadio !== undefined, !!confirmedDate(target)));
         action = await this.bounded(input, "MODEL_DECISION", modelSignal => browserDecisionSnapshot.run(
           observation.snapshot, () => this.options.modelDecision!.decide({
           taskId: input.taskId,
@@ -1058,8 +1084,7 @@ export class BrowserTaskExecutor {
             ...(month ? { displayedCalendarMonth: month } : {}),
             controlGroups: observedControlGroups(observation),
             pageActions,
-            targets: actionTargets.flatMap(target => this.modelTarget(input, observation, target,
-              pendingOption !== undefined || pendingRadio !== undefined, !!confirmedDate(target))),
+            targets: input.stage === "DISCOVERY" ? projectDiscoveryControls(modelTargets) : modelTargets,
           },
         }, {
           signal: modelSignal,

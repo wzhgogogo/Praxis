@@ -3,7 +3,7 @@ import {createHash} from "node:crypto";
 import { test } from "node:test";
 
 import type { BrowserPageControl, BrowserReadNetworkPolicy, BrowserResponseHeaders, BrowserRuntime, BrowserSession, BrowserSnapshot } from "./browser-runtime.js";
-import { BrowserTaskExecutor } from "./browser-task-executor.js";
+import { BrowserTaskExecutor, projectDiscoveryControls } from "./browser-task-executor.js";
 import { BrowserReadDecisionError, type BrowserReadActionDecisionPort, type BrowserReadDecisionInput } from "./browser-action-decision.js";
 import { BrowserRuntimeError, browserTransportError } from "./browser-runtime-errors.js";
 
@@ -1506,7 +1506,7 @@ test("source-bound exact documents can open without a homepage or model search, 
 
 
 test("named query receipts bind unnamed inputs, normalized values and complete field multisets without admitting stale or conflicting results",async()=>{
- for(const mode of ["BOUND","NORMALIZED","MISSING","STALE","ORIGIN","PATH","EXTRA_FIELD","REPEATED_FIELD","CONFLICT","DETAIL"] as const){
+ for(const mode of ["BOUND","NORMALIZED","EMPTY","WRONG_ECHO","MISSING","STALE","ORIGIN","PATH","EXTRA_FIELD","REPEATED_FIELD","CONFLICT","DETAIL"] as const){
   const origin="https://public.example",query="Source Restaurant",field="arbitrary_keyword";
   let submitted=false;
   const url=new URL("/results",origin);url.searchParams.set(field,mode==="NORMALIZED"?"Ｓｏｕｒｃｅ   Restaurant":query);
@@ -1522,15 +1522,19 @@ test("named query receipts bind unnamed inputs, normalized values and complete f
    {id:"query",stableKey:"query",kind:"INPUT",role:"textbox",label:"Public keyword",type:"text",value:query,visible:true,disabled:false,formMethod:"GET",formObservation:{owner:"form",visibleLines:[]}},
    {id:"submit",stableKey:"submit",kind:"BUTTON",role:"button",label:"Submit",visible:true,disabled:false,formMethod:"GET",formObservation:{owner:"form",visibleLines:[]}},
   ];
+  let confirmations = 0;
   const result=mode==="DETAIL"?new URL(url):new URL("/outlet",origin);if(mode==="CONFLICT")result.searchParams.set(field,"A different query");
   const executor=new BrowserTaskExecutor({openSession:async()=>session},{maxAutomaticElapsedMs:10000,maxModelCallsPerCandidate:4,maxModelCallsTotal:4,maxOperationsPerCandidate:30,
-   modelDecision:{async decide(input){return submitted?{type:"COMPLETE",reason:"Verify current list"}:{type:"CLICK",targetRef:input.observation.targets.find(t=>t.label==="Submit")!.ref,reason:"Submit observed GET"};}}});
+   modelDecision:{async decide(input){if (submitted) confirmations++; return submitted?{type:"COMPLETE",reason:"Verify current list"}:{type:"CLICK",targetRef:input.observation.targets.find(t=>t.label==="Submit")!.ref,reason:"Submit observed GET"};}}});
   const signal=new AbortController().signal;
   try{
    await executor.acquire(signal,"fixture","DISCOVERY",{documentOrigins:[origin],startupDocuments:[origin+"/start"],staticResources:[],dynamicReads:[]});
-   const read=await executor.search({source:"fixture",signal,session,allowedOrigins:[origin],url:origin+"/start",query,completion:()=>({complete:submitted,resultKey:"list",resultUrls:[result.toString()],resultBusy:false,reason:"Observed source list"})});
-   assert.equal(read.status,mode==="BOUND"||mode==="NORMALIZED"?"COMPLETED":"NO_SAFE_ACTION",mode);
-   assert.equal(read.reasonCode,mode==="CONFLICT"?"OBSERVED_QUERY_CONFLICT":mode==="DETAIL"?"OBSERVED_QUERY_NOT_LIST":mode==="BOUND"||mode==="NORMALIZED"?undefined:"OBSERVED_QUERY_UNBOUND",mode);
+   const read=await executor.search({source:"fixture",signal,session,allowedOrigins:[origin],url:origin+"/start",query,completion:()=>({complete:submitted,resultKey:"list",resultUrls:["EMPTY","WRONG_ECHO","STALE","MISSING"].includes(mode)?[]:[result.toString()],resultBusy:false,
+      explicitEmptyQuery:mode==="WRONG_ECHO"?"other":query,reason:"Observed source list"})});
+   const bound = ["BOUND","NORMALIZED","EMPTY","WRONG_ECHO"].includes(mode);
+   assert.equal(read.status,bound?"COMPLETED":"NO_SAFE_ACTION",mode);
+   if (bound) assert.equal(confirmations,mode==="EMPTY"?0:1,mode);
+   assert.equal(read.reasonCode,mode==="CONFLICT"?"OBSERVED_QUERY_CONFLICT":mode==="DETAIL"?"OBSERVED_QUERY_NOT_LIST":bound?undefined:"OBSERVED_QUERY_UNBOUND",mode);
   }finally{await executor.closeAll();}
  }
 });
@@ -1857,4 +1861,20 @@ for (const boundary of ["CANDIDATE", "CANCEL"] as const) test(`Patch B source qu
     for (const release of slots) release();
     await executor.close();
   }
+});
+
+test("discovery compacts only fully unavailable groups without renumbering other choices", () => {
+  const targets: BrowserReadDecisionInput["observation"]["targets"] = [
+    {ref:"s",kind:"SELECT",role:"combobox",label:"Time",options:[{value:"1900",label:"7 PM",selected:true},{value:"1930",label:"7:30 PM"}],value:"1900",rejectionReason:"CHOOSE_AN_OBSERVED_OPTION"},
+    {ref:"a",kind:"OPTION",role:"option",label:"7 PM",ownerRef:"s",rejectionReason:"DISABLED_OR_SELECTED"},
+    {ref:"b",kind:"OPTION",role:"option",label:"7:30 PM",ownerRef:"s",rejectionReason:"CONSTRAINT_MISMATCH"},
+    {ref:"go",kind:"BUTTON",role:"button",label:"Search",availableActions:["CLICK"]},
+  ];
+  const projected = projectDiscoveryControls(targets);
+  assert.deepEqual(projected.map(t=>t.ref), ["s","go"]);
+  assert.equal(projected[0]?.value,"1900");
+  assert.equal(projected[0]?.options,undefined);
+  assert.equal(targets[0]?.options?.length,2);
+  targets[2]!.availableActions = ["CHOOSE_OPTION:RETRIEVAL"];
+  assert.deepEqual(projectDiscoveryControls(targets),targets);
 });

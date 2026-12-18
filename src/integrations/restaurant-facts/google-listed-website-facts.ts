@@ -4,6 +4,9 @@ import { readQuotedRestaurantSourceFacts, quotedRestaurantSourceEvidence, type Q
 import { bindRestaurantFactSourceRoles, createRestaurantFactSourceDocument, type RestaurantFactPageObserver } from "./fact-source-document.js";
 import type { BrowserReadLimits } from "../../infrastructure/browser/browser-task-executor.js";
 import { createHash } from "node:crypto";
+import { load } from "cheerio";
+import { sameCompleteOutletAddress } from "../restaurant-availability/outlet-identity.js";
+import { reviewStatementIndices } from "./page-review-sections.js";
 
 import type { RestaurantCandidateFactPort } from "../../application/restaurant-execution-router.js";
 import {
@@ -165,12 +168,65 @@ export function candidateStructuredObservation(
  * public phone on the Google-listed origin, then accepts source-labelled facts.
  * The browser model may navigate observed pages but never supplies these facts.
  */
-function exactSourcePhone(candidate: RestaurantCandidate, text: string, html: string): boolean {
-  const normalize = (value: string) => value.replace(/[^0-9]/g, "").replace(/^81/, "0");
-  const expected = normalize(candidate.restaurant.sourceIds.phone ?? "");
+function normalizePhone(value: string): string {
+  return value.replace(/[^0-9]/g, "").replace(/^81/, "0");
+}
+
+function sourcePhones(text: string, html: string): Set<string> {
   const telephoneLinks = [...html.matchAll(/<a\b[^>]*\bhref=["']tel:(?:\/\/)?([+0-9()ー\s-]+)["'][^>]*>/giu)].map(match => match[1]!);
-  const phones = new Set([...(text.match(/(?:\+81[- ]?|0)\d{1,4}[-ー ]\d{1,4}[-ー ]\d{3,4}\b/g) ?? []), ...telephoneLinks].map(normalize));
+  return new Set([...(text.match(/(?:\+81[- ]?|0)\d{1,4}[-ー ]\d{1,4}[-ー ]\d{3,4}\b/g) ?? []), ...telephoneLinks].map(normalizePhone));
+}
+
+function exactSourcePhone(candidate: RestaurantCandidate, text: string, html: string): boolean {
+  const expected = normalizePhone(candidate.restaurant.sourceIds.phone ?? "");
+  const phones = sourcePhones(text, html);
   return expected.length >= 10 && phones.size === 1 && phones.has(expected);
+}
+
+/** Multiple numbers invalidate whole-page attribution. Retain a rendered,
+ * contiguous outlet block only with its own phone AND complete address.
+ * Never deliver a fragment to the whole-page question reader. */
+function outletSection(candidate: RestaurantCandidate, snapshot: BrowserSnapshot): BrowserSnapshot | undefined {
+  const $ = load(snapshot.visibleHtml ?? snapshot.html);
+  $("script,style,template,noscript,header,footer,nav,aside,[hidden],[aria-hidden=true]").remove();
+  const compact = (value: string) => value.replace(/\s+/gu, "");
+  const lines = snapshot.text.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
+  const reviews = reviewStatementIndices(snapshot, true);
+  const sections = "article,section,address,li";
+  for (const node of $(sections).toArray()) {
+    // A sibling outlet need not publish a phone. Never attribute a parent
+    // block using identity fields from one of its nested outlet sections.
+    if ($(node).find(sections).length) continue;
+    const html = $.html(node);
+    const blockNode = $(node).clone();
+    blockNode.find("br").replaceWith("\n");
+    const prose = blockNode.text();
+    if (!exactSourcePhone(candidate, prose, html)) continue;
+    const block = compact(prose);
+    const start = lines.findIndex(line => block.startsWith(compact(line)));
+    if (start < 0) continue;
+    let offset = 0;
+    let end = start;
+    while (end < lines.length && !reviews.has(end)) {
+      const line = compact(lines[end]!);
+      const position = block.indexOf(line, offset);
+      if (position < 0) break;
+      offset = position + line.length;
+      end++;
+    }
+    if (offset !== block.length) continue;
+    const section = lines.slice(start, end);
+    const text = section.join("\n");
+    if (!exactSourcePhone(candidate, text, "")) continue;
+    const addresses = section.flatMap((line, index) => {
+      if (sourcePhones(line, "").size || !/\d+\s*(?:丁目|[-−])\s*\d+\s*(?:番|[-−])\s*\d+/u.test(line.normalize("NFKC"))) return [];
+      const previous = section[index-1] ?? "";
+      return [/^〒?\s*\d{3}-\d{4}$/u.test(previous) ? previous + " " + line : line];
+    });
+    if (addresses.length !== 1 || !sameCompleteOutletAddress(candidate.restaurant.address, addresses[0])) continue;
+    return { url: snapshot.url, title: snapshot.title, text, html, visibleHtml: html };
+  }
+  return undefined;
 }
 
 export function candidateVisibleObservation(
@@ -368,15 +424,19 @@ export class GoogleListedWebsiteFactRead implements RestaurantCandidateFactPort 
       });
       const quotations = new Map<string, QuotedRestaurantSourceFacts>();
       const processed = new Set<string>();
-      const pages = new Map<string, { observation: UntrustedRestaurantWebsiteObservation; text: string; snapshot: BrowserSnapshot; observedAt: string }>();
-      const remember = (snapshot: BrowserSnapshot): void => {
-        const landed = safeWebsiteUrl(snapshot.url);
+      const pages = new Map<string, { observation: UntrustedRestaurantWebsiteObservation; text: string; snapshot: BrowserSnapshot; observedAt: string; scoped: boolean }>();
+      const remember = (page: BrowserSnapshot): void => {
+        const landed = safeWebsiteUrl(page.url);
         if (!listed || landed?.origin !== listed.origin) return;
+        const scoped = sourcePhones(page.text, page.html).size > 1;
+        if (scoped && request.capturePagesOnly) return;
+        const snapshot = scoped ? outletSection(candidate, page) : page;
+        if (!snapshot) return;
         const observation = mergeObservations(
           candidateStructuredObservation(candidate, landed.toString(), checkedAt, snapshot.html),
           candidateVisibleObservation(candidate, landed.toString(), checkedAt, snapshot.text, snapshot.html),
         );
-        if (observation) pages.set(landed.toString(), { observation, text: snapshot.text, snapshot: structuredClone(snapshot), observedAt: this.now() });
+        if (observation) pages.set(landed.toString(), { scoped, observation, text: snapshot.text, snapshot: structuredClone(snapshot), observedAt: this.now() });
       };
       const materialize = (): { evidence: RestaurantCandidateFactRead["evidence"]; documents: NonNullable<RestaurantCandidateFactRead["sourceDocuments"]> } => {
         const pageEvidence: RestaurantCandidateFactRead["evidence"] = [...pages.values()].flatMap(page => groundRestaurantWebsiteFacts(candidate, request.intent, page.observation).evidence.map(item => ({
@@ -393,7 +453,7 @@ export class GoogleListedWebsiteFactRead implements RestaurantCandidateFactPort 
         for (const page of pages.values()) {
           const identity = pageEvidence.find(item => item.kind === "ENTITY_MATCH" && item.sourceUrl === page.observation.sourceUrl);
           if (!identity || remainingText <= 0) continue;
-          this.onSourcePage?.(structuredClone({ candidateId: candidate.restaurant.id, readRunId: request.readRunId, requestedSourceUrl: candidate.restaurant.sourceIds.googleWebsiteUri!, identity, snapshot: page.snapshot, observedAt: page.observedAt }));
+          if (!page.scoped) this.onSourcePage?.(structuredClone({ candidateId: candidate.restaurant.id, readRunId: request.readRunId, requestedSourceUrl: candidate.restaurant.sourceIds.googleWebsiteUri!, identity, snapshot: page.snapshot, observedAt: page.observedAt }));
           const id = `website-document:${websiteFactDocumentFingerprint(`${identity.evidenceId}\n${page.text}`)}`;
           const statements: Array<{ id: string; text: string }> = [];
           for (const line of page.text.split(/\r?\n/u).map(line => line.replace(/\s+/gu, " ").trim()).filter(Boolean)) {

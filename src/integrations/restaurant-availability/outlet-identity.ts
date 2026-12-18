@@ -98,9 +98,11 @@ function localityFields(value: string): Record<string, string> {
   const text = withoutUnits(value);
   const prefecture = text.match(/([\p{Script=Han}]{2,3}[都道府県])/u)?.[1];
   const rest = prefecture ? text.slice(text.indexOf(prefecture) + prefecture.length) : text;
-  const municipalityMatch = rest.match(/([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+?[市区町村])/u);
+  // A block or building name can contain a municipal suffix. Only read an
+  // administrative prefix, ending at a boundary or before a numbered town.
+  const municipalityMatch = rest.trimStart().match(/^([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+?[市区町村])(?=$|[^\p{L}]|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+\d)/u);
   const municipality = municipalityMatch?.[1];
-  const town = municipality && rest.slice(municipalityMatch!.index! + municipality.length).match(/^([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+)(?=\d)/u)?.[1];
+  const town = municipality && rest.trimStart().slice(municipality.length).match(/^([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+)(?=\d)/u)?.[1];
   const city = text.match(/\b([a-z-]+)\s+(?:city|ward)\b/u)?.[1];
   return { ...(prefecture ? { prefecture } : {}), ...(municipality ? { municipality } : {}), ...(town ? { town } : {}), ...(city ? { city } : {}) };
 }

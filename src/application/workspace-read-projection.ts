@@ -139,7 +139,9 @@ export function projectWorkspaceRead(input: {
     questionHistory: [...completedQuestions.values()].reverse(), savedCandidates, ...(revisionDiff ? { revisionDiff } : {}),
     readStatus: { kind,
       ...(state.phase === "NO_VERIFIED_RESULT" && state.noVerifiedResult?.termination?.reasonCode === "GOOGLE_LOCATION_OUTSIDE_JAPAN"
-        ? {emptyReason: "OUTSIDE_JAPAN" as const} : {}),
+        ? {emptyReason: "OUTSIDE_JAPAN" as const}
+        : state.phase === "NO_VERIFIED_RESULT" && state.noVerifiedResult?.termination?.reasonCode === "GOOGLE_LOCATION_UNRESOLVED"
+          ? {emptyReason: "LOCATION_UNRESOLVED" as const} : {}),
       ...(state.replenishmentNotice ? { replenishmentNotice: state.replenishmentNotice } : {}),
       partialSourceFailure: hasResults && unchecked,
       canContinue: !input.active && canContinueRestaurantRead(state, input.now),

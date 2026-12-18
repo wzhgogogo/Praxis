@@ -793,3 +793,17 @@ for (const size of sizes) test("Patch B " + size.name + " retains the booking ca
     assert.equal(host.searches.length,2);
   } finally { await context.close(); await host.close(); }
 });
+
+test("location verification failure offers an area change without reporting no matching restaurants", {timeout:25_000}, async () => {
+  const host = await startWorkspaceFixture({outcome:"unresolved-location"});
+  const browser = await fixtureBrowser();
+  const context = await browser.newContext({baseURL:host.baseUrl,viewport:mobileViewport});
+  try {
+    const page = await context.newPage();
+    await start(page,host,"Dinner for 2 near Central Station",0);
+    assert.match(await page.locator("#empty-message").innerText(), /couldn't verify the location.*station/);
+    assert.equal(await page.locator("#empty-adjust").isVisible(),true);
+    assert.equal(host.searches.length,1);
+    assert.equal(host.providerCalls.length,0);
+  } finally { await context.close(); await host.close(); }
+});

@@ -466,3 +466,41 @@ test("a sufficient Google DAYPART hours fact does not open the listed website", 
   assert.equal(websiteCalls, 0);
   assert.equal(result.evidence.find(e => e.kind === "RESTAURANT_FACT")?.claims.openingHoursMatch, true);
 });
+
+test("multiple phones require an independently verified outlet section and never bind other branches", async () => {
+  const input = structuredClone(request);
+  const outlet = input.candidates[0]!.restaurant;
+  outlet.address = "3-chōme-14-13 Ginza, Chuo City, Tokyo 104-0061, Japan";
+  outlet.sourceIds.phone = "03-1111-2222";
+  const own = ["Cafe A", "〒104-0061", "東京都中央区銀座 3-14-13", "TEL 03-1111-2222", "Cafe"];
+  const sibling = ["Other outlet", "TEL 03-7777-8888", "Private room minimum spend: ¥35,000"];
+  const read = async (section: string[], tag = "article", capturePagesOnly = false) => {
+    const html = "<" + tag + ">" + section.join("<br>") + "</" + tag + "><section>" + sibling.join("<br>") + "</section>";
+    return reader(runtime(html, [...section, ...sibling].join("\n"))).inspectFacts({ ...input, ...(capturePagesOnly ? { capturePagesOnly: true } : {}) }, new AbortController().signal);
+  };
+  const actual = await read(own);
+  assert.ok(actual.evidence.some(item => item.kind === "ENTITY_MATCH" && item.entityMatch?.confidence === "HIGH"));
+  assert.deepEqual(actual.sourceDocuments?.[0]?.statements.map(statement => statement.text), own);
+  assert.doesNotMatch(JSON.stringify(actual), /Other outlet|35,000|35000/u);
+
+  const nested = async (sections: string[][]) => {
+    const html = "<article>" + sections.map(lines => "<section>" + lines.join("<br>") + "</section>").join("")
+      + "</article><footer>Contact us<br>03-7777-8888</footer>";
+    return reader(runtime(html, [...sections.flat(), "Contact us", "03-7777-8888"].join("\n"))).inspectFacts(input, new AbortController().signal);
+  };
+  const adjacent = await nested([own, ["Cafe B", "Private room minimum spend: ¥35,000"]]);
+  assert.deepEqual(adjacent.sourceDocuments?.[0]?.statements.map(statement => statement.text), own);
+  assert.doesNotMatch(JSON.stringify(adjacent), /Cafe B|35,000|35000/u);
+  for (const rejected of [
+    await read(own.map(line => line.replace("14-13", "14-14"))),
+    await read(own.map(line => line.replace("104-0061", "104-0062"))),
+    await read(own.map(line => line.replace("1111", "2222"))),
+    await read([...own, ...sibling]),
+    await nested([own.slice(0, 3), own.slice(3)]),
+    await read(own, "footer"),
+    await read(own, "article", true),
+  ]) {
+    assert.deepEqual(rejected.sourceDocuments, []);
+    assert.deepEqual(rejected.evidence, []);
+  }
+});

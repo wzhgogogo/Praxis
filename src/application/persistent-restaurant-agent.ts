@@ -251,6 +251,9 @@ function assistantSummary(state: RestaurantTaskState, publicView: boolean): stri
     case "SELECTION_REQUIRED":
       return "The current candidate cannot continue. The Agent will evaluate another safe option.";
     case "NO_VERIFIED_RESULT":
+      if (state.noVerifiedResult?.termination?.reasonCode === "GOOGLE_LOCATION_UNRESOLVED") {
+        return "I couldn't verify the location. Enter a neighborhood, station, or address in Japan to continue.";
+      }
       if (state.noVerifiedResult?.termination?.reasonCode === "GOOGLE_LOCATION_OUTSIDE_JAPAN" || state.failure?.code === "GOOGLE_LOCATION_OUTSIDE_JAPAN") {
         return ["That location appears to be outside Japan. Keenway currently only supports restaurants in Japan — try a neighborhood, station, or city in Japan.", ...(publicView ? [] : state.noVerifiedResult?.remainingGaps ?? [])].join("\n");
       }

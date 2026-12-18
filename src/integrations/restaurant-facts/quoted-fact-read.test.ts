@@ -134,3 +134,34 @@ for (const [offering, supported] of [["sushi omakase", true], ["sushi", false]] 
     }, runId, signal);
   });
 }
+
+test("late extracted exclusion and qualifiers reach HARD judgment under the original document cap", async () => {
+  const late = "We do not offer a la carte service.";
+  const lines = [candidate.restaurant.outletName,candidate.restaurant.address,
+    ...Array.from({length:101},(_,i) => "public detail " + i), late, "Dinner only."];
+  const longPage = {...page, text:lines.join("\n"), html:page.html+lines.slice(2).map(line=>"<p>"+line+"</p>").join("")};
+  const browser:BrowserRuntime = {async openSession(options) {
+    return {...await runtime.openSession(options), async snapshot(){return longPage;}};
+  }};
+  const source: ModelGateway = { async complete(request) {
+    assert.equal(request.purpose, "restaurant_source_facts");
+    const id = JSON.parse(request.messages[1]!.content).sourceDocument.statements[103].id;
+    return {invocationId:"late",provider:"FIXTURE",model:"fixture",finishReason:"TOOL_CALLS",latencyMs:1,
+      outputText:JSON.stringify({selections:[{role:"CATEGORY",firstStatementId:id,lastStatementId:id,priceStatementId:""}]})};
+  }};
+  const seen:string[]=[];
+  const reader=new NativeSourceFactRead(limits,browser,{async judge(input){
+    const doc = input.sourceDocuments?.[0];
+    if (doc) {
+      assert.ok(doc.statements.length<=50 && doc.statements.reduce((sum,s)=>sum+s.text.length,0)<=6000);
+      for (const s of doc.statements) if (s.id.endsWith(":103") || s.id.endsWith(":104")) {
+        assert.equal(doc.statementSourceFields?.[s.id],"SOURCE_TEXT");
+        seen.push(s.text);
+      }
+    }
+    return {evidence:[]};
+  }},()=>time,undefined,undefined,undefined,undefined,undefined,source);
+  await reader.inspectFacts({candidateIds:[candidate.restaurant.id],candidates:[candidate],intent:{...intent,
+    criteria:[{text:"a la carte",strength:"HARD",polarity:"POSITIVE"}]}},new AbortController().signal);
+  assert.deepEqual(seen.slice(0,2),[late,"Dinner only."]);
+});
