@@ -1449,3 +1449,27 @@ A 记录调度与来源入口，未执行网页查询提交。B/C 注入已结�
 | `git diff --check 0f2f09c19 HEAD` | 0 | 通过 |
 
 [命令、退出码与树状态](../../.eval-artifacts/local/phase-3e-5a-part2-offline-20261218/frozen-e976ddc33/commands.tsv) · [输入 SHA-256](../../.eval-artifacts/local/phase-3e-5a-part2-offline-20261218/inputs.sha256) · [两轮汇总](../../.eval-artifacts/local/phase-3e-5a-part2-offline-20261218/summary.json) · [事件回放](../../.eval-artifacts/local/phase-3e-5a-part2-offline-20261218/frozen-e976ddc33/replay.log)。门禁外的汇总命令最初按空格拆分 TSV，误将命令里的 `run` 读成退出码，返回 1。改用制表符复核并独立解析各项原日志，结果一致。最终验收提交仅补记 STATUS、TEST-LOG 与 12 月索引，源码和测试输入未变。
+
+<a id="phase-3e-5a-repair-20261218"></a>
+## 2026-12-18 · Phase 3e-5a 实盘后修复 Step 2（离线，本地待独立复核）
+
+基线 `3c51cf5e4e74b4bf5657b1fd6201546c57ef405e`，干净冻结源码 `9a271ba3c5f0833778c0a428c2944b604ce8ea42`。语义 v37、Agent 36、事实 20、G1 5。原树检查、所有命令退出码与前后状态见[门禁明细](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/gates-1/gates.json)。[输入清单](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/inputs.json) SHA-256 为 `d74e655c93c043a6dc3f24317a7c2c055a5e6098015f57b2600e7cef775e33ae`。各项前后净树，零跳过、零取消。未请求真实模型、供应商或网站，外写为零。未动私有留出题。
+
+| 命令 | 退出码 | 结果 | 日志 |
+| --- | ---: | --- | --- |
+| `npm run check:worktree` | 0 | 原树稀疏检出 | [01.log](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/gates-1/01.log) |
+| `npm run typecheck` | 0 | 通过 | [02.log](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/gates-1/02.log) |
+| `npm run arch:check` | 0 | 禁止依赖 0 | [03.log](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/gates-1/03.log) |
+| `npm run build` | 0 | 通过 | [04.log](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/gates-1/04.log) |
+| `npm test` | 0 | 2,177/2,177 | [05.log](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/gates-1/05.log) |
+| `npm run test:browser:fixture` | 0 | Chromium 615/615（G2 5/5、其余 610/610），G6 160/160 | [06.log](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/gates-1/06.log) |
+| `npm run eval:restaurant:semantic:fixture` | 0 | 15/15，阻断 0 | [07.log](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/gates-1/07.log) |
+| `git diff --check 0f2f09c19 HEAD` | 0 | 原执行单基线通过 | [08.log](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/gates-1/08.log) |
+| `git diff --check 3c51cf5e4 HEAD` | 0 | 本轮基线通过 | [09.log](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/gates-1/09.log) |
+
+- 开发时[第一次类型检查](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/type-1.log)因行政范围与半径类型区分失败，[修正后通过](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/type-2.log)。定向回归 193/193、50/50、38/38，存在重叠。冻结后全量门禁一次通过。
+- **回放**　旧八题 13 次联想请求均被原脚本策略拦截。旧页面文本与观察链接重建的两个全国列表修复后被拒，新宿仍缺菜系确认。四份旧 Google 回包中，东京、京都、大阪各有 2、5、1 家获准店铺距代表点约一公里以上，新宿仍走精确半径。旧响应无法衡量新召回。
+- **夹具**　产品默认防护下，受控联想可观察、选择并进入正确列表，5 家经详情核验。旧限制下请求被拦。第二次模拟重复福冈和银座原错时，决策器停止。[固定源执行回归](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/frozen-extra-1.log)模拟第二次改正后，搜索与查位各执行一次。U089 自由单点正例和三条反例使用预设判断。语义 15/15 仅为开发夹具。
+- **未测**　真实联想、官网正文与证据、召回、订位、延时、模型纠错及稳定性。前轮 Step 3 固定材料真模型 U089 0/3、G1 Q28 2/3、Gold5 严格 0/15、原产品 11/15、有限豁免 12/15，未达 14/15。未改 Gold 或评分器。与 12 月 17 日旧 Step 2 真模型批次分开。
+
+[开发记录](DEVLOG.md#phase-3e-5a-repair-20261218) · [独立批次报告](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/REPORT.md) · [下轮脚本模板](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/next-live.mts)（已检查语法，未运行）
