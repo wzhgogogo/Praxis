@@ -1065,13 +1065,16 @@ function transition(
       next.progressiveRetiredCandidateIds = [...new Set([...(next.progressiveRetiredCandidateIds ?? []), ...retired])];
     }
   } else if (next.phase === "NO_VERIFIED_RESULT" || next.phase === "PRESENT_RESULTS") {
-    // The actual delivery, an invalidated former card and a restored earlier
-    // batch all have distinct presentation semantics, but a later batch may
-    // not count the previously exposed outlets again for the same request.
     const exposed = [...(state.progressiveRetiredCandidateIds ?? []), ...(state.progressiveBatchCandidateIds ?? [])];
     if (exposed.length) {
-      const session = next.selectionSession ?? { deliveredCandidateIds: [], viewedCandidateIds: [], shortlistCandidateIds: [] };
-      next.selectionSession = { ...session, deliveredCandidateIds: [...new Set([...session.deliveredCandidateIds, ...exposed])] };
+      // A restored previous batch is not a new delivery. Its still-qualified
+      // unfinished candidates remain available to resume the interrupted read.
+      const unfinished = next.replenishmentNotice ? restaurantReadyCandidateIds(state, context.now) : [];
+      const delivered = exposed.filter(id => !unfinished.includes(id));
+      if (delivered.length) {
+        const session = next.selectionSession ?? { deliveredCandidateIds: [], viewedCandidateIds: [], shortlistCandidateIds: [] };
+        next.selectionSession = { ...session, deliveredCandidateIds: [...new Set([...session.deliveredCandidateIds, ...delivered])] };
+      }
     }
     delete next.progressiveBatchCandidateIds;
     delete next.progressiveRetiredCandidateIds;
