@@ -1,12 +1,13 @@
-import {requestedCommercialFields} from "./google-listed-website-facts.js";
+import {hasConfirmedHardConflict, requestedCommercialFields} from "./google-listed-website-facts.js";
 import type { ModelGateway } from "../../core/model/contracts.js";
 import { readQuotedRestaurantSourceFacts, quotedRestaurantSourceEvidence, type QuotedRestaurantSourceFacts } from "./model-source-facts.js";
-import { createRestaurantFactSourceDocument as sourceDocument, bindRestaurantFactSourceRoles, type RestaurantFactPageObserver, type RestaurantFactPageObservation } from "./fact-source-document.js";
+import { createRestaurantFactSourceDocument as sourceDocument, bindRestaurantFactSourceRoles, retainQuotedStatementContext, type RestaurantFactPageObserver, type RestaurantFactPageObservation } from "./fact-source-document.js";
 import {isBrowserReadPathProhibited} from "../../infrastructure/browser/browser-read-policy.js";
 import type { BrowserReadLimits } from "../../infrastructure/browser/browser-task-executor.js";
 import { createHash } from "node:crypto";
 
 import { uniqueVerifiedAvailabilityOutletPages } from "../../domains/restaurant/named-outlet-resolution.js";
+import { unverifiedSafetyEvidence } from "../../domains/restaurant/condition-states.js";
 import { groundRestaurantWebsiteFacts } from "../../domains/restaurant/read-grounding.js";
 import type { RestaurantCandidateFactPort } from "../../application/restaurant-execution-router.js";
 import type { RestaurantCandidateFactRead, RestaurantCandidateFactRequest, RestaurantCandidate, RestaurantReadEvidence, RestaurantFactSourceDocument } from "../../domains/restaurant/contracts.js";
@@ -59,16 +60,6 @@ function hardFactsResolved(
   return intent.criteria.filter((criterion) => criterion.strength === "HARD").every((criterion) => criterion.polarity === "POSITIVE"
     ? positive.has(normalized(criterion.text))
     : verifiedNegative.has(normalized(criterion.text)) || conflicts.has(normalized(criterion.text)) || categoryUnknown.has(normalized(criterion.text)));
-}
-
-function hasConfirmedNegativeConflict(
-  intent: RestaurantCandidateFactRequest["intent"],
-  evidence: readonly RestaurantReadEvidence[],
-): boolean {
-  const excluded = new Set(intent.criteria.filter((criterion) => criterion.strength === "HARD" && criterion.polarity === "NEGATIVE")
-    .map((criterion) => criterion.text.trim().toLocaleLowerCase("en-US")));
-  return evidence.some((item) => Array.isArray(item.claims.violatedNegativeCriteria)
-    && item.claims.violatedNegativeCriteria.some((value) => typeof value === "string" && excluded.has(value.trim().toLocaleLowerCase("en-US"))));
 }
 
 /** Reopens the same source detail and cites its own text; Google details are never required. */
@@ -297,7 +288,12 @@ export class NativeSourceFactRead implements RestaurantCandidateFactPort {
                 ...(prices.lunchBudgetRangeYen&&belongs(prices.lunchBudgetRangeYen.quote,frame)?{lunchBudgetRangeYen:prices.lunchBudgetRangeYen}:{})}:undefined;
               const part:QuotedRestaurantSourceFacts={readAt:quoted.readAt,sourceUrl:quoted.sourceUrl,listedCourseDetails:quoted.listedCourseDetails.filter(q=>belongs(q,frame)),sourceFieldQuotes:fields,
                 ...(priceFacts&&(priceFacts.listedCoursePricesYen.length||priceFacts.dinnerBudgetRangeYen||priceFacts.lunchBudgetRangeYen)?{priceFacts}:{})};
-              if(fields.length)frame.document.sourceFieldQuotes=[...(frame.document.sourceFieldQuotes??[]),...fields];
+              if (fields.length) {
+                frame.document.sourceFieldQuotes = [...(frame.document.sourceFieldQuotes ?? []), ...fields];
+                retainQuotedStatementContext(frame.document, frame.text, fields.map(field => field.quote));
+                bindRestaurantFactSourceRoles(frame.document, row.page,
+                  typeof row.identity.claims.outletName === "string" ? [row.identity.claims.outletName] : []);
+              }
               if(part.priceFacts)frame.document.priceFacts=part.priceFacts;
               const evidence=quotedRestaurantSourceEvidence(row.identity,part,frame.document.serviceScope);
               if(evidence&&!identities.some(item=>item.evidenceId===evidence.evidenceId))identities.push(evidence);
@@ -317,7 +313,7 @@ export class NativeSourceFactRead implements RestaurantCandidateFactPort {
             const judged = await this.judgment.judge({ candidate, intent: request.intent, evidence: [cached.identity, ...identities], sourceDocuments: documents });
             modelCalls += judged.modelUsage?.calls ?? 0;
             signal.throwIfAborted();
-            if (hardFactsResolved(request.intent, judged.evidence)) {
+            if (hardFactsResolved(request.intent, judged.evidence) || hasConfirmedHardConflict(request.intent, judged.evidence)) {
               const cited = [cached.identity, ...identities, ...judged.evidence];
               evidence.push(...cited);
               sourceDocuments.push(...documents);
@@ -381,7 +377,7 @@ export class NativeSourceFactRead implements RestaurantCandidateFactPort {
         // this same bounded FACTS action; it is neither an Agent-proposed link
         // nor a reservation submission. The public category menu markup lives
         // there, not on every guide page.
-        if (provider === "TABLECHECK" && !hardFactsResolved(request.intent, judged.evidence) && !hasConfirmedNegativeConflict(request.intent, judged.evidence)) {
+        if (provider === "TABLECHECK" && !hardFactsResolved(request.intent, judged.evidence) && !hasConfirmedHardConflict(request.intent, judged.evidence)) {
           const guide = parseTableCheckOutletIdentityWithEvidence(initial, sourceUrl);
           observedReservationTarget = guide && resolveTableCheckReservationTarget(initial, guide.outlet, this.networkPolicy);
           const unavailableTarget = !observedReservationTarget && guide && resolveTableCheckReservationTarget(initial, guide.outlet);
@@ -408,7 +404,7 @@ export class NativeSourceFactRead implements RestaurantCandidateFactPort {
         let followupPage=initial;
         const route=(url:string)=>{const u=new URL(url);u.hash="";return u.href;};
         for (let followUps = 0; followUps < 2 && !hardFactsResolved(request.intent, judged.evidence)
-          && !hasConfirmedNegativeConflict(request.intent, judged.evidence) && this.modelDecision; followUps += 1) {
+          && !hasConfirmedHardConflict(request.intent, judged.evidence) && this.modelDecision; followUps += 1) {
           const documentsBefore = documents.length;
           const previousRoute=route(followupPage.url);
           const generic = await executor.runSkill({
@@ -479,7 +475,9 @@ export class SourceAwareFactRead implements RestaurantCandidateFactPort {
   readonly executionRoute = "GENERIC_BROWSER" as const;
   constructor(private readonly native: RestaurantCandidateFactPort, private readonly google: RestaurantCandidateFactPort,private readonly judgment:RestaurantFactJudgmentPort, private readonly now = () => new Date().toISOString()) {}
   googleRequestUsage(readRunId: string | undefined) { return this.google.googleRequestUsage?.(readRunId) ?? { limit: 0, total: 0, namedPlaceResolution: 0, discovery: 0, placeDetails: 0, reverseAddressObservation: 0 }; }
-  async inspectFacts(request: RestaurantCandidateFactRequest, signal: AbortSignal): Promise<RestaurantCandidateFactRead> {
+  async inspectFacts(request: RestaurantCandidateFactRequest, signal: AbortSignal, _identityOnly?: boolean,
+    onSafetyUnknown?: (evidence: RestaurantReadEvidence[]) => void): Promise<RestaurantCandidateFactRead> {
+    const pendingSafety = new Map<string, RestaurantReadEvidence[]>();
     let earlyCalls=0;
     const fast:RestaurantCandidateFactRead[]=[];
     const remaining:RestaurantCandidate[]=[];
@@ -490,7 +488,24 @@ export class SourceAwareFactRead implements RestaurantCandidateFactPort {
         const judged=await this.judgment.judge({candidate,intent:request.intent,evidence:source});
         earlyCalls+=judged.modelUsage?.calls??0;
         const evidence=[...source,...judged.evidence];
-        if(hardFactsResolved(request.intent,evidence)){
+        // Only retain a production judgment with current, same-outlet citations.
+        // It cannot establish availability or satisfy an allergy requirement.
+        const current = this.now();
+        const safety = request.intent.criteria.flatMap(c => unverifiedSafetyEvidence(c.text, evidence, current))
+          .filter(item => judged.evidence.includes(item) && item.candidateId === candidate.restaurant.id);
+        if (safety.length && !hasConfirmedHardConflict(request.intent, evidence)) {
+          const citations = new Set(safety.flatMap(item => item.claims.supportingEvidenceIds as string[]));
+          const cited = source.filter(item => citations.has(item.evidenceId));
+          if (cited.length === citations.size && cited.every(item => item.sourceEntityId && source.some(identity =>
+            identity.kind === "ENTITY_MATCH" && identity.provider === item.provider && identity.sourceEntityId === item.sourceEntityId
+            && identity.entityMatch?.confidence === "HIGH" && [identity.expiresAt, identity.displayExpiresAt, identity.sourceExpiresAt]
+              .every(expiry => !expiry || Date.parse(expiry) > Date.parse(current))))) {
+            const assessed = [...cited, ...safety];
+            pendingSafety.set(candidate.restaurant.id, assessed);
+            onSafetyUnknown?.(assessed);
+          }
+        }
+        if(hardFactsResolved(request.intent,evidence) || hasConfirmedHardConflict(request.intent, evidence)){
           const provider=source.find(e=>e.kind==="RESTAURANT_FACT"&&e.sourceFieldQuotes?.some(q=>q.field==="CATEGORY"))!.provider;
           if(provider!=="MODEL_JUDGMENT")fast.push({evidence,factChecks:{[candidate.restaurant.id]:{status:"COMPLETED",checkedAt:source.at(-1)!.observedAt,evidenceIds:evidence.map(e=>e.evidenceId)}},metadata:{provider,route:this.executionRoute,latencyMs:0}});
           if(provider!=="MODEL_JUDGMENT")continue;
@@ -512,8 +527,22 @@ export class SourceAwareFactRead implements RestaurantCandidateFactPort {
     if (googleCandidates.length) reads.push(await this.google.inspectFacts({ ...request, candidates: googleCandidates, candidateIds: googleCandidates.map((item) => item.restaurant.id) }, signal));
     const googleMetadata = reads.find(read => read.metadata.googleRequests)?.metadata;
     const failureCode = reads.find(read => read.metadata.failureCode)?.metadata.failureCode;
-    return { evidence: reads.flatMap((read) => read.evidence),
-      factChecks: Object.assign({}, ...reads.map((read) => read.factChecks)),
+    signal.throwIfAborted();
+    const evidence = reads.flatMap(read => read.evidence);
+    const factChecks: RestaurantCandidateFactRead["factChecks"] = Object.assign({}, ...reads.map(read => read.factChecks));
+    for (const [id, assessed] of pendingSafety) {
+      const later = evidence.filter(item => item.candidateId === id);
+      if (hasConfirmedHardConflict(request.intent, later) || hardFactsResolved(request.intent, later)) {
+        onSafetyUnknown?.([]);
+        continue;
+      }
+      if (later.some(item => item.claims.safetyUnverifiedCriteria)) continue;
+      evidence.push(...assessed.filter(item => !later.some(e => e.evidenceId === item.evidenceId)));
+      const check = factChecks[id] ?? { status: "UNKNOWN", checkedAt: now, evidenceIds: [] };
+      factChecks[id] = { ...check, status: "UNKNOWN",
+        evidenceIds: [...new Set([...check.evidenceIds, ...assessed.map(item => item.evidenceId)])] };
+    }
+    return { evidence, factChecks,
       sourceDocuments: reads.flatMap((read) => read.sourceDocuments ?? []),
       metadata: { provider: reads.length === 1 ? reads[0]!.metadata.provider : "RESTAURANT_WEBSITE", route: this.executionRoute,
         latencyMs: Date.now() - startedAt,

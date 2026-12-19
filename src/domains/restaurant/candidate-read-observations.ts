@@ -7,6 +7,22 @@ export interface CandidateDistanceObservation {
   source: string;
 }
 
+/** Category text is an ordering lead only. */
+export const restaurantCategoryKey = (value: string) =>
+  value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+export function discoveryCategoryLeads(evidence: readonly RestaurantReadEvidence[]): string[] {
+  return evidence.flatMap(e => [e.claims.primaryType,
+    ...(Array.isArray(e.claims.types) ? e.claims.types : []),
+    ...(Array.isArray(e.claims.sourceCategories) ? e.claims.sourceCategories : [])]
+    .filter((value): value is string => typeof value === "string"));
+}
+
+export function discoveryCategoryMatches(categories: readonly string[], criterion: string): boolean {
+  const key = restaurantCategoryKey(criterion);
+  return key.length > 0 && categories.some(category => (" " + restaurantCategoryKey(category) + " ").includes(" " + key + " "));
+}
+
 type BookingSource = "TABELOG" | "TABLECHECK";
 const failedEntranceReasons = new Set(["ENTITY_MATCH_UNCERTAIN", "ONLINE_AVAILABILITY_UNSUPPORTED", "EXTERNAL_BOOKING_PROVIDER_REQUIRED"]);
 

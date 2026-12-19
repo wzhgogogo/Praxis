@@ -1,3 +1,4 @@
+import { isDeviceNearbyArea } from "../../core/location/nearby.js";
 import {canAskPageQuestion,canSettlePageQuestion,restaurantInvestigationReadRunId,restaurantReadyCandidateIds} from './read-assessment.js';
 import {RESTAURANT_READ_ADMISSION_MS} from "./read-time-reserve.js";
 import { assessRestaurantConditions } from "./condition-states.js";
@@ -26,7 +27,7 @@ import type {
 import { restaurantAvailabilityRequestFingerprint, restaurantSearchIntentFingerprint } from "./contracts.js";
 import { applyRestaurantIntentPatch, completeRestaurantIntent, completeRestaurantSearchIntent } from "./intent-state.js";
 import { restaurantIntentPatchHasChanges } from "./semantic-compiler.js";
-import { assessRestaurantRead, restaurantCurrentFactEvidence, restaurantPresentableCandidateIds, restaurantPresentationEvidenceIds } from "./read-assessment.js";
+import { assessRestaurantRead, restaurantCurrentFactEvidence, restaurantPresentableCandidateIds, restaurantPresentationEvidenceIds, restaurantProgressiveBatchCandidateIds } from "./read-assessment.js";
 import { defaultBatchDeliveryCandidateIds, validateRestaurantAction } from "./action-validator.js";
 import { restaurantReadStopIsSystem, restaurantUnverifiedReadSummary } from "./read-loop-termination.js";
 import { canContinueRestaurantRead, canRetryFailedRestaurantRead, failedSourceRetryCandidateIds } from "./read-continuation.js";
@@ -53,6 +54,7 @@ function resetForSemanticUpdate(
 ): RestaurantTaskState {
   const {
     intent: _intent,
+    alternativeAreaSearch: _alternativeAreaSearch,
     candidates: _candidates,
     availability: _availability,
     availabilityChecks: _availabilityChecks,
@@ -77,6 +79,8 @@ function resetForSemanticUpdate(
     reusingVisitFailedBookingSources: _reusingVisitFailedBookingSources,
     factRefreshRequestedCandidateIds: _factRefreshRequestedCandidateIds,
     pendingResultBatchTarget: _pendingResultBatchTarget,
+    progressiveBatchCandidateIds: _progressiveBatch,
+    progressiveRetiredCandidateIds: _progressiveRetired,
     defaultBatchDeliveryWindow: _defaultBatchDeliveryWindow,
     readEndWindow: _readEndWindow,
     sourceReadState: _sourceReadState,
@@ -112,7 +116,7 @@ function restorePresentedBatch(
   notice: NonNullable<RestaurantTaskState["replenishmentNotice"]>,
 ): RestaurantTaskState | undefined {
   if (state.pendingResultBatchTarget === undefined || !state.presentedResults?.candidateIds.length) return undefined;
-  const { pendingResultBatchTarget: _target, readEndWindow: _end, defaultBatchDeliveryWindow: _delivery,
+  const { pendingResultBatchTarget: _target, progressiveBatchCandidateIds: _progressiveBatch, progressiveRetiredCandidateIds: _progressiveRetired, readEndWindow: _end, defaultBatchDeliveryWindow: _delivery,
     noVerifiedResult: _noResult, failure: _failure, pendingUserQuestion: _question, ...remaining } = state;
   return { ...remaining, phase: "PRESENT_RESULTS", replenishmentNotice: notice };
 }
@@ -178,7 +182,7 @@ function reuseVisitCandidates(
     const position = shownPosition.get(id);
     if (position !== undefined) return position;
     if (delivered.has(id)) return priority.length;
-    return priority.length + 1 + 2 * restaurantCandidateReadPriority(state, id) + (direct.has(id) ? 0 : 1);
+    return priority.length + 1 + 2 * restaurantCandidateReadPriority(state, id, now) + (direct.has(id) ? 0 : 1);
   };
   const candidateOrder = state.candidates.map(({ restaurant }) => ({ id: restaurant.id, rank: rank(restaurant.id) }))
     .sort((left, right) => left.rank - right.rank).map(({ id }) => id);
@@ -343,7 +347,7 @@ function ensureAvailabilityObservation(
   }
 }
 
-function transition(
+function reduceEvent(
   state: Readonly<RestaurantTaskState>,
   event: Readonly<RestaurantEvent>,
   context: TaskContext,
@@ -392,19 +396,20 @@ function transition(
     case "EVALUATION_LOCATION_BOUND": {
       requirePhase(state, ["UNDERSTANDING", "NEEDS_INPUT"], event.type);
       const area = state.intentDraft?.area;
-      if (!area || area.query.trim().toLocaleLowerCase("en-US") !== "nearby") {
+      if (!area || !isDeviceNearbyArea(area.query)) {
         throw new Error("An evaluation location may be bound only to an explicit nearby request");
       }
       if (area.coordinates !== undefined) {
         throw new Error("An evaluation location must not replace an already bound location");
       }
+      const { unresolvedLandmark: _unresolvedLandmark, ...resolvedArea } = area;
       return {
         state: {
           ...state,
           intentDraft: {
             ...state.intentDraft!,
             area: {
-              ...area,
+              ...resolvedArea,
               ...(event.coordinates.radiusMeters !== undefined ? { radiusMeters: event.coordinates.radiusMeters } : {}),
               coordinates: {
                 latitude: event.coordinates.latitude,
@@ -538,6 +543,27 @@ function transition(
         };
       }
     }
+    case "ALTERNATIVE_AREA_SEARCH_STARTED": {
+      const draft = state.intentDraft;
+      const area = draft?.area;
+      const searched = state.alternativeAreaSearch?.searched ?? [];
+      if (!draft || !area?.alternatives?.includes(event.area) || searched.includes(event.area)
+        || draft.target?.selectionScope !== "OPEN_ENDED" || state.selectionSession?.deliveredCandidateIds.length || state.presentedResults
+        || (event.automatic ? state.phase !== "SEARCHING" || state.alternativeAreaSearch !== undefined
+          || state.pendingResultBatchTarget !== requestedResultBatchTarget(state.intent)
+          : state.phase !== "NO_VERIFIED_RESULT" && state.phase !== "FAILED")) {
+        throw new Error("Alternative area must come from an explicit either/or request without delivered results");
+      }
+      const updated = applyRestaurantIntentPatch(draft, { schemaVersion: "3",
+        area: { query: event.area, alternatives: area.alternatives.filter(value => value !== event.area) },
+      });
+      const reset = resetForSemanticUpdate(state, updated);
+      if (event.automatic) {
+        reset.investigationRevision = state.investigationRevision ?? 0;
+        if (state.pendingResultBatchTarget !== undefined) reset.pendingResultBatchTarget = state.pendingResultBatchTarget;
+      }
+      return { state: { ...reset, alternativeAreaSearch: { searched: [...searched, area.query], automatic: event.automatic } }, commands: [] };
+    }
     case "SEARCH_COMPLETED":
       requirePhase(state, ["UNDERSTANDING", "NEEDS_INPUT", "SEARCHING", "SELECTION_REQUIRED"], event.type);
       {
@@ -578,7 +604,11 @@ function transition(
           availabilityChecks: isContinuation ? structuredClone(state.availabilityChecks) : {},
           factChecks: isContinuation ? structuredClone(state.factChecks ?? {}) : {},
           readEvidence: isContinuation ? mergeEvidence(state.readEvidence, event.evidence) : event.evidence.map((item) => structuredClone(item)),
-          searchContinuation: structuredClone(searchContinuation),
+          searchContinuation: {
+            ...structuredClone(searchContinuation),
+            ...(isContinuation && event.request.continuation?.deferredNameResolutionCandidateIds
+              ? { deferredNameResolutionCandidateIds: [...event.request.continuation.deferredNameResolutionCandidateIds] } : {}),
+          },
           searchRevision: state.searchRevision + 1,
           ...(isContinuation && pendingResultBatchTarget !== undefined && presentedResults ? { presentedResults } : {}),
           ...(pendingResultBatchTarget !== undefined ? { pendingResultBatchTarget } : {}),
@@ -806,7 +836,7 @@ function transition(
       if (event.candidateIds.some(id => restaurantPresentationEvidenceIds(state, id, context.now)?.some(required => !citedEvidence.has(required)))) {
         throw new Error("Results presentation omitted current required evidence citations");
       }
-      const { pendingResultBatchTarget: _pendingResultBatchTarget, defaultBatchDeliveryWindow: _defaultBatchDeliveryWindow, noVerifiedResult: _noResult, replenishmentNotice: _notice, ...remaining } = state;
+      const { pendingResultBatchTarget: _pendingResultBatchTarget, progressiveBatchCandidateIds: _progressiveBatch, progressiveRetiredCandidateIds: _progressiveRetired, defaultBatchDeliveryWindow: _defaultBatchDeliveryWindow, noVerifiedResult: _noResult, replenishmentNotice: _notice, ...remaining } = state;
       const resultBatchTarget = state.pendingResultBatchTarget === undefined
         ? undefined
         : { candidateCount: state.pendingResultBatchTarget, met: event.candidateIds.length === state.pendingResultBatchTarget };
@@ -832,11 +862,13 @@ function transition(
         throw new Error("A requested next result batch must have a bounded target of one to three candidates");
       }
       if ((state.phase === "NO_VERIFIED_RESULT" || state.replenishmentNotice) ? !canContinueRestaurantRead(state, context.now) : !state.presentedResults?.candidateIds.length) throw new Error("Another result batch requires presented results or proven unread work");
-      const { readEndWindow: _end, defaultBatchDeliveryWindow: _delivery, failure: _failure, replenishmentNotice: _notice, ...remaining } = state;
+      const { readEndWindow: _end, defaultBatchDeliveryWindow: _delivery, progressiveBatchCandidateIds: _progressiveBatch, progressiveRetiredCandidateIds: _progressiveRetired, failure: _failure, replenishmentNotice: _notice, ...remaining } = state;
       return {
         state: {
           ...remaining,
           phase: "SEARCHING",
+          ...(state.alternativeAreaSearch?.automatic
+            ? { alternativeAreaSearch: { ...state.alternativeAreaSearch, automatic: false } } : {}),
           pendingResultBatchTarget: event.targetCandidateCount,
         },
         commands: [],
@@ -1008,6 +1040,46 @@ function transition(
     default:
       throw new Error(`Unsupported restaurant event: ${(event as { type: string }).type}`);
   }
+}
+
+function transition(
+  state: Readonly<RestaurantTaskState>,
+  event: Readonly<RestaurantEvent>,
+  context: TaskContext,
+): TransitionResult<RestaurantTaskState, RestaurantCommand> {
+  const result = reduceEvent(state, event, context);
+  const next = result.state;
+  // The marker is recorded by the live application. Historical events replay
+  // with their original selection semantics and never acquire new commitments.
+  if ("progressiveBatch" in event && event.progressiveBatch
+    && next.pendingResultBatchTarget !== undefined
+    && next.intentDraft?.target?.selectionScope === "OPEN_ENDED"
+    && !(next.intentDraft.target.goal === "RECOMMENDATION" && next.intentDraft.target.requestedResultCount === 1)
+    && !next.slotRefreshCandidateId
+    && (next.phase === "SEARCHING" || next.phase === "SELECTION_REQUIRED")) {
+    const eligible = assessRestaurantRead(next, context.now).presentation.filter(item => item.eligible).map(item => item.candidateId);
+    const previous = next.progressiveBatchCandidateIds ?? [];
+    next.progressiveBatchCandidateIds = restaurantProgressiveBatchCandidateIds(next, eligible);
+    const retired = previous.filter(id => !next.progressiveBatchCandidateIds!.includes(id));
+    if (retired.length) {
+      next.progressiveRetiredCandidateIds = [...new Set([...(next.progressiveRetiredCandidateIds ?? []), ...retired])];
+    }
+  } else if (next.phase === "NO_VERIFIED_RESULT" || next.phase === "PRESENT_RESULTS") {
+    const exposed = [...(state.progressiveRetiredCandidateIds ?? []), ...(state.progressiveBatchCandidateIds ?? [])];
+    if (exposed.length) {
+      // A restored previous batch is not a new delivery. Its still-qualified
+      // unfinished candidates remain available to resume the interrupted read.
+      const unfinished = next.replenishmentNotice ? restaurantReadyCandidateIds(state, context.now) : [];
+      const delivered = exposed.filter(id => !unfinished.includes(id));
+      if (delivered.length) {
+        const session = next.selectionSession ?? { deliveredCandidateIds: [], viewedCandidateIds: [], shortlistCandidateIds: [] };
+        next.selectionSession = { ...session, deliveredCandidateIds: [...new Set([...session.deliveredCandidateIds, ...delivered])] };
+      }
+    }
+    delete next.progressiveBatchCandidateIds;
+    delete next.progressiveRetiredCandidateIds;
+  }
+  return result;
 }
 
 export const restaurantBookingTaskDefinition: TaskDefinition<RestaurantTaskState, RestaurantEvent, RestaurantCommand, RestaurantOutcome> = {

@@ -103,12 +103,18 @@ function nonPlaceholderError(action: string, fields: string[]): string[] {
   return [`${action} contains non-placeholder fields: ${fields.join(", ")}`];
 }
 
+export const STRICT_ACTION_NAME_ERROR = "Use $.type instead of $.action for the action name";
+
 /** Converts the strict all-fields wire value into the canonical @5 action shape. */
 export function normalizeRestaurantAgentActionStrictWire(value: unknown):
   | { valid: true; value: unknown }
   | { valid: false; errors: string[] } {
   if (!isRecord(value)) return { valid: false, errors: ["Strict action output must be an object"] };
   const expected = ["type", "question", "relatedFields", "retrievalHint", "candidateIds", "candidateId", "offerId", "decisionSummary"];
+  if (!("type" in value) && typeof value.action === "string" && Object.keys(value).length === expected.length
+    && expected.slice(1).every(key => key in value)) {
+    return { valid: false, errors: [STRICT_ACTION_NAME_ERROR] };
+  }
   if (expected.some((key) => !(key in value)) || Object.keys(value).some((key) => !expected.includes(key))) {
     return { valid: false, errors: ["Strict action output must contain exactly the provider wire fields"] };
   }

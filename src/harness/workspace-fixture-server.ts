@@ -56,7 +56,7 @@ type PilotFixtureOptions = {
 };
 
 /** Uses the existing B1 source fixture and restaurant fixture candidates. No external transport exists. */
-export async function startWorkspaceFixture(options:{requestedResultCount?:number;sourceNames?:readonly string[];pilot?:boolean | PilotFixtureOptions;semanticProposal?:(message:string)=>RestaurantSemanticProposal|undefined;photoHttp?:PhotoHttpPort;photoGoogle?:GooglePhotoTransport;photoLongAddress?:boolean;revisionCuisine?:boolean;questionCitations?:boolean;naturalRecommendation?:boolean;matchReasons?:string[];staged?:boolean;safetyCriterion?:string;multiSlot?:boolean|string[];visualHandoffPrices?:boolean;offerRevision?:string;cuisineDisagreement?:boolean|string;provider?:"TABELOG"|"TABLECHECK";cancellationConflict?:boolean;questions?:boolean|{beforeAnswer:(input:RestaurantPageQuestionRequest,signal:AbortSignal)=>Promise<void>;answer?:(input:RestaurantPageQuestionRequest)=>Promise<RestaurantPageAnswer>};inferredParty?:boolean;extraCandidates?:boolean;checkWholePool?:boolean;laterBatchFirstOnRevision?:boolean;cachedCrossSourceDuplicate?:boolean|{newCandidates:number;beforeDecision?:()=>Promise<void>};sourceValidityMs?:number;revisionScenario?:"structured"|"missing";outcome?:"empty"|"all-sources-failed"|"partial"|"outside-japan";continuation?:"pool"|"search";emptyNextBatch?:boolean;redactProviderErrors?:boolean;beerDiscoveryQuery?:string;discoveryCriterion?:string;beforeSemantic?:(message:string)=>Promise<void>;beforeSearch?:(signal:AbortSignal)=>Promise<void>;beforeReadCleanup?:()=>Promise<void>;semanticFailureMessage?:string;beforeAgentDecision?:()=>void;unreadPageOnSourceFailure?:boolean;retryCheckedOnFindMore?:boolean;visitRefill?:boolean;visitPriority?:"single"|"pair"|"history"|"fallback";refreshOutcome?:"empty"|"failed"|"unsupported"}={}) {
+export async function startWorkspaceFixture(options:{requestedResultCount?:number;sourceNames?:readonly string[];pilot?:boolean | PilotFixtureOptions;semanticProposal?:(message:string)=>RestaurantSemanticProposal|undefined;photoHttp?:PhotoHttpPort;photoGoogle?:GooglePhotoTransport;photoLongAddress?:boolean;revisionCuisine?:boolean;questionCitations?:boolean;naturalRecommendation?:boolean;matchReasons?:string[];staged?:boolean;safetyCriterion?:string;emptyArea?:string;recommendationFixture?:"single"|"chain-unknown";beforeFixtureFacts?:(id:string)=>Promise<void>;multiSlot?:boolean|string[];onlineBookingRequired?:boolean;bookingHandoffTime?:string;visualHandoffPrices?:boolean;offerRevision?:string;cuisineDisagreement?:boolean|string;provider?:"TABELOG"|"TABLECHECK";cancellationConflict?:boolean;questions?:boolean|{beforeAnswer:(input:RestaurantPageQuestionRequest,signal:AbortSignal)=>Promise<void>;answer?:(input:RestaurantPageQuestionRequest)=>Promise<RestaurantPageAnswer>};inferredParty?:boolean;extraCandidates?:boolean|"distinct";checkWholePool?:boolean;preferLaterReady?:boolean;laterBatchFirstOnRevision?:boolean;cachedCrossSourceDuplicate?:boolean|{newCandidates:number;beforeDecision?:()=>Promise<void>};sourceValidityMs?:number;revisionScenario?:"structured"|"missing";outcome?:"empty"|"all-sources-failed"|"partial"|"outside-japan"|"unresolved-location";continuation?:"pool"|"search";emptyNextBatch?:boolean;redactProviderErrors?:boolean;beerDiscoveryQuery?:string;discoveryCriterion?:string;beforeSemantic?:(message:string)=>Promise<void>;beforeSearch?:(signal:AbortSignal)=>Promise<void>;beforeReadCleanup?:()=>Promise<void>;semanticFailureMessage?:string;beforeAgentDecision?:()=>void;unreadPageOnSourceFailure?:boolean;retryCheckedOnFindMore?:boolean;visitRefill?:boolean;visitPriority?:"single"|"pair"|"history"|"fallback";refreshOutcome?:"empty"|"failed"|"unsupported"}={}) {
   const raw=JSON.parse(await readFile(new URL("../domains/restaurant/fixtures/booking-handoff/source.json",import.meta.url),"utf8")) as {context:BookingHandoffContext;source:BookingHandoffSource};
   const pglite=await createMigratedTestDatabase(),database=new Database(pglite),clock=new FakeClock(raw.context.now);
   let held=options.staged??false,release:()=>void=()=>{},gate=Promise.resolve(),checkStarted:()=>void=()=>{};
@@ -130,7 +130,9 @@ export async function startWorkspaceFixture(options:{requestedResultCount?:numbe
       ]:refer?[
         {field:"TARGET",operation:"CORRECT",value:{kind:"TARGET",goal:"AVAILABILITY",query:viewed?.outletName??"UNRESOLVED",selectionScope:"SPECIFIC_OUTLET",goalBasis:{type:"JUDGMENT",reason:"Fixture current reference",quotes:[text]}}},
       ]:[
-        {field:"TARGET",operation:"ASSERT",value:{kind:"TARGET",goal:"AVAILABILITY",query:"sushi in Tokyo",selectionScope:"OPEN_ENDED",...(options.requestedResultCount ? {requestedResultCount: options.requestedResultCount} : (options.visitPriority==="single"||options.emptyNextBatch)?{requestedResultCount:1}:options.outcome==="partial"||options.visitRefill||(options.visitPriority==="pair"||options.visitPriority==="history")?{requestedResultCount:2}:{}),goalBasis:{type:"BOOKING_WORDING",reason:"Fixture booking wording",quotes:[text]}}},
+        {field:"TARGET",operation:"ASSERT",value:{kind:"TARGET",goal:"AVAILABILITY",query:"sushi in Tokyo",selectionScope:"OPEN_ENDED",
+          ...(options.onlineBookingRequired?{openSearch:{topic:"sushi",independentFactRequest:false,onlineBookingRequired:true,visitPeriod:"dinner"}}:{}),
+          ...(options.requestedResultCount ? {requestedResultCount: options.requestedResultCount} : (options.visitPriority==="single"||options.emptyNextBatch)?{requestedResultCount:1}:options.outcome==="partial"||options.visitRefill||(options.visitPriority==="pair"||options.visitPriority==="history")?{requestedResultCount:2}:{}),goalBasis:{type:"BOOKING_WORDING",reason:"Fixture booking wording",quotes:[text]}}},
         ...dateFacts,
         {field:"TIME_WINDOW",operation:"ASSERT",value:{kind:"TIME_WINDOW",earliest:"19:00",latest:"19:30",raw:"19:00"}},
         {field:"PARTY_SIZE",operation:"ASSERT",value:{kind:"PARTY_SIZE",value:options.inferredParty||options.visitRefill?4:2,source:options.inferredParty?"INFERRED_CLOSED_PARTY":"EXPLICIT"}},
@@ -148,7 +150,16 @@ export async function startWorkspaceFixture(options:{requestedResultCount?:numbe
       await batchPool?.beforeDecision?.();
       const ready=batchPool?context.legalActions?.presentResults??[]:context.presentation?.filter(item=>item.eligible&&!context.resultBatchTarget?.excludeCandidateIds.includes(item.candidateId)).map(item=>item.candidateId)??[];
       const excluded=context.resultBatchTarget?.excludeCandidateIds ?? [];
-      body=options.retryCheckedOnFindMore && excluded.length && context.checkableCandidateIds?.length && !lastRejection
+      const resultCount = options.requestedResultCount ?? 3;
+      const recommendation = options.recommendationFixture;
+      const facts = context.legalActions.investigateCandidateFacts;
+      const candidatesForPresentation = context.legalActions.presentResults;
+      body=recommendation
+        ? !context.candidates.length && context.legalActions.search ? strictAction("SEARCH_RESTAURANTS")
+        : facts.length ? strictAction("INVESTIGATE_CANDIDATE_FACTS", facts.slice(0, 1))
+        : candidatesForPresentation.length ? strictAction("PRESENT_RESULTS", [candidatesForPresentation[1] ?? candidatesForPresentation[0]!])
+        : strictAction("END_READ")
+        : options.retryCheckedOnFindMore && excluded.length && context.checkableCandidateIds?.length && !lastRejection
         ? strictAction("CHECK_AVAILABILITY",[excluded[0]!])
         : options.beerDiscoveryQuery && context.missingBlockingFields?.includes("area")
         ? {...strictAction("ASK_USER"),question:"Which area works for you?",relatedFields:["area"]}
@@ -163,7 +174,7 @@ export async function startWorkspaceFixture(options:{requestedResultCount?:numbe
         : options.visitRefill&&!context.checkableCandidateIds?.length&&ready.length<2&&context.legalActions?.search
         ? strictAction("SEARCH_RESTAURANTS")
         : (options.checkWholePool||options.cachedCrossSourceDuplicate)&&context.checkableCandidateIds?.length
-        ?strictAction("CHECK_AVAILABILITY",[context.checkableCandidateIds[0]!]):ready.length>=(options.requestedResultCount??3)?strictAction("PRESENT_RESULTS",ready.slice(0,options.requestedResultCount??3)):!context.candidates?.length?strictAction("SEARCH_RESTAURANTS"):context.checkableCandidateIds?.length?
+        ?strictAction("CHECK_AVAILABILITY",[context.checkableCandidateIds[0]!]):ready.length>=resultCount?strictAction("PRESENT_RESULTS",options.preferLaterReady&&!excluded.length?ready.slice(-resultCount):ready.slice(0,resultCount)):!context.candidates?.length?strictAction("SEARCH_RESTAURANTS"):context.checkableCandidateIds?.length?
         strictAction("CHECK_AVAILABILITY",[context.checkableCandidateIds[0]!]):ready.length?strictAction("PRESENT_RESULTS",ready):(options.continuation==="search"||options.emptyNextBatch)&&context.legalActions?.search?strictAction("SEARCH_RESTAURANTS"):strictAction("END_READ");
     } else throw new Error("No external model or unsupported fixture purpose: "+request.purpose);
     return {invocationId:"workspace-fixture:"+requests.length,provider:"FIXTURE",model:"workspace-fixed-boundary",outputText:JSON.stringify(body),finishReason:"TOOL_CALLS",latencyMs:0};
@@ -173,8 +184,14 @@ export async function startWorkspaceFixture(options:{requestedResultCount?:numbe
     async search(request:RestaurantSearchRequest,signal:AbortSignal){
       await options.beforeSearch?.(signal);
       searches.push(structuredClone(request));
+      if (options.outcome === "unresolved-location") {
+        throw Object.assign(new Error("Fixture could not verify country"), {code:"GOOGLE_LOCATION_UNRESOLVED"});
+      }
       if (options.outcome === "outside-japan") {
         throw Object.assign(new Error("Fixture resolved the location outside Japan"), {code:"GOOGLE_LOCATION_OUTSIDE_JAPAN"});
+      }
+      if (options.emptyArea === request.intent.area?.query) {
+        return { candidates: [], evidence: [], metadata: { provider: "FIXTURE" as const, route: "STRUCTURED_ADAPTER" as const, latencyMs: 0 } };
       }
       const fixture=await base.search(request,signal);
       candidates=[structuredClone(raw.context.candidate),...fixture.candidates.slice(1)];
@@ -188,7 +205,8 @@ export async function startWorkspaceFixture(options:{requestedResultCount?:numbe
         candidates=request.intent.partySize===4?candidates.slice(0,2)
           :[candidates[0]!,{...incoming,restaurant:{...incoming.restaurant,id:"fixture-refill-d",outletName:"Fixture replenished D"}}];
       }
-      if(options.extraCandidates||options.continuation==="pool")candidates.push(...fixture.candidates.map((item,index)=>({...structuredClone(item),restaurant:{...structuredClone(item.restaurant),id:"fixture-later-"+index,outletName:"Fixture later restaurant "+(index+1)}})));
+      if(options.extraCandidates||options.continuation==="pool")candidates.push(...fixture.candidates.map((item,index)=>({...structuredClone(item),restaurant:{...structuredClone(item.restaurant),id:"fixture-later-"+index,outletName:"Fixture later restaurant "+(index+1),...(options.extraCandidates==="distinct"?{address:"Fixture later address "+(index+1)}:{})}})));
+      if(options.recommendationFixture)candidates=candidates.slice(0,2);
       if(options.emptyNextBatch)candidates=searches.length===1?candidates.slice(0,1):[];
       if(options.continuation==="search")candidates=searches.length===1?candidates.slice(0,1):fixture.candidates.map((item,index)=>({...structuredClone(item),restaurant:{...structuredClone(item.restaurant),id:"fixture-continuation-"+index,outletName:"Fixture continued restaurant "+(index+1)}}));
       if(options.cachedCrossSourceDuplicate){
@@ -299,18 +317,42 @@ export async function startWorkspaceFixture(options:{requestedResultCount?:numbe
         if(source.terms.plan)source.terms.plan.readAt=clock.now().toISOString();
         if(source.terms.plan){source.terms.plan.identityEvidenceId=entity.evidenceId;if(provider==="TABLECHECK")source.terms.plan.url=source.terms.pages[0]!.url;}
       }
+      if(options.bookingHandoffTime && offer.dateTime.slice(11,16)!==options.bookingHandoffTime)continue;
       const prepared=prepareBookingHandoff(source,{candidate,offer:offer,check,request:{...raw.context.request,date:request.date,timeWindow:request.timeWindow,partySize:request.partySize},evidence:result.evidence,now:clock.now().toISOString()});
       if(source.terms?.card?.answer){const answer=structuredClone(source.terms.card.answer);
         if(options.questionCitations&&answer.status==="ANSWERED")answer.citations=[0,1,2].map(i=>({...answer.citations[0]!,text:["Private rooms","Unavailable","Available"][i]!,readAt:new Date(clock.now().valueOf()-i*1000).toISOString()}));
         answers.set(id,answer);
       }
-      if(prepared)cache.set(id+":"+offer.id,prepared);
+      if(prepared){
+        cache.set(id+":"+offer.id,prepared);
+        if(request.onlineBookingRequired)offer.verifiedOnlineHandoff=true;
+      }
       else throw new Error("Fixture B1 source was not admitted for "+id);
       }
       call.completed=true;
       return {...result,availabilityChecks:{[id]:check},metadata:{provider:"FIXTURE" as const,route:"STRUCTURED_ADAPTER" as const,latencyMs:0}};
     },
-    async inspectFacts(){throw new Error("No fixture fact read was planned");},
+    async inspectFacts(request: import("../domains/restaurant/contracts.js").RestaurantCandidateFactRequest) {
+      if (!options.recommendationFixture) throw new Error("No fixture fact read was planned");
+      const id = request.candidateIds[0]!;
+      await options.beforeFixtureFacts?.(id);
+      const identity: import("../domains/restaurant/contracts.js").RestaurantReadEvidence = {
+        candidateId: id, sourceEntityId: id, provider: "TABLECHECK", kind: "ENTITY_MATCH", evidenceId: "fixture-identity:" + id,
+        entityMatch: { confidence: "HIGH", matchedBy: ["FIXTURE"] }, observedAt: clock.now().toISOString(),
+        sourceUrl: "https://www.tablecheck.com/en/" + id, requestFingerprint: "fixture-recommendation", claims: {},
+      };
+      const observation = { ...identity, kind: "RESTAURANT_FACT" as const, evidenceId: "fixture-fact:" + id,
+        claims: { restaurantTypeFacts: ["Ramen restaurant"] },
+        sourceFieldQuotes: [{ field: "SOURCE_TEXT" as const, quote: "Ramen restaurant", sourceUrl: identity.sourceUrl! }] };
+      const evidence: import("../domains/restaurant/contracts.js").RestaurantReadEvidence[] = [identity, observation];
+      if (options.recommendationFixture === "chain-unknown") evidence.push({
+        ...observation, kind: "RESTAURANT_FACT", provider: "MODEL_JUDGMENT", evidenceId: "fixture-chain-unknown:" + id,
+        claims: { categoryUnknownNegativeCriteria: ["chains"], supportingEvidenceIds: [observation.evidenceId] },
+      });
+      return { evidence, factChecks: { [id]: { status: "COMPLETED" as const, checkedAt: clock.now().toISOString(),
+        evidenceIds: evidence.map(item => item.evidenceId), sourceProvider: "TABLECHECK" as const } },
+        metadata: { provider: "FIXTURE" as const, route: "STRUCTURED_ADAPTER" as const, latencyMs: 0 } };
+    },
   };
   const pilotConfig = typeof options.pilot === "object" ? options.pilot : undefined;
   const pilotStore = options.pilot ? new PostgresPilotStore(database,

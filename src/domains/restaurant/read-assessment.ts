@@ -1,9 +1,45 @@
 import { assessRestaurantConditions, priceCondition, requestedMeal, unverifiedSafetyEvidence } from "./condition-states.js";
 import { restaurantAvailabilityRequestFingerprint, type RestaurantTaskState } from "./contracts.js";
 import { completeRestaurantIntent, completeRestaurantSearchIntent } from "./intent-state.js";
+import { discoveryCategoryLeads, discoveryCategoryMatches, observedCandidateAvailabilityPath, restaurantCategoryKey } from "./candidate-read-observations.js";
 import { isDisplayFresh } from "./availability-freshness.js";
 import {namedOutletCandidateResolved,namedOutletCandidateCanInvestigate,namedOutletIdentityPrefix} from "./named-outlet-resolution.js";
 import type { RestaurantPageQuestionState } from "./page-question.js";
+
+/** Per-batch, shared by the action validator and the actual source switch. */
+export function weakNameResolutionWindow(state: Readonly<RestaurantTaskState>, now: string) {
+  const continuation = state.searchContinuation;
+  const batch = continuation?.currentDiscoveryBatch;
+  const plan = continuation?.discoveryPlan;
+  const target = state.intentDraft?.target;
+  if (!plan || !batch || automaticAreaBatchRead(state) || batch.sourceId !== "google-places" || continuation.exhausted
+    || target?.goal !== "AVAILABILITY" || target.selectionScope !== "OPEN_ENDED"
+    || state.refreshRequestedCandidateIds?.length || state.factRefreshRequestedCandidateIds?.length) return undefined;
+  const nextSourceIndex = plan.entries.findIndex((entry, index) => index >= plan.cursor && entry.sourceId !== batch.sourceId);
+  if (nextSourceIndex < 0 || state.sourceReadState?.googlePlacesSearchBudget === "EXHAUSTED") return undefined;
+  const delivered = new Set(restaurantPendingBatchExcludedCandidateIds(state));
+  const topics = [target.topic ?? target.query, ...(state.intentDraft?.criteria ?? [])
+    .filter(item => item.polarity === "POSITIVE").map(item => item.text)]
+    .filter(topic => !/^restaurants?$/.test(restaurantCategoryKey(topic)));
+  const weakIds = batch.candidateIds.filter(id => {
+    if (delivered.has(id)) return false;
+    const candidate = state.candidates.find(item => item.restaurant.id === id);
+    if (!candidate || !candidate.restaurant.sourceIds.googlePlaces || candidate.executionConfidence === "HIGH") return false;
+    const observations = state.readEvidence.filter(e => e.candidateId === id && e.kind === "DISCOVERY" && Date.parse(e.observedAt) <= Date.parse(now));
+    const leads = discoveryCategoryLeads(observations);
+    return (state.availabilityChecks[id]?.nameResolutionAttempted === true
+      || observedCandidateAvailabilityPath(state.readEvidence, id, now) !== "DIRECT_SOURCE_PAGE")
+      && !observations.some(e => e.claims.discoveryScopeStatus === "OBSERVED")
+      && !topics.some(topic => discoveryCategoryMatches(leads, topic));
+  });
+  const used = weakIds.filter(id => state.availabilityChecks[id]?.nameResolutionAttempted).length;
+  return { weakIds, nextSourceIndex, remaining: Math.max(0, 2 - used) };
+}
+
+function deferredCurrentBatchNames(state: Readonly<RestaurantTaskState>, now: string): string[] {
+  const window = weakNameResolutionWindow(state, now);
+  return window?.remaining === 0 ? window.weakIds.filter(id => !state.availabilityChecks[id]) : [];
+}
 
 /**
  * A pure, Domain-owned view of what the current read evidence proves and
@@ -202,7 +238,8 @@ function presentationEvidenceIds(
   if (!bookingIntent) return { valid: false, reason: "Availability requested but party size is missing" };
   const permittedWindow = bookingIntent.permittedAlternativeTimeWindow ?? bookingIntent.timeWindow;
   const offer = state.availability[candidateId]?.find((item) =>
-    (!immediate || Date.parse(item.dateTime) >= Date.parse(now)) && isDisplayFresh(item.displayExpiresAt, now) && item.partySize === bookingIntent.partySize && item.dateTime.slice(0, 10) === bookingIntent.date &&
+    (!bookingIntent.target?.onlineBookingRequired || item.verifiedOnlineHandoff === true)
+      && (!immediate || Date.parse(item.dateTime) >= Date.parse(now)) && isDisplayFresh(item.displayExpiresAt, now) && item.partySize === bookingIntent.partySize && item.dateTime.slice(0, 10) === bookingIntent.date &&
     item.dateTime.slice(11, 16) >= permittedWindow.earliest && item.dateTime.slice(11, 16) <= permittedWindow.latest,
   );
   const availability = candidateEvidence.find((evidence) => evidence.kind === "AVAILABILITY" && isDisplayFresh(evidence.displayExpiresAt, now) &&
@@ -326,7 +363,9 @@ export function assessRestaurantRead(state: Readonly<RestaurantTaskState>, now: 
   const hardConflictedCandidates = new Set(state.candidates.filter((candidate) =>
     hasCurrentHardConflict(state, candidate.restaurant.id, intent)).map((candidate) => candidate.restaurant.id));
   const completeBookingIntent = completeRestaurantIntent(state.intentDraft);
+  const deferredNames = new Set(deferredCurrentBatchNames(state, now));
   const factInvestigableCandidateIds = presentation.filter((item) => {
+    if (deferredNames.has(item.candidateId)) return false;
     if (checkedUnavailableForRequest(state, item.candidateId, completeBookingIntent, item.recheckReason)) return false;
     if(!namedOutletCandidateResolved(state,item.candidateId))return false;
     if (excludedFromPendingBatch.has(item.candidateId)) return false;
@@ -340,8 +379,9 @@ export function assessRestaurantRead(state: Readonly<RestaurantTaskState>, now: 
       || Boolean(candidate?.restaurant.sourceIds.googleWebsiteUri)
       || Boolean(candidate?.restaurant.sourceIds.discoveryDetailUri);
   }).map((item) => item.candidateId);
-  const checkableCandidateIds = !factRefreshTargets.length && completeBookingIntent ? presentation.filter((item) =>
-    namedOutletCandidateResolved(state,item.candidateId)&&!excludedFromPendingBatch.has(item.candidateId) && !hardConflictedCandidates.has(item.candidateId)
+  const singleRecommendation = intent.target?.goal === "RECOMMENDATION" && intent.target.requestedResultCount === 1;
+  const checkableCandidateIds = !singleRecommendation && !factRefreshTargets.length && completeBookingIntent ? presentation.filter((item) =>
+    !deferredNames.has(item.candidateId) && namedOutletCandidateResolved(state,item.candidateId)&&!excludedFromPendingBatch.has(item.candidateId) && !hardConflictedCandidates.has(item.candidateId)
       && (state.availabilityChecks[item.candidateId] === undefined || item.recheckReason !== undefined),
   ).map((item) => item.candidateId) : [];
   const relevantPresentation = presentation.filter((item) => !excludedFromPendingBatch.has(item.candidateId));
@@ -351,11 +391,11 @@ export function assessRestaurantRead(state: Readonly<RestaurantTaskState>, now: 
   const unresolvedCandidateIds = relevantPresentation.filter((item) => !item.eligible).map((item) => item.candidateId);
   const refreshPending = (state.refreshRequestedCandidateIds?.length ?? 0) > 0 || (state.factRefreshRequestedCandidateIds?.length ?? 0) > 0;
   const internalFailure = state.failure && /^(AGENT_|SEMANTIC_|BROWSER_RUNTIME|BROWSER_TIMEOUT)/.test(state.failure.code);
-  const discoveryPlanPending = Boolean(state.searchContinuation?.discoveryPlan
+  const discoveryPlanPending = !automaticAreaBatchRead(state) && Boolean(state.searchContinuation?.discoveryPlan
     && !state.searchContinuation.exhausted
     && state.searchContinuation.discoveryPlan.cursor < state.searchContinuation.discoveryPlan.entries.length);
   const currentBatchPending = state.searchContinuation?.currentDiscoveryBatch
-    ? currentDiscoveryBatchInvestigationBlockReason(state) : undefined;
+    ? currentDiscoveryBatchInvestigationBlockReason(state, now) : undefined;
   if (!refreshPending && !internalFailure && !hasDeliverable && immediateSourcesClosed(state)) return {
     presentation, factInvestigableCandidateIds: [], checkableCandidateIds: [], investigationRecorded,
     canEndRead: true, unresolvedCandidateIds,
@@ -373,18 +413,23 @@ export function assessRestaurantRead(state: Readonly<RestaurantTaskState>, now: 
     canEndRead: true, unresolvedCandidateIds,
     endReadReason: "MODEL_CALL_RESERVE: This bounded investigation is ending before its call budget is exhausted, with no qualified candidate. Checked candidates and their unknown reasons are listed separately; unread sources, candidates and evidence remain gaps. This does not establish that every restaurant has no seats.",
   };
-  const canEndRead = investigationRecorded && !refreshPending && !internalFailure && !discoveryPlanPending
+  const resumableNameResolution = (state.searchContinuation?.deferredNameResolutionCandidateIds ?? [])
+    .some(id => checkableCandidateIds.includes(id) || factInvestigableCandidateIds.includes(id));
+  const canEndRead = !resumableNameResolution && investigationRecorded && !refreshPending && !internalFailure && !discoveryPlanPending
     && !currentBatchPending && !hasDeliverable;
-  return { presentation, factInvestigableCandidateIds, checkableCandidateIds, investigationRecorded, canEndRead, ...(canEndRead ? {} : { endReadBlockReason: !investigationRecorded ? "No actual source investigation is recorded" : refreshPending ? "A user-requested refresh remains pending" : internalFailure ? "An internal execution failure is recorded" : discoveryPlanPending ? "A bounded discovery-plan source remains unread" : currentBatchPending ?? "A grounded result is available and must not be ignored" }), unresolvedCandidateIds };
+  return { presentation, factInvestigableCandidateIds, checkableCandidateIds, investigationRecorded, canEndRead, ...(canEndRead ? {} : { endReadBlockReason: !investigationRecorded ? "No actual source investigation is recorded" : refreshPending ? "A user-requested refresh remains pending" : internalFailure ? "An internal execution failure is recorded" : discoveryPlanPending ? "A bounded discovery-plan source remains unread" : resumableNameResolution ? "Deferred outlet-name investigation remains available" : currentBatchPending ?? "A grounded result is available and must not be ignored" }), unresolvedCandidateIds };
 }
 
-function discoveryBatchInvestigationBlockReason(state: Readonly<RestaurantTaskState>, sourceId: string): string | undefined {
+function discoveryBatchInvestigationBlockReason(state: Readonly<RestaurantTaskState>, sourceId: string, now: string): string | undefined {
   const intent = completeRestaurantSearchIntent(state.intentDraft);
   const bookingIntent = completeRestaurantIntent(state.intentDraft);
+  const deferred = new Set(deferredCurrentBatchNames(state, now));
   const batch = state.candidates.filter((candidate) => candidate.restaurant.sourceIds.discoverySourceId === sourceId);
   for (const candidate of batch) {
     const candidateId = candidate.restaurant.id;
-    if (checkedUnavailableForRequest(state, candidateId, bookingIntent)) continue;
+    if (deferred.has(candidateId) || checkedUnavailableForRequest(state, candidateId, bookingIntent)
+      || (intent && hasCurrentHardConflict(state, candidateId, intent)
+        && !state.factRefreshRequestedCandidateIds?.includes(candidateId))) continue;
     const facts = state.factChecks?.[candidateId];
     if (!facts) return `Discovery source ${sourceId} candidate ${candidateId} still needs its fact read before batch completion`;
     if (facts.status !== "COMPLETED" || !intent || !restaurantGoalRequiresAvailability(intent)) continue;
@@ -392,23 +437,39 @@ function discoveryBatchInvestigationBlockReason(state: Readonly<RestaurantTaskSt
     const positiveSupported = intent.criteria.filter((criterion) => criterion.polarity === "POSITIVE" && criterion.strength === "HARD")
       .every(criterion => currentFacts.some(evidence => stringListClaim(evidence, "verifiedHardCriteria")
         .some(value => normalized(value) === normalized(criterion.text))) || unverifiedSafetyEvidence(criterion.text, currentFacts).length > 0);
-    if (positiveSupported && !hasCurrentHardConflict(state, candidateId, intent) && !state.availabilityChecks[candidateId]) {
+    if (positiveSupported && !state.availabilityChecks[candidateId]) {
       return `Discovery source ${sourceId} candidate ${candidateId} still needs its availability read before batch completion`;
     }
   }
   return undefined;
 }
 
+export function automaticAreaBatchRead(state: Readonly<RestaurantTaskState>): boolean {
+  return state.alternativeAreaSearch?.automatic === true && state.searchContinuation !== undefined;
+}
+
+/** A manual continuation binds only a previously authorized, unsearched area. */
+export function nextAuthorizedRestaurantArea(state: Readonly<RestaurantTaskState>): string | undefined {
+  if (state.intentDraft?.target?.selectionScope !== "OPEN_ENDED" || state.presentedResults
+    || state.selectionSession?.deliveredCandidateIds.length || state.refreshRequestedCandidateIds?.length
+    || state.factRefreshRequestedCandidateIds?.length || state.slotRefreshCandidateId) return undefined;
+  return state.intentDraft.area?.alternatives?.find(area => !state.alternativeAreaSearch?.searched.includes(area));
+}
+
 /** A later plan entry can start only after the observed current batch has been investigated. */
 export function discoveryPlanSearchBlockReason(state: Readonly<RestaurantTaskState>, now: string): string | undefined {
-  const currentBlock = currentDiscoveryBatchInvestigationBlockReason(state);
+  if (automaticAreaBatchRead(state)) return "The automatic alternative area is limited to one discovery batch";
+  const target = state.intentDraft?.target;
+  if (target?.goal === "RECOMMENDATION" && target.requestedResultCount === 1
+    && restaurantPresentableCandidateIds(state, now).length > 0) return "The current batch has a qualified single recommendation";
+  const currentBlock = currentDiscoveryBatchInvestigationBlockReason(state, now);
   if (currentBlock) return currentBlock;
   if (discoveryShortBatchDeliveryReady(state, now)) return "The investigated discovery batch has a grounded result to deliver";
   const plan = state.searchContinuation?.discoveryPlan;
   if (!plan || plan.cursor === 0 || state.searchContinuation?.exhausted) return undefined;
   const prior = plan.entries[plan.cursor - 1];
   if (!prior) return undefined;
-  const pending = discoveryBatchInvestigationBlockReason(state, prior.sourceId);
+  const pending = discoveryBatchInvestigationBlockReason(state, prior.sourceId, now);
   if (pending) return pending;
   const priorBatch = state.candidates.filter((candidate) => candidate.restaurant.sourceIds.discoverySourceId === prior.sourceId);
   const assessment = assessRestaurantRead(state, now);
@@ -422,20 +483,23 @@ export function discoveryPlanSearchBlockReason(state: Readonly<RestaurantTaskSta
   return undefined;
 }
 
-function currentDiscoveryBatchInvestigationBlockReason(state: Readonly<RestaurantTaskState>): string | undefined {
+function currentDiscoveryBatchInvestigationBlockReason(state: Readonly<RestaurantTaskState>, now: string): string | undefined {
   const currentBatch = state.searchContinuation?.currentDiscoveryBatch;
   // An exhausted source records an empty current batch. There is no admitted
   // candidate left to investigate, so it must not prevent source handoff or
   // an evidence-backed empty conclusion.
   if (!currentBatch || currentBatch.candidateIds.length === 0) return undefined;
   const batchIds = new Set(currentBatch.candidateIds);
+  const deferred = new Set(deferredCurrentBatchNames(state, now));
   const candidates = state.candidates.filter((candidate) => batchIds.has(candidate.restaurant.id) && candidate.restaurant.sourceIds.discoverySourceId === currentBatch.sourceId);
   if (candidates.length !== currentBatch.candidateIds.length) return "The current discovery batch no longer has a complete candidate record";
   const intent = completeRestaurantSearchIntent(state.intentDraft);
   const bookingIntent = completeRestaurantIntent(state.intentDraft);
   for (const candidate of candidates) {
     const candidateId = candidate.restaurant.id;
-    if (checkedUnavailableForRequest(state, candidateId, bookingIntent)) continue;
+    if (deferred.has(candidateId) || checkedUnavailableForRequest(state, candidateId, bookingIntent)
+      || (intent && hasCurrentHardConflict(state, candidateId, intent)
+        && !state.factRefreshRequestedCandidateIds?.includes(candidateId))) continue;
     const facts = state.factChecks?.[candidateId];
     if (!facts) return `Discovery source ${currentBatch.sourceId} candidate ${candidateId} still needs its fact read before current-batch delivery`;
     if (facts.status !== "COMPLETED" || !intent || !restaurantGoalRequiresAvailability(intent)) continue;
@@ -443,7 +507,7 @@ function currentDiscoveryBatchInvestigationBlockReason(state: Readonly<Restauran
     const positiveSupported = intent.criteria.filter((criterion) => criterion.polarity === "POSITIVE" && criterion.strength === "HARD")
       .every(criterion => currentFacts.some(evidence => stringListClaim(evidence, "verifiedHardCriteria")
         .some(value => normalized(value) === normalized(criterion.text))) || unverifiedSafetyEvidence(criterion.text, currentFacts).length > 0);
-    if (positiveSupported && !hasCurrentHardConflict(state, candidateId, intent) && !state.availabilityChecks[candidateId]) {
+    if (positiveSupported && !state.availabilityChecks[candidateId]) {
       return `Discovery source ${currentBatch.sourceId} candidate ${candidateId} still needs its availability read before current-batch delivery`;
     }
   }
@@ -453,7 +517,7 @@ function currentDiscoveryBatchInvestigationBlockReason(state: Readonly<Restauran
 /** For open-ended reads, a completed current batch may deliver a grounded short batch. */
 export function discoveryShortBatchDeliveryReady(state: Readonly<RestaurantTaskState>, now: string): boolean {
   if (state.intentDraft?.target?.requestedResultCount !== undefined || state.intentDraft?.target?.selectionScope !== "OPEN_ENDED") return false;
-  if (currentDiscoveryBatchInvestigationBlockReason(state) !== undefined) return false;
+  if (currentDiscoveryBatchInvestigationBlockReason(state, now) !== undefined) return false;
   const batchIds = new Set(state.searchContinuation?.currentDiscoveryBatch?.candidateIds ?? []);
   const eligible = assessRestaurantRead(state, now).presentation
     .filter(item => item.eligible && batchIds.has(item.candidateId)).map(item => item.candidateId);
@@ -468,7 +532,22 @@ export function restaurantPresentableCandidateIds(
 ): string[] {
   if (state.refreshRequestedCandidateIds?.length || state.factRefreshRequestedCandidateIds?.length) return [];
   const delivered = state.pendingResultBatchTarget === undefined ? [] : state.selectionSession?.deliveredCandidateIds ?? [];
-  return distinctDiscoveryResultCandidateIds(state, presentation.filter(item => item.eligible).map(item => item.candidateId), delivered);
+  const eligible = presentation.filter(item => item.eligible).map(item => item.candidateId);
+  if (state.progressiveBatchCandidateIds !== undefined && state.pendingResultBatchTarget !== undefined) {
+    return restaurantProgressiveBatchCandidateIds(state, eligible);
+  }
+  return distinctDiscoveryResultCandidateIds(state, eligible, delivered);
+}
+
+/** The existing commitments have priority over newly qualified background candidates. */
+export function restaurantProgressiveBatchCandidateIds(
+  state: Readonly<RestaurantTaskState>, eligible: readonly string[],
+): string[] {
+  const committed = (state.progressiveBatchCandidateIds ?? []).filter(id => eligible.includes(id));
+  const ordered = [...committed, ...state.candidates.map(candidate => candidate.restaurant.id)
+    .filter(id => eligible.includes(id) && !committed.includes(id))];
+  return distinctDiscoveryResultCandidateIds(state, ordered, state.selectionSession?.deliveredCandidateIds ?? [])
+    .slice(0, state.pendingResultBatchTarget);
 }
 
 /** Keep independently evidenced source records separate while refusing to count an unresolved same outlet twice. */
@@ -500,8 +579,18 @@ export function distinctDiscoveryResultCandidateIds(
 export function restaurantReadyCandidateIds(state:Readonly<RestaurantTaskState>,now:string,qualified?:readonly string[]):string[]{
  if(state.phase==='NO_VERIFIED_RESULT')return [];
  const ids=qualified??state.candidates.filter(c=>restaurantPresentationEvidenceIds(state,c.restaurant.id,now)!==undefined).map(c=>c.restaurant.id);
+ const target = state.intentDraft?.target;
+ if (target?.goal === "RECOMMENDATION" && target.requestedResultCount === 1) {
+   return (state.presentedResults?.candidateIds ?? []).filter(id => ids.includes(id));
+ }
  if (state.phase === "PRESENT_RESULTS" && state.replenishmentNotice) {
    return (state.presentedResults?.candidateIds ?? []).filter(id => ids.includes(id));
+ }
+ if (state.progressiveBatchCandidateIds !== undefined && state.pendingResultBatchTarget !== undefined) {
+   // Time may invalidate a commitment between observations. Only an accepted
+   // source event can add another progressive card.
+   return distinctDiscoveryResultCandidateIds(state, state.progressiveBatchCandidateIds.filter(id => ids.includes(id)),
+     state.selectionSession?.deliveredCandidateIds ?? []);
  }
  return state.pendingResultBatchTarget===undefined?[...ids]:distinctDiscoveryResultCandidateIds(state,ids,state.selectionSession?.deliveredCandidateIds??[]);
 }

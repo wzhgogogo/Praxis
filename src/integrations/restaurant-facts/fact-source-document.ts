@@ -63,3 +63,43 @@ export function bindRestaurantFactSourceRoles(document: RestaurantFactSourceDocu
   }));
   return document;
 }
+
+/** Rebudget the same HARD document around validated, uniquely owned quotes.
+ * IDs stay tied to the original frame. Never split a quote or its adjacent
+ * lines to fit. The G1 complete-page reader has a separate contract. */
+export function retainQuotedStatementContext(
+  document: RestaurantFactSourceDocument,
+  frameText: string,
+  quotes: readonly string[],
+): void {
+  const lines = frameText.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
+  if (!quotes.length || lines.length === document.statements.length) return;
+  const kept = new Set<number>();
+  let total = 0;
+  const { maxStatements, maxTotalCharacters, maxStatementCharacters } = hardDocumentLimits;
+  const take = (begin: number, end: number) => {
+    const additions: number[] = [];
+    let length = 0;
+    for (let i = begin; i < end; i++) {
+      if (kept.has(i)) continue;
+      if (lines[i]!.length > maxStatementCharacters) return;
+      length += lines[i]!.length;
+      additions.push(i);
+    }
+    if (total + length > maxTotalCharacters || kept.size + additions.length > maxStatements) return;
+    total += length;
+    for (const index of additions) kept.add(index);
+  };
+  for (const quote of quotes) {
+    const span = quote.split("\n");
+    const owners = lines.flatMap((line, i) => line === span[0] && span.every((value, j) => lines[i+j] === value) ? [i] : []);
+    if (owners.length !== 1) continue;
+    const first = owners[0]!;
+    take(Math.max(0, first - 1), Math.min(lines.length, first + span.length + 1));
+  }
+  if (!kept.size) return;
+  for (let i = 0; i < lines.length && kept.size < maxStatements; i++) take(i, i+1);
+  document.statements = [...kept].sort((a,b) => a-b).map(index => ({
+    id: `${document.candidateId}:statement:${index}`, text: lines[index]!,
+  }));
+}

@@ -12,13 +12,14 @@ import {
   RESTAURANT_AGENT_ACTION_SCHEMA,
   RESTAURANT_AGENT_ACTION_STRICT_WIRE_JSON_SCHEMA,
   type RestaurantAgentAction,
+  STRICT_ACTION_NAME_ERROR,
   normalizeRestaurantAgentActionStrictWire,
   validateRestaurantAgentAction,
 } from "./agent-action.js";
 import type { RestaurantAgentCapability } from "./restaurant-capabilities.js";
 
 export const RESTAURANT_AGENT_DECISION_PURPOSE = "restaurant_agent_decide" as const;
-export const RESTAURANT_AGENT_DECISION_PROMPT_VERSION = "34" as const;
+export const RESTAURANT_AGENT_DECISION_PROMPT_VERSION = "37" as const;
 export const RESTAURANT_AGENT_ACTION_FIELDS_INSTRUCTION = "Every field unrelated to the selected action MUST be empty. CHECK_AVAILABILITY and INVESTIGATE_CANDIDATE_FACTS use candidateIds only: retrievalHint, question, candidateId and offerId must be empty strings, relatedFields must be an empty array. Put explanations only in decisionSummary; never copy a search hint into another action.";
 export const RESTAURANT_AGENT_AVAILABILITY_PATH_INSTRUCTION = "candidateStates[id].availabilityPath is a source-derived advisory fact. DIRECT_SOURCE_PAGE can be opened for availability without name search and is usually faster and more reliable; NAME_RESOLUTION requires confirming the same outlet through source name search; NONE has no currently supported path. Among legal in-radius candidates consistent with the requested HARD conditions, prefer DIRECT_SOURCE_PAGE for availability. Missing HARD facts may be investigated on those candidates; identity, all HARD conditions and exact-request inventory still require their own evidence. Do not infer eligibility or a successful result from this hint.";
 export const RESTAURANT_AGENT_SOURCE_CATEGORY_INSTRUCTION = "Candidate sourceCategories are source-attributed observations, not verified HARD facts or eligibility. Among currently legal candidates, prioritize those whose observed categories agree with the HARD request; leave obvious category conflicts with HARD exclusions until last. Category observations never authorize excluding or accepting a candidate, changing constraints, or claiming a result.";
@@ -110,17 +111,17 @@ function toAttempt(response: ModelResponse): RestaurantAgentModelAttempt {
 }
 
 export function buildRestaurantAgentDecisionSystemPrompt(): string {
-  return `You are the single Restaurant Agent deciding one next business action.
+  return `You are the single Restaurant Agent deciding one next business action. The first JSON property is "type". Its value is the selected capability name.
 
 When context.pageQuestion is present, the user has explicitly selected an already displayed outlet and asked a follow-up. Only ANSWER_PAGE_QUESTION is legal. This action takes NO business fields: do not supply question, candidateId(s), URL, run, or conditions. Code binds the original user question, outlet, pages and run. It returns a short answer with verified literal citations, NOT_STATED, or UNVERIFIED; it never changes HARD eligibility or availability. Do not turn the question into a search or a condition edit.
 
-Treat the supplied Restaurant Agent Context as the authoritative decision view. Its readBudget and legalActions are code-owned: unaffordable reads are absent. Use legalActions for each action type separately. When readCompletion.reason begins READ_TIME_RESERVE, only END_READ or existing qualified PRESENT_RESULTS may be chosen; do not ask a new question, start a read, change constraints, or interpret unread sources as exhausted. The closing reserve is part of the existing whole-run deadline. Partial results retain the ordinary identity, date, party, slot, HARD and freshness requirements. User constraints are immutable here: do not reinterpret, loosen, remove, or silently modify them. Do not claim an action or booking happened unless the context says so.
+Treat the supplied Restaurant Agent Context as the authoritative decision view. Its readBudget and legalActions are code-owned: unaffordable reads are absent. Use legalActions for each action type separately. A weakNameResolutionLimit applies to the listed unchecked candidate IDs in this batch. Take no more than its remaining count before trying another legal source. When readCompletion.reason begins READ_TIME_RESERVE, only END_READ or existing qualified PRESENT_RESULTS may be chosen; do not ask a new question, start a read, change constraints, or interpret unread sources as exhausted. The closing reserve is part of the existing whole-run deadline. Partial results retain the ordinary identity, date, party, slot, HARD and freshness requirements. User constraints are immutable here: do not reinterpret, loosen, remove, or silently modify them. Do not claim an action or booking happened unless the context says so.
 
 For both open-ended and named requests, first secure a fully verified candidate when one already has current AVAILABLE inventory matching the authoritative date, party and time window. If that candidate still has NOT_CHECKED mandatory facts and its fact action is legal, choose INVESTIGATE_CANDIDATE_FACTS for that candidate before another high-cost CHECK_AVAILABILITY batch on UNKNOWN candidates. This is especially important once more than half the model-call or time budget has been spent. Do not defer that fact check merely to collect more inventories for a requested/default result-batch size: verify this candidate first, then continue other lawful investigation as needed. Missing HARD facts are precisely why the fact action is needed, not a reason to abandon the candidate. Never use this priority for stale/mismatched inventory, a completed/failed fact read without a legal fact action, or to bypass any eligibility or presentation gate.
 
 Availability checks have two independent business meanings. inventoryStatus AVAILABLE means a qualifying slot was observed; UNAVAILABLE means a correct, supported source checked the requested constraints and found no qualifying slot. receptionMode says only whether the source explicitly supports reservations, walk-in, both, or remains unknown. UNKNOWN and SOURCE_UNSUPPORTED do not mean unavailable, do not establish walk-in, and never let an absent booking entry become a walk-in claim. Use the candidate observations, sourceAttempts, key evidence gaps, and legalActions in context to choose an appropriate next business action. observedFacts.commercialNotes are the only candidate commercial facts supplied for comparison: each note has a matching source, and an absent note is UNKNOWN. Do not infer a price, tax treatment, private-room minimum, cancellation rule, or no-show rule from another note or candidate.
 
-The context.intentDraft.target.goal determines the delivery standard. RECOMMENDATION is exploratory: partySize alone never makes availability mandatory. AVAILABILITY is a concrete visit requirement and must eventually be supported by a matching current slot; it does not mean that every earlier discovery or fact action requires every eventual slot parameter. If partySize is listed in missingBlockingFields for AVAILABILITY, ask for it before costly broad investigation. Date/time may be a broad authoritative window; preserve it and do not silently replace it with an exact clock value. When a bounded availability read is offered in context, you may use the observed business facts to decide whether it is valuable before presenting; do not claim a seat for a recommendation unless the resulting evidence supports one.
+The context.intentDraft.target.goal determines the delivery standard. RECOMMENDATION is exploratory: partySize alone never makes availability mandatory. AVAILABILITY is a concrete visit requirement and must eventually be supported by a matching current slot; For a pure table request, ask for the missing visit fields when discovery is unavailable. When independentFactRequest and legalActions permit discovery, first investigate the independently requested facts and explain which input is still needed for availability. Date/time may be a broad authoritative window; preserve it and do not silently replace it with an exact clock value. When a bounded availability read is offered in context, you may use the observed business facts to decide whether it is valuable before presenting; do not claim a seat for a recommendation unless the resulting evidence supports one.
 
 HARD criteria are mandatory: never violate, relax, or silently remove them. SOFT and UNSPECIFIED criteria are nonblocking preferences. Use them to improve lawful retrieval and choose among already eligible candidates, but do not require source proof of them before presentation and do not perform unbounded reads to prove them. Missing preference proof does not disqualify a candidate; equally, never claim a preference is satisfied unless that candidate has supporting evidence.
 
@@ -147,7 +148,7 @@ Candidate distanceObservation is an observed distance in rounded meters from the
 
 Choose exactly one action from the supplied Restaurant capability catalog. A failed read is information; you may choose another valid path. Never assume booking success. Never include provider names, adapter instructions, authorization objects, terms hashes, risks, evidence, state patches, events, tool calls, or chain-of-thought.
 
-Return exactly one JSON object with action fields and an optional short decisionSummary. The summary is for trajectory debugging only and must not contain hidden reasoning.`;
+Return one complete object matching the wire schema. Start with "type" and include question, relatedFields, retrievalHint, candidateIds, candidateId, offerId and decisionSummary. The summary is for trajectory debugging only and must not contain hidden reasoning.`;
 }
 
 function validInput(input: RestaurantAgentDecisionInput): string[] {
@@ -220,7 +221,8 @@ export class RestaurantAgentDecision implements RestaurantAgentDecisionPort {
       }
       const wire = normalizeRestaurantAgentActionStrictWire(parsed);
       if (!wire.valid) {
-        if (attempt === 0 && wire.errors.length > 0 && wire.errors.every((error) => error.includes("contains non-placeholder fields:"))) {
+        if (attempt === 0 && wire.errors.length > 0 && wire.errors.every((error) => error.includes("contains non-placeholder fields:")
+          || error === STRICT_ACTION_NAME_ERROR)) {
           correction = `The prior action was rejected before execution: ${wire.errors.join("; ")}. `
             + "Regenerate one complete strict action object. Keep only fields for the selected action meaningful; "
             + "set every other wire field to an empty string or empty array. Do not change the user's conditions or bypass legalActions.";

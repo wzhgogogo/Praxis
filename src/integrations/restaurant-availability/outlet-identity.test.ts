@@ -111,3 +111,15 @@ test("leading space-separated street components retain existing normalization an
   assert.equal(compareCompleteOutletAddress(original, "1 18 Jinnan Shibuya City Tokyo"), "MATCH");
   assert.equal(compareCompleteOutletAddress(original, "9F, 99 Other Building, Shibuya City, Tokyo"), "CONFLICT");
 });
+
+test("building names are not municipalities, including when the floor precedes the street", () => {
+  for (const [google, source] of [
+    ["Japan, 〒160-0021 Tokyo, Shinjuku City, Kabukichō, 1-chōme−23−１３ 下村ビル 4F", "1600021 東京都新宿区歌舞伎町1-23-13 下村ビル 4F"],
+    ["下村ビル 2F, 1-chōme-23-13 Kabukichō, Shinjuku City, Tokyo 160-0021, Japan", "1600021 東京都新宿区歌舞伎町1-23-13 2F"],
+  ] as const) {
+    assert.equal(compareCompleteOutletAddress(google, source), "MATCH");
+    assert.equal(compareCompleteOutletAddress(google, source.replace(/\dF$/, "8F")), "CONFLICT");
+    assert.equal(compareCompleteOutletAddress(google, source.replace("-23-", "-22-")), "CONFLICT");
+  }
+  assert.equal(compareCompleteOutletAddress("1234567 長野県下村本町1-2-3", "1234567 長野県上村本町1-2-3"), "CONFLICT");
+});

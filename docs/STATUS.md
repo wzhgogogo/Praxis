@@ -1,8 +1,11 @@
 # Praxis 当前状态
 
 - Status: Accepted
-- Last updated: 2026-12-16
+- Last updated: 2026-12-19
+- Phase 3e-5a 已通过独立复核并正式签收，合入 `main`。验收标签为 `checkpoint/phase-3e-5a-accepted`。[集成与口径修订](history/TEST-LOG.md#phase-3e-5a-accepted-20261219)
+- 5a 尚未部署。keenway.app 仍沿用 `67156c16c` 对应的 Share 与 OG 发布版本，计划 5b 完成后统一部署。
 - 当前发布基线为 Keenway 分享预览用餐时间修订。沿用 [分享初版](../.eval-artifacts/local/share-og-release-20261216/release.json) 的链接、快照和数据库结构，冻结源码 `d81cdfb31`。专属 OG 图的餐厅时段只显示用餐日期与日本时间，右下角保留余位可能变化的提示。[发布记录](../.eval-artifacts/local/share-og-time-release-20261216/release.json) · [验证记录](history/TEST-LOG.md#keenway-og-dining-time-20261216)
+- Phase 3e-4.1 的生产发布已归档。发布代码 `8cc21c3f9` 已合入 `main`，冻结源码为 `787c28078`。实际运行的 `KEENWAY_APP_SHA` 与上线时的 `origin/main` 见[生产发布归档](../.eval-artifacts/local/phase-3e-4-1-release-20261210/release.json)。
 - 阅读入口：[文档索引](INDEX.md) · [路线图](roadmap.md) · [用户流程](product/USER-FLOWS.md)
 
 ## 交付范围
@@ -14,6 +17,8 @@
 结果分享使用 Migration `0014-pilot-shared-results` 新增的 RLS 表。用户可以在工作区生成整批结果的只读快照，复制链接或分享到 X 和 Reddit。持有链接的人可匿名访问 `/s/:token` 和专属 `/s/:token/og.png`，查看时不会重新查位。公开页注明核实时间，实时空位以来源为准。首页、隐私页和指南使用默认 OG 图。
 
 ## 验收证据
+
+**2026-12-17 评测口径。** [四维评价](skills/eval/SKILL.md#product-evaluation) 区分阶段预期价值与端到端实际交付，规划和指令遵循用于追查原因。本次只更新方法，自动评分器、既有门槛与历史成绩未变。首次检索决策的三组对照尚未运行。[文档核对](history/TEST-LOG.md#product-eval-method-20261217)
 
 ### Offline / Fixture / 录制回归
 
@@ -45,7 +50,10 @@ Phase 3e-4.1 已发布，验收冻结源码为 `787c28078`。默认测试 2,118/
 
 后续切片按以下顺序推进。
 
-1. [3e-5 · 真实用户语义与店规抽取](roadmap.md#phase-3e-5)。先处理真实请求的语义、多地点与多菜系表达，从已打开的门店页抽取店规，并用 25 条开发样本及 15 条封存样本验收。
+1. [3e-5 · 真实用户语义与店规抽取](roadmap.md#phase-3e-5)。**5a 渐进卡与换批修复后的正式 L1–L4 已签收。** 源码 `e42d66a49` 同一净树六门禁通过，默认 2,199/2,199、Chromium 620/620、G6 160/160，零跳过。本机新批 12/12 轮结束、0 停批、54/54 新时段独立库存证据、15/15 实际渐进卡保留。同一条件下 L1 三轮无重复，首搜、4 人、19:30 和指定刷新各 3/3；第二次 Find more 2/3，另一次未完成后恢复上批且续查可用。L2 JP 3/3、距离 111/111、L2–L4 各 3/3 有交付；L3 排除为 ADR-0030 有引用的有限 UNKNOWN，页面显示 `Unverified`，内部状态为 `NOT_CHECKED`，L4 3/3 卡片及 B1 均保留过敏未知订前确认。受评声明与网络边界未发现 S0，无预约外跳或外部写。[记录](history/TEST-LOG.md#phase-3e-5a-progressive-20261219) · [报告](../.eval-artifacts/local/phase-3e-5a-formal-progressive-20261219/INDEX.md)。后续 5b 证据与选店理由、5c 外币与同桌规则。
+   - 先前冻结源码 `a3a01b45d` 的定向真模型固定题严格 1/2，五题实盘为开发诊断，前四题交付 3 → 5 张，耗时降 27.1%，已报输入增 36.1%。[原记录](history/TEST-LOG.md#phase-3e-5a-close-20261219) · [上轮记录](history/TEST-LOG.md#phase-3e-5a-execution-20261218)。旧正式批的 13210915 渐进卡终态消失且换批重复导致停批，原件保留，成绩未并入新批。
+   - [Part 2 离线 Step 2](history/TEST-LOG.md#phase-3e-5a-part2-20261218) 源码 `e976ddc33` 通过八项。随后 [Step 3 固定材料真模型](../.eval-artifacts/local/phase-3e-5a-step3-20261218/INDEX.md) Gold5 严格 0/15、原产品 11/15、有限豁免 12/15，未达 14/15。保留原评分，继续诊断。
+   - [上轮 Step 0–1](history/TEST-LOG.md#phase-3e-5a-closeout-20261217) 的源码 `9f1c1c5c6` 通过八项离线门禁。更早的真模型 Gold5 原产品分 9/15，八题独立复算四题交付。12 月 17 日[旧 Step 2 真模型复验](../.eval-artifacts/local/phase-3e-5a-step2-20261217/REPORT.md)用语义 v34、事实 19，Gold5 严格 0/15、原产品 11/15、复算 13/15，低于 14/15。八题字面断言 1/8，客观交付 6/8。
 2. [3e-6 · 连续日期](roadmap.md#phase-3e-6)。交付 `3e-dev-08` 与 `3e-dev-08-guard`。
 3. [3e-7 · 遗留提速与模型底座](roadmap.md#phase-3e-7)。继续处理多 HARD 查位漏斗、价格证据、缓存及模型路由。
 4. [3e-8 · 浏览器执行与校验](roadmap.md#phase-3e-8)。按两批推进，保留 Fixture 与 G2 验证。

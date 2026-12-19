@@ -9,7 +9,7 @@ import type { BrowserPageControl, BrowserRuntime, BrowserSnapshot } from "../../
 import { LocalPlaywrightChromium } from "../../../../infrastructure/browser/local-playwright-chromium.js";
 import { GooglePlacesClient } from "../../../../integrations/google/google-places-client.js";
 import { FakeClock } from "../../../../harness/fake-clock.js";
-import { strictAction } from "../../../../harness/restaurant-read-test-fixtures.js";
+import { scriptedRetrieval, strictAction } from "../../../../harness/restaurant-read-test-fixtures.js";
 import { scriptedBrowserObservation } from "../../../../harness/fixtures/restaurant-observation-model.js";
 import { renamePrivateMarkers } from "../../dom-change/mutation.js";
 
@@ -104,7 +104,8 @@ export async function g6Fixture(kind:G6FixtureKind="NORMAL") {
         {field:"PARTY_SIZE",operation:"ASSERT",value:{kind:"PARTY_SIZE",value:2,source:"EXPLICIT"}},{field:"AREA",operation:"ASSERT",value:{kind:"AREA",query:"Shibuya"}},
         ...(prices?[{field:"BUDGET_PER_PERSON" as const,operation:"ASSERT" as const,value:{kind:"BUDGET_PER_PERSON" as const,max:6000,currency:"JPY" as const}}]:[]),
       ]};body=proposal;
-    }else if(input.purpose==="restaurant_agent_decide"){
+    }else if(input.purpose==="restaurant_discovery_retrieval")return scriptedRetrieval(input)!;
+    else if(input.purpose==="restaurant_agent_decide"){
       const c=data().context as RestaurantAgentContext,eligible=c.presentation.filter(p=>p.eligible).map(p=>p.candidateId);
       if(!c.candidates.length&&c.searchAvailability?.available)body=strictAction("SEARCH_RESTAURANTS");
       else if((prices||kind==="RESPONSE_MISSING"||kind==="RESPONSE_CHANGED")&&c.factInvestigableCandidateIds?.some(id=>!factAttempts.has(id))){

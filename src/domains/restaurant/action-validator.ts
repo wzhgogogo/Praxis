@@ -4,13 +4,13 @@ import { orderAvailabilityCandidates } from "./candidate-read-priority.js";
 import { observedCandidateAvailabilityPath } from "./candidate-read-observations.js";
 import type { RestaurantAgentAction } from "./agent-action.js";
 import { type AvailabilityOffer, type RestaurantTaskState } from "./contracts.js";
-import { completeRestaurantIntent, completeRestaurantSearchIntent } from "./intent-state.js";
+import { completeRestaurantIntent, completeRestaurantSearchIntent, restaurantDiscoveryMissingFields } from "./intent-state.js";
 import {namedOutletCandidateResolved,namedOutletCandidateCanInvestigate,namedOutletIdentityPrefix} from "./named-outlet-resolution.js";
 import {
   assessRestaurantRead, immediateRequestWindowExpired,
   distinctDiscoveryResultCandidateIds, restaurantPendingBatchExcludedCandidateIds, restaurantPresentableCandidateIds,
   discoveryShortBatchDeliveryReady,
-  discoveryPlanSearchBlockReason,
+  discoveryPlanSearchBlockReason, weakNameResolutionWindow,
   type RestaurantPresentationReadiness,
 } from "./read-assessment.js";
 
@@ -122,8 +122,18 @@ export function defaultBatchDeliveryCandidateIds(state: Readonly<RestaurantTaskS
     || state.intentDraft.target.requestedResultCount !== undefined
     || (state.selectionSession?.deliveredCandidateIds.length ?? 0) > 0
     || state.refreshRequestedCandidateIds?.length || state.factRefreshRequestedCandidateIds?.length) return [];
-  const eligible = distinctDiscoveryResultCandidateIds(state, assessRestaurantRead(state, now).presentation.filter((item) => item.eligible).map((item) => item.candidateId));
+  const eligible = restaurantPresentableCandidateIds(state, now);
   return eligible.length >= 1 && eligible.length <= 2 ? eligible : [];
+}
+
+/** After discovery is exhausted, optional fact reads on already qualified cards need not delay delivery. */
+export function exhaustedDefaultBatchCandidateIds(state: Readonly<RestaurantTaskState>, now: string): string[] {
+  if (state.searchContinuation?.exhausted !== true) return [];
+  const eligible = defaultBatchDeliveryCandidateIds(state, now);
+  if (!eligible.length) return [];
+  const assessment = assessRestaurantRead(state, now);
+  return [...assessment.factInvestigableCandidateIds, ...assessment.checkableCandidateIds]
+    .every(id => eligible.includes(id)) ? eligible : [];
 }
 
 /** Stop the first availability batch when only name lookups remain. */
@@ -237,13 +247,9 @@ export function validateRestaurantAction(
     if (state.searchContinuation?.exhausted) return rejected("DISCOVERY_UNAVAILABLE", "The current bounded discovery plan is exhausted; changing retrieval wording cannot restart it");
     const intent = requireCompleteSearchIntent(state);
     if (!intent.valid) return intent.verdict;
-    // Discovery can start before a concrete visit time is known, but an
-    // availability request without its party size cannot make a meaningful
-    // next read. Ask rather than spending the discovery budget as though this
-    // were merely a recommendation request.
-    if (intent.intent.target?.goal === "AVAILABILITY" && !state.intentDraft?.partySize) {
-      return rejected("INTENT_INCOMPLETE", "Availability requested but party size is missing");
-    }
+    const missing = restaurantDiscoveryMissingFields(state.intentDraft);
+    if (missing.length) return rejected("INTENT_INCOMPLETE", missing.length === 1 && missing[0] === "partySize"
+      ? "Availability requested but party size is missing" : "Clarify the missing fields before searching: " + missing.join(", "));
     return { status: "ALLOWED" };
   }
 
@@ -294,6 +300,10 @@ export function validateRestaurantAction(
     if (action.candidateIds.length > MAX_AVAILABILITY_CHECK_BATCH) {
       return rejected("AVAILABILITY_BATCH_LIMIT", `Availability checks are limited to ${MAX_AVAILABILITY_CHECK_BATCH} candidates per batch`);
     }
+    const nameResolution = weakNameResolutionWindow(state, now);
+    if (nameResolution && action.candidateIds.filter(id => nameResolution.weakIds.includes(id) && !state.availabilityChecks[id]).length > nameResolution.remaining) {
+      return rejected("AVAILABILITY_BATCH_LIMIT", "Only " + nameResolution.remaining + " additional weak Google outlets can enter name resolution before trying the next discovery source.");
+    }
     const recheckable = new Map(
       restaurantPresentationReadiness(state, now)
         .flatMap((item) => item.recheckReason ? [[item.candidateId, item.recheckReason] as const] : []),
@@ -327,7 +337,11 @@ export function validateRestaurantAction(
       if (action.candidateIds.length > state.pendingResultBatchTarget) {
         return rejected("PRESENTATION_EVIDENCE_MISSING", `The current result target allows at most ${state.pendingResultBatchTarget} qualified restaurants`);
       }
-      if (action.candidateIds.length < state.pendingResultBatchTarget && !defaultBatchDeliveryWindowActive(state, now)
+      const short = action.candidateIds.length < state.pendingResultBatchTarget;
+      const settledDefaultBatch = short ? exhaustedDefaultBatchCandidateIds(state, now) : [];
+      const fullShortBatch = settledDefaultBatch.length === action.candidateIds.length
+        && action.candidateIds.every(id => settledDefaultBatch.includes(id));
+      if (short && !fullShortBatch && !defaultBatchDeliveryWindowActive(state, now)
         && !resultTargetCannotBeMetWithFurtherRead(state, now) && !discoveryShortBatchDeliveryReady(state, now)) {
         return rejected("PRESENTATION_EVIDENCE_MISSING", `The requested next batch requires ${state.pendingResultBatchTarget} distinct qualified restaurants before it can be presented`);
       }
@@ -348,6 +362,12 @@ export function validateRestaurantAction(
       if (!candidate(state, candidateId)) return rejected("CANDIDATE_UNKNOWN", "Results can only include known candidates");
       const readiness = assessRestaurantRead(state, now).presentation.find((item) => item.candidateId === candidateId);
       if (!readiness?.eligible) return rejected("PRESENTATION_EVIDENCE_MISSING", readiness?.missingReason ?? `Candidate ${candidateId} lacks current evidence for the authoritative request`);
+    }
+    if (state.progressiveBatchCandidateIds !== undefined && state.pendingResultBatchTarget !== undefined) {
+      const batch = restaurantPresentableCandidateIds(state, now);
+      if (action.candidateIds.length !== batch.length || action.candidateIds.some((id, index) => id !== batch[index])) {
+        return rejected("PRESENTATION_EVIDENCE_MISSING", candidateCorrection("Deliver the current committed batch in order.", batch));
+      }
     }
     return { status: "ALLOWED" };
   }

@@ -57,9 +57,26 @@ test("Restaurant Agent sends a DeepSeek-strict compatible wire schema and restor
   if (result.status !== "PROPOSED") return;
   assert.deepEqual(result.action, { type: "SEARCH_RESTAURANTS", retrievalHint: "omakase near Shibuya" });
   assert.equal(result.decisionSummary, "Search first.");
-  assert.equal(result.modelAttempt.promptVersion, "34");
+  assert.equal(result.modelAttempt.promptVersion, "37");
   assert.equal(result.modelAttempt.providerRequestId, "request-123");
   assert.deepEqual(result.modelAttempt.outputSchema, { name: "restaurant_agent_action", version: "5" });
+});
+
+test("Agent rejects action instead of type and requests a single strict regeneration", async () => {
+  const fields = { question: "", relatedFields: [], retrievalHint: "", candidateIds: [], candidateId: "", offerId: "", decisionSummary: "" };
+  for (const repeat of [false, true]) {
+    let calls = 0;
+    const agent = new RestaurantAgentDecision({ async complete(request) {
+      calls++;
+      if (calls === 2) assert.match(request.messages.at(-1)!.content, /\$\.type instead of \$\.action/);
+      return { invocationId: String(calls), provider: "FIXTURE", model: "fixture", finishReason: "TOOL_CALLS", latencyMs: 1,
+        outputText: JSON.stringify({ ...fields, [calls === 1 || repeat ? "action" : "type"]: "SEARCH_RESTAURANTS" }) };
+    } });
+    const result = await agent.decide({ taskId: "wrong-key", context, recentExecutionHistory: [], capabilities: RESTAURANT_AGENT_CAPABILITIES });
+    assert.equal(calls, 2);
+    assert.equal(result.status, repeat ? "INVALID_MODEL_OUTPUT" : "PROPOSED");
+    if (result.status === "PROPOSED") assert.deepEqual(result.action, { type: "SEARCH_RESTAURANTS" });
+  }
 });
 
 test("Restaurant Agent retries one synthetic non-placeholder format error within the same budgeted gateway", async () => {

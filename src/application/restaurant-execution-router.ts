@@ -19,7 +19,7 @@ import type {
   RestaurantTaskState,
 } from "../domains/restaurant/contracts.js";
 import { restaurantSearchIntentFingerprint } from "../domains/restaurant/contracts.js";
-import { assessRestaurantRead, restaurantCurrentFactEvidence, restaurantPresentationEvidenceIds } from "../domains/restaurant/read-assessment.js";
+import { assessRestaurantRead, restaurantCurrentFactEvidence, restaurantPresentationEvidenceIds, weakNameResolutionWindow } from "../domains/restaurant/read-assessment.js";
 import { completeRestaurantIntent, completeRestaurantSearchIntent } from "../domains/restaurant/intent-state.js";
 import {restaurantReserveCancelled,RESTAURANT_READ_CANCEL_SETTLE_MS} from "../domains/restaurant/read-time-reserve.js";
 import { RESTAURANT_AVAILABILITY_DISPLAY_FRESHNESS } from "../domains/restaurant/availability-freshness.js";
@@ -47,7 +47,8 @@ export interface RestaurantAvailabilityPort {
 
 export interface RestaurantCandidateFactPort {
   readonly executionRoute: "STRUCTURED_ADAPTER" | "GENERIC_BROWSER";
-  inspectFacts(request: RestaurantCandidateFactRequest, signal: AbortSignal,identityOnly?:boolean): Promise<RestaurantCandidateFactRead>;
+  inspectFacts(request: RestaurantCandidateFactRequest, signal: AbortSignal, identityOnly?: boolean,
+    onSafetyUnknown?: (evidence: RestaurantCandidateFactRead["evidence"]) => void): Promise<RestaurantCandidateFactRead>;
   googleRequestUsage?(readRunId: string | undefined): NonNullable<RestaurantReadExecutionMetadata["googleRequests"]>;
 }
 
@@ -214,14 +215,23 @@ function authoritativeSearchRequest(
   state: Readonly<RestaurantTaskState>,
   retrievalHint: string | undefined,
   readRunId: string | undefined,
+  now: string,
 ): RestaurantSearchRequest {
   const intent = completeRestaurantSearchIntent(state.intentDraft);
   if (!intent) throw new Error("Validated Restaurant search requires a complete authoritative intent");
-  const continuation = state.searchContinuation;
+  const continuation = structuredClone(state.searchContinuation);
+  const window = weakNameResolutionWindow(state, now);
+  if (continuation?.discoveryPlan && window?.remaining === 0) {
+    const deferred = window.weakIds.filter(id => !state.availabilityChecks[id]);
+    if (deferred.length) {
+      continuation.discoveryPlan.cursor = window.nextSourceIndex;
+      continuation.deferredNameResolutionCandidateIds = [...new Set([...(continuation.deferredNameResolutionCandidateIds ?? []), ...deferred])];
+    }
+  }
   return {
     intent,
     ...(continuation?.intentFingerprint === restaurantSearchIntentFingerprint(intent)
-      ? { continuation: structuredClone(continuation) }
+      ? { continuation }
       : {}),
     ...(retrievalHint ? { retrievalHint } : {}),
     ...(readRunId ? { readRunId } : {}),
@@ -248,6 +258,7 @@ function authoritativeAvailabilityRequest(
   return {
     candidateIds: [...candidateIds],
     ...(intent.target?.selectionScope?{selectionScope:intent.target.selectionScope}:{}),
+    ...(intent.target?.onlineBookingRequired ? { onlineBookingRequired: true } : {}),
     ...(verifiedOutletPages.length?{verifiedOutletPages}:{}),
     candidates: candidateIds.map((candidateId) => {
       const candidate = state.candidates.find((item) => item.restaurant.id === candidateId);
@@ -355,7 +366,7 @@ export class RestaurantExecutionRouter {
           observation: { type: "USER_QUESTION", detail: action.question },
         };
       case "SEARCH_RESTAURANTS": {
-        const request = authoritativeSearchRequest(state, action.retrievalHint, readRunId);
+        const request = authoritativeSearchRequest(state, action.retrievalHint, readRunId, now);
         const knownCandidateIds = new Set(state.candidates.map((candidate) => candidate.restaurant.id));
         let completedSearch: RestaurantSearchRead | undefined;
         try {
@@ -429,6 +440,17 @@ export class RestaurantExecutionRouter {
             : {}),
         };
         const completed: Array<{candidateId:string;read:RestaurantCandidateFactRead}> = [];
+        // A later provider call can hit the delivery reserve before the current
+        // candidate completes. Preserve only its already assessed unknown.
+        const safety = new Map<string, RestaurantCandidateFactRead["evidence"]>();
+        const preserveSafety = (read: RestaurantCandidateFactRead) => {
+          for (const [id, evidence] of safety) {
+            if (completed.some(item => item.candidateId === id)) continue;
+            read.evidence.push(...evidence);
+            read.factChecks[id]!.evidenceIds = evidence.map(item => item.evidenceId);
+          }
+          return read;
+        };
         const fallback = {provider:"GOOGLE_PLACES" as const,route:this.facts.executionRoute,latencyMs:0};
         try {
           const read = await this.withProviderReadDeadline(
@@ -436,7 +458,8 @@ export class RestaurantExecutionRouter {
             this.facts.executionRoute === "GENERIC_BROWSER" ? this.browserReadTimeoutMs : this.structuredReadTimeoutMs,
             async signal => {
               await candidateCheckpoints(request, signal, single => withModelReserve(() => this.facts!.inspectFacts(single, signal,
-                namedOutletIdentityPrefix(state).includes(single.candidateIds[0]!)&&!namedOutletCandidateResolved(state,single.candidateIds[0]!))), completed);
+                namedOutletIdentityPrefix(state).includes(single.candidateIds[0]!)&&!namedOutletCandidateResolved(state,single.candidateIds[0]!),
+                evidence => safety.set(single.candidateIds[0]!, evidence))), completed);
               return mergedFacts(completed,request,fallback,now);
             },
             this.facts.executionRoute === "GENERIC_BROWSER",
@@ -459,13 +482,13 @@ export class RestaurantExecutionRouter {
           if (stableFailureCode(error,"AGENT_EXECUTION_FAILED")==="READ_CANCELLATION_UNSETTLED") throw error;
           const reserve = reserveCause(error,parentSignal);
           if(reserve){
-            const read=mergedFacts(completed,request,{...fallback,...googleUsageMetadata(this.facts,readRunId)},now,reserve);
+            const read=preserveSafety(mergedFacts(completed,request,{...fallback,...googleUsageMetadata(this.facts,readRunId)},now,reserve));
             return {route:this.facts.executionRoute,event:{type:"CANDIDATE_FACTS_CHECKED",request,...read},observation:{type:"CANDIDATE_FACTS_UNKNOWN",detail:read.metadata.failureCode!,candidateIds:request.candidateIds,evidenceIds:read.evidence.map(x=>x.evidenceId)},executionMetadata:read.metadata};
           }
           if (parentSignal?.aborted || (error && typeof error === "object" && "code" in error && (error.code === "BROWSER_GLOBAL_MODEL_BUDGET_EXCEEDED" || error.code === "BROWSER_RUNTIME_UNAVAILABLE" || error.code === "MODEL_CALL_BUDGET_EXHAUSTED"))) throw error;
           const reason = error instanceof Error ? error.message : "Unknown candidate fact investigation failure";
           const code = stableFailureCode(error, "FACT_INVESTIGATION_FAILED");
-          const read=mergedFacts(completed,request,{...fallback,...googleUsageMetadata(this.facts,readRunId)},now,undefined,code);
+          const read=preserveSafety(mergedFacts(completed,request,{...fallback,...googleUsageMetadata(this.facts,readRunId)},now,undefined,code));
           return {
             route: this.facts.executionRoute,
             event: {

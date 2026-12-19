@@ -3,6 +3,12 @@ import { bookingHandoffCandidateIds, presentBookingHandoff, type PreparedBooking
 import {completeRestaurantIntent} from "../domains/restaurant/intent-state.js";
 import {namedOutletCandidateResolved} from "../domains/restaurant/named-outlet-resolution.js";
 
+/** The source handoff readers also verify a captured read before it enters workspace state. */
+export interface RestaurantBookingHandoffReadView {
+  case: Pick<RestaurantCaseView["case"], "rootTaskId">;
+  restaurant: Pick<RestaurantCaseView["restaurant"], "intentDraft" | "candidates" | "availability" | "availabilityChecks" | "readEvidence">;
+}
+
 /** Optional B1 capability of the production G1 composition; shares the enclosing read. */
 export interface RestaurantBookingTermsDiagnostic {
   at:string;rootTaskId:string;readRunId?:string;candidateId?:string;

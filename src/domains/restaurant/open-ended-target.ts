@@ -1,8 +1,15 @@
+import { isDeviceNearbyArea } from "../../core/location/nearby.js";
 import type { RestaurantIntentDraft, RestaurantIntentPatch } from "./contracts.js";
 
 const fold = (value: string) => value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 const normalize = (value: string) => fold(value).trim().replace(/\s+/g, " ");
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function areaSuffix(query: string): string {
+  const area = query.trim();
+  if (!area) return "";
+  return isDeviceNearbyArea(area) || /^(?:near|around|at|in)\s/i.test(area) ? area : "in " + area;
+}
 
 function criterionPhrase(text: string): string {
   const literal = escape(normalize(text)).replace(/\s+/g, "\\s+");
@@ -42,6 +49,37 @@ function removePhrase(query: string, pattern: string, joiners = false): string {
 export function maintainOpenEndedTargetQuery(
   current: RestaurantIntentDraft | undefined, next: RestaurantIntentDraft, patch: RestaurantIntentPatch,
 ): void {
+  if (next.target?.selectionScope === "OPEN_ENDED") {
+    const inherited = !Object.hasOwn(patch, "target");
+    // Older requests lack a separate topic. A literal leading retained HARD
+    // term provides one without trying to recover grammar from the old sentence.
+    const legacyQuery = normalize(current?.target?.query ?? "");
+    const legacyTopic = inherited && patch.removeCriteria?.length
+      ? next.criteria.find(item => item.polarity === "POSITIVE" && item.strength === "HARD"
+        && (legacyQuery === normalize(item.text) || legacyQuery.startsWith(normalize(item.text) + " ")
+          || legacyQuery.startsWith(normalize(item.text) + ",")))?.text
+      : undefined;
+    let topic = next.target.topic ?? legacyTopic;
+    if (topic) {
+      const topicKey = normalize(topic);
+      const positives = next.criteria.filter(item => item.polarity === "POSITIVE");
+      const priorTopicWasCriterion = inherited && current?.criteria.some(item => item.polarity === "POSITIVE" && normalize(item.text) === topicKey);
+      if (priorTopicWasCriterion && !positives.some(item => normalize(item.text) === topicKey)
+        || next.criteria.some(item => item.polarity === "NEGATIVE" && normalize(item.text) === topicKey)) {
+        topic = "restaurant";
+      }
+      const location = areaSuffix(next.area?.query ?? "");
+      const topicWithoutLocation = location
+        ? removePhrase(topic, escape(normalize(location)).replace(/\s+/g, "\\s+") + "$").trim() : topic.trim();
+      topic = topicWithoutLocation || "restaurant";
+      const summaryTopic = " " + normalize(topic) + " ";
+      const qualifiers = positives.filter(item => normalize(item.text) !== normalize(location)
+        && !summaryTopic.includes(" " + normalize(item.text) + " ")).map(item => item.text);
+      const summary = topic === "restaurant" && qualifiers.length ? qualifiers : [topic, ...qualifiers];
+      next.target = { ...next.target, topic, query: [...summary, location].filter(Boolean).join(" ") };
+      return;
+    }
+  }
   if (Object.hasOwn(patch, "target") || !current?.target || next.target?.selectionScope !== "OPEN_ENDED") return;
   if (!["area", "removeCriteria", "replaceCriteria", "addCriteria"].some(key => Object.hasOwn(patch, key))) return;
 
@@ -79,6 +117,6 @@ export function maintainOpenEndedTargetQuery(
       query += " " + item.text.trim();
     }
   }
-  if (newArea) query += " in " + newArea.trim();
+  if (newArea) query += " " + areaSuffix(newArea);
   next.target = { ...next.target, query };
 }

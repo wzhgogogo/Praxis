@@ -543,6 +543,32 @@ test('Workspace booking refresh '+desktopViewport.name+': stale browsing stays a
  }catch(error){await failureDiagnostic(page,host);throw error;}finally{host.release();await context.close();await host.close();}
 });
 
+test('Workspace online booking shows and selects only the slot with a current same-outlet B1 link', {timeout:35_000}, async()=>{
+ const host=await startWorkspaceFixture({multiSlot:true,provider:"TABLECHECK",onlineBookingRequired:true,bookingHandoffTime:"19:30"});
+ const browser=await fixtureBrowser(),context=await browser.newContext({viewport:desktopViewport}),page=await tracedPage(context);
+ try{
+  await start(page,host,'Find a dinner I can book online');
+  const caseId=await page.locator('.case-link.active').getAttribute('data-case-id');
+  const {view}=await(await page.request.get(host.baseUrl+'/api/cases/'+encodeURIComponent(caseId!))).json();
+  const candidateId=view.restaurant.presentedCandidateIds[0];
+  const [early,late]=view.restaurant.availability[candidateId];
+  assert.equal(early.dateTime.slice(11,16),'19:00');
+  assert.equal(late.dateTime.slice(11,16),'19:30');
+  assert.deepEqual(view.restaurant.bookingHandoffs.filter((h:{candidateId:string})=>h.candidateId===candidateId).map((h:{offerId:string})=>h.offerId),[late.id]);
+  assert.deepEqual(await page.locator('.slot-time').allTextContents(),['19:30']);
+  assert.equal(await page.locator('.slot-time').getAttribute('aria-pressed'),'true');
+  await page.locator('#choose').click();
+  await page.locator('#handoff').waitFor();
+  assert.match((await page.locator('#departure').getAttribute('href'))!,/start_time=19%3A30/);
+  await page.locator('#handoff-back').click();
+  assert.equal(host.forgetPrepared(candidateId,late.id),true);
+  await page.reload();
+  await page.getByRole('button',{name:'Check availability',exact:true}).waitFor();
+  assert.equal(await page.locator('.slot-time').count(),0);
+  assert.equal(await page.locator('#handoff').isVisible(),false);
+ }catch(error){await failureDiagnostic(page,host);throw error;}finally{await context.close();await host.close();}
+});
+
 test('Workspace selected slot '+desktopViewport.name+': missing handoff and a refreshed different time never silently switch the choice',{timeout:35_000},async()=>{
  const options={multiSlot:true,sourceValidityMs:60_000};const host=await startWorkspaceFixture(options),browser=await fixtureBrowser(),context=await browser.newContext({viewport:desktopViewport}),page=await tracedPage(context);
  try{
@@ -765,5 +791,19 @@ for (const size of sizes) test("Patch B " + size.name + " retains the booking ca
     await page.locator("#handoff").waitFor({state:"visible"});
     assert.equal(await page.locator("#handoff-name").innerText(),name);
     assert.equal(host.searches.length,2);
+  } finally { await context.close(); await host.close(); }
+});
+
+test("location verification failure offers an area change without reporting no matching restaurants", {timeout:25_000}, async () => {
+  const host = await startWorkspaceFixture({outcome:"unresolved-location"});
+  const browser = await fixtureBrowser();
+  const context = await browser.newContext({baseURL:host.baseUrl,viewport:mobileViewport});
+  try {
+    const page = await context.newPage();
+    await start(page,host,"Dinner for 2 near Central Station",0);
+    assert.match(await page.locator("#empty-message").innerText(), /couldn't verify the location.*station/);
+    assert.equal(await page.locator("#empty-adjust").isVisible(),true);
+    assert.equal(host.searches.length,1);
+    assert.equal(host.providerCalls.length,0);
   } finally { await context.close(); await host.close(); }
 });

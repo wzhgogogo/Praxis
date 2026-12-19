@@ -1,3 +1,5 @@
+import { isDeviceNearbyArea } from "../core/location/nearby.js";
+import { restaurantDiscoveryMissingFields } from "../domains/restaurant/intent-state.js";
 import { restaurantIntentPatchHasChanges } from "../domains/restaurant/semantic-compiler.js";
 import { StaleTaskVersionError } from "../core/task-runtime/errors.js";
 import type { RestaurantPageAnswer } from "../domains/restaurant/page-question.js";
@@ -20,8 +22,8 @@ import {
   projectRestaurantAgentContext,
   type RestaurantAgentContext,
 } from "../domains/restaurant/agent-context.js";
-import { defaultBatchDeliveryCandidateIds, defaultBatchHasOnlyNameResolutionRemaining, validateRestaurantAction } from "../domains/restaurant/action-validator.js";
-import { assessRestaurantRead, canSettlePageQuestion, restaurantInvestigationReadRunId, restaurantPresentableCandidateIds } from "../domains/restaurant/read-assessment.js";
+import { defaultBatchDeliveryCandidateIds, defaultBatchHasOnlyNameResolutionRemaining, exhaustedDefaultBatchCandidateIds, validateRestaurantAction } from "../domains/restaurant/action-validator.js";
+import { assessRestaurantRead, canSettlePageQuestion, nextAuthorizedRestaurantArea, restaurantInvestigationReadRunId, restaurantPresentableCandidateIds } from "../domains/restaurant/read-assessment.js";
 import { restaurantReadStopIsSystem } from "../domains/restaurant/read-loop-termination.js";
 import type {
   RestaurantAgentLoopTermination,
@@ -47,12 +49,29 @@ function firstVisitRecheckCandidateIds(state: RestaurantTaskState, now: string):
 }
 
 function determinedReadConclusion(state: RestaurantTaskState, context: RestaurantAgentContext): RestaurantAgentAction | undefined {
+  const draft = state.intentDraft;
+  const missing = restaurantDiscoveryMissingFields(draft);
+  const area = draft?.area;
+  const deviceNearby = isDeviceNearbyArea(area?.query);
+  if (deviceNearby && !area?.coordinates) {
+    return { type: "ASK_USER", relatedFields: ["area"], question: "Use your current location, or type a station, address, or district." };
+  }
+  if (area?.unresolvedLandmark && !deviceNearby) {
+    return { type: "ASK_USER", relatedFields: ["area"], question: "What's the name or address of that place, or its nearest station?" };
+  }
+  if (draft?.target?.goal === "AVAILABILITY" && !draft.target.independentFactRequest && (draft.target.selectionScope === "OPEN_ENDED" || draft.target.requireCompleteVisit) && missing.some(field => field !== "area")) {
+    return { type: "ASK_USER", relatedFields: missing, question: missing.length === 1 && missing[0] === "partySize"
+      ? "How many guests?" : "What " + missing.map(field => ({ area: "area", date: "date", timeWindow: "time", partySize: "party size" })[field]).join(", ") + " should I use?" };
+  }
   const legal = context.legalActions;
   const canContinue = legal.answerPageQuestion || legal.search || legal.investigateCandidateFacts.length || legal.checkAvailability.length;
   if (!canContinue && !legal.presentResults.length && legal.endRead) return { type: "END_READ" };
   const count = context.resultBatchTarget?.candidateCount;
   if (!count || !legal.presentResults.length || legal.presentResults.length > count) return undefined;
-  if (legal.checkAvailability.length || legal.investigateCandidateFacts.length || legal.answerPageQuestion) return undefined;
+  // A qualified short batch is an option while a recommendation can still be enriched.
+  if (draft?.target?.goal === "RECOMMENDATION" && legal.investigateCandidateFacts.length) return undefined;
+  const readyShortBatch = exhaustedDefaultBatchCandidateIds(state, context.now);
+  if (!readyShortBatch.length && (legal.checkAvailability.length || legal.investigateCandidateFacts.length || legal.answerPageQuestion)) return undefined;
   const action = { type: "PRESENT_RESULTS" as const, candidateIds: legal.presentResults };
   if (validateRestaurantAction(state, action, context.now).status === "ALLOWED") return action;
   return undefined;
@@ -261,7 +280,7 @@ export class RestaurantAgentLoopCoordinator {
     let lastRejection: { code: string; reason: string } | undefined;
     let lastRejectedAction: string | undefined;
     const startedAt = this.clock.now().valueOf();
-    const deadlineAt = new Date(Math.min(startedAt + this.timeoutMs, readDeadlineAt?.valueOf() ?? Number.POSITIVE_INFINITY));
+    let deadlineAt = new Date(Math.min(startedAt + this.timeoutMs, readDeadlineAt?.valueOf() ?? Number.POSITIVE_INFINITY));
     const openDeliveryWindow = async (current: TaskSnapshot<RestaurantTaskState, RestaurantOutcome>) => {
       const now = this.clock.now();
       const remainingMs = deadlineAt.valueOf() - now.valueOf();
@@ -364,7 +383,7 @@ export class RestaurantAgentLoopCoordinator {
       const automaticAction: RestaurantAgentAction | undefined = checkIds.length
         ? { type: "CHECK_AVAILABILITY", candidateIds: checkIds }
         : determinedReadConclusion(snapshot.domainState, context);
-      const decision = automaticAction
+      let decision = automaticAction
         ? { status: "PROPOSED" as const, action: automaticAction,
             decisionSummary: slotRefreshCandidateId ? "User refreshed this displayed restaurant."
               : reused.length ? "Recheck known candidates against the updated visit."
@@ -434,7 +453,20 @@ export class RestaurantAgentLoopCoordinator {
         const completed = await this.terminate(snapshot, deadlineAt, base, "TIMEOUT", "The read deadline passed before action execution");
         return { status: completed ? "TERMINAL" : "TIMEOUT", steps: step + 1 };
       }
-      const verdict = validateRestaurantAction(snapshot.domainState, decision.action, actionTime.toISOString(), { ...this.router.readBudgetStatus(), remainingModelCalls: this.remainingModelCalls?.(taskId),remainingAutomaticMs: Math.max(0, deadlineAt.valueOf() - actionTime.valueOf()) });
+      const now = actionTime.toISOString();
+      const budget = { ...this.router.readBudgetStatus(), remainingModelCalls: this.remainingModelCalls?.(taskId), remainingAutomaticMs: Math.max(0, deadlineAt.valueOf() - actionTime.valueOf()) };
+      const currentState = snapshot.domainState;
+      if (decision.action.type === "PRESENT_RESULTS" && currentState.progressiveBatchCandidateIds !== undefined) {
+        const { progressiveBatchCandidateIds: _commitments, ...uncommittedState } = currentState;
+        const batch = restaurantPresentableCandidateIds(currentState, now);
+        const proposed = decision.action.candidateIds;
+        if (batch.length && (batch.length !== proposed.length || batch.some((id, index) => id !== proposed[index]))
+          && validateRestaurantAction(uncommittedState, decision.action, now, budget).status === "ALLOWED") {
+          decision = { ...decision, action: { type: "PRESENT_RESULTS", candidateIds: batch },
+            decisionSummary: "Committed progressive batch retained; model proposed " + proposed.join(", ") };
+        }
+      }
+      const verdict = validateRestaurantAction(currentState, decision.action, now, budget);
       if (verdict.status === "REJECTED") {
         if (verdict.code === "READ_TIME_RESERVED" && snapshot.domainState.readEndWindow) {
           const done = await this.terminate(snapshot, deadlineAt, base, "NO_PROGRESS", verdict.reason, {
@@ -474,6 +506,26 @@ export class RestaurantAgentLoopCoordinator {
         continue;
       }
 
+      const state = snapshot.domainState;
+      const alternativeDeadline = Math.min(deadlineAt.valueOf(), startedAt + 300_000);
+      const nextArea = decision.action.type === "END_READ" && !state.alternativeAreaSearch
+        && !state.failure && !state.searchContinuation?.lastFailureCode
+        && !assessRestaurantRead(state, actionTime.toISOString()).endReadReason
+        && alternativeDeadline - actionTime.valueOf() >= 150_000
+        && (this.remainingModelCalls?.(taskId) ?? Infinity) > 4 && !this.router.readBudgetStatus().browserModelBudgetExhausted
+        && !events.slice(investigationStart, initial.version).some(({event}) => event.type === "NEXT_BATCH_REPLENISHMENT_REQUESTED"
+          || event.type === "AVAILABILITY_REFRESH_REQUESTED" || event.type === "CANDIDATE_FACTS_REFRESH_REQUESTED")
+        ? nextAuthorizedRestaurantArea(state) : undefined;
+      if (nextArea) {
+        deadlineAt = new Date(alternativeDeadline);
+        const after = await this.dispatch(snapshot, { type: "ALTERNATIVE_AREA_SEARCH_STARTED", area: nextArea, automatic: true }, "SYSTEM");
+        await this.trajectories.append({ ...base, agentAction: decision.action, actionValidation: verdict,
+          observation: { type: "DISCOVERY", detail: "ALTERNATIVE_AREA_SEARCH_STARTED: " + nextArea },
+          causalRefs: mergeCausalRefs(base.causalRefs, after.causalRefs), stepOutcome: "EXECUTED",
+          stateVersionAfter: after.snapshot.version, stateHashAfter: stateHash(after.snapshot.domainState) });
+        recentExecutionHistory.push({ type: "ALTERNATIVE_AREA_SEARCH_STARTED", detail: nextArea });
+        continue;
+      }
       let execution;
       const readAction = decision.action.type === "SEARCH_RESTAURANTS" || decision.action.type === "INVESTIGATE_CANDIDATE_FACTS"
         || decision.action.type === "CHECK_AVAILABILITY";
@@ -777,7 +829,8 @@ export class RestaurantAgentLoopCoordinator {
         // Validate against time sampled AFTER the persisted window was opened.
         const presentationAt = this.clock.now();
         const presentationTime = presentationAt.toISOString();
-        const action = { type: "PRESENT_RESULTS" as const, candidateIds };
+        const action = { type: "PRESENT_RESULTS" as const, candidateIds: current.domainState.progressiveBatchCandidateIds !== undefined
+          ? restaurantPresentableCandidateIds(current.domainState, presentationTime) : candidateIds };
         const validation = validateRestaurantAction(current.domainState, action, presentationTime);
         if (validation.status === "ALLOWED" && presentationAt.valueOf() <= deadlineAt.valueOf()) {
           const execution = await this.router.execute(action, current.domainState, presentationTime);
@@ -819,7 +872,11 @@ export class RestaurantAgentLoopCoordinator {
     const result = await this.runtime.dispatch({
       id,
       taskId: snapshot.id,
-      event,
+      event: snapshot.domainState.intentDraft?.target?.selectionScope === "OPEN_ENDED"
+        && !(snapshot.domainState.intentDraft.target.goal === "RECOMMENDATION" && snapshot.domainState.intentDraft.target.requestedResultCount === 1)
+        && !snapshot.domainState.slotRefreshCandidateId
+        && (event.type === "SEARCH_COMPLETED" || event.type === "AVAILABILITY_CHECKED" || event.type === "CANDIDATE_FACTS_CHECKED")
+        ? { ...event, progressiveBatch: true } : event,
       occurredAt,
       trace: { schemaVersion: "1", runId: snapshot.runId, correlationId: id, actor, ...(causationId ? { causationId } : {}) },
     }, snapshot.version);

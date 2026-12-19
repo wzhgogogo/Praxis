@@ -124,7 +124,7 @@ export interface RestaurantWorkspaceReadProjection {
   };
   readStatus: {
     kind: "PENDING" | "OUT_OF_SCOPE" | "RESULTS" | "NO_QUALIFIED_RESULTS" | "ALL_SOURCES_FAILED" | "MODEL_FAILURE" | "OTHER_FAILURE";
-    emptyReason?: "OUTSIDE_JAPAN";
+    emptyReason?: "OUTSIDE_JAPAN" | "LOCATION_UNRESOLVED";
     replenishmentNotice?: RestaurantReplenishmentNotice;
     partialSourceFailure: boolean;
     canContinue: boolean;
@@ -146,6 +146,7 @@ export interface RestaurantCaseView {
     searchLocation?: RestaurantSearchContinuation["locationContext"];
     /** Current structured-state clarification, never a historical G1 answer. */
     clarificationQuestion?: string;
+    searchAlternative?: { area: string; lastArea: string };
     missingRequiredFields: string[];
     /** Search/page counter; requirementRevision tracks condition updates separately. */
     searchRevision: number;

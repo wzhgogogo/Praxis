@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {applyRestaurantIntentPatch,missingBlockingFields} from './intent-state.js';
+import {applyRestaurantIntentPatch,missingBlockingFields,restaurantDiscoveryMissingFields} from './intent-state.js';
 import type {RestaurantIntentDraft} from './contracts.js';
 const omakase={text:'omakase',polarity:'POSITIVE' as const,strength:'HARD' as const};
 const draft:RestaurantIntentDraft={schemaVersion:'3',timezone:'Asia/Tokyo',target:{goal:'RECOMMENDATION',selectionScope:'OPEN_ENDED',query:'omakase restaurant in Ginza',requestedResultCount:3},area:{query:'Ginza'},criteria:[omakase]};
@@ -78,4 +78,54 @@ test('Round24 B4 revoking a comma-separated beer item preserves every other open
 for(const suffix of ['にある','周辺の','付近の'])test(`Round24 B4 area replacement removes standalone Japanese ${suffix}`,()=>{
  const next=applyRestaurantIntentPatch({...draft,target:{...draft.target!,query:'銀座'+suffix+'寿司店 東銀座駅近く'},area:{query:'銀座'}},{schemaVersion:'3',area:{query:'渋谷'}});
  assert.doesNotMatch(next.target!.query.replace('東銀座駅',''),/銀座/);assert.match(next.target!.query,/寿司店.*渋谷/);assert.match(next.target!.query,/東銀座駅/);assert.ok(!next.target!.query.startsWith(suffix));
+});
+
+test("Structured open-ended edits derive their topic from current criteria", () => {
+  const barbecue = { ...omakase, text: "yakiniku" };
+  const sushi = { ...barbecue, text: "sushi" };
+  const current = { ...draft, criteria: [barbecue], partySize: 2,
+    target: { ...draft.target!, topic: "yakiniku", query: "yakiniku in Ginza" } };
+  for (const [addCriteria, expected] of [[[], "restaurant in Ginza"], [[sushi], "sushi in Ginza"],
+    [[{ ...barbecue, polarity: "NEGATIVE" as const }], "restaurant in Ginza"]] as const) {
+    const changed = applyRestaurantIntentPatch(current, { schemaVersion: "3", partySize: 3, removeCriteria: [barbecue], addCriteria: [...addCriteria] });
+    assert.equal(changed.target?.topic, "restaurant");
+    assert.equal(changed.target?.query, expected);
+    assert.equal(changed.partySize, 3);
+  }
+  const retained = applyRestaurantIntentPatch(current, { schemaVersion: "3", partySize: 3 });
+  assert.equal(retained.target?.topic, "yakiniku");
+  assert.equal(retained.target?.query, "yakiniku in Ginza");
+});
+
+test("Deleting a preference from a legacy draft keeps its explicitly retained core topic", () => {
+  const cuisine = { ...omakase, text: "authentic local izakaya" };
+  const gem = { ...omakase, text: "hidden gem", strength: "SOFT" as const };
+  const original = { ...draft, criteria: [cuisine, gem], area: { query: "Shinjuku" },
+    target: { ...draft.target!, query: "authentic local izakaya, preferably a hidden gem in Shinjuku" } };
+  const revised = applyRestaurantIntentPatch(original, { schemaVersion: "3", removeCriteria: [gem] });
+  assert.equal(revised.target?.topic, cuisine.text);
+  assert.equal(revised.target?.query, "authentic local izakaya in Shinjuku");
+  assert.deepEqual(revised.criteria, [cuisine]);
+});
+
+test("structured summaries remove repeated phrases and preserve the area relation",()=>{
+ const state=applyRestaurantIntentPatch(undefined,{
+  schemaVersion:"3",area:{query:"near our office",unresolvedLandmark:true},
+  target:{goal:"RECOMMENDATION",query:"Italian restaurants",selectionScope:"OPEN_ENDED",topic:"Italian restaurants"},
+  addCriteria:[{text:"Italian restaurants",polarity:"POSITIVE",strength:"HARD"},{text:"quiet room",polarity:"POSITIVE",strength:"SOFT"}],
+ });
+ assert.equal(state.target?.query,"Italian restaurants quiet room near our office");
+ const edited=applyRestaurantIntentPatch(state,{schemaVersion:"3",area:{query:"near me"}});
+ assert.equal(edited.target?.query,"Italian restaurants quiet room near me");
+ const exact=applyRestaurantIntentPatch(state,{schemaVersion:"3",area:{query:"Ginza"}, target:{...state.target!,topic:"Italian restaurants in Ginza"}});
+ assert.equal(exact.target?.query,"Italian restaurants quiet room in Ginza");
+});
+
+test("an unspecified personal landmark remains unresolved independently of device-relative areas",()=>{
+ for(const query of ["near my hotel","near our office"]){
+  const draft=applyRestaurantIntentPatch(undefined,{schemaVersion:"3",
+   target:{goal:"RECOMMENDATION",query:"dinner"},area:{query,unresolvedLandmark:true}});
+  assert.equal(draft.area?.unresolvedLandmark,true);
+  assert.deepEqual(restaurantDiscoveryMissingFields(draft),["area"]);
+ }
 });

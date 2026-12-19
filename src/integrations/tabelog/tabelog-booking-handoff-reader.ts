@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { RestaurantCaseView } from "../../application/agent-workspace.js";
+import type { RestaurantBookingHandoffReadView } from "../../application/restaurant-booking-handoff.js";
+import type { RestaurantBookingIntent } from "../../domains/restaurant/contracts.js";
 import {completeRestaurantIntent} from "../../domains/restaurant/intent-state.js";
 import { prepareBookingHandoff, type PreparedBookingHandoff } from "../../domains/restaurant/booking-handoff.js";
 import { restaurantAvailabilityRequestFingerprint, type RestaurantAvailabilityRead, type RestaurantAvailabilityRequest } from "../../domains/restaurant/contracts.js";
@@ -76,9 +77,9 @@ export class TabelogBookingHandoffReader {
   }
 
   /** First check against current authenticated Case data; projection runs the existing second check. */
-  readonly readPrepared = (view: RestaurantCaseView): PreparedBookingHandoff[] => {
+  readonly readPrepared = (view: RestaurantBookingHandoffReadView, bookingIntent?: RestaurantBookingIntent): PreparedBookingHandoff[] => {
     this.prune();
-    const request = completeRestaurantIntent(view.restaurant.intentDraft);
+    const request = bookingIntent ?? completeRestaurantIntent(view.restaurant.intentDraft);
     if (!request) return [];
     const result: PreparedBookingHandoff[] = [];
     for (const entry of this.cases.get(view.case.rootTaskId)?.values() ?? []) {

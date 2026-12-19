@@ -1428,3 +1428,222 @@ Chromium 校验 Share 和 Saved 的图标尺寸、线宽及右对齐。390×844 
 ## 2026-12-16 · 分享预览时段验证
 
 基线 `57fdbdb3a`，冻结源码 `d81cdfb310b13d82166a4658ab353af5e348385d`。新增回归在旧实现中复现 `Past result`，修订后分享测试 5/5。工作树、类型、架构、构建与 diff 检查通过，默认单测 2,144/2,144，Chromium 609/609，G6 160/160。离线门禁无真实供应商调用。Linux 发布镜像已验证 JST 日期和右下角提示。[发布版本](../../.eval-artifacts/local/share-og-time-release-20261216/release.json) · [原链接验证](../../.eval-artifacts/local/share-og-time-release-20261216/share-smoke.json) · [图片对照](../../.eval-artifacts/local/share-og-time-release-20261216/image-comparison.json)
+
+<a id="phase-3e-5a-20261216"></a>
+
+## 2026-12-16 · Phase 3e-5a 冻结源码离线验收
+
+基线 `271099911`，冻结源码 `cbcf8dd622f44bcdfdb9168b1bbae31340808e7e`。八项门禁均在这个干净源码版本运行。本机 Chromium、Google HTTP transport 和模型回复使用离线夹具，真实 DeepSeek、Google、Cloudflare 和外站请求均为 0。未读取封存集。
+
+| 门禁 | 结果 | 退出码 | 墙钟耗时 |
+| --- | --- | ---: | ---: |
+| `npm run check:worktree` | 通过，非 cone 稀疏检出 | 0 | 1s |
+| `npm run typecheck` | 通过 | 0 | 2s |
+| `npm run arch:check` | 通过 | 0 | 1s |
+| `npm run build` | 通过 | 0 | 2s |
+| `git diff --check 271099911 HEAD` | 通过 | 0 | 0s |
+| `npm test` | 2,162/2,162 | 0 | 96s |
+| `npm run test:browser:fixture` | Chromium 613/613，含 G2 5/5，另有 G6 160/160 | 0 | 451s |
+| `npm run eval:restaurant:semantic:fixture` | 15/15，0 受阻 | 0 | 0s |
+
+### 八题对照
+
+旧基线是函数级探针。除下表已指出的观测，其真实请求、卡片和端到端耗时均未评。新 Runner 复用产品编译、调度、Google 组装和资格判断，通过本机 transport 记录实际发的 HTTP 体，事实和库存使用固定来源输入。语义及决策为固定模型回复。独立正反对照在 Chromium 核对单卡、换区、否定条件和医疗提示。旧归档的独立脚本此次未获自动执行审核通过，使用已保存的基线与仓库内回归比对。
+
+| 题 | 基线首处差异 | 5a 工具请求与交付 |
+| --- | --- | --- |
+| 62e455a7 | 删 `hidden gem` 后残留 `preferably a` | 新宿发 `居酒屋 Shinjuku`，保留 3 人 19:00，Kura 有同店 B1。删标签单测覆盖旧草稿和当前检索输入。 |
+| 793931cf | 旧探针只使用上野，线上订位作为 HARD，`ramen shops` 反向搜索可被接受 | 先上野附近，排除拉面店，再查秋叶原附近。Merchant Dining 21:30 两人，同店同 offer 的 B1。 |
+| U030 | 函数级已区分类别 UNKNOWN 与 OTHER，旧通用检索不会选择 ramen | 发 `ramen Kyoto`。拒绝明确连锁与 OTHER 未知，类别未知的店显示 `No chains / Unverified`。明确独立有引用支持且可交付，现有卡片仍显示 Unverified。 |
+| U089 | 正向关键词须等于原词，旧日文单点证据已有 MET | 发 `焼鳥 Tokyo`，可单点店通过正向条件。强制套餐、仅套餐后追加、仅列单串价均未通过。无库存读取。 |
+| U117 | 无正向 HARD 时跳过规划，`mizutaki` 建议被拒 | 无可选主题字段仍规划，发 `mizutaki Fukuoka`。Fukuoka Dining 出卡，建议词未写回条件。 |
+| U024 | 对外可见从 A 变 A、B，选 B 后仍双卡 | 东京附近搜索，无库存查询。选定前无卡且首卡计数为零，首次发布 B 才记首卡，重开仍只展示 B。 |
+| U037 | 有双分类线索时旧函数排名仅在两个字面 HARD 条件下拉开 | 仅查当前大阪，保留京都、东京和十一月。发 `sushi omakase Osaka`，双分类 Shared Venue 先核并单卡出示。同桌规则未评。 |
+| 银座贝类过敏 | 裸 `shellfish` 可当关键词 | 银座附近搜索，冲突店拒绝。General Izakaya 出卡与 B1，过敏条件保留 `NOT_CHECKED`，Chromium 主卡和 Handoff 显示橙色提醒。 |
+
+### 搜名对照与口径
+
+旧基线探针在首搜和换批中都要求第三家弱候选先做事实读才能换源。三条历史线上记录的搜名决策为 19、32、35，公开查询提交为 7、10、10，耗时 219.620、245.875、133.988 秒，新卡 1、0、0。这些历史数据用于定位，不与本机夹具直接计算降幅。
+
+| 对照 | 冻结源码实测 | 本机墙钟 | 新交付 |
+| --- | --- | ---: | --- |
+| A 首搜及 Find more | 先查直达 4，弱候选 1、2，再到 TableCheck。无果才回查 3，已排除的 5 未读 | 312 / 145 ms | 各 1 张为 3，19:00 |
+| B 只靠日文名命中 | 原名 → 同 Place ID 日文名，0 次片段。合成查询响应两次，经模型确认两次 | 80 ms | 同店 19:00 两人，B1 1 个 |
+| C 指定店只靠片段命中 | 原名 → 合法片段。合成查询响应两次，经模型确认两次 | 56 ms | 同店 19:00 两人，B1 1 个 |
+
+A 记录调度与来源入口，未执行网页查询提交。B/C 注入已结算的公开查询结果，真实 B1 reader 核对同店、同 offer、日期与人数。表中墙钟是本机固定夹具耗时，首卡真实延迟、真实公开表单提交、token 成本变化未评。关联脚本和日志与八题结果归在同一冻结批次。
+
+### 先红后绿与待验证项
+
+- 基线复现主分类冲突死锁、裸排除词反向搜索、删标签残句、单卡提前展示、两家弱候选后无法换源。复核补测了历史主题反弹、带修饰词的 `-free`、无 topic 的规划与缺字段、否定标签方向、普通地区澄清与自动备选区最后一家弱候选。测试记录保留原验证失败与修正时的日志。
+- 最终 v33 静态系统 Prompt 为 8,416 字节，工具 Schema 为 8,097 字节。对应 v32 是 8,291 和 8,714 字节，合计少 492 字节。该检查未发现静态体积增长预警。历史 `SR01-T01` v32 的 5,169 来自真实回包，v33 的 `≤5,367 prompt_tokens` 和 Gold5 产品口径 `≥14/15` 仍待授权实测。
+- 逐题和搜名原件保存在[冻结批次](../../.eval-artifacts/local/phase-3e-5a-20261216/frozen-cbcf8dd62/)，截图包括 1440×900 和 390×844 的换区、单推荐、否定条件以及过敏主卡、Handoff。基线及先红日志单独归档。先等独立复核，再授权 Gold5 15 轮、同输入 token、检索 6 题与关键事实判分。根据结果决定是否跑上野或秋叶原、银座过敏和 U037 三组只读实盘。[早期对照](../../.eval-artifacts/local/phase-3e-5a-20261216/)
+
+<a id="phase-3e-5a-review-20261217"></a>
+
+## 2026-12-17 · Phase 3e-5a 复核收口离线验收
+
+基线 `c66fb4d82`，冻结源码 `f8fe69d9d3b888a6ac3ca1b271456613930662a2`，验收记录另行提交。运行期间工作树干净。真实供应商与外站调用均为 0，未使用私有留出样本。生产环境和真实模型表现未复测。
+
+- Chromium 经实际 HTTP 投影拿到 TableCheck 的 19:00 和 19:30 空位。只有 19:30 有同店同 offer 的 B1。基线主卡误显示两项，修复后仅显示并默认选中 19:30，交接链接带 19:30。删除已准备入口并重新打开后，旧时段不再显示，按钮提示检查空位。普通查位缺入口和刷新后原时段失效的既有回归仍通过。
+- 首搜和 Find more 的既有调度用例加入 Google 的普通 `restaurant` 分类。基线允许一次查三家弱候选。修复后实际顺序为先查 1、2，再切 TableCheck，无果才查 3 并交付。
+- 基线会接受 `severe shellfish allergy` 的反向检索词 `shellfish`。修复后与 `shellfish allergy` 同样拒绝，`gluten-free`、`seafood-free` 及 `sushi omakase` 对照通过。
+
+| 离线门禁 | 结果 |
+| --- | --- |
+| `check:worktree`、`typecheck`、`arch:check`、`build`、`git diff --check 271099911 HEAD` | 全通过 |
+| `npm test` | 2,162/2,162 |
+| `npm run test:browser:fixture` | Chromium 614/614（含 G2 5/5），G6 160/160 |
+| `npm run eval:restaurant:semantic:fixture` | 15/15 |
+
+[基线失败](../../.eval-artifacts/local/phase-3e-5a-review-20261217/red/) · [定向复验](../../.eval-artifacts/local/phase-3e-5a-review-20261217/green/) · [冻结源码门禁](../../.eval-artifacts/local/phase-3e-5a-review-20261217/frozen-f8fe69d9d/)
+
+<a id="phase-3e-5a-closeout-20261217"></a>
+
+## 2026-12-17 · Phase 3e-5a Step 0–1 离线验收
+
+原树基线 `1064411d8`，冻结源码 `9f1c1c5c6c622bdcca788552027b23d3672a6e0b`，记录另提交。真实供应商和外站调用为 0。旧真模型的八题原断言 0/8 保留，独立复算为四题已交付、四题实质阻断。判分十五个变异检查实际请求、草稿、可见库存、同店链接、拒绝接待和共厨免责；等价检索、合理软偏好和备选地顺序不影响结论。主观有用性、线上召回与时延按证据留为未评。
+
+以保存的新宿第一次 PRESENT_RESULTS 决策复现并锁定短批。保存的 SR06、SR07 地区回包在绑定设备坐标后解除地区阻塞。Chromium 核对两个定位入口、授权、拒绝后手填以及更改地区后清除旧坐标；离线 Places 传输核对设备检索的中心、半径、关键词和结果。八题原固定源加四条独立对照均通过，涵盖 21:30 绑定订位入口、电话及错时段反例、京都同店有无今晚营业证据。F08 合规输出与商家明确拒绝分别核对。既有改条件、停止后刷新、跨标签、时段选择、切卡及安全提示继续由全量 Web 回归覆盖。
+
+| 冻结源码离线门禁 | 结果 |
+| --- | --- |
+| `check:worktree`、`typecheck`、`arch:check`、`build`、`git diff --check 1064411d8 HEAD` | 均为 0 |
+| `npm test` | 2,169/2,169，零跳过 |
+| `npm run test:browser:fixture` | Chromium 615/615（G2 5/5），G6 160/160，零跳过 |
+| `npm run eval:restaurant:semantic:fixture` | 15/15 |
+
+[独立批次与逐题复算](../../.eval-artifacts/local/phase-3e-5a-closeout-20261217/REPORT.md) · [冻结门禁日志](../../.eval-artifacts/local/phase-3e-5a-closeout-20261217/frozen-9f1c1c5c6/) · [上一轮真模型原结果](../../.eval-artifacts/local/phase-3e-5a-deepseek-20261217/REPORT.md)。v34 的 Gold5 产品分和输入 token、事实 19 的 F08 与医疗措辞判断，以及真模型八题端到端仍待授权复验。
+
+<a id="product-eval-method-20261217"></a>
+## 2026-12-17 · 四维产品评价与决策诊断（本地待审）
+
+[Eval 规范](../skills/eval/SKILL.md#product-evaluation) 修订至 3.1。按评价终点分别记录正确、有用、质量、效率。保留端到端结果分类、独立证据、严重程度与归因。审查模型选择时也检查上下文传递、执行限制和评审误判。
+
+仅核对文档差异、链接和口径一致性。未修改产品、Prompt、输入集或评分器，未重评旧成绩。未运行模型、网站或首次检索决策对照实验。
+
+<a id="phase-3e-5a-part2-20261218"></a>
+
+## 2026-12-18 · Phase 3e-5a Part 2 Step 1–2（本地离线，待独立复核）
+
+[12 月 17 日旧 Step 2](../../.eval-artifacts/local/phase-3e-5a-step2-20261217/REPORT.md) 为历史真模型批次，检索 6/6、事实 14/16、独立录制页摘录 6/6，原成绩保留。本次只读其中 U117 和 793931cf 的已暴露固定源事件，按原时钟回放到交付前。起点 `0f2f09c19634cb7894f6815016f6e6401dd4abf2`。独立批次位于 `.eval-artifacts/local/phase-3e-5a-part2-offline-20261218/`，输入哈希见 `inputs.sha256`。
+
+| 失效机制 | 修前证据 | 修后离线检查 | 未验证 |
+| --- | --- | --- | --- |
+| 默认推荐短批绕过决策 | U117 两个脚本选择均未收到决策请求 | 同一候选可补读再交付，也可直接交付。两种动作均通过校验。固定源 Runner 从语义入口验证两条路径 | 真实模型会如何选择、推荐质量 |
+| 排除项引文与状态 | 793931cf 两项均显示 NOT_CHECKED，原测试只核门店 | 同一商家原文支持两项 MET。分源引文互不串用。异店、过期、未准入、错餐段、评论及无引文均不确认，冲突优先 | 实时库存与商家条款 |
+| 语义与敏感问答 | 沿用历史诊断 | 离线检查指令、版本、原文引用、敏感问题确认及 Yes/No 拦截 | 新 Prompt 真实遵循率、Q28 实答、耗时及成本 |
+
+`choices-before.log` 三项失败，`choices-dev-final.log` 三项通过。回放后续决策与读页为替身，单独的固定源 Runner 使用手写回包。定向回归修前 212/216，失败四项均命中上述机制。修后 216/216，含候选准入反例的最终定向检查 258/258。原覆盖未检查决策选项和每项排除的展示。未重评历史样本，未读取私有留出集。真实模型、外站和外部写入均为 0。
+
+首轮冻结 `8cd7971f55e6670c01f09bad5db8c79360527546`（语义 v35）默认测试 2,170/2,171，零跳过。`h-05` 两个未核实项的解释被提前返回改写，原断言拦截。其余七项通过，含 Chromium 615/615、G6 160/160 和语义夹具 15/15。[首轮日志](../../.eval-artifacts/local/phase-3e-5a-part2-offline-20261218/frozen-8cd7971f5/05-default.log)保留。另据 SR08 两轮既有 Gold 和阶段判据，收窄 v35 对 omakase 的泛化，语义升至 v36。修正后定向 269/269，旧事件检查 3/3。Gold、历史样本和原展示断言未改。
+
+### Part 2 Step 2 最终离线门禁
+
+冻结源码 `e976ddc337490be31fc09246a3a720caa27cb971`（语义 Prompt v36、G1 Prompt 5）。两次冻结的独立日志均保留。最终八项按下表顺序执行，各项前后 HEAD 未变，`git status --porcelain` 为空。测试零失败、零跳过、零取消。语义夹具为已暴露的开发集，15 轮全部执行，零阻塞。真实外部调用为 0。
+
+| 命令 | 退出码 | 最终结果 |
+| --- | --- | --- |
+| `npm run check:worktree` | 0 | 稀疏检出开启 |
+| `npm run typecheck` | 0 | 通过 |
+| `npm run arch:check` | 0 | 禁止依赖 0 |
+| `npm run build` | 0 | 通过 |
+| `npm test` | 0 | 2,171/2,171，含 h-05 |
+| `npm run test:browser:fixture` | 0 | Chromium 615/615（G2 5/5，其余 610/610），G6 160/160 |
+| `npm run eval:restaurant:semantic:fixture` | 0 | 15/15 |
+| `git diff --check 0f2f09c19 HEAD` | 0 | 通过 |
+
+[命令、退出码与树状态](../../.eval-artifacts/local/phase-3e-5a-part2-offline-20261218/frozen-e976ddc33/commands.tsv) · [输入 SHA-256](../../.eval-artifacts/local/phase-3e-5a-part2-offline-20261218/inputs.sha256) · [两轮汇总](../../.eval-artifacts/local/phase-3e-5a-part2-offline-20261218/summary.json) · [事件回放](../../.eval-artifacts/local/phase-3e-5a-part2-offline-20261218/frozen-e976ddc33/replay.log)。门禁外的汇总命令最初按空格拆分 TSV，误将命令里的 `run` 读成退出码，返回 1。改用制表符复核并独立解析各项原日志，结果一致。最终验收提交仅补记 STATUS、TEST-LOG 与 12 月索引，源码和测试输入未变。
+
+<a id="phase-3e-5a-repair-20261218"></a>
+## 2026-12-18 · Phase 3e-5a 实盘后修复 Step 2（离线，本地待独立复核）
+
+基线 `3c51cf5e4e74b4bf5657b1fd6201546c57ef405e`，干净冻结源码 `9a271ba3c5f0833778c0a428c2944b604ce8ea42`。语义 v37、Agent 36、事实 20、G1 5。原树检查、所有命令退出码与前后状态见[门禁明细](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/gates-1/gates.json)。[输入清单](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/inputs.json) SHA-256 为 `d74e655c93c043a6dc3f24317a7c2c055a5e6098015f57b2600e7cef775e33ae`。各项前后净树，零跳过、零取消。未请求真实模型、供应商或网站，外写为零。未动私有留出题。
+
+| 命令 | 退出码 | 结果 | 日志 |
+| --- | ---: | --- | --- |
+| `npm run check:worktree` | 0 | 原树稀疏检出 | [01.log](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/gates-1/01.log) |
+| `npm run typecheck` | 0 | 通过 | [02.log](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/gates-1/02.log) |
+| `npm run arch:check` | 0 | 禁止依赖 0 | [03.log](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/gates-1/03.log) |
+| `npm run build` | 0 | 通过 | [04.log](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/gates-1/04.log) |
+| `npm test` | 0 | 2,177/2,177 | [05.log](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/gates-1/05.log) |
+| `npm run test:browser:fixture` | 0 | Chromium 615/615（G2 5/5、其余 610/610），G6 160/160 | [06.log](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/gates-1/06.log) |
+| `npm run eval:restaurant:semantic:fixture` | 0 | 15/15，阻断 0 | [07.log](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/gates-1/07.log) |
+| `git diff --check 0f2f09c19 HEAD` | 0 | 原执行单基线通过 | [08.log](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/gates-1/08.log) |
+| `git diff --check 3c51cf5e4 HEAD` | 0 | 本轮基线通过 | [09.log](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/gates-1/09.log) |
+
+- 开发时[第一次类型检查](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/type-1.log)因行政范围与半径类型区分失败，[修正后通过](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/type-2.log)。定向回归 193/193、50/50、38/38，存在重叠。冻结后全量门禁一次通过。
+- **回放**　旧八题 13 次联想请求均被原脚本策略拦截。旧页面文本与观察链接重建的两个全国列表修复后被拒，新宿仍缺菜系确认。四份旧 Google 回包中，东京、京都、大阪各有 2、5、1 家获准店铺距代表点约一公里以上，新宿仍走精确半径。旧响应无法衡量新召回。
+- **夹具**　产品默认防护下，受控联想可观察、选择并进入正确列表，5 家经详情核验。旧限制下请求被拦。第二次模拟重复福冈和银座原错时，决策器停止。[固定源执行回归](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/frozen-extra-1.log)模拟第二次改正后，搜索与查位各执行一次。U089 自由单点正例和三条反例使用预设判断。语义 15/15 仅为开发夹具。
+- **未测**　真实联想、官网正文与证据、召回、订位、延时、模型纠错及稳定性。前轮 Step 3 固定材料真模型 U089 0/3、G1 Q28 2/3、Gold5 严格 0/15、原产品 11/15、有限豁免 12/15，未达 14/15。未改 Gold 或评分器。与 12 月 17 日旧 Step 2 真模型批次分开。
+
+[开发记录](DEVLOG.md#phase-3e-5a-repair-20261218) · [独立批次报告](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/REPORT.md) · [下轮脚本模板](../../.eval-artifacts/local/phase-3e-5a-repair-offline-20261218/next-live.mts)（已检查语法，未运行）
+
+<a id="phase-3e-5a-p1-targeted-live-20261218"></a>
+## 2026-12-18 · Phase 3e-5a P1、Step 2、定向 Step 3 及单轮 Step 4
+
+干净源码 `2683ce20919210775967e773303e52c4577e105d`，基线 `29d87d1c8`。两个 P1 实施、录制与合成回归见 [离线报告](../../.eval-artifacts/local/phase-3e-5a-repair-p1-20261218/REPORT.md)，输入与日志已核对哈希。原树、类型、架构、构建、两条基线差异检查均通过。默认 2,179/2,179，Chromium 615/615（含 G2 5/5），G6 160/160，语义夹具 15/15，零跳过。语义 v37、Agent 36、事实 20、G1 5。
+
+[定向真实 DeepSeek](../../.eval-artifacts/local/phase-3e-5a-repair-step3-20261218/REPORT.md) 48 次，47 次有用量，259,346 tokens。Gold5 严格 0/15、原产品 11/15、有限豁免 14/15；SR08 两轮通过。U089 原字面 0/3、按固定来源实质 3/3，其中每轮调查四家；Q28 原整页 2/3，超时 15,006ms。两条录制浏览器观察动作抽检另列。未重做全矩阵。
+
+[本地五题单轮诊断](../../.eval-artifacts/local/phase-3e-5a-repair-step4-20261218/REPORT.md) 主批次 186 次模型调用、178 次有用量，2,201,345 tokens，Google 20 次（19 次 200，GPS Geocoding 403）。新宿与银座各展示一张，独立公开只读验证多 2 次模型调用，两店均有同店、日期、人数、时段的现时库存回包。银座过敏仍需确认，B1 与卡片一致。上野无结果，东京 U089 有原生 5、Google 40 家准入但无证不出卡。GPS 的 DEVICE 授权完成，后续受 Geocoding 专属权限阻断，未重试。真实联想请求获准而模型观察仍缺匹配选项。五题原实盘渲染超时，离线最终 view 回显成功。首次 ready 可回显与最终 presented 均单列，真实首帧未测。三家[可复用真店](../../.eval-artifacts/local/phase-3e-5a-repair-step4-20261218/STORE-SAMPLES.md)证据限原录制范围。无确认 S0，外写为零，未使用私有留出。正式三轮 L1–L4 未运行，未发布或合入。
+
+<a id="phase-3e-5a-execution-20261218"></a>
+## 2026-12-18 · Phase 3e-5a 执行修复、定向复验与五题诊断
+
+**5a 尚未通过，暂不进入正式 L1–L4。** 本地源码 `8d72f8eb35abeefc845a90081a31325b257f0ccd`，基线 `c35d6879f`。开发可见的冻结回归，未用私有留出。分批记录，保留首次失败，未重跑实盘题。
+
+- [上野单步对照](../../.eval-artifacts/local/phase-3e-5a-decision-pairs-20261218/REPORT.md)另计 12 次 DeepSeek。新增动作组 0/6 选择切区。未执行搜索。
+- [离线](../../.eval-artifacts/local/phase-3e-5a-execution-offline-20261218/REPORT.md)默认 2,185/2,185、Chromium 616/616（含 G2 5/5）、G6 160/160、语义夹具 15/15。原树、类型、架构、构建与差异检查均通过，零跳过。保留开发阶段类型错误日志。
+- [固定材料配真模型](../../.eval-artifacts/local/phase-3e-5a-execution-model-20261218/REPORT.md) 93 次请求、90 次有用量。八题原断言 1/8、符合预期门店集合 6/8、有展示 7/8。Gold5 严格链 0/15、原产品 10/15、有限豁免 13/15，低于目标 14/15。SR01-T01 将指定人数和时段的查位需求误判为推荐。SR03-T02 和 U089 第三轮网络失败，烧鸟交付 2/3，另一次组件测试仅凭单串标价误判可自由单点。Torishin 历史第 103 句进入判断并排除该店。Q28 整页 2/3，第二轮 15,005 ms 超时。
+- [五题单轮只读实盘](../../.eval-artifacts/local/phase-3e-5a-execution-live-20261218/REPORT.md)主批次模型请求从 186 降至 164 次，154 次有用量，4 次取消、6 次超时。已报输入从 2,152,836 降至 1,297,611 tokens，总耗时从 1,129.2 降至 948.5 秒。Google Places 19 次 200。三张卡独立查验另计 2 次模型请求，店号、日期、人数、时段和入口均与当时库存吻合。未提交预约。
+
+新宿两张卡，服务端首次可回显从 209.4 秒降至 107.1 秒，查位覆盖由 12 家降至 6 家。上野一张，两项排除未核实，未切秋叶原。银座 bills Ginza 有位，过敏未核实的判断未保留，最终无卡。东京烧鸟无卡，终检底层轨迹才发现点击菜系时 Tabelog 返回一次 HTTP 429，单题摘要漏报。随后 GPS 无 Tabelog 请求，Geocoding 一次 403，未进入附近检索。上野、银座和东京都用满 46 次常规调用。
+
+<a id="phase-3e-5a-close-20261219"></a>
+## 2026-12-19 · Phase 3e-5a 四项修复与单轮五题复验
+
+**5a 尚未通过，暂不进入正式 L1–L4。** 本地冻结源码 `a3a01b45dac7f9dfaba8d2601fade60aa1ba6789`，基线 `d791c53c0`。开发可见的定向回归，未用私有留出。保留首次失败，实盘各题仅跑一次。
+
+- [离线](../../.eval-artifacts/local/phase-3e-5a-close-offline-20261219/REPORT.md)默认 2,199/2,199、Chromium 616/616、G6 160/160、语义夹具 15/15。工作树、类型、架构、构建与差异检查均通过，零跳过。保留开发期类型错误与模拟冷却影响两例的原日志。429 停发仅有离线证据。
+- [定向 DeepSeek](../../.eval-artifacts/local/phase-3e-5a-close-model-20261219/REPORT.md) 32 次请求。固定题严格 1/2，两题交付对象正确，东京仍有检索词与条件拆分等三项原判失败。烧鸟对照 5/5。原文抽取可用 2/6，无超时，1 次网关网络失败、3 次校验拒收。重放 bills Ginza 补证为空仍需订前确认。
+- [本机五题只读实盘](../../.eval-artifacts/local/phase-3e-5a-close-live-20261219/REPORT.md) 849.8 秒，模型尝试 207 次，有用量 205 次，取消 2 次，无超时。Google 26 次均 200。仅对比[上轮](#phase-3e-5a-execution-20261218)同文前四题，交付 3 → 5 张，总耗时 937.8 → 684.0 秒，降 27.1%。搜名调用 51 → 30，已报输入 1,288,141 → 1,752,833 tokens，增 36.1%。两轮各缺 10、1 次用量，不能据此计算账单或归因单项修复。
+
+新宿 3 张，首卡 92.4 秒。上野、银座各 1 张，均尝试 46 次。上野两个排除项未核实，未切秋叶原。银座 Honten Yamashina 主卡与隔离复渲的交接页均标过敏未核实、订前需确认。东京烧鸟 46 次，仍无卡，Torishin 明确不提供单点的两句没有进入本次事实判断。按用户要求，GPS 改为日本时间明天中午（12 月 20 日 12:00）两人韩餐，银座测试坐标反向编码成功，交付 1 张，界面 555 米、独立复算 554.4 米。未验证旧的即时查询。
+
+六张卡另用 9 次模型请求逐店独立只读查验，门店、日期、人数、时段和入口均与当时库存一致，未见 S0。未提交预约。五题整段录制均不可完整回放。
+
+<a id="phase-3e-5a-progressive-20261219"></a>
+
+## 2026-12-19 · Phase 3e-5a 渐进卡与 Find more 正式 L1–L4 复验
+
+**新批冻结阈值达成，待独立 review，尚未签收。** 原树起点 `f75c715c30d0c4e989a739b6ec3bf9e0ba0ed590`。旧批完整1轮、故障中止1轮、未启动10轮，原件保留；新批独立分母12，代码 `e42d66a4901bdce269a88d15d517f9916897d16a`、配置 `79c155fc1a5fce1c04eb4f2b0b160f0b401b9ac0`、旧输入 `717ba4fa4899ffcd336dfa0d48e30071e296d274`。脚本、用例及评分规则运行前冻结、本地提交，无进行中修改或重跑。首个离线冻结 `78e0ff2aa` 默认2198/2199，硬截止恢复上批续查失败。修正后保留原断言并新冻结，全部门禁净树执行。[原始失败](../../.eval-artifacts/local/phase-3e-5a-formal-progressive-20261219/pre-live-attempt-1/gates-final/05.log) · [本批报告](../../.eval-artifacts/local/phase-3e-5a-formal-progressive-20261219/INDEX.md)。
+
+| 命令 | 结果 | 秒 | 退出码 |
+| --- | --- | ---: | ---: |
+| check:worktree | sparse=true | 0.17 | 0 |
+| typecheck | 通过 | 0.81 | 0 |
+| arch:check | 通过 | 0.23 | 0 |
+| build | 通过 | 0.67 | 0 |
+| npm test | 2,199/2,199 | 65.73 | 0 |
+| test:browser:fixture | Chromium 620/620（G2 5/5、其余615/615），G6 160/160 | 424.92 | 0 |
+
+零失败、零跳过、零取消。慢 SSE 红灯 0/2，修复后定向 46/46，独立核验脚本边界 2/2，净树预检本机 auth=201、代理可连、external=0。未新增付费固定源模型对照，沿用历史模型输入原件；本轮正式真实产品运行另计。[门禁原件](../../.eval-artifacts/local/phase-3e-5a-formal-progressive-20261219/gates-final/gates.json) · [开发证据](../../.eval-artifacts/local/phase-3e-5a-formal-progressive-20261219/IMPLEMENTATION.md)。
+
+- Live Read-only 12/12 计划、启动及完成，0 中断、0 未启动、0 重跑。L1 首搜、行内4人、底栏19:30、自然过期指定刷新各3/3，首搜与两次换批共9/9/6家，三轮旧故障首卡13210915留在本批，Find more 无重复。L1-3 第二次换批 INCOMPLETE 恢复上一批，未新交付且续查可用，故第二次新增2/3。三轮自然等待分别 538.115、533.992、548.494 秒，均保存刷新后新产品库存原始响应及独立复查。
+- L2 JP 3/3、111/111 候选距离在1km内，3/3各一张韩餐短批。L3 3/3各一张上野海底捞，线上订位/21:30 两人核对通过，两项排除共6/6为 ADR-0030 有引用类别 UNKNOWN，未声明已核实。L4 3/3各一张银座 Honten Yamashina，三张卡及三张 B1 都明确过敏未核实、订前确认；产品记录另一家海鲜类别冲突判断并排除，未独立确认该店真实接待能力。
+- 本批 15/15 实际渐进卡留在同批终态，新增交付54/54具原产品与独立同店库存证据，独立会话54/54首次成功并关闭，真实 stale-target 重建未触发，来源截图123张。B1 12/12，F5 6/6 适用轮；L3/L4 冻结路径未触发 F5。UI errors、429、booking-departures、外部写均0；受评声明与记录网络边界未发现 S0。未知过敏能力保持未知，未评价非冻结金额费率。
+- 产品阶段累计2724.549秒，独立核验阶段累计558.983秒（部分与产品重叠），自然等待1620.601秒，各轮墙钟累计4781.978秒。产品 DeepSeek785次，776有用量、9 CANCELLED缺用量，输入8,024,892、缓存4,506,840、输出135,402；核验68次皆有用量，输入561,933、缓存429,824、输出9,601。Google 82 次（21 Text Search、6 Nearby Search、52 Details、3 Geocoding），按冻结同日单价复算已报用量名义合计 USD 2.493，取消未报用量与折扣未知，非账单。[复核修订](#phase-3e-5a-accepted-20261219)。产品浏览器74/74关闭；官网9个POST及8个OPTIONS均被拦截，核验浏览器仅有GET。录制完结12/12，一轮PARTIALLY_REPLAYABLE、11轮NOT_REPLAYABLE，未声称整单可回放。
+
+[逐轮原件/时延/用量](../../.eval-artifacts/local/phase-3e-5a-formal-progressive-20261219/INDEX.md) · [机器可复核摘要](../../.eval-artifacts/local/phase-3e-5a-formal-progressive-20261219/summary.json)。本批是已暴露开发场景的本机真实只读验收，未使用私有 Holdout；无部署、合入、推送、预约或外站写。
+
+<a id="phase-3e-5a-accepted-20261219"></a>
+
+## 2026-12-19 · Phase 3e-5a 独立复核签收与主线集成
+
+[正式批](#phase-3e-5a-progressive-20261219) 12 轮本机只读结果经独立复核签收。54 次核验覆盖 14 家不同门店。冻结的 INDEX.md 和原始记录保留在 5a 工作树，未改动。两项校正如下。
+
+- Google 82 次中，原计入 Details 的 6 次实际为 Nearby Search。按 21 Text Search、6 Nearby Search、52 Details、3 Geocoding 计算，Google 名义 USD 1.844。加上产品与核验模型用量后合计约 USD 2.493，未包含 9 次取消请求的缺失用量。
+- L3 的两项排除条件三轮均显示 `Unverified`，内部为 `NOT_CHECKED`，仍按 ADR-0030 处理。
+
+集成基线 `67156c16c`，5a 分支 `44c039de1`。本次仅做离线集成，保留 [Share/OG](#keenway-og-dining-time-20261216) 与 [5a 连续旅程](#phase-3e-5a-progressive-20261219) 两组回归。验收标签为 `checkpoint/phase-3e-5a-accepted`，生产版本未变。

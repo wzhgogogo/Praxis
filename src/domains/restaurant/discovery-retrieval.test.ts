@@ -21,10 +21,10 @@ test('Agent retrieval validates format and observed category scope without decid
  assert.equal(validateDiscoveryRetrieval(oldWire,intent,'Fixture District',[]).rejectionReason,'INVALID_PROPOSAL','old output shape is retired');
  assert.deepEqual(intent.criteria[0],{text:'local food',polarity:'POSITIVE',strength:'HARD'},'retrieval is not evidence or eligibility mutation');
 });
-test('only positive HARD criteria can supply KEYWORD/COMBINED; other strengths can select observed categories',()=>{
+test('Positive preferences can guide keywords or observed categories',()=>{
  for(const strength of ['SOFT','UNSPECIFIED'] as const){
   const request={...intent,criteria:[{text:'good for a first date',polarity:'POSITIVE' as const,strength}]};
-  for(const choice of ['KEYWORD','COMBINED'])assert.equal(validateDiscoveryRetrieval({...wire,choice,keyword:'first date',generalRef:'',categoryUrl:choice==='COMBINED'?'https://directory.test/region/category/':''},request,'Fixture District',['https://directory.test/region/category/']).rejectionReason,'NON_RETRIEVABLE_CRITERION');
+  for(const choice of ['KEYWORD','COMBINED'])assert.equal(validateDiscoveryRetrieval({...wire,choice,keyword:'first date',generalRef:'',categoryUrl:choice==='COMBINED'?'https://directory.test/region/category/':''},request,'Fixture District',['https://directory.test/region/category/']).accepted,true);
   assert.equal(validateDiscoveryRetrieval({choice:'CATEGORY',keyword:'',criterionRef:'criterion:0',generalRef:'',categoryUrl:'https://directory.test/region/category/',reason:'Observed category suits preference'},request,'Fixture District',['https://directory.test/region/category/']).accepted,true);
  }
 });
@@ -36,5 +36,26 @@ test("medical and avoidance phrases cannot supply discovery keywords", () => {
   ] as const) {
     const request = { ...intent, criteria: [{ text: keyword, polarity: "POSITIVE" as const, strength: "HARD" as const }] };
     assert.equal(validateDiscoveryRetrieval({ ...wire, keyword }, request, "Ginza", []).accepted, accepted, keyword);
+  }
+});
+
+test("retrieval accepts suggestions and rejects the object of an exclusion or safety requirement", () => {
+  const examples = [
+    ["shellfish allergy", "POSITIVE", "shellfish", false],
+    ["severe shellfish allergy", "POSITIVE", "shellfish", false],
+    ["severe shellfish allergy", "POSITIVE", "sushi omakase", true],
+    ["gluten-free options", "POSITIVE", "gluten-free", true],
+    ["seafood-free", "POSITIVE", "seafood", false],
+    ["seafood-free", "POSITIVE", "seafood-free", true],
+    ["seafood-free options", "POSITIVE", "seafood", false],
+    ["seafood-free options", "POSITIVE", "seafood-free ramen", true],
+    ["seafood-free options", "POSITIVE", "seafood-free seafood", false],
+    ["ramen shops", "NEGATIVE", "ramen", false],
+    ["ramen", "NEGATIVE", "ramen restaurants", false],
+    ["hidden gem", "POSITIVE", "居酒屋", true],
+  ] as const;
+  for (const [text, polarity, keyword, accepted] of examples) {
+    const request = { ...intent, criteria: [{ text, polarity, strength: polarity === "NEGATIVE" ? "HARD" as const : "SOFT" as const }] };
+    assert.equal(validateDiscoveryRetrieval({ ...wire, keyword, criterionRef: "" }, request, "Ginza", []).accepted, accepted, keyword);
   }
 });

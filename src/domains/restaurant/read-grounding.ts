@@ -9,6 +9,7 @@ import type {
   RestaurantReceptionMode,
   RestaurantServiceScope,
   RestaurantSearchIntent,
+  RestaurantDiscoveryLocation,
 } from "./contracts.js";
 import { availabilityFreshnessWindow, isDisplayFresh } from "./availability-freshness.js";
 
@@ -75,7 +76,7 @@ export interface GoogleDiscoveryGroundingInput {
   requestFingerprint: string;
   observedAt: string;
   areaQuery: string;
-  evaluationLocation?: {
+  evaluationLocation?: Extract<RestaurantDiscoveryLocation, {areaMatchBasis:"ADMINISTRATIVE_AREA"}> | {
     latitude: number;
     longitude: number;
     radiusMeters: number;
@@ -140,7 +141,7 @@ const LIGHT_FOOD_CATEGORY_LABELS: Record<string, readonly string[]> = {
   cafe: ["cafe","カフェ"], coffee_shop:["coffee","coffee shop","コーヒー"], bakery:["bakery","パン屋"], tea_house:["tea house","tea","茶館"],
 };
 
-function categoryLabel(value: string): string {
+export function categoryLabel(value: string): string {
   return normalized(value.normalize("NFKD").replace(/\p{M}/gu, "").replace(/[_-]+/g, " "))
     .replace(/^(?:no|not|without|avoid)\s+/, "")
     .replace(/\s+(?:restaurants?|cuisines?|shops?|places?|stores?|dining type)$/, "")
@@ -164,8 +165,8 @@ function usableRestaurant(place:UntrustedGooglePlaceObservation,input:GoogleDisc
  const requested=(pattern:RegExp)=>pattern.test(positive);
  const specific=input.selectionScope==='SPECIFIC_OUTLET';
  const restricted=types.filter(t=>LIGHT_FOOD_TYPES[t]);
- if(types.some(type => LIGHT_FOOD_CATEGORY_LABELS[type] && negative.some(criterion => excludesCategory(criterion,type))))return false;
- if (restricted.some(type => negative.some(criterion => excludesCategory(criterion, type)))) return false;
+ if (primary && (LIGHT_FOOD_CATEGORY_LABELS[primary] || LIGHT_FOOD_TYPES[primary])
+   && negative.some(criterion => excludesCategory(criterion, primary))) return false;
  if(primary&&LIGHT_FOOD_TYPES[primary])return specific||requested(LIGHT_FOOD_TYPES[primary]!);
  const lightIntent=/caf[eé]|coffee|dessert|sweet|sandwich|baker|pastr|カフェ|喫茶|デザート|サンド|パン/iu;
  const evening=/(?:EVENING|DINNER)/i.test(input.requestedTimeWindowBasis??'')||!!input.requestedTimeWindow&&input.requestedTimeWindow.earliest>='17:00';
@@ -255,7 +256,7 @@ function negativeTypeConflicts(
   const result = { verified: [] as string[], violated: [] as string[], judgments: [] as string[] };
   for (const criterion of criteria ?? []) {
     const matchingType = sourceTypes.find(type =>
-      (/\b(?:restaurants?|cuisines?|dining type)\b/i.test(criterion) || LIGHT_FOOD_TYPES[type.replace(/ /g, "_")])
+      (type === normalizedPrimary || /\b(?:restaurants?|cuisines?|dining type)\b/i.test(criterion) || LIGHT_FOOD_TYPES[type.replace(/ /g, "_")])
         && excludesCategory(criterion, type.replace(/ /g, "_")));
     if (matchingType) {
       result.violated.push(criterion);
@@ -418,19 +419,29 @@ export function groundGoogleDiscovery(
   if (!observation.displayName?.trim()) return { accepted: false, reasonCode: "GOOGLE_NAME_MISSING" };
   if (!observation.formattedAddress?.trim()) return { accepted: false, reasonCode: "GOOGLE_ADDRESS_MISSING" };
   if (!usableRestaurant(observation,input)) return { accepted: false, reasonCode: "GOOGLE_PLACE_TYPE_UNUSABLE" };
-  const areaComponent = matchingAddressComponent(observation, input.areaQuery);
+  const location = input.evaluationLocation;
+  const administrative = location?.areaMatchBasis === "ADMINISTRATIVE_AREA" ? location : undefined;
+  const areaComponent = administrative
+    ? observation.addressComponents?.find(c => c.types.includes(administrative.level)
+        && normalized(c.longText) === normalized(administrative.label))
+    : matchingAddressComponent(observation, input.areaQuery);
+  if (administrative && (!areaComponent || !observation.addressComponents?.some(c =>
+    c.types.includes("administrative_area_level_1") && normalized(c.longText) === normalized(administrative.region)))) {
+    return { accepted: false, reasonCode: "DISCOVERY_SOURCE_LOCATION_UNGROUNDED" };
+  }
   const geo = googleDiscoveryGeoDiagnostics(observation, input);
   const rawDistanceMeters = geo.distanceMeters;
-  const locationMatch = rawDistanceMeters !== undefined && input.evaluationLocation !== undefined && rawDistanceMeters <= input.evaluationLocation.radiusMeters;
+  const locationMatch = rawDistanceMeters !== undefined && location !== undefined && location.areaMatchBasis !== "ADMINISTRATIVE_AREA" && rawDistanceMeters <= location.radiusMeters;
   const distanceMeters = rawDistanceMeters === undefined ? undefined : Math.round(rawDistanceMeters);
   const areaMatch = areaComponent !== undefined || locationMatch;
   // A coordinate-backed nearby request is an explicit hard geographic bound.
   // Address text may remain useful evidence, but cannot bypass a missing or
   // out-of-radius source coordinate.
+  if (administrative && !geo.sourceCoordinates) return { accepted: false, reasonCode: "DISCOVERY_SOURCE_LOCATION_UNGROUNDED" };
   if (input.evaluationLocation && !geo.sourceCoordinates) {
     return { accepted: false, reasonCode: "GOOGLE_LOCATION_REQUIRED_FOR_RADIUS" };
   }
-  if (input.evaluationLocation && !locationMatch) {
+  if (location && !administrative && !locationMatch) {
     return { accepted: false, reasonCode: "GOOGLE_OUTSIDE_REQUESTED_RADIUS" };
   }
   const candidateId = stableCandidateId(observation.placeId);
@@ -474,7 +485,7 @@ export function groundGoogleDiscovery(
   };
   const restaurantTypeFacts = sourceRestaurantTypeFacts(observation);
   const verifiedHardCriteria = supportedTypeCriteria(restaurantTypeFacts, input.requiredTypeCriteria);
-  const negativeTypes = negativeTypeConflicts(observation.types, observation.primaryType, input.negativeCriteria);
+  const negativeTypes = negativeTypeConflicts(undefined, observation.primaryType, input.negativeCriteria);
   const openingHours = openingHoursForRequest(observation.regularOpeningHours, input.requestedDate, input.requestedTimeWindow, input.timezone, input.requestedTimeWindowBasis);
   const facts: RestaurantReadEvidence[] = restaurantTypeFacts.length || openingHours !== undefined ? [{
     evidenceId: evidenceId("google-facts", { placeId: observation.placeId, observedAt: input.observedAt, verifiedHardCriteria, openingHours }),

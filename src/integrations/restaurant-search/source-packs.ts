@@ -74,6 +74,8 @@ export interface BrowserDiscoveryPackCapability {
   isExplicitEmptyListing(snapshot: BrowserSnapshot): boolean;
   resultBusy(snapshot: BrowserSnapshot): boolean;
   retrievalExpression(url:string):string|undefined;
+  /** Current selected area, excluding alternative links and restaurant cards. */
+  listingArea?(snapshot: BrowserSnapshot): string | undefined;
   parseDetailIdentity(snapshot: BrowserSnapshot, fallback: SourcePackListingOutlet): SourcePackListingOutlet | undefined;
   /** Reuse this source's ordinary identity gate on already captured details; never performs I/O. */
   resolveDetailIdentity(candidate:RestaurantCandidate, outlets:readonly SourcePackListingOutlet[]):NonNullable<RestaurantReadEvidence["entityMatch"]> & {outlet?:SourcePackListingOutlet};
@@ -267,6 +269,7 @@ export const tabelogDiscoveryPack: DiscoverySourcePack = {
   },
   browser: {
     startupUrl: tabelogPublicReadNetworkPolicy.startupDocuments![0]!,
+    listingArea: page => /^Search by area[ \t]*\r?\n\s*([^\r\n]+)/imu.exec(page.text)?.[1]?.trim(),
     retrievalExpression: value => new URL(value).searchParams.get("sw") ?? undefined,
     flow: "DIRECTORY", provider: "TABELOG",
     countRawLinks: rawTabelogLinks,
@@ -369,8 +372,8 @@ export const googlePlacesDiscoveryPack: DiscoverySourcePack = {
     // Nearby Search is the documented structured path when there is no
     // positive HARD retrieval term.  It preserves the actual circle/radius
     // rather than turning date, party, or an exclusion into prose.
-    if (!query.keyword) return { url: "google-places:nearby-search", retrievalExpression: query.category, mode: "NEARBY", areaEntrance: "SOURCE_OBSERVED" };
-    return { url: "google-places:text-search", retrievalExpression: `${query.keyword} ${query.location.label}`, mode: "TEXT", areaEntrance: "SOURCE_OBSERVED" };
+    if (!query.keyword && query.location.areaMatchBasis !== "ADMINISTRATIVE_AREA") return { url: "google-places:nearby-search", retrievalExpression: query.category, mode: "NEARBY", areaEntrance: "SOURCE_OBSERVED" };
+    return { url: "google-places:text-search", retrievalExpression: `${query.keyword ?? query.category} ${query.location.label}`, mode: "TEXT", areaEntrance: "SOURCE_OBSERVED" };
   },
   parseListing() { return { outlets: [] }; },
 };

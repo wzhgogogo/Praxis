@@ -3,7 +3,7 @@ import { pilotView } from "./pilot-telemetry.js";
 import { renderPilotBookingFeedback } from "./pilot-feedback.js";
 import {citationFooter,renderCitations} from './citations.js';
 import {questionCitations,type SourceExcerpt} from './citation-groups.js';
-import type { Answer, Candidate, Condition, Evidence, IntentDraft, Offer, WorkspaceView } from './view-contracts.js';
+import type { Answer, Candidate, Condition, ConditionRemoval, Evidence, IntentDraft, Offer, WorkspaceView } from './view-contracts.js';
 import type { ConditionKind, ConditionValue } from './actions.js';
 import { $, clearError, element, requireView, show, state, text } from "./runtime.js";
 import { availabilityExpired, bookingNeedsRefresh, bookingUnavailable, clearSlotSelection, currentHandoff, forgetSlotSelection, freshOffers, handoffs, needsSlotReselection, offerFor, reconcileSlot, selectSlot } from "./selected-slot.js";
@@ -13,6 +13,8 @@ import { savePosition } from "./position.js";
 import { availabilityTime, displayDate, displayTime, displayTitle, link, money, readAt, safeLink, sourceName } from "./format.js";
 import { resizeMessage, syncComposerPlaceholder, updateComposerClearance } from "./composer.js";
 import { actions } from "./actions.js";
+// The isolated workspace bundle uses the same exact structured AREA labels as the server.
+const isDeviceNearbyArea = (query: string) => /^(?:nearby|near me)$/i.test(query.trim());
 const caseScroller=$("case-workspace");
 let titlePlan: string | {title: string} | undefined;
 
@@ -106,11 +108,15 @@ const safetyNotice = 'Limited info online — please check with the restaurant b
 const needsRestaurantConfirmation = (condition: Condition) =>
   condition.requiresRestaurantConfirmation === true && condition.status === 'NOT_CHECKED';
 
+function conditionLabel({ text, polarity }: Pick<Condition, 'text' | 'polarity'>) {
+  return polarity === 'NEGATIVE' ? 'No ' + text : text;
+}
+
 export function conditionRow(item: Condition) {
   const warning = needsRestaurantConfirmation(item);
   const row = element('div', undefined, 'condition-row');
   const status = warning ? 'Not verified' : { MET: 'Confirmed', NOT_MET: 'Not a match', NOT_CHECKED: 'Unverified' }[item.status];
-  row.append(element('span', displayTitle(item.text), 'condition-name'), document.createTextNode(' '),
+  row.append(element('span', displayTitle(conditionLabel(item)), 'condition-name'), document.createTextNode(' '),
     element('span', status, 'condition-status' + (warning ? ' safety-status' : item.status === 'MET' ? ' confirmed' : '')));
   if (!warning) return row;
   const condition = element('div');
@@ -134,7 +140,7 @@ function distanceLabel(distance: NonNullable<Candidate['distanceObservation']>, 
   const label=restaurant.searchLocation?.label?.trim();
   if(label)return `${meters} m from ${label}`;
   const area=restaurant.intentDraft?.area?.query.trim().replace(/^(?:near|in)\s+/i,'').trim();
-  if(area&&area.toLowerCase()!=='nearby')return `${meters} m from ${area}`;
+  if(area&&!isDeviceNearbyArea(area))return `${meters} m from ${area}`;
  }
  return `${meters} m away`;
 }
@@ -260,13 +266,13 @@ export function renderAsked(id:string){
   $('asked-earlier').replaceChildren(...history.slice(1).map(item=>{const row=element('article',undefined,'asked-item'),answer=element('div',undefined,'asked-answer');row.append(element('p',item.question),answer);if(item.result)renderAnswer(answer,item.result);return row;}));
 }
 export function renderConditions(){
-  const r=requireView().restaurant,draft:Partial<IntentDraft>=r.intentDraft||{},parts:Array<[string,boolean,ConditionKind,ConditionValue?,boolean?]>=[];
+  const r=requireView().restaurant,draft:Partial<IntentDraft>=r.intentDraft||{},parts:Array<[string,boolean,ConditionKind,ConditionValue?,ConditionRemoval?]>=[];
   if(draft.area)parts.push([(r.searchLocation&&r.searchLocation.label)||draft.area.query,false,'text']);
   if(draft.date)parts.push([displayDate(draft.date),false,'date',draft.date]);
   if(draft.timeWindow)parts.push([draft.timeWindow.earliest+(draft.timeWindow.latest!==draft.timeWindow.earliest?'–'+draft.timeWindow.latest:''),false,'time',draft.timeWindow]);
   if(draft.partySize)parts.push([draft.partySize+' guests',draft.partySizeSource==='INFERRED_CLOSED_PARTY','guests',draft.partySize]);
-  if(draft.budgetPerPerson)parts.push([money(draft.budgetPerPerson.max)+' per guest',false,'text',undefined,true]);
-  for(const criterion of draft.criteria||[])parts.push([criterion.text,false,'text',undefined,true]);
+  if(draft.budgetPerPerson)parts.push([money(draft.budgetPerPerson.max)+' per guest',false,'text',undefined,'BUDGET_PER_PERSON']);
+  for(const criterion of draft.criteria||[])parts.push([conditionLabel(criterion),false,'text',undefined,{text:criterion.text,polarity:criterion.polarity}]);
   if(state.conditionEditor&&state.conditionEditor.caseId===requireView().case.caseId)return;
   const signature=JSON.stringify([requireView().case.caseId,parts]);if($('request-conditions').dataset.signature===signature)return;
   $('request-conditions').dataset.signature=signature;state.conditionEditor=null;
@@ -306,11 +312,20 @@ export function renderReadState(end:boolean){
   if(empty){
     const message=outsideJapan
       ? "That location appears to be outside Japan. Keenway currently only supports restaurants in Japan — try a neighborhood, station, or city in Japan."
+      : status.emptyReason==='LOCATION_UNRESOLVED' ? "I couldn't verify the location. Enter a neighborhood, station, or address in Japan to continue."
       : failed ? (status.canRetry?"Couldn't complete this search. Try again or adjust your search.":"Couldn't complete this search. Try adjusting your search.")
       : status.kind==='ALL_SOURCES_FAILED' ? "Couldn't reach the sources. Try again?"
       : status.canContinue ? 'Nothing matched yet.'
       : "I couldn't confirm a restaurant matching all of your criteria this time. Other places nearby may still have availability — try adjusting the area, time, or filters to search again.";
-    text('empty-message',message);
+    const alternative = r.searchAlternative;
+    const alternativeMessage = alternative && !outsideJapan && status.emptyReason!=='LOCATION_UNRESOLVED'
+      ? status.kind === 'NO_QUALIFIED_RESULTS' ? "I couldn't confirm a match in " + alternative.lastArea + "."
+        : "I couldn't finish checking " + alternative.lastArea + "."
+      : undefined;
+    text('empty-message',alternativeMessage??message);
+    show('empty-alternative',!!alternative&&!outsideJapan);
+    text('empty-alternative',alternative?'Search '+alternative.area:'');
+    $('empty-alternative').disabled=state.blocked;
     show('empty-adjust',status.kind==='NO_QUALIFIED_RESULTS');
     show('empty-more',status.kind==='NO_QUALIFIED_RESULTS'&&status.canContinue&&!outsideJapan);
     show('empty-retry',!outsideJapan&&(failed||status.kind==='ALL_SOURCES_FAILED')&&status.canRetry);
@@ -354,7 +369,7 @@ export function renderHandoff(){
     $('departure').href=h.url;text('verification-hint',h.verificationHint==='Check date and guests'?'Check date and guests on the website':h.verificationHint||'');
   }
   const safety = (requireView().restaurant.conditionStates?.[c.restaurant.id] ?? [])
-    .filter(needsRestaurantConfirmation).map(item => displayTitle(item.text));
+    .filter(needsRestaurantConfirmation).map(item => displayTitle(conditionLabel(item)));
   const signature=JSON.stringify([c.restaurant.id,h||null,price||null,safety]);
   if(signature!==state.handoffKey){
     state.handoffKey=signature;
@@ -500,7 +515,7 @@ export function render(){
   text('clarification-reply',reply);show('clarification-reply',!!reply);
   const message=clarifying?r.clarificationQuestion||'':!busy&&mode==='CANDIDATES'&&r.progress.stopped&&!r.readStatus.replenishmentNotice?'Search stopped.':'';
   text('messages',message);show('messages',!!message);
-  const area=r.intentDraft?.area,needsLocation=!!area&&area.query.trim().toLocaleLowerCase('en-US')==='nearby'&&!area.coordinates;
+  const area=r.intentDraft?.area,needsLocation=!!area&&isDeviceNearbyArea(area.query)&&!area.coordinates;
   show('use-location',mode==='CANDIDATES'&&!busy&&((r.missingRequiredFields||[]).includes('location')||needsLocation));
   $('use-location').disabled=!!state.locating;
   if(mode!=='CANDIDATES'){

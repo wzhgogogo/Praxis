@@ -144,7 +144,7 @@ export interface BrowserReadGoal {
   /** Set by the authoritative caller, never by the browser action model. */
   retrievalSource?: "CUISINE" | "SPECIFIC_OUTLET" | "G4_SOURCE_TERM";
   /** Same request resolution; no inferred station or substituted place. */
-  location?: { name?: string; latitude: number; longitude: number; radiusMeters: number; addressComponents?: Array<{ longText: string; shortText?: string; types: string[] }>; addressObservation?: { source: string; observedAt: string; status: "OBSERVED" | "UNAVAILABLE"; reasonCode?: string } };
+  location?: { name?: string; latitude: number; longitude: number; radiusMeters?: number; addressComponents?: Array<{ longText: string; shortText?: string; types: string[] }>; addressObservation?: { source: string; observedAt: string; status: "OBSERVED" | "UNAVAILABLE"; reasonCode?: string } };
   /** Fact-only reads intentionally omit unsupplied reservation parameters. */
   date?: string;
   partySize?: number;

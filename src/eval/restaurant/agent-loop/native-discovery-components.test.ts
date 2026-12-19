@@ -30,12 +30,12 @@ test("native source session acquisition consumes the remaining source window and
   };
   const result = await native.search({ intent, continuation: {
     intentFingerprint: restaurantSearchIntentFingerprint(intent), usedPageTokens: [], pagesRead: 0, exhausted: false,
-    sourceProgress: { sourceId: "tabelog", inspectedSourceIds: [], detailAttempts: 0, pagesRead: 0, elapsedMs: 49_999,
+    sourceProgress: { sourceId: "tabelog", inspectedSourceIds: [], detailAttempts: 0, pagesRead: 0, elapsedMs: 69_999,
       pendingSourceIds: ["tokyo/A1304/A130401/100"], pendingSourceEntries: [{ sourceEntityId: "tokyo/A1304/A130401/100", sourceUrl: "https://tabelog.com/tokyo/A1304/A130401/100/", observedAt: reference.toISOString() }] },
   } }, new AbortController().signal);
   assert.equal(navigations.length, 0, "a session that misses the remaining source window cannot begin detail navigation");
   assert.equal(result.metadata.nativeDiscoveryFunnel?.sourceTimeLimitReached, true);
-  assert.equal(result.metadata.nativeDiscoveryFunnel?.sourceElapsedCapMs, 50_000);
+  assert.equal(result.metadata.nativeDiscoveryFunnel?.sourceElapsedCapMs, 70_000);
   assert.deepEqual(result.continuation?.sourceProgress?.pendingSourceIds, ["tokyo/A1304/A130401/100"]);
 });
 
@@ -173,8 +173,8 @@ for (const boundary of ["listing","source-before-list","details"] as const) test
     const session = await pages.openSession(input);
     const navigate = session.navigate.bind(session);
     session.navigate = async url => {
-      if (!navigations.length && boundary !== "details") elapsed = boundary === "listing" ? 16_000 : 34_000;
-      if (boundary === "details" && url.includes("/101/")) elapsed = 26_000;
+      if (!navigations.length && boundary !== "details") elapsed = boundary === "listing" ? 12_000 : 44_000;
+      if (boundary === "details" && url.includes("/101/")) elapsed = 46_000;
       await navigate(url);
     };
     return session;
@@ -185,7 +185,7 @@ for (const boundary of ["listing","source-before-list","details"] as const) test
   const native = new NativeRestaurantSearch(runtime,locality,fixtureRetrieval,()=>reference.toISOString(),undefined,
     {async decide(_input, options) {
       listDecisions++;
-      const window = boundary === "listing" ? 25_000 : 16_000;
+      const window = boundary === "listing" ? 45_000 : 16_000;
       t.mock.timers.tick(window - 1);
       assert.equal(options?.signal?.aborted, false, "listing gets the allotted window after startup");
       t.mock.timers.tick(1);
@@ -205,12 +205,48 @@ for (const boundary of ["listing","source-before-list","details"] as const) test
   const result = await native.search({intent,...(continuation?{continuation}:{})},new AbortController().signal);
   assert.equal(result.metadata.failureCode,"BROWSER_BUDGET_EXHAUSTED");
   assert.equal(listDecisions, boundary === "details" ? 0 : 1, "cold startup must leave time for list interaction");
-  assert.equal(result.metadata.nativeDiscoveryFunnel?.sourceElapsedCapMs,50_000);
-  assert.equal(result.metadata.nativeDiscoveryFunnel?.sourceElapsedMs,boundary === "listing" ? 41_000 : 50_000);
+  assert.equal(result.metadata.nativeDiscoveryFunnel?.sourceElapsedCapMs,70_000);
+  assert.equal(result.metadata.nativeDiscoveryFunnel?.sourceElapsedMs,boundary === "listing" ? 57_000 : boundary === "source-before-list" ? 60_000 : 70_000);
   if(boundary!=="details") assert.equal(result.candidates.length,0);
   else {
     assert.equal(result.candidates.length,1);
     assert.equal(result.candidates[0]!.restaurant.sourceIds.tabelog,pending[0]!.sourceEntityId);
     assert.ok(result.evidence.some(row=>row.candidateId===result.candidates[0]!.restaurant.id));
   }
+});
+
+for (const city of ["Tokyo","Shinjuku City"] as const) test("native city details require matching structured address and coordinates on the same outlet: "+city, async () => {
+  const browser = sourcePages("TABELOG_DELIVERS", [], undefined, undefined, undefined, {guardedReadBoundary:true});
+  const locality = new GooglePlacesRestaurantSearch(new GooglePlacesClient({
+    apiKey:"fixture", fetchImplementation:async()=>{throw new Error("no Google read in this fixture");},
+  }));
+  const native = new NativeRestaurantSearch({
+    async openSession(input) {
+      const session = await browser.openSession(input);
+      const snapshot = session.snapshot.bind(session);
+      session.snapshot = async () => {
+        const page = await snapshot();
+        const addressRegion = page.url.endsWith("/101/") && city==="Tokyo" ? "Kanagawa" : "Tokyo";
+        const addressLocality = page.url.endsWith("/101/") ? "Shinjuku Shibuya Tokyo" : "Nishishinjuku Shinjuku Tokyo";
+        const html = page.html.replace(/"address":"[^"]+"/, JSON.stringify({address:{addressRegion,addressLocality}}).slice(1,-1));
+        return {...page, html, visibleHtml:html};
+      };
+      return session;
+    },
+  },locality,fixtureRetrieval,()=>reference.toISOString(),undefined,undefined,undefined,undefined,
+    {maxAutomaticElapsedMs:300_000,maxModelCallsPerCandidate:6,maxModelCallsTotal:12,maxOperationsPerCandidate:24},
+    discoveryPackNetworkPolicy([tabelogDiscoveryPack]), [tabelogDiscoveryPack]);
+  const intent = {timezone:"Asia/Tokyo" as const, target:{goal:"RECOMMENDATION" as const,query:"dinner"},area:{query:city},criteria:[]};
+  const entries = [100,101].map(id=>({sourceEntityId:"tokyo/A1304/A130401/"+id,
+    sourceUrl:"https://tabelog.com/tokyo/A1304/A130401/"+id+"/",observedAt:reference.toISOString()}));
+  const result = await native.search({intent,continuation:{
+    intentFingerprint:restaurantSearchIntentFingerprint(intent),usedPageTokens:[],pagesRead:1,exhausted:false,
+    locationContext:{...center,latitude:center.latitude+0.04,label:city,areaMatchBasis:"ADMINISTRATIVE_AREA",
+      level:city==="Tokyo"?"administrative_area_level_1":"locality",region:"Tokyo",
+      addressComponents:[{longText:"Tokyo",types:["administrative_area_level_1"]},{longText:"Shinjuku City",types:["locality"]}]},
+    sourceProgress:{sourceId:"tabelog",inspectedSourceIds:[],detailAttempts:0,pagesRead:1,
+      pendingSourceEntries:entries,pendingSourceIds:entries.map(e=>e.sourceEntityId)},
+  }},new AbortController().signal);
+  assert.equal(result.metadata.nativeDiscoveryFunnel?.inspectedOutlets,2);
+  assert.deepEqual(result.candidates.map(c=>c.restaurant.sourceIds.tabelog),[entries[0]!.sourceEntityId]);
 });

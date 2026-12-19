@@ -25,6 +25,13 @@ export type RestaurantPartySizeSource = (typeof RESTAURANT_PARTY_SIZE_SOURCES)[n
 export interface RestaurantTarget {
   goal: RestaurantReadGoal;
   query: string;
+  /** Core topic for composable open-ended edits. Earlier drafts retain their existing query. */
+  topic?: string;
+  independentFactRequest?: true;
+  requireCompleteVisit?: true;
+  onlineBookingRequired?: true;
+  /** Broad planning period when an exact date was not specified. */
+  visitPeriod?: string;
   /** Explicit semantic classification; omitted legacy proposals do not guess a scope. */
   selectionScope?: RestaurantSelectionScope;
   /** A user-requested result count, meaningful only for an open-ended restaurant search. */
@@ -71,6 +78,16 @@ export interface RestaurantTemporalResolution {
   };
 }
 
+export interface RestaurantIntentArea {
+  query: string;
+  placeId?: string;
+  radiusMeters?: number;
+  coordinates?: RestaurantAreaCoordinates;
+  /** Explicit either/or permission, excluding the current area. */
+  alternatives?: string[];
+  unresolvedLandmark?: true;
+}
+
 export interface RestaurantIntentDraft {
   schemaVersion: "3";
   timezone: "Asia/Tokyo";
@@ -83,7 +100,7 @@ export interface RestaurantIntentDraft {
   partySize?: number;
   /** Untrusted semantic classification retained with its user-message event; never used as an execution input. */
   partySizeSource?: RestaurantPartySizeSource;
-  area?: { query: string; placeId?: string; radiusMeters?: number; coordinates?: RestaurantAreaCoordinates };
+  area?: RestaurantIntentArea;
   criteria: RestaurantCriterion[];
   budgetPerPerson?: { max: number; currency: "JPY" };
 }
@@ -101,7 +118,7 @@ export interface RestaurantSearchIntent {
   /** Discovery ordering may use an already-authoritative group size; it never grants an availability claim. */
   partySize?: number;
   /** Absent only for an explicit named outlet; never filled from a provider address. */
-  area?: { query: string; placeId?: string; radiusMeters?: number; coordinates?: RestaurantAreaCoordinates };
+  area?: RestaurantIntentArea;
   criteria: RestaurantCriterion[];
   budgetPerPerson?: { max: number; currency: "JPY" };
 }
@@ -134,6 +151,8 @@ export interface RestaurantServiceScope {
 }
 
 export interface AvailabilityOffer {
+  /** A B1 handoff for this exact offer was prepared from observed source data. */
+  verifiedOnlineHandoff?: true;
   id: string;
   restaurantId: string;
   source: string;
@@ -178,6 +197,8 @@ export const RESTAURANT_RECEPTION_MODES = [
 export type RestaurantReceptionMode = (typeof RESTAURANT_RECEPTION_MODES)[number];
 
 export interface RestaurantAvailabilityCheck {
+  /** The adapter entered a public outlet-name lookup during this check. */
+  nameResolutionAttempted?: true;
   /** User refreshed a previously displayed booking card. */
   slotRefresh?: true;
   status: RestaurantAvailabilityCheckStatus;
@@ -300,6 +321,19 @@ export interface LocationAddressObservation {
   reasonCode?: string;
 }
 
+/** Administrative discovery verifies the source address, never a representative-point radius. */
+export type RestaurantDiscoveryLocation = {
+  latitude: number;
+  longitude: number;
+  label: string;
+  queryLabel?: string;
+  addressComponents?: Array<{ longText: string; shortText?: string; types: string[] }>;
+  addressObservation?: LocationAddressObservation;
+} & (
+  | { areaMatchBasis: "TASK_LOCATION_RADIUS" | "EVALUATION_LOCATION_RADIUS" | "NAMED_PLACE_RADIUS"; radiusMeters: number }
+  | { areaMatchBasis: "ADMINISTRATIVE_AREA"; radiusMeters?: never; level: "locality" | "administrative_area_level_1"; region: string }
+);
+
 export interface RestaurantDiscoveryPlan {
   textRetrieval?: import("./discovery-retrieval.js").DiscoveryRetrievalSelection;
   /** A planned source batch read early for region evidence, consumed once at its original cursor. */
@@ -310,15 +344,7 @@ export interface RestaurantDiscoveryPlan {
       category: string;
       keyword?: string;
       positiveCriteria: import("./discovery-retrieval.js").PositiveDiscoveryCriterion[];
-      location: {
-        latitude: number;
-        longitude: number;
-        radiusMeters: number;
-        label: string;
-        areaMatchBasis: "TASK_LOCATION_RADIUS" | "EVALUATION_LOCATION_RADIUS" | "NAMED_PLACE_RADIUS";
-      addressComponents?: Array<{ longText: string; shortText?: string; types: string[] }>;
-      addressObservation?: LocationAddressObservation;
-      };
+      location: RestaurantDiscoveryLocation;
     };
   }>;
   cursor: number;
@@ -336,6 +362,8 @@ export interface RestaurantDirectorySample {
 }
 
 export interface RestaurantSearchContinuation {
+  /** Unchecked candidates retained when a weak Google batch yields to the next source. */
+  deferredNameResolutionCandidateIds?: string[];
   intentFingerprint: string;
   /** Reducer-owned discovery sequence and cursor; integrations own opaque source IDs. */
   discoveryPlan?: RestaurantDiscoveryPlan;
@@ -348,17 +376,7 @@ export interface RestaurantSearchContinuation {
   /** A partial initial read keeps its accepted first page and records this failure. */
   lastFailureCode?: RestaurantFailureCode;
   /** Source-observed coordinate context must survive an opaque provider page cursor. */
-  locationContext?: {
-    latitude: number;
-    longitude: number;
-    radiusMeters: number;
-    label: string;
-    /** Literal place query bound to the source's named-location resolution. */
-    queryLabel?: string;
-    areaMatchBasis: "TASK_LOCATION_RADIUS" | "EVALUATION_LOCATION_RADIUS" | "NAMED_PLACE_RADIUS";
-      addressComponents?: Array<{ longText: string; shortText?: string; types: string[] }>;
-      addressObservation?: LocationAddressObservation;
-  };
+  locationContext?: RestaurantDiscoveryLocation;
   /**
    * The source request identity paired with an opaque page token.  A later
    * retrieval hint may start a fresh search, but it may never change the
@@ -437,6 +455,7 @@ export function restaurantSearchIntentFingerprint(intent: RestaurantSearchIntent
 }
 
 export interface RestaurantAvailabilityRequest {
+  onlineBookingRequired?: true;
   /** Router-owned navigation context; never supplied by the Agent. */
   selectionScope?: NonNullable<RestaurantSearchIntent['target']>['selectionScope'];
   /** Router-derived HIGH/unique source identities. Navigation hints only; every live page is reverified. */
@@ -554,7 +573,7 @@ export interface RestaurantReadExecutionMetadata {
     exactRadiusGate: "ENFORCED" | "NOT_APPLICABLE";
     center?: { latitude: number; longitude: number };
     radiusMeters?: number;
-    areaMatchBasis?: "TASK_LOCATION_RADIUS" | "EVALUATION_LOCATION_RADIUS" | "NAMED_PLACE_RADIUS";
+    areaMatchBasis?: RestaurantDiscoveryLocation["areaMatchBasis"];
     candidates: Array<{
       sourcePlaceId?: string;
       sourceCoordinates?: { latitude: number; longitude: number };
@@ -774,6 +793,7 @@ export interface VerifiedReservation {
 export type RestaurantReplenishmentNotice = "NO_MORE_RESULTS" | "INCOMPLETE" | "STOPPED";
 
 export interface RestaurantTaskState {
+  alternativeAreaSearch?: { searched: string[]; automatic: boolean };
   schemaVersion: "25";
   phase: RestaurantPhase;
   intentDraft?: RestaurantIntentDraft;
@@ -800,6 +820,10 @@ export interface RestaurantTaskState {
   };
   /** An explicit request for another same-condition batch; it never changes intent. */
   pendingResultBatchTarget?: number;
+  /** Ordered, currently committed cards of a bounded open-ended batch. Absent in historical events. */
+  progressiveBatchCandidateIds?: string[];
+  /** Committed cards that lost qualification during this batch, for later same-request deduplication. */
+  progressiveRetiredCandidateIds?: string[];
   /** Code-opened first default-batch delivery reserve; never model or user supplied. */
   defaultBatchDeliveryWindow?: { openedAt: string; deadlineAt: string };
   /** System-opened reserve for truthful ending with no qualified candidate. */
@@ -853,7 +877,7 @@ export interface RestaurantIntentPatch {
   temporalResolution?: RestaurantTemporalResolution | null;
   partySize?: number | null;
   partySizeSource?: RestaurantPartySizeSource | null;
-  area?: { query: string; placeId?: string; radiusMeters?: number; coordinates?: RestaurantAreaCoordinates } | null;
+  area?: RestaurantIntentArea | null;
   budgetPerPerson?: { max: number; currency: "JPY" } | null;
   addCriteria?: RestaurantCriterion[];
   replaceCriteria?: RestaurantCriterion[];
@@ -898,6 +922,7 @@ export type RestaurantEvent =
       partySizeSupplement?: { status: "RESOLVED" | "UNKNOWN" | "INVALID_MODEL_OUTPUT" | "MODEL_FAILURE" | "INPUT_INVALID"; invocationCount: number; responseAttemptCount: number };
     })
   | (DomainEvent & { type: "FAILED_READ_RETRY_REQUESTED" })
+  | (DomainEvent & { type: "ALTERNATIVE_AREA_SEARCH_STARTED"; area: string; automatic: boolean })
   /** Eval-only trusted context, never a user device-location substitute or product default. */
   | (DomainEvent & { type: "EVALUATION_LOCATION_BOUND"; coordinates: RestaurantAreaCoordinates & { source: "EVALUATION"; radiusMeters?: number } })
   | (DomainEvent & { type: "SEMANTIC_CONFLICT_RECORDED"; conflict: RestaurantSemanticConflict })
@@ -914,6 +939,7 @@ export type RestaurantEvent =
   | (DomainEvent & { type: "DEFAULT_BATCH_DELIVERY_WINDOW_OPENED"; deadlineAt: string })
   | (DomainEvent & {
       type: "SEARCH_COMPLETED";
+      progressiveBatch?: true;
       request: RestaurantSearchRequest;
       candidates: RestaurantCandidate[];
       evidence: RestaurantReadEvidence[];
@@ -923,7 +949,7 @@ export type RestaurantEvent =
   /** Also records an explicit user-requested next batch from already grounded pool entries. */
   | (DomainEvent & { type: "RESULTS_PRESENTED"; candidateIds: string[]; evidenceIds: string[] })
   /** Reopens only a paused same-condition selection session for bounded, read-only replenishment. */
-  | (DomainEvent & { type: "NEXT_BATCH_REPLENISHMENT_REQUESTED"; targetCandidateCount: number })
+  | (DomainEvent & { type: "NEXT_BATCH_REPLENISHMENT_REQUESTED"; targetCandidateCount: number; progressiveBatch?: true })
   /** Explicit local browsing is state-only: it must not trigger a model or source read. */
   | (DomainEvent & { type: "RESULT_VIEWED"; candidateId: string })
   /** User-managed local shortlist; it is never a booking selection or authorization. */
@@ -938,6 +964,7 @@ export type RestaurantEvent =
   | (DomainEvent & { type: "AVAILABILITY_FAILED"; reason: string })
   | (DomainEvent & {
       type: "AVAILABILITY_CHECKED";
+      progressiveBatch?: true;
       request: RestaurantAvailabilityRequest;
       offers: AvailabilityOffer[];
       availabilityChecks: Record<string, RestaurantAvailabilityCheck>;
@@ -947,6 +974,7 @@ export type RestaurantEvent =
     })
   | (DomainEvent & {
       type: "CANDIDATE_FACTS_CHECKED";
+      progressiveBatch?: true;
       request: RestaurantCandidateFactRequest;
       evidence: RestaurantReadEvidence[];
       factChecks: Record<string, RestaurantCandidateFactCheck>;

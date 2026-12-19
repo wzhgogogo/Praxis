@@ -43,10 +43,30 @@ import { hasBoundEmptyTabelogVacancyResponse, inspectTabelogVacancyResponse, obs
 
 export function tabelogNameSearchCompletion(page: BrowserSnapshot): BrowserCompletionAssessment {
   const outlets = parseTabelogSearchOutlets(page);
-  // The observation model may finish a positively bound search with no cards.
-  // This is a planning result, never evidence that an outlet does not exist.
-  return { complete: !hasBotChallenge(page), resultBusy: tabelogSearchResultBusy(page),
-    resultKey: JSON.stringify([page.url, outlets]), resultUrls: outlets.map(outlet => outlet.sourceUrl),
+  const resultBusy = tabelogSearchResultBusy(page);
+  const counts = [...page.text.matchAll(/\b(\d+)\s+results?\s*[／/]\s*(\d+)\s+results?\b/giu)];
+  const empty = page.text.match(/\b0\s+results\s*[／/]\s*0\s+results\s+No restaurants match\s+"([^"]+)"/iu)?.[1];
+  // Only a settled, positively GET-bound echo may end this one retrieval
+  // term. The executor validates the echo against the authoritative query.
+  const challenge = hasBotChallenge(page);
+  const explicitEmptyQuery = !outlets.length && !resultBusy && !challenge && counts.length === 1
+    && page.text.match(/\bNo restaurants match\b/giu)?.length === 1 ? empty : undefined;
+  // A suggested rewrite can repeat the requested term while using different
+  // filters. Only an exact active filter and a complete ranked list qualify.
+  const filters = [...page.text.matchAll(/^([^\r\n]+?) +More filters[ \t]*$/gimu)];
+  const ranges = [...page.text.matchAll(/^1[～~](\d+)[／/](\d+)[ \t]*$/gmu)];
+  const resultPage = URL.parse(page.url);
+  const values = resultPage?.searchParams.getAll("sw") ?? [];
+  const lines = page.text.slice(ranges[0]?.index).split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
+  const explicitResultQuery = resultPage?.pathname.endsWith("/rstLst/") && page.settlement !== "PENDING"
+    && !challenge && !resultBusy && !counts.length && !/\bSuggested search\b|\bNo restaurants match\b/iu.test(page.text)
+    && values.length === 1 && filters.length === 1 && filters[0]![1] === values[0]
+    && ranges.length === 1 && Number(ranges[0]![1]) === outlets.length && Number(ranges[0]![2]) === outlets.length
+    && outlets.length > 0 && outlets.every((outlet, i) => lines.some((line, j) => line === String(i+1) && lines[j+1] === outlet.outletName))
+    ? values[0] : undefined;
+  return { complete: !challenge, resultBusy, ...(explicitEmptyQuery ? { explicitEmptyQuery } : {}),
+    ...(explicitResultQuery ? { explicitResultQuery } : {}),
+    resultKey: JSON.stringify([page.url, outlets, explicitEmptyQuery, explicitResultQuery]), resultUrls: outlets.map(outlet => outlet.sourceUrl),
     reason: "Confirm the current source search result, including a page with no outlet cards. Code separately requires a current query binding; no identity or inventory follows from completion." };
 }
 
@@ -290,11 +310,13 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
     const candidateFactUpdates: NonNullable<import("../../domains/restaurant/contracts.js").RestaurantAvailabilityRead["candidateFactUpdates"]> = [];
     let lastMetadata: import("../../domains/restaurant/contracts.js").RestaurantReadExecutionMetadata["browser"];
     for (const candidate of request.candidates) {
-      const result = await this.executor.readWithRateLimitRetry("TABELOG", signal, () => this.checkCandidate(candidate, request, signal));
+      let nameResolutionAttempted = false;
+      const result = await this.executor.readWithRateLimitRetry("TABELOG", signal,
+        () => this.checkCandidate(candidate, request, signal, () => { nameResolutionAttempted = true; }));
       offers.push(...result.offers);
       evidence.push(...result.evidence);
       if (result.candidateFactUpdate) candidateFactUpdates.push(result.candidateFactUpdate);
-      availabilityChecks[candidate.restaurant.id] = result.check;
+      availabilityChecks[candidate.restaurant.id] = { ...result.check, ...(nameResolutionAttempted ? { nameResolutionAttempted: true } : {}) };
       lastMetadata = result.browser;
     }
     const failureCodes = request.candidateIds
@@ -323,6 +345,7 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
     candidate: RestaurantAvailabilityRequest["candidates"][number],
     request: RestaurantAvailabilityRequest,
     signal: AbortSignal,
+    onNameResolution: () => void,
   ): Promise<{
     offers: import("../../domains/restaurant/contracts.js").AvailabilityOffer[];
     evidence: import("../../domains/restaurant/contracts.js").RestaurantReadEvidence[];
@@ -393,21 +416,19 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
           const inspection = inspectCandidateOutlet(candidate, [extraction.outlet], extraction, page);
           const resolved = inspection.resolution;
           const nativeUrl = candidate.restaurant.sourceIds.tabelogNativeDetailUri;
-          if (nativeUrl || resolved.confidence === "HIGH") {
-            const nativeContinuity = nativeUrl ? inspectNativeOutletContinuity({ provider: "TABELOG",
-              sourceEntityId: candidate.restaurant.sourceIds.tabelog ?? "", sourceUrl: nativeUrl }, page, {
-              sourceEntityId: extraction.outlet.sourceEntityId, sourceUrl: extraction.outlet.sourceUrl, canonicalUrl: extraction.canonicalUrl,
-              pageOwnedName: extraction.fields.outletName.source !== "SEARCH_RESULT" && extraction.fields.outletName.source !== "ABSENT",
-              pageOwnedAddress: extraction.fields.address.source !== "SEARCH_RESULT" && extraction.fields.address.source !== "ABSENT",
-            }) : undefined;
-            this.recordIdentityDiagnostic({ ...inspection.diagnostic, ...(nativeContinuity ? { nativeContinuity } : {}),
-              search: { query: "", requestedUrl: diagnosticUrl(listedOutlet.sourceUrl), finalUrl: diagnosticUrl(page.url), title: page.title,
-                parsedResultCount: 1, inspectedResultCount: 1 }, searchResults: [listedOutlet],
-              details: [{ searchResultSourceEntityId: listedOutlet.sourceEntityId, requestedUrl: diagnosticUrl(listedOutlet.sourceUrl),
-                finalUrl: diagnosticUrl(page.url), title: page.title, ...(extraction.canonicalUrl ? { canonicalUrl: diagnosticUrl(extraction.canonicalUrl) } : {}),
-                botChallenge: false, extracted: extraction.fields }],
-            });
-          }
+          const nativeContinuity = nativeUrl ? inspectNativeOutletContinuity({ provider: "TABELOG",
+            sourceEntityId: candidate.restaurant.sourceIds.tabelog ?? "", sourceUrl: nativeUrl }, page, {
+            sourceEntityId: extraction.outlet.sourceEntityId, sourceUrl: extraction.outlet.sourceUrl, canonicalUrl: extraction.canonicalUrl,
+            pageOwnedName: extraction.fields.outletName.source !== "SEARCH_RESULT" && extraction.fields.outletName.source !== "ABSENT",
+            pageOwnedAddress: extraction.fields.address.source !== "SEARCH_RESULT" && extraction.fields.address.source !== "ABSENT",
+          }) : undefined;
+          this.recordIdentityDiagnostic({ ...inspection.diagnostic, ...(nativeContinuity ? { nativeContinuity } : {}),
+            search: { query: "", requestedUrl: diagnosticUrl(listedOutlet.sourceUrl), finalUrl: diagnosticUrl(page.url), title: page.title,
+              parsedResultCount: 1, inspectedResultCount: 1 }, searchResults: [listedOutlet],
+            details: [{ searchResultSourceEntityId: listedOutlet.sourceEntityId, requestedUrl: diagnosticUrl(listedOutlet.sourceUrl),
+              finalUrl: diagnosticUrl(page.url), title: page.title, ...(extraction.canonicalUrl ? { canonicalUrl: diagnosticUrl(extraction.canonicalUrl) } : {}),
+              botChallenge: false, extracted: extraction.fields }],
+          });
           if (resolved.confidence === "HIGH" && resolved.outlet) {
             if (!isTabelogUrl(resolved.outlet.sourceUrl)) return this.ground(candidate, request, {
               candidate, observedAt, entityMatch: resolved, pageState: "SOURCE_UNSUPPORTED", failureCode: "EXTERNAL_BOOKING_PROVIDER_REQUIRED",
@@ -485,6 +506,7 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
       let search!: BrowserSnapshot;
       let outlets!: ReturnType<typeof parseTabelogSearchOutlets>;
       for (;;) {
+        onNameResolution();
         let searched = await this.executor.search({
           source: "TABELOG", signal, allowedOrigins: ["https://tabelog.com"], session, url: requestedSearchUrl, query: searchName, completion: tabelogNameSearchCompletion,
         });
@@ -533,10 +555,10 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
         await inspectOutlets(outlets, reserveJapanese && phase !== "JAPANESE" ? Math.max(0, this.maxCandidateMatches - 1) : this.maxCandidateMatches);
         if (inspectTabelogEntity(candidate, enrichedOutlets).resolution.confidence === "HIGH") break;
         if (!reserveJapanese && inspected.size >= this.maxCandidateMatches) break;
-        if (phase === "ORIGINAL") {
-          phase = "FRAGMENT";
+        if (phase === "ORIGINAL" && request.selectionScope !== "OPEN_ENDED") {
           const alternative = checkedNamedSourceQuery(candidate, await this.options.alternativeSearch?.(candidate, signal));
           if (alternative && !queried.has(queryKey(alternative))) {
+            phase = "FRAGMENT";
             searchName = alternative;
             queried.add(queryKey(searchName));
             nameRetrieval.queries.push({kind:phase,query:searchName});
@@ -544,7 +566,7 @@ export class TabelogBrowserAvailability implements RestaurantAvailabilityProvide
             continue;
           }
         }
-        if (phase === "FRAGMENT" && reserveJapanese) {
+        if (phase !== "JAPANESE" && reserveJapanese) {
           phase = "JAPANESE";
           const placeId = candidate.restaurant.sourceIds.googlePlaces!.replace(/^places\//, "").trim();
           try {

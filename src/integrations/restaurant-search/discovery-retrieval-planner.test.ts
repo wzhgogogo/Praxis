@@ -15,14 +15,22 @@ test('an invalid model keyword returns a rejected bounded result; no synthetic s
  const planner=new ModelDiscoveryRetrievalPlanner({complete:async()=>({invocationId:'fixture',provider:'FIXTURE',model:'script',outputText:JSON.stringify({choice:'KEYWORD',keyword:'Fixture 2',criterionRef:'criterion:0',generalRef:'',categoryUrl:'',reason:'Bad proposal'}),finishReason:'STOP',latencyMs:0})});
  const result=await planner.decide(input);assert.equal(result.accepted,false);assert.equal(result.keyword,undefined);assert.equal(result.rejectionReason,'INVALID_KEYWORD');
 });
-test('no positive HARD skips shared text planning but keeps observed category selection',async()=>{
- let calls=0;const budget={totalModelCalls:0,maxModelCalls:1};
- const categoryUrl='https://directory.test/region/category/';
- const planner=new ModelDiscoveryRetrievalPlanner({complete:async()=>{calls++;return {invocationId:'category',provider:'FIXTURE',model:'script',outputText:JSON.stringify({choice:'CATEGORY',keyword:'',criterionRef:'criterion:0',generalRef:'',categoryUrl,reason:'Observed category for preference'}),finishReason:'STOP',latencyMs:0};}},budget);
- const request={...input,intent:{...input.intent,criteria:[{text:'good for a first date',polarity:'POSITIVE' as const,strength:'UNSPECIFIED' as const}]}};
- assert.equal((await planner.decide(request)).keyword,undefined);assert.equal(calls,0);assert.equal(budget.totalModelCalls,0);
- assert.equal((await planner.decide({...request,observation:{url:'https://directory.test/region/',title:'List',text:'Category',parsedCount:0,explicitEmpty:true,generalLists:[],categories:[{url:categoryUrl,label:'Observed category'}]}})).categoryUrl,categoryUrl);
- assert.equal(calls,1);assert.equal(budget.totalModelCalls,1);
+test('open requests reach the shared planner and permit an explicit general retrieval', async () => {
+ const requests: ModelRequest[] = [];
+ const planner = new ModelDiscoveryRetrievalPlanner({complete: async request => {
+   requests.push(request);
+   return { invocationId: 'general', provider: 'FIXTURE', model: 'script', finishReason: 'STOP', latencyMs: 0,
+     outputText: JSON.stringify({choice:'GENERAL', keyword:'', criterionRef:'', generalRef:'', categoryUrl:'', reason:'Choose a general list'}) };
+ }});
+ const topic = 'dinner';
+ const criterion = {text:'chain restaurants', polarity:'NEGATIVE' as const, strength:'HARD' as const};
+ const result = await planner.decide({...input, intent:{...input.intent, target:{goal:'RECOMMENDATION', query: topic}, criteria:[criterion]}});
+ assert.equal(result.accepted, true);
+ assert.equal(result.keyword, undefined);
+ assert.equal(requests.length, 1);
+ const message = JSON.parse(requests[0]!.messages.at(-1)!.content);
+ assert.equal(message.topic, topic);
+ assert.deepEqual(message.exclusions, [criterion.text]);
 });
 
 test('sparse retrieval removes KEEP from schema and rejects it until rewrites are exhausted',async()=>{
@@ -51,4 +59,31 @@ test('GENERAL requires a supplied observed reference and old output fields have 
  assert.ok(!(requests.at(-1)!.outputSchema.jsonSchema as any).properties.choice.enum.includes('GENERAL'));
  choice={...choice,generalRef:general.url};
  assert.equal((await planner.decide({...input,observation})).rejectionReason,'UNOBSERVED_GENERAL_LIST');
+});
+
+test("planner receives the edited topic and plans an open query even before a topic exists", async () => {
+  const requests: ModelRequest[] = [];
+  const planner = new ModelDiscoveryRetrievalPlanner({ complete: async request => {
+    requests.push(request);
+    return { invocationId: "general", provider: "FIXTURE", model: "script", finishReason: "STOP", latencyMs: 0,
+      outputText: JSON.stringify({ choice: "GENERAL", keyword: "", criterionRef: "", generalRef: "", categoryUrl: "", reason: "Open search" }) };
+  } });
+  const { initialDiscoveryRetrieval } = await import("./discovery-retrieval-planner.js");
+  const { applyRestaurantIntentPatch, completeRestaurantSearchIntent } = await import("../../domains/restaurant/intent-state.js");
+  const legacy = applyRestaurantIntentPatch(undefined, { schemaVersion: "3", area: { query: "Fixture District" },
+    target: { goal: "RECOMMENDATION", query: "one memorable meal", selectionScope: "OPEN_ENDED" } });
+  await initialDiscoveryRetrieval(planner, { ...input, intent: completeRestaurantSearchIntent(legacy)! });
+  assert.equal(JSON.parse(requests.at(-1)!.messages.at(-1)!.content).topic, "one memorable meal");
+
+  const original = { ...legacy, target: { ...legacy.target!, query: "yakiniku", topic: "yakiniku" },
+    criteria: [{ text: "yakiniku", polarity: "POSITIVE", strength: "HARD" }] } as const;
+  const edited = applyRestaurantIntentPatch({ ...original, criteria: [...original.criteria] }, {
+    schemaVersion: "3", removeCriteria: [...original.criteria],
+    addCriteria: [{ text: "sushi", polarity: "POSITIVE", strength: "HARD" }],
+  });
+  await initialDiscoveryRetrieval(planner, { ...input, intent: completeRestaurantSearchIntent(edited)! });
+  const actual = JSON.parse(requests.at(-1)!.messages.at(-1)!.content);
+  assert.equal(actual.topic, "restaurant");
+  assert.deepEqual(actual.positiveCriteria.map((item: { text: string }) => item.text), ["sushi"]);
+  assert.doesNotMatch(JSON.stringify(actual), /yakiniku/);
 });

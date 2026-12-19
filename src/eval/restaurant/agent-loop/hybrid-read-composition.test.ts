@@ -700,7 +700,7 @@ test("real source observations distinguish a supported candidate from an explici
     { id: "source-cafe", displayName: { text: "Source Cafe" }, formattedAddress: "Ginza 1, Tokyo", location: { latitude: 35.6697, longitude: 139.7670 },
       types: ["cafe", "restaurant"], primaryType: "cafe", regularOpeningHours: hours },
     { id: "source-hot-pot", displayName: { text: "Source Hot Pot" }, formattedAddress: "Ginza 2, Tokyo", location: { latitude: 35.6698, longitude: 139.7671 },
-      types: ["hot_pot_restaurant", "japanese_restaurant", "restaurant"], primaryType: "japanese_restaurant", websiteUri: "https://hot-pot.example/about", regularOpeningHours: hours },
+      types: ["hot_pot_restaurant", "japanese_restaurant", "restaurant"], primaryType: "hot_pot_restaurant", websiteUri: "https://hot-pot.example/about", regularOpeningHours: hours },
   ];
   const client = new GooglePlacesClient({ apiKey: "test-key", fetchImplementation: async (_url, init) => {
     assert.equal(init?.method, "POST", "same-run fact judgment uses the search response");
@@ -810,9 +810,8 @@ test("a second user message adds an exclusion through real source facts and remo
     assert.equal(finalState.presentedResults, undefined);
     assert.ok(finalState.intentDraft?.criteria.some((item) => item.text === "fast food" && item.polarity === "NEGATIVE" && item.strength === "HARD"));
     assert.ok(finalState.intentDraft?.criteria.some((item) => item.text === control.criterion && item.polarity === "NEGATIVE" && item.strength === "HARD"));
-    assert.ok(finalState.readEvidence.some((item) => item.candidateId === candidateId
-      && Array.isArray(item.claims.categoryUnknownNegativeCriteria) && item.claims.categoryUnknownNegativeCriteria.includes("fast food")));
-    assert.ok(finalState.readEvidence.some((item) => item.candidateId === candidateId
+    assert.equal(finalState.factChecks?.[candidateId], undefined, "a known primary exclusion needs no further fact read");
+    assert.ok(finalState.readEvidence.some((item) => item.candidateId === candidateId && item.provider === "GOOGLE_PLACES"
       && Array.isArray(item.claims.violatedNegativeCriteria) && item.claims.violatedNegativeCriteria.includes(control.criterion)));
     assert.equal(projectRestaurantAgentContext(finalState, now.toISOString()).presentation.find((item) => item.candidateId === candidateId)?.eligible, false);
   });

@@ -1,7 +1,14 @@
 import type { Offer } from './view-contracts.js';
 import { report, requireUser, requireView, state } from "./runtime.js";
 import { projectSelection, readSelection, reconfirmationKey, selectionKey } from "./slot-selection.js";
-export function freshOffers(id:string|null){return (id?requireView().restaurant.availability[id]||[]:[]).filter(o=>!o.displayExpiresAt||Date.parse(o.displayExpiresAt)>Date.now());}
+export function freshOffers(id:string|null){
+ if(!id)return [];
+ const restaurant=requireView().restaurant,now=Date.now();
+ const linked=restaurant.intentDraft?.target?.onlineBookingRequired
+   ?new Set(handoffs(id,now).map(h=>h.offerId)):undefined;
+ return (restaurant.availability[id]||[]).filter(offer=>
+   (!offer.displayExpiresAt||Date.parse(offer.displayExpiresAt)>now)&&(!linked||linked.has(offer.id)));
+}
 export function needsSlotReselection(id:string|null){return state.ui.reselectSlot===true&&state.ui.candidateId===id&&freshOffers(id).length>0;}
 export function availabilityExpired(id:string|null){
  if(!id)return false;
@@ -61,5 +68,15 @@ export function reconcileSlot(){
    if(choice.reselect)report(new Error("Availability couldn't be confirmed. Try again."));
  }
 }
-export function handoffs(){return (requireView().restaurant.bookingHandoffs||[]).filter(h=>h.candidateId===state.ui.candidateId&&Date.parse(h.displayExpiresAt)>Date.now());}
-export function currentHandoff(){if(state.ui.reconfirmSlot)return undefined;const list=handoffs();return state.ui.selectedSlot?list.find(h=>h.offerId===state.ui.offerId):list[0];}
+export function handoffs(id=state.ui.candidateId,now=Date.now()){
+ return (requireView().restaurant.bookingHandoffs||[]).filter(h=>h.candidateId===id&&Date.parse(h.displayExpiresAt)>now);
+}
+export function currentHandoff(){
+ if(state.ui.reconfirmSlot)return undefined;
+ const list=handoffs();
+ if(requireView().restaurant.intentDraft?.target?.onlineBookingRequired){
+   const offer=offerFor(state.ui.candidateId);
+   return list.find(h=>h.offerId===offer?.id);
+ }
+ return state.ui.selectedSlot?list.find(h=>h.offerId===state.ui.offerId):list[0];
+}

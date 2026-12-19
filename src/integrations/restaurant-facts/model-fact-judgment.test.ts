@@ -6,6 +6,10 @@ import type { RestaurantCandidate, RestaurantReadEvidence, RestaurantSearchInten
 import type { RestaurantTaskState } from "../../domains/restaurant/contracts.js";
 import { validateRestaurantAction } from "../../domains/restaurant/action-validator.js";
 import { applyRestaurantIntentPatch } from "../../domains/restaurant/intent-state.js";
+import { DeliveryReservedModelGateway } from "../../application/delivery-reserved-model-gateway.js";
+import { RestaurantExecutionRouter } from "../../application/restaurant-execution-router.js";
+import { restaurantBookingTaskDefinition } from "../../domains/restaurant/task-definition.js";
+import { SourceAwareFactRead } from "./native-source-facts.js";
 import { ModelRestaurantFactJudgment } from "./model-fact-judgment.js";
 import { assessRestaurantConditions } from "../../domains/restaurant/condition-states.js";
 import { bindRestaurantFactSourceRoles, createRestaurantFactSourceDocument } from "./fact-source-document.js";
@@ -261,7 +265,13 @@ test("a locality-cuisine UNKNOWN remains unverified while receiving authoritativ
     evidence: [{ ...sourceEvidence[0]!, claims: { restaurantTypeFacts: ["Tokyo regional cuisine restaurant"] } }],
   });
   assert.deepEqual(result.evidence, []);
-  assert.equal(calls[0]?.promptVersion, "17");
+  assert.equal(calls[0]?.promptVersion, "21");
+  assert.match(calls[0]!.messages[0]!.content, /per-skewer price, or one-piece unit alone means UNKNOWN/);
+  assert.match(calls[0]!.messages[0]!.content, /course must be ordered first, unrestricted ordering is CONFLICT/);
+  assert.match(calls[0]!.messages[0]!.content, /makes safety UNKNOWN, even with an accommodation claim/);
+  assert.equal(calls[0]!.timeoutMs, 15_000);
+  assert.match(calls[0]!.messages[0]!.content, /NEGATIVE mandatory course, a required set menu is CONFLICT, never SUPPORTED/);
+  assert.match(calls[0]!.messages[0]!.content, /even if optional set courses are also offered/);
   assert.match(calls[0]?.messages[0]?.content ?? "", /direct textual entailment/i);
   assert.match(calls[0]?.messages[0]?.content ?? "", /destination's native culinary context/i);
   assert.match(calls[0]?.messages[0]?.content ?? "", /broader national or destination-compatible cuisine does not establish that narrower condition/i);
@@ -320,6 +330,8 @@ test("negative category raw judgments reach conversion and the current presentat
     ];
     const result = await new ModelRestaurantFactJudgment(model(raw), now).judge({ candidate, intent: factIntent, evidence });
     assert.deepEqual(result.evidence[0]?.claims[control.claim], [criterion], control.name);
+    const status = assessRestaurantConditions(factIntent, [...evidence, ...result.evidence], now())[0]!.status;
+    assert.equal(status, control.outcome === "CONFLICT" ? "NOT_MET" : "NOT_CHECKED", "no merchant quotation for " + control.name);
     const state: RestaurantTaskState = {
       schemaVersion: "25", phase: "SEARCHING", candidates: [candidate], availability: {}, availabilityChecks: {}, searchRevision: 0,
       intentDraft: applyRestaurantIntentPatch(undefined, { schemaVersion: "3", target: { goal: "RECOMMENDATION", query: "restaurant" }, area: { query: "Tokyo" }, addCriteria: [{ text: criterion, polarity: "NEGATIVE", strength: "HARD" }] }),
@@ -327,6 +339,40 @@ test("negative category raw judgments reach conversion and the current presentat
     };
     assert.equal(validateRestaurantAction(state, { type: "PRESENT_RESULTS", candidateIds: ["a"] }, now()).status, control.eligible ? "ALLOWED" : "REJECTED", control.name);
   }
+});
+
+test("each verified exclusion cites only its applicable merchant evidence in the same service", async () => {
+  const criteria = ["smoking", "mandatory course"].map(text => ({ text, polarity: "NEGATIVE" as const, strength: "HARD" as const }));
+  const request = { ...intent, criteria, target: { ...intent.target!, goal: "AVAILABILITY" as const },
+    timeWindow: { earliest: "19:00", latest: "19:00" } };
+  const sourceUrl = "https://venue.example/dinner";
+  const sources: RestaurantReadEvidence[] = ["All seats are non-smoking.", "Diners can order à la carte without a course."].map((quote, i) => ({
+    ...sourceEvidence[0]!, evidenceId: "menu-" + i, provider: "RESTAURANT_WEBSITE", sourceUrl,
+    claims: { restaurantTypeFacts: [quote] }, sourceFieldQuotes: [{ field: "SOURCE_TEXT", quote, sourceUrl }],
+  }));
+  const judgments = criteria.map(({ text }, i) => ({ criterion: text, outcome: "SUPPORTED", scope: "OTHER", evidenceIds: [sources[i]!.evidenceId] }));
+  const judged = await new ModelRestaurantFactJudgment(model({ judgments }), now).judge({ candidate, intent: request, evidence: sources });
+  const facts = [...sources, ...judged.evidence];
+  const shown = assessRestaurantConditions(request, facts, now());
+  for (const [i, source] of sources.entries()) {
+    assert.equal(shown[i]!.status, "MET");
+    assert.deepEqual(shown[i]!.sources, [{ ...source.sourceFieldQuotes![0], evidenceId: source.evidenceId }]);
+    assert.ok(!shown[i]!.evidenceIds.includes(sources[1 - i]!.evidenceId));
+  }
+  const first = sources[0]!;
+  const quote = first.sourceFieldQuotes![0]!;
+  for (const invalid of [
+    { candidateId: "another" }, { sourceExpiresAt: now() }, { sourceFieldQuotes: [] },
+    { sourceFieldQuotes: [{ ...quote, field: "CUSTOMER_REVIEW" as const }] },
+    { sourceFieldQuotes: [{ ...quote, meal: "LUNCH" as const }] },
+  ]) {
+    assert.equal(assessRestaurantConditions(request, [{ ...first, ...invalid }, ...facts.slice(1)], now())[0]!.status, "NOT_CHECKED");
+  }
+  const admitted = facts.slice(1).map(f => f.evidenceId);
+  assert.deepEqual(assessRestaurantConditions(request, facts, now(), admitted).map(c => c.status), ["NOT_CHECKED", "MET"]);
+  const conflict = { ...first, evidenceId: "policy", claims: { violatedNegativeCriteria: ["smoking"] },
+    sourceFieldQuotes: [{ ...quote, quote: "Smoking is permitted." }] };
+  assert.equal(assessRestaurantConditions(request, [...facts, conflict], now())[0]!.status, "NOT_MET");
 });
 
 function now(): string { return "2026-09-24T09:00:00.000Z"; }
@@ -446,6 +492,9 @@ test("dietary support, conflicts and safety uncertainty preserve exact source an
     ["celiac", "Gluten-free ramen available", "UNKNOWN", "SAFETY_ALLERGY", "NOT_CHECKED", true],
     ["celiac", "We accommodate celiac disease and use separate equipment", "SUPPORTED", "SAFETY_ALLERGY", "MET", false],
     ["celiac", "Ordinary wheat ramen", "CONFLICT", "SAFETY_ALLERGY", "NOT_MET", false],
+    ["celiac", "We can accommodate guests with celiac disease. We use a shared kitchen and cannot guarantee no cross-contact.", "UNKNOWN", "SAFETY_ALLERGY", "NOT_CHECKED", true],
+    ["shellfish allergy", "Shared kitchen; we cannot guarantee no cross-contact.", "UNKNOWN", "SAFETY_ALLERGY", "NOT_CHECKED", true],
+    ["shellfish allergy", "We cannot accommodate shellfish allergies.", "CONFLICT", "SAFETY_ALLERGY", "NOT_MET", false],
     ["private room", "Italian restaurant", "UNKNOWN", "OTHER", "NOT_CHECKED", false],
   ] as const;
   for (const [criterion, quote, outcome, scope, status, warning] of examples) {
@@ -540,4 +589,64 @@ test("same-page allergy safety checks collected merchant statements independentl
     assert.equal(condition.status, warning ? "NOT_CHECKED" : "MET");
     assert.equal(condition.requiresRestaurantConfirmation, warning ? true : undefined);
   });
+});
+
+for (const scenario of ["empty","timeout","reserve","conflict","wrong-outlet","budget","cancel"] as const) test(
+  "same-outlet allergy assessment survives only incomplete supplementary reads: " + scenario, async () => {
+    const now = "2026-12-18T10:00:00Z";
+    const criterion = "shellfish allergy";
+    const url = "https://tabelog.com/en/tokyo/A1301/A130101/13123456/";
+    const state = restaurantBookingTaskDefinition.create({}, {taskId:"test",runId:"read",now,createId:p=>p});
+    state.phase = "SEARCHING";
+    state.intentDraft = {schemaVersion:"3", timezone:"Asia/Tokyo", target:{goal:"AVAILABILITY", query:"dinner"},
+      date:"2026-12-19", partySize:2, timeWindow:{earliest:"19:00",latest:"19:30"}, area:{query:"Ginza"},
+      criteria:[{text:criterion, polarity:"POSITIVE", strength:"HARD"}]};
+    state.candidates = [candidate];
+    const raw: RestaurantReadEvidence = {...sourceEvidence[0]!, sourceEntityId:"branch-a",sourceUrl:url,provider:"TABELOG",
+      sourceFieldQuotes:[{field:"CATEGORY",quote:"Italian restaurant",sourceUrl:url}]};
+    const identity: RestaurantReadEvidence = {...raw,kind:"ENTITY_MATCH",evidenceId:"identity",entityMatch:{confidence:"HIGH",matchedBy:["EXACT_PHONE"]},
+      sourceEntityId:scenario==="wrong-outlet"?"branch-b":"branch-a",claims:{outletName:candidate.restaurant.outletName}};
+    state.readEvidence = [raw,identity];
+    const delegate = model({judgments:[{criterion, outcome:"UNKNOWN", scope:"SAFETY_ALLERGY", evidenceIds:[raw.evidenceId]}]});
+    let remaining = 6;
+    const gateway = new DeliveryReservedModelGateway({complete: request => {remaining--;return delegate.complete(request);}});
+    const judgment = new ModelRestaurantFactJudgment(gateway,()=>now);
+    const controller = new AbortController();
+    const provider = {executionRoute:"GENERIC_BROWSER" as const, async inspectFacts() {
+      if (scenario === "reserve") {
+        // The last permitted source call has been spent. Even if the provider
+        // catches the next refusal, the shared gateway throws in finally.
+        remaining = 4;
+        await judgment.judge({candidate, intent:state.intentDraft as RestaurantSearchIntent, evidence:[raw]});
+      }
+      if (scenario === "timeout") throw Object.assign(new Error("timed out"),{code:"GOOGLE_TIMEOUT"});
+      if (scenario === "budget") throw Object.assign(new Error("exhausted"),{code:"MODEL_CALL_BUDGET_EXHAUSTED"});
+      if (scenario === "cancel") controller.abort();
+      const rejection: RestaurantReadEvidence = {...raw,provider:"MODEL_JUDGMENT",evidenceId:"refusal",
+        claims:{violatedHardCriteria:[criterion],supportingEvidenceIds:[raw.evidenceId]}};
+      const evidence = scenario === "conflict" ? [raw,rejection] : [];
+      return {evidence, factChecks:{a:{status:"UNKNOWN" as const, checkedAt:now,evidenceIds:evidence.map(e=>e.evidenceId)}},
+        metadata:{provider:"TABELOG" as const, route:"GENERIC_BROWSER" as const, latencyMs:1}};
+    }};
+    const router = new RestaurantExecutionRouter(
+      {executionRoute:"STRUCTURED_ADAPTER",async search(){throw Error("unexpected search");}},
+      {executionRoute:"GENERIC_BROWSER",async check(){throw Error("unexpected availability");}},
+      {structuredReadTimeoutMs:1000,browserReadTimeoutMs:1000,modelReadReserve:gateway},new SourceAwareFactRead(provider,provider,judgment,()=>now));
+    const run = router.execute({type:"INVESTIGATE_CANDIDATE_FACTS",candidateIds:["a"]},state,now,"read",controller.signal,
+      {remaining:()=>remaining,qualified:()=>true});
+    if (scenario==="budget" || scenario==="cancel") {
+      await assert.rejects(run,scenario==="budget"?{code:"MODEL_CALL_BUDGET_EXHAUSTED"}:{name:"AbortError"});
+      return;
+    }
+    const {event}=await run;
+    assert.equal(event?.type,"CANDIDATE_FACTS_CHECKED");
+    const conditions = assessRestaurantConditions(state.intentDraft, event.evidence, now);
+    assert.equal(conditions[0]?.status,scenario==="conflict"?"NOT_MET":"NOT_CHECKED");
+    assert.equal(Boolean(conditions[0]?.requiresRestaurantConfirmation),!["conflict","wrong-outlet"].includes(scenario));
+    if (scenario==="reserve") {
+      assert.equal(remaining,4);
+      assert.deepEqual(event.metadata.reserveReached,{reason:"MODEL_CALL",completedCandidateIds:[]});
+      assert.equal(event.factChecks.a?.status,"UNKNOWN");
+      assert.ok(event.factChecks.a?.evidenceIds.includes(raw.evidenceId));
+    }
 });

@@ -146,6 +146,7 @@ interface WorkspaceElements {
   'empty-message': HTMLElement;
   'empty-adjust': HTMLButtonElement;
   'empty-more': HTMLButtonElement;
+  'empty-alternative': HTMLButtonElement;
   'empty-retry': HTMLButtonElement;
   'partial-source-note': HTMLElement;
   'clarification-reply': HTMLElement;

@@ -19,17 +19,21 @@ export interface RestaurantConditionState {
 export const RESTAURANT_CONDITION_STATES_SCHEMA = "restaurant-condition-states@3";
 const normalize = (value: string) => value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
 
-export function unverifiedSafetyEvidence(criterion: string, facts: readonly RestaurantReadEvidence[], now?: string): RestaurantReadEvidence[] {
-  const current = (fact: RestaurantReadEvidence) => !now || [fact.expiresAt, fact.displayExpiresAt, fact.sourceExpiresAt]
+function hasCurrentCitations(fact: RestaurantReadEvidence, facts: readonly RestaurantReadEvidence[], now?: string): boolean {
+  const current = (item: RestaurantReadEvidence) => !now || [item.expiresAt, item.displayExpiresAt, item.sourceExpiresAt]
     .every(until => until === undefined || Date.parse(until) > Date.parse(now));
+  const ids = fact.claims.supportingEvidenceIds;
+  return fact.provider === "MODEL_JUDGMENT" && current(fact)
+    && Array.isArray(ids) && ids.length > 0 && ids.every(id => facts.some(source =>
+      source.evidenceId === id && source.candidateId === fact.candidateId && source.kind === "RESTAURANT_FACT"
+      && source.provider !== "MODEL_JUDGMENT" && current(source)));
+}
+
+export function unverifiedSafetyEvidence(criterion: string, facts: readonly RestaurantReadEvidence[], now?: string): RestaurantReadEvidence[] {
   return facts.filter(fact => {
     const names = fact.claims.safetyUnverifiedCriteria;
-    const ids = fact.claims.supportingEvidenceIds;
-    return fact.provider === "MODEL_JUDGMENT" && current(fact)
-      && Array.isArray(names) && names.some(name => typeof name === "string" && normalize(name) === normalize(criterion))
-      && Array.isArray(ids) && ids.length > 0 && ids.every(id => facts.some(source =>
-        source.evidenceId === id && source.candidateId === fact.candidateId && source.kind === "RESTAURANT_FACT"
-        && source.provider !== "MODEL_JUDGMENT" && current(source)));
+    return Array.isArray(names) && names.some(name => typeof name === "string" && normalize(name) === normalize(criterion))
+      && hasCurrentCitations(fact, facts, now);
   });
 }
 
@@ -89,10 +93,10 @@ export function assessRestaurantConditions(intent: Pick<RestaurantSearchIntent, 
     const hardSupport = criterion.strength === "HARD" && criterion.polarity === "POSITIVE"
       ? acceptedPositiveHardEvidence(criterion.text, hardFacts, now, meal) : undefined;
 
-    const displayFacts = hardSupport ? hardFacts : facts;
+    const displayFacts = hardSupport || criterion.polarity === "NEGATIVE" ? hardFacts : facts;
     const matches = (key: string) => displayFacts.filter(fact => Array.isArray(fact.claims[key]) && (fact.claims[key] as string[]).some(text => normalize(text) === normalize(criterion.text)));
     const positive = matches("verifiedHardCriteria");
-    const negative = matches("verifiedNegativeCriteria");
+    const negative = matches("verifiedNegativeCriteria").filter(fact => fact.candidateId && hasCurrentCitations(fact, hardFacts, now));
     const conflicts = matches(criterion.polarity === "NEGATIVE" ? "violatedNegativeCriteria" : "violatedHardCriteria");
     const literal = matches("restaurantTypeFacts");
     const supported = criterion.polarity === "NEGATIVE" ? negative : [...positive, ...literal];
@@ -107,6 +111,16 @@ export function assessRestaurantConditions(intent: Pick<RestaurantSearchIntent, 
       ...(fact.provider === "GOOGLE_PLACES" && fact.sourceUrl && Array.isArray(fact.claims.restaurantTypeFacts)
         ? (fact.claims.restaurantTypeFacts as string[]).map(quote => ({ field: "GOOGLE_TYPE" as const, quote, sourceUrl: fact.sourceUrl! })) : []),
     ].filter(q => q.sourceUrl === fact.sourceUrl && q.quote.trim()).map(q => ({ ...q, evidenceId: fact.evidenceId })));
+    // The cited merchant statement can rule out an exclusion in different words.
+    // Category uncertainty and the absence of a conflict are never confirmation.
+    if (criterion.polarity === "NEGATIVE" && negative.length && !contradicted.length && !safety.length) {
+      const sources = fieldQuotes.filter(q => q.sourceUrl && ["SOURCE_TEXT", "CATEGORY", "COURSE_TITLE", "COURSE_DESCRIPTION"].includes(q.field)
+        && (!q.meal || q.meal === "UNSPECIFIED" || q.meal === meal));
+      if (!sources.length) return base;
+      return { ...base, status: "MET", sources,
+        evidenceIds: [...new Set([...negative.map(f => f.evidenceId), ...sources.map(q => q.evidenceId)])],
+        explanation: "The cited merchant information supports this exclusion." };
+    }
     const literalText = (text: string) => normalize(text).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     // A generic type descriptor is not part of the cuisine name. Keep every
     // qualifier and require the remaining literal in a current merchant field.
@@ -117,7 +131,7 @@ export function assessRestaurantConditions(intent: Pick<RestaurantSearchIntent, 
       && !(criterion.polarity === "POSITIVE" && (deniesRestaurantOffering(q.quote) || isDefaultOrderInstruction(q)))
       && (!requestedCourseMeal || !q.meal || q.meal === "UNSPECIFIED" || q.meal === requestedCourseMeal));
     const sources = accepted;
-    if (accepted.length && (!safety.length || contradicted.length || hardSupport || negative.length)) {
+    if (accepted.length && (!safety.length || contradicted.length || hardSupport)) {
       const meals = [...new Set(accepted.map(q => q.meal).filter(q => q && q !== "UNSPECIFIED"))];
       return { ...base, status: contradicted.length ? "NOT_MET" : "MET", evidenceIds: [...new Set([...applicable.map(e => e.evidenceId), ...accepted.map(q => q.evidenceId)])], sources,
         explanation: `Merchant source fields support this restaurant offering${meals.length ? `, limited to ${meals.join("/")} where stated` : ""}. Requested-time course availability has not been verified.` };

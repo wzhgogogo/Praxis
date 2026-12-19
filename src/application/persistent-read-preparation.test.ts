@@ -1026,7 +1026,7 @@ test("3e-dev-09 refusals preserve an existing dinner and leave a new case idle",
 });
 
 
-for (const outcome of ["outside-japan", "empty"] as const) test(`Patch A assistant explains a no-result read for ${outcome}`, {timeout:20_000}, async () => {
+for (const outcome of ["outside-japan", "unresolved-location", "empty"] as const) test(`Patch A assistant explains a no-result read for ${outcome}`, {timeout:20_000}, async () => {
   const host = await startWorkspaceFixture({outcome});
   try {
     const created = await create(host);
@@ -1038,6 +1038,10 @@ for (const outcome of ["outside-japan", "empty"] as const) test(`Patch A assista
       assert.equal(view.restaurant.readStatus.emptyReason, "OUTSIDE_JAPAN");
       assert.match(message, /That location appears to be outside Japan/);
       assert.match(message, /try a neighborhood, station, or city in Japan/);
+      assert.equal(host.searches.length, 1);
+    } else if (outcome === "unresolved-location") {
+      assert.equal(view.restaurant.readStatus.emptyReason, "LOCATION_UNRESOLVED");
+      assert.match(message, /couldn't verify the location/);
       assert.equal(host.searches.length, 1);
     } else {
       assert.equal(view.restaurant.readStatus.emptyReason, undefined);

@@ -185,7 +185,12 @@ function compileFact(patch: RestaurantIntentPatch, fact: RestaurantSemanticFact)
         goal: value.goal,
         query: value.query,
         ...(value.selectionScope ? { selectionScope: value.selectionScope } : {}),
-        ...(value.requestedResultCount !== undefined ? { requestedResultCount: value.requestedResultCount } : {}),
+        ...(typeof value.requestedResultCount === "number" ? { requestedResultCount: value.requestedResultCount } : {}),
+        ...(value.openSearch && value.selectionScope === "OPEN_ENDED" ? { topic: value.openSearch.topic.trim() } : {}),
+        ...(value.openSearch?.independentFactRequest ? { independentFactRequest: true }
+          : value.openSearch && value.goal === "AVAILABILITY" ? { requireCompleteVisit: true } : {}),
+        ...(value.openSearch?.onlineBookingRequired ? { onlineBookingRequired: true } : {}),
+        ...(value.openSearch?.visitPeriod.trim() ? { visitPeriod: value.openSearch.visitPeriod.trim() } : {}),
       };
       return;
     }
@@ -204,7 +209,12 @@ function compileFact(patch: RestaurantIntentPatch, fact: RestaurantSemanticFact)
       return;
     }
     case "AREA": {
-      patch.area = { query: valueFor(fact, "AREA").query };
+      const { query, alternatives, unresolvedLandmark } = valueFor(fact, "AREA");
+      const otherAreas = [...new Set(alternatives?.map(area => area.trim()))].filter(area => area.toLowerCase() !== query.trim().toLowerCase());
+      patch.area = { query: query.trim(),
+        ...(otherAreas.length ? { alternatives: otherAreas } : {}),
+        ...(unresolvedLandmark ? { unresolvedLandmark } : {}),
+      };
       return;
     }
     case "BUDGET_PER_PERSON": {

@@ -12,7 +12,7 @@ import type { RestaurantAgentAction } from "../domains/restaurant/agent-action.j
 import { defaultBatchDeliveryCandidateIds, defaultBatchHasOnlyNameResolutionRemaining, validateRestaurantAction } from "../domains/restaurant/action-validator.js";
 import { assessRestaurantRead, discoveryShortBatchDeliveryReady } from "../domains/restaurant/read-assessment.js";
 import { projectRestaurantAgentContext } from "../domains/restaurant/agent-context.js";
-import { completeRestaurantSearchIntent } from "../domains/restaurant/intent-state.js";
+import { completeRestaurantIntent, completeRestaurantSearchIntent } from "../domains/restaurant/intent-state.js";
 import { groundTableCheckAvailability } from "../domains/restaurant/read-grounding.js";
 import { restaurantBookingTaskDefinition as definition } from "../domains/restaurant/task-definition.js";
 import { InMemoryRestaurantAgentTrajectoryStore } from "../infrastructure/postgres/restaurant-agent-trajectory-store.js";
@@ -748,4 +748,132 @@ for (const scenario of ["EDIT_WITH_SUMMARIES", "RETRY_WITH_LIST"] as const) test
   assert.equal(summaries, scenario === "EDIT_WITH_SUMMARIES" ? 1 : 0);
   assert.equal(searches, 1);
   assert.equal((await trajectories.list(taskId))[1]?.stepNumber, 8);
+});
+
+for (const mode of ["early", "late", "reserve", "cutoff"] as const) test("3e-5a either/or accepts one automatic area within the same read: " + mode, async () => {
+  const fixture = qualifiedBudgetFixture(0);
+  const { state } = fixture;
+  state.intentDraft = { ...state.intentDraft!, area: { query: "Ueno", alternatives: ["Akihabara", "Kanda"] },
+    target: { goal: "RECOMMENDATION", query: "dinner", selectionScope: "OPEN_ENDED" } };
+  state.phase = "UNDERSTANDING";
+  delete state.intent;
+  delete state.searchContinuation;
+  const areas: string[] = [];
+  let elapsed = 0;
+  let remaining = 50;
+  const router = new RestaurantExecutionRouter({ executionRoute: "STRUCTURED_ADAPTER", async search(request) {
+    areas.push(request.intent.area!.query);
+    assert.equal(request.continuation, undefined, "a prior region cursor never binds the other area");
+    if (mode === "late") elapsed += 240_000;
+    if (mode === "cutoff") elapsed += areas.length === 1 ? 140_000 : 161_000;
+    if (mode === "reserve") remaining = 4;
+    return { candidates: [], evidence: [], metadata: { provider: "FIXTURE", route: "STRUCTURED_ADAPTER", latencyMs: 0 } };
+  } }, { executionRoute: "STRUCTURED_ADAPTER", async check() { throw new Error("No availability required"); } },
+  { structuredReadTimeoutMs: 1000, browserReadTimeoutMs: 1000 });
+  const result = await stop(fixture, "NO_PROGRESS", undefined, {
+    now: () => new Date(Date.parse(fixture.now) + elapsed), router, remainingModelCalls: () => remaining,
+    decisions: [{ type: "SEARCH_RESTAURANTS" }, { type: "SEARCH_RESTAURANTS" }],
+  });
+  assert.equal(result.current.domainState.phase, "NO_VERIFIED_RESULT");
+  assert.deepEqual(areas, mode === "early" || mode === "cutoff" ? ["Ueno", "Akihabara"] : ["Ueno"]);
+  if (mode === "cutoff") assert.equal(result.current.domainState.noVerifiedResult?.termination.type, "TIMEOUT");
+  assert.equal(result.current.domainState.investigationRevision ?? 0, result.initial.domainState.investigationRevision ?? 0);
+  if (mode === "early" || mode === "cutoff") {
+    assert.deepEqual(result.current.domainState.alternativeAreaSearch?.searched, ["Ueno"]);
+    assert.deepEqual(result.current.domainState.intentDraft?.area?.alternatives, ["Kanda"]);
+  } else {
+    assert.deepEqual(result.current.domainState.intentDraft?.area?.alternatives, ["Akihabara", "Kanda"]);
+  }
+});
+
+test("the sole automatic-area batch still checks its remaining weak outlet when no source switch is legal", () => {
+  const { state, now } = qualifiedBudgetFixture(3);
+  const area = { query: "Akihabara" };
+  state.intentDraft = { ...state.intentDraft!, area, date: "2026-11-20", partySize: 2,
+    timeWindow: { earliest: "19:00", latest: "19:00" },
+    target: { goal: "AVAILABILITY", query: "dinner", selectionScope: "OPEN_ENDED" } };
+  state.intent = completeRestaurantSearchIntent(state.intentDraft)!;
+  state.alternativeAreaSearch = { automatic: true, searched: ["Ueno"] };
+  for (const candidate of state.candidates) candidate.executionConfidence = "LOW";
+  const location = { latitude: 35.7, longitude: 139.7, radiusMeters: 1000, label: area.query,
+    areaMatchBasis: "TASK_LOCATION_RADIUS" as const };
+  state.searchContinuation = { intentFingerprint: restaurantSearchIntentFingerprint(state.intent), pagesRead: 1, usedPageTokens: [],
+    exhausted: false, currentDiscoveryBatch: { sourceId: "google-places", candidateIds: ["1", "2", "3"] },
+    discoveryPlan: { cursor: 1, entries: ["tabelog", "google-places", "tablecheck"].map(sourceId =>
+      ({ sourceId, query: { positiveCriteria: [], category: "restaurant", location } })) } };
+  const check = { status: "UNAVAILABLE" as const, checkedAt: now, evidenceIds: [],
+    requestFingerprint: restaurantAvailabilityRequestFingerprint(completeRestaurantIntent(state.intentDraft)!),
+    nameResolutionAttempted: true as const };
+  state.availabilityChecks = { "1": check, "2": check };
+  const context = projectRestaurantAgentContext(state, now);
+  assert.equal(validateRestaurantAction(state, { type: "CHECK_AVAILABILITY", candidateIds: ["3"] }, now).status, "ALLOWED");
+  assert.deepEqual(context.legalActions.checkAvailability, ["3"]);
+  assert.equal(context.legalActions.search, false);
+  assert.equal(validateRestaurantAction(state, { type: "SEARCH_RESTAURANTS" }, now).status, "REJECTED");
+  assert.equal(validateRestaurantAction(state, { type: "END_READ" }, now).status, "REJECTED");
+});
+
+for (const anotherBatch of [false, true]) test("3e-5a checks two weak outlets, then TableCheck, then the eligible remainder " + (anotherBatch ? "for Find more" : "on first search"), async () => {
+  const fixture = qualifiedBudgetFixture(3);
+  const { state, now } = fixture;
+  state.intentDraft = { ...state.intentDraft!, date: "2026-11-20", partySize: 2, timeWindow: { earliest: "19:00", latest: "19:00" },
+    target: { goal: "AVAILABILITY", query: "restaurant in Shinjuku", topic: "restaurant", selectionScope: "OPEN_ENDED" }, criteria: [] };
+  state.intent = completeRestaurantSearchIntent(state.intentDraft)!;
+  state.availability = {};
+  state.availabilityChecks = {};
+  state.readEvidence = state.readEvidence.filter(e => e.kind === "DISCOVERY").map(e =>
+    ({ ...e, claims: { ...e.claims, primaryType: "restaurant", types: ["restaurant", "food"] } }));
+  state.factChecks = {};
+  if (anotherBatch) state.selectionSession = { deliveredCandidateIds: ["old"], viewedCandidateIds: [], shortlistCandidateIds: [] };
+  for (const candidate of state.candidates) {
+    candidate.restaurant.sourceIds = { googlePlaces: candidate.restaurant.id, discoverySourceId: "google-places" };
+    candidate.executionConfidence = "LOW";
+  }
+  const fingerprint = restaurantSearchIntentFingerprint(state.intent);
+  const location = { latitude: 35.7, longitude: 139.7, radiusMeters: 1000, label: state.intent.area!.query, areaMatchBasis: "TASK_LOCATION_RADIUS" as const };
+  state.searchContinuation = { intentFingerprint: fingerprint, pagesRead: 1, usedPageTokens: [], exhausted: false,
+    currentDiscoveryBatch: { sourceId: "google-places", candidateIds: ["1", "2", "3"] },
+    discoveryPlan: { cursor: 0, entries: ["google-places", "tablecheck"].map(sourceId =>
+      ({ sourceId, query: { positiveCriteria: [], category: "restaurant", location } })) } };
+  assert.equal(validateRestaurantAction(state, { type: "CHECK_AVAILABILITY", candidateIds: ["1", "2", "3"] }, now).status, "REJECTED");
+  const calls: string[] = [];
+  const router = new RestaurantExecutionRouter({ executionRoute: "STRUCTURED_ADAPTER", async search(request) {
+    const plan = request.continuation!.discoveryPlan!;
+    assert.equal(plan.entries[plan.cursor]!.sourceId, "tablecheck");
+    assert.deepEqual(request.continuation?.deferredNameResolutionCandidateIds, ["3"]);
+    calls.push("tablecheck");
+    return { candidates: [], evidence: [], metadata: { provider: "FIXTURE", route: "STRUCTURED_ADAPTER", latencyMs: 0 },
+      continuation: { intentFingerprint: fingerprint, pagesRead: 1, usedPageTokens: [], exhausted: true,
+        discoveryPlan: { ...plan, cursor: 2 }, currentDiscoveryBatch: { sourceId: "tablecheck", candidateIds: [] } } };
+  } }, { executionRoute: "STRUCTURED_ADAPTER", async check(request) {
+    const id = request.candidateIds[0]!;
+    calls.push(id);
+    const candidate = request.candidates[0]!;
+    const row = groundTableCheckAvailability(candidate, request, { candidateId: id, observedAt: now,
+      sourceEntityId: "tablecheck:" + id, sourceUrl: "https://www.tablecheck.com/en/" + id,
+      requestedDate: request.date, requestedPartySize: request.partySize,
+      entityMatch: { confidence: "HIGH", matchedBy: ["EXACT_PHONE"] },
+      pageState: id === "3" ? "AVAILABLE" : "NO_MATCHING_SLOT", visibleSlots: id === "3" ? ["19:00"] : [],
+    }, now);
+    return { offers: row.offers, evidence: row.evidence,
+      availabilityChecks: { [id]: { ...row.check, nameResolutionAttempted: true } },
+      metadata: { provider: "TABLECHECK", route: "STRUCTURED_ADAPTER", latencyMs: 0 } };
+  } }, { structuredReadTimeoutMs: 1000, browserReadTimeoutMs: 1000 }, {
+    executionRoute: "STRUCTURED_ADAPTER", async inspectFacts(request) {
+      assert.deepEqual(request.candidateIds, ["3"]);
+      return { evidence: [], factChecks: { "3": { status: "COMPLETED", checkedAt: now, evidenceIds: [] } },
+        metadata: { provider: "FIXTURE", route: "STRUCTURED_ADAPTER", latencyMs: 0 } };
+    },
+  });
+  const result = await stop(fixture, "NO_PROGRESS", undefined, { now: () => new Date(now), router, decisions: [
+    { type: "CHECK_AVAILABILITY", candidateIds: ["1", "2"] },
+    { type: "SEARCH_RESTAURANTS" },
+    { type: "END_READ" },
+    { type: "CHECK_AVAILABILITY", candidateIds: ["3"] },
+    { type: "INVESTIGATE_CANDIDATE_FACTS", candidateIds: ["3"] },
+    { type: "PRESENT_RESULTS", candidateIds: ["3"] },
+  ] });
+  assert.deepEqual(calls, ["1", "2", "tablecheck", "3"]);
+  assert.deepEqual(result.current.domainState.presentedResults?.candidateIds, ["3"], JSON.stringify(result.emitted.map(e => e.type)));
+  assert.equal((await result.trajectories.list(result.current.id)).find(step => step.agentAction?.type === "END_READ")?.actionValidation?.status, "REJECTED");
 });

@@ -1,4 +1,5 @@
 import type { RestaurantSearchIntent } from './contracts.js';
+import { categoryLabel } from './read-grounding.js';
 
 export interface PositiveDiscoveryCriterion {
   criterionRef: string;
@@ -24,6 +25,30 @@ export function positiveDiscoveryCriteria(intent: RestaurantSearchIntent): Posit
 
 export function discoveryRetrievalKeepAllowed(parsedCount: number | undefined, categoryCount: number, rewrites: number): boolean {
   return parsedCount === undefined || parsedCount >= 5 || categoryCount === 0 || rewrites >= 2;
+}
+
+const medicalMarker = /\b(?:allerg(?:y|ies|ic)|intoleran(?:ce|t)|celiac|coeliac|anaphylaxis|cross[- ](?:contact|contamination))\b|过敏|アレルギー/iu;
+const medicalSeverityPrefix = /^(?:mild|moderate|severe|serious|life[- ]threatening)\s+/iu;
+const avoidancePrefix = /^(?:no|not|without|exclude|except|avoid)\s+/iu;
+
+function reversesDiscoveryRestriction(keyword: string, intent: RestaurantSearchIntent): boolean {
+  if (medicalMarker.test(keyword) || avoidancePrefix.test(keyword)) return true;
+  const query = " " + categoryLabel(keyword) + " ";
+  return intent.criteria.some(item => {
+    const text = item.text.normalize("NFKC").trim();
+    const medical = medicalMarker.test(text);
+    const freeOf = text.match(/^(?:(?:strictly|completely)\s+)?(.+?)[ -]free\b/iu);
+    const restricted = item.polarity === "NEGATIVE" || medical || avoidancePrefix.test(text) || freeOf;
+    if (!restricted) return false;
+    const restriction = medical ? text.replace(medicalSeverityPrefix, "") : text;
+    const subject = (freeOf?.[1] ?? restriction).replace(/^(?:allergic to|allergy to|intolerant to|intolerance to)\s+/iu, "")
+      .replace(avoidancePrefix, "").replace(medicalMarker, "").trim();
+    return subject.split("/").map(categoryLabel).some(label => {
+      if (!label) return false;
+      const unrestricted = freeOf ? query.replace(" " + label + " free ", " ") : query;
+      return unrestricted.includes(" " + label + " ");
+    });
+  });
 }
 
 export function validateDiscoveryRetrieval(
@@ -58,14 +83,10 @@ export function validateDiscoveryRetrieval(
   if ((!withKeyword && keyword) || (!withCategory && categoryUrl)) return rejected('UNUSED_RETRIEVAL_FIELDS');
   if (withKeyword) {
     const criterion = positiveDiscoveryCriteria(intent).find(item => item.criterionRef === criterionRef);
-    if (!criterion || criterion.strength !== 'HARD' || /[\p{N}¥￥$€£]|\b(?:price|budget|yen|dollars?|guests?|people|persons?|minutes?|hours?)\b/iu.test(criterion.text)) {
+    if (criterionRef && (!criterion || /[\p{N}¥￥$€£]|\b(?:price|budget|yen|dollars?|guests?|people|persons?|minutes?|hours?)\b/iu.test(criterion.text))) {
       return rejected('NON_RETRIEVABLE_CRITERION');
     }
-    const phrase = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[\s/-]+/g, ' ').trim();
-    if (/\b(?:no|not|without|exclude|except|allergy|allergies|allergic|intolerance|intolerant)\b/iu.test(keyword)
-        || intent.criteria.some(item => item.polarity === 'NEGATIVE' && phrase(item.text) && phrase(keyword).includes(phrase(item.text)))) {
-      return rejected('NEGATIVE_KEYWORD');
-    }
+    if (reversesDiscoveryRestriction(keyword, intent)) return rejected('NEGATIVE_KEYWORD');
     const words = keyword.split(/\s+/u);
     const placeWords = [
       ...locationName.matchAll(/[\p{L}\p{N}]+/gu), ...(intent.area?.query??'').matchAll(/[\p{L}\p{N}]+/gu),
@@ -79,7 +100,7 @@ export function validateDiscoveryRetrieval(
   if (withCategory && !observedCategoryUrls.includes(categoryUrl)) return rejected('UNOBSERVED_OR_OUTSIDE_REGION_CATEGORY');
   return {
     accepted: true, reason: String(proposal.reason),
-    ...(withKeyword ? { keyword, criterionRef } : {}), ...(withCategory ? { categoryUrl } : {}),
+    ...(withKeyword ? { keyword, ...(criterionRef ? { criterionRef } : {}) } : {}), ...(withCategory ? { categoryUrl } : {}),
     ...(proposal.choice === 'KEEP' ? { keep: true } : {}),
     ...(proposal.choice === 'GENERAL' && observation ? { generalRef } : {}),
   };

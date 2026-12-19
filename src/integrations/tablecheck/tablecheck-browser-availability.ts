@@ -333,11 +333,13 @@ export class TableCheckBrowserAvailability implements RestaurantAvailabilityProv
     const candidateFactUpdates: NonNullable<import("../../domains/restaurant/contracts.js").RestaurantAvailabilityRead["candidateFactUpdates"]> = [];
     let lastMetadata: import("../../domains/restaurant/contracts.js").RestaurantReadExecutionMetadata["browser"];
     for (const candidate of request.candidates) {
-      const result = await this.executor.readWithRateLimitRetry("TABLECHECK", signal, () => this.checkCandidate(candidate, request, signal));
+      let nameResolutionAttempted = false;
+      const result = await this.executor.readWithRateLimitRetry("TABLECHECK", signal,
+        () => this.checkCandidate(candidate, request, signal, () => { nameResolutionAttempted = true; }));
       offers.push(...result.offers);
       evidence.push(...result.evidence);
       if (result.candidateFactUpdate) candidateFactUpdates.push(result.candidateFactUpdate);
-      availabilityChecks[candidate.restaurant.id] = result.check;
+      availabilityChecks[candidate.restaurant.id] = { ...result.check, ...(nameResolutionAttempted ? { nameResolutionAttempted: true } : {}) };
       lastMetadata = result.browser ?? lastMetadata;
     }
     const failureCodes = request.candidateIds.map((candidateId) => availabilityChecks[candidateId]?.reasonCode).filter((value): value is string => value !== undefined);
@@ -361,6 +363,7 @@ export class TableCheckBrowserAvailability implements RestaurantAvailabilityProv
     candidate: RestaurantAvailabilityRequest["candidates"][number],
     request: RestaurantAvailabilityRequest,
     signal: AbortSignal,
+    onNameResolution: () => void,
   ): Promise<{
     offers: import("../../domains/restaurant/contracts.js").AvailabilityOffer[];
     evidence: import("../../domains/restaurant/contracts.js").RestaurantReadEvidence[];
@@ -516,6 +519,7 @@ export class TableCheckBrowserAvailability implements RestaurantAvailabilityProv
           discovery = directPage;
           discoveryBase = { requestedUrl: diagnosticUrl(listedOutletUrl), finalUrl: diagnosticUrl(directPage.url), title: directPage.title };
         } else {
+          onNameResolution();
           const searched = await this.executor.search({
             ...(tableCheckDiscoveryPack.skillPath ? {sourceSkillPath: tableCheckDiscoveryPack.skillPath} : {}),
             source: "TABLECHECK", signal, allowedOrigins: ["https://www.tablecheck.com"], session, url: discoveryUrl, query: searchName, querySource, completion: page => tableCheckNameSearchCompletion(page, searchName),

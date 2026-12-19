@@ -603,7 +603,9 @@ test("Router partial-port contract: model-call delivery reserve presents a sourc
   for (const mode of ["ready", "crossing", "wrong-party", "expired", "explicit-count"] as const) {
     await t.test(mode, async () => {
       const taskId = `integration:call-delivery-${mode}`;
-      const maxCalls = mode === "crossing" ? 8 : 7;
+      // The counted open search now spends one call on initial retrieval.
+      // Keep the same number of calls at the decision/reserve boundary.
+      const maxCalls = mode === "crossing" ? 9 : 8;
       const source = googleFixture([], { maxRequests: 100 }, ["one", "two", "three"]);
       const contexts: Array<{ remaining: number; checks: number }> = [];
       const provider: ModelGateway = { async complete(input) {
@@ -690,7 +692,7 @@ test("Router partial-port contract: C0b reserves the last four calls inside a pr
   for (const mode of ["ready", "no-qualified", "expired"] as const) {
     await t.test(mode, async () => {
       const taskId = `integration:call-delivery-${mode}`;
-      const maxCalls = 9;
+      const maxCalls = 10;
       let currentNow = now;
       const readClock = { now: () => currentNow };
       const source = googleFixture([], { maxRequests: 100 }, ["one", "two", "three"]);
@@ -761,7 +763,7 @@ test("Router partial-port contract: C0b reserves the last four calls inside a pr
         assert.equal(reads, 2);
         const stopped = composition.trajectories.steps.find(item => item.executionMetadata?.failureCode === "BUDGET_RESERVED_FOR_DELIVERY");
         assert.equal(stopped?.observation?.type, "AVAILABILITY_UNKNOWN");
-        assert.equal(budget.usage(taskId)?.calls, 5, "one browser call followed by model-free short delivery preserves the four-call reserve");
+        assert.equal(budget.usage(taskId)?.calls, 6, "initial retrieval and one browser call are counted before model-free short delivery preserves the four-call reserve");
         assert.deepEqual(state.selectionSession?.resultBatchTarget, { candidateCount: 3, met: false });
         assert.equal(state.presentedResults?.candidateIds.length, 1);
         const offers = state.availability[state.presentedResults!.candidateIds[0]!]!;
@@ -849,7 +851,7 @@ test("Router partial-port contract: reserve checkpoints retain completed outlets
       const type=c.readCompletion?.reason?.startsWith("MODEL_CALL_RESERVE")?"END_READ":!c.candidates?.length?"SEARCH_RESTAURANTS":ids.length?(mode.startsWith("facts-")?"INVESTIGATE_CANDIDATE_FACTS":"CHECK_AVAILABILITY"):eligible.length?"PRESENT_RESULTS":"END_READ";
       return response(JSON.stringify(strictAction(type,type==="PRESENT_RESULTS"?eligible:ids.slice(0,mode.endsWith("-time")&&inspected===0?1:3))),"agent");
     }};
-    const budget=new RunBoundedModelGateway(delegate,mode==="empty-call"?8:mode.endsWith("-time")?50:12,500_000);
+    const budget=new RunBoundedModelGateway(delegate,mode==="empty-call"?9:mode.endsWith("-time")?50:12,500_000);
     const reserved=new DeliveryReservedModelGateway(budget);
     const sourceCalls=async(signal:AbortSignal)=>{
       const ordinal=++inspected;
@@ -906,6 +908,6 @@ test("Router partial-port contract: reserve checkpoints retain completed outlets
     const accepted=state.presentedResults?.candidateIds??[];
     assert.equal(accepted.length,mode==="empty-call"?0:mode.endsWith("-time")?2:1);
     assert.ok(composition.runtime.eventLog.some(x=>x.event.type===(mode==="empty-call"?"READ_END_WINDOW_OPENED":"DEFAULT_BATCH_DELIVERY_WINDOW_OPENED")));
-    assert.ok((budget.usage(taskId)?.calls??Infinity)<(mode.endsWith("-time")?50:mode==="empty-call"?8:12));
+    assert.ok((budget.usage(taskId)?.calls??Infinity)<(mode.endsWith("-time")?50:mode==="empty-call"?9:12));
   });
 });

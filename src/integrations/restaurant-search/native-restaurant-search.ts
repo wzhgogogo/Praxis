@@ -1,13 +1,15 @@
+import { possiblyJapaneseCoordinates } from "./japan-geography.js";
+import { initialDiscoveryRetrieval } from "./discovery-retrieval-planner.js";
 import {parse, type DefaultTreeAdapterMap} from "parse5";
 import {normalizedTextKey} from "../../core/text-key.js";
 import {restaurantReserveCancelled} from "../../domains/restaurant/read-time-reserve.js";
 import type {DiscoveryRetrievalPlanner} from "./discovery-retrieval-planner.js";
 import { restaurantFailureCode, type RestaurantFailureCode } from "../../domains/restaurant/failure-codes.js";
 import type { BrowserReadLimits } from "../../infrastructure/browser/browser-task-executor.js";
-import { DEFAULT_NEARBY_RADIUS_METERS } from "../../core/location/nearby.js";
+import { DEFAULT_NEARBY_RADIUS_METERS, isDeviceNearbyArea } from "../../core/location/nearby.js";
 import { createHash, randomUUID } from "node:crypto";
 
-import { NATIVE_DIRECTORY_LISTING_MS, NATIVE_DIRECTORY_SOURCE_MS, NATIVE_DISCOVERY_SOURCE_MS } from "../../application/live-read-investigation-budget.js";
+import { NATIVE_DIRECTORY_DETAIL_RESERVE_MS, NATIVE_DIRECTORY_LISTING_MS, NATIVE_DIRECTORY_SOURCE_MS, NATIVE_DISCOVERY_SOURCE_MS } from "../../application/live-read-investigation-budget.js";
 import type { RestaurantSearchPort } from "../../application/restaurant-execution-router.js";
 import { restaurantSearchIntentFingerprint, type RestaurantCandidate, type RestaurantReadEvidence, type RestaurantSearchRead, type RestaurantSearchRequest } from "../../domains/restaurant/contracts.js";
 import { advanceDiscoveryPlan, currentDiscoveryPlanEntry, planDiscoverySources, type DiscoveryPlan, type DiscoveryQuery } from "../../domains/restaurant/discovery-planner.js";
@@ -57,6 +59,17 @@ function candidateFailureCode(error: unknown, source: string): string {
   return typeof code === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : `${source}_DETAIL_FAILED`;
 }
 
+// Only a source-typed locality with its observed parent may supply an English
+// administrative suffix alias. Retain the complete name as well.
+function localityNames(location: {label:string;addressComponents?: Array<{longText:string;shortText?:string;types?:string[]}>}): string[] {
+  const component = location.addressComponents?.find(c => c.types?.includes("locality")
+    && normalized(c.longText) === normalized(location.label));
+  const parent = location.addressComponents?.find(c => c.types?.includes("administrative_area_level_1"));
+  if (!component || !parent) return [];
+  const names = [component.longText, component.shortText].filter((name): name is string => Boolean(name));
+  return [...new Set(names.flatMap(name => / City$/iu.test(name) ? [name, name.replace(/ City$/iu, "")] : [name]))];
+}
+
 function normalized(value: string): string {
   return value.normalize("NFKC").toLocaleLowerCase("en-US").replace(/[^\p{L}\p{N}]+/gu, "");
 }
@@ -91,11 +104,12 @@ function retainedPendingEntries(
 }
 
 export function sourceListingCompletion(pack: DiscoverySourcePack, current: BrowserSnapshot, _controls: readonly BrowserPageControl[], expression: string,
-  location: { label: string; queryLabel?: string; addressComponents?: Array<{ longText: string; shortText?: string }> } | undefined) {
+  location: { label: string; queryLabel?: string; addressComponents?: Array<{ longText: string; shortText?: string; types?: string[] }> } | undefined) {
   const listing = pack.parseListing(current), empty = pack.browser!.isExplicitEmptyListing(current);
   const words = (text: string) => [...new Intl.Segmenter(undefined, { granularity: "word" }).segment(normalizedTextKey(text.normalize("NFKD").replace(/\p{M}/gu, "")))].filter(segment => segment.isWordLike).map(segment => segment.segment);
   const base = location ? words(location.label).join("") : "";
   const names = new Set([base, location?.queryLabel ? words(location.queryLabel).join("") : ""].filter(Boolean));
+  if (location) for (const alias of localityNames(location)) names.add(words(alias).join(""));
   // A component belongs to this place's name only when one of its own names
   // corresponds to the resolved display name. Do not accept its parent city or
   // country merely because it occurs in the same address response.
@@ -103,7 +117,6 @@ export function sourceListingCompletion(pack: DiscoverySourcePack, current: Brow
     const aliases = [component.longText, component.shortText].filter((value): value is string => Boolean(value)).map(value => words(value).join(""));
     if (aliases.includes(base)) for (const alias of aliases) if (alias) names.add(alias);
   }
-  const observed = words(current.text);
   const contains = (tokens:string[], name:string) => tokens.some((_,start)=>{
     let joined="";
     for(let end=start;end<tokens.length && joined.length<name.length;end++){
@@ -111,7 +124,6 @@ export function sourceListingCompletion(pack: DiscoverySourcePack, current: Brow
     }
     return false;
   });
-  const locationBound = !location || [...names].some(name=>contains(observed,name));
   // The document title and visible primary headings describe the whole result
   // scope. Card text, input values and menu options cannot establish that scope.
   const headings: string[] = [];
@@ -122,15 +134,40 @@ export function sourceListingCompletion(pack: DiscoverySourcePack, current: Brow
   };
   if (current.visibleHtml) visit(parse(current.visibleHtml));
   const scope = words([current.title,...headings].join(" "));
+  const selectedArea = pack.browser!.listingArea?.(current);
+  const firstLine = current.text.trim().split(/\r?\n/,1)[0] ?? "";
+  const locationBound = !location || [...names].some(name => {
+    if (!pack.browser!.listingArea) return contains(words(current.text), name);
+    // An explicit current area takes precedence even over a matching keyword in the title.
+    if (selectedArea) return words(selectedArea).join("") === name;
+    return contains(scope, name)
+      || (words(current.text).join("") === name && !/<(?:input|select|option|menu)\b/iu.test(current.html)
+        && !listing.outlets.some(outlet => words(outlet.outletName ?? "").join("") === name))
+      || (/^(?:best )?restaurants in /iu.test(firstLine) && contains(words(firstLine.split(/[.!?]/u)[0]!), name));
+  });
   const query=pack.browser!.retrievalExpression(current.url),criterion=words(expression).join("");
   const retrievalBound=!criterion || (query!==undefined && contains(words(query),criterion)) || contains(scope,criterion);
   return { complete: locationBound && retrievalBound && (listing.outlets.length > 0 || empty), resultBusy: pack.browser!.resultBusy(current),
-    reason: !locationBound ? "Requested location is not confirmed in visible result text; an input value does not establish location." : !retrievalBound ? "The source query, document title and visible primary heading do not confirm the retrieval expression for the whole list; card, menu and input text are not scope evidence." : "Read stable source-owned public results for the requested location.",
+    reason: !locationBound ? "Requested location is not confirmed by the current list area or heading. Inspect observed area choices. Input, menu and card text do not establish location." : !retrievalBound ? "The source query, document title and visible primary heading do not confirm the retrieval expression for the whole list; card, menu and input text are not scope evidence." : "Read stable source-owned public results for the requested location.",
     resultKey: JSON.stringify([current.url, listing.outlets.map(outlet => outlet.sourceUrl).sort(), empty]) };
 }
 
+function matchesNativeLocality(observed: string, location: Extract<Location, {areaMatchBasis:"ADMINISTRATIVE_AREA"}>): boolean {
+  if (normalized(observed) === normalized(location.label)) return true;
+  // Tabelog's English structured address may end with the locality and region,
+  // after a neighborhood. Compare complete words at the end of this field.
+  const key = (value:string) => value.normalize("NFKC").toLowerCase().trim().split(/[\s,]+/u).join(" ");
+  const value = key(observed);
+  for (const alias of localityNames(location)) {
+    if (value === key(alias)) return true;
+    const suffix = key(alias + " " + location.region);
+    if (value === suffix || value.endsWith(" " + suffix)) return true;
+  }
+  return false;
+}
+
 /** Only the current restaurant's JSON-LD geo can establish the exact area gate. */
-function pageCoordinates(page: BrowserSnapshot, outletName: string): { latitude: number; longitude: number } | undefined {
+function pageCoordinates(page: BrowserSnapshot, outletName: string, location: Location): { latitude: number; longitude: number } | undefined {
   for (const match of page.html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
     try {
       const root = JSON.parse(match[1] ?? "") as unknown;
@@ -141,6 +178,13 @@ function pageCoordinates(page: BrowserSnapshot, outletName: string): { latitude:
         const item = value as Record<string, unknown>;
         if (Array.isArray(item["@graph"])) queue.push(...item["@graph"]);
         if (typeof item.name !== "string" || normalized(item.name) !== normalized(outletName)) continue;
+        if (location.areaMatchBasis === "ADMINISTRATIVE_AREA") {
+          // Only the address on this same structured restaurant can establish membership.
+          const address = item.address as {addressRegion?: unknown; addressLocality?: unknown} | undefined;
+          if (typeof address?.addressRegion !== "string" || normalized(address.addressRegion) !== normalized(location.region)) continue;
+          if (location.level === "locality" && (typeof address.addressLocality !== "string"
+            || !matchesNativeLocality(address.addressLocality, location))) continue;
+        }
         const geo = item.geo;
         if (!geo || typeof geo !== "object" || Array.isArray(geo)) continue;
         const point = geo as Record<string, unknown>;
@@ -172,7 +216,10 @@ function groundedNativeCandidate(input: {
   observedAt: string;
 }): { candidate: RestaurantCandidate; evidence: RestaurantReadEvidence } | undefined {
   const geo = googleDiscoveryGeoDiagnostics({ location: input.coordinates }, { evaluationLocation: input.location });
-  if (geo.distanceMeters === undefined || geo.distanceMeters > input.location.radiusMeters) return undefined;
+  if (geo.distanceMeters === undefined) return undefined;
+  if (input.location.areaMatchBasis === "ADMINISTRATIVE_AREA"
+    ? !possiblyJapaneseCoordinates(input.coordinates)
+    : geo.distanceMeters > input.location.radiusMeters) return undefined;
   const candidateId = `${input.source.meta.id}:${input.sourceId}`;
   const evidenceId = `evidence:restaurant:native-discovery:${createHash("sha256").update(`${candidateId}:${input.observedAt}`).digest("hex").slice(0, 24)}`;
   const evidence: RestaurantReadEvidence = {
@@ -185,7 +232,9 @@ function groundedNativeCandidate(input: {
       ...(input.listingScope?{discoveryScopeRef:input.listingScope.ref,discoveryScopeText:input.listingScope.text,discoveryScopeUrl:input.listingScope.url}:{}),
       outletName: input.name, address: input.address, areaQuery: input.request.intent.area!.query,
       areaMatch: true, areaMatchBasis: input.location.areaMatchBasis,
-      evaluationLocationLabel: input.location.label, distanceMeters: Math.round(geo.distanceMeters),
+      ...(input.location.areaMatchBasis === "ADMINISTRATIVE_AREA"
+        ? { matchedAddressComponent: input.location.label, matchedAddressComponentTypes: [input.location.level] }
+        : { evaluationLocationLabel: input.location.label, distanceMeters: Math.round(geo.distanceMeters) }),
     },
   };
   return {
@@ -196,7 +245,9 @@ function groundedNativeCandidate(input: {
         sourceIds: {...input.source.browser!.candidateSourceIds(input.sourceId, input.sourceUrl),...(input.phone?{phone:input.phone}:{})},
         provenance: { outletName: evidenceId, address: evidenceId, sourceIds: evidenceId },
       },
-      matchReasons: [`Source coordinates within ${input.location.radiusMeters} m of ${input.location.label}`],
+      matchReasons: [input.location.areaMatchBasis === "ADMINISTRATIVE_AREA"
+        ? "Source administrative address matches " + input.location.label
+        : `Source coordinates within ${input.location.radiusMeters} m of ${input.location.label}`],
       warnings: [], executionConfidence: "MEDIUM",
     },
     evidence,
@@ -275,11 +326,11 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
         radiusMeters: area.radiusMeters ?? DEFAULT_NEARBY_RADIUS_METERS, label: area.query, areaMatchBasis: "TASK_LOCATION_RADIUS",
       }, request, signal) };
     }
-    if (request.continuation?.locationContext) return { location: request.continuation.locationContext.areaMatchBasis === "NAMED_PLACE_RADIUS"
+    if (request.continuation?.locationContext) return { location: ["NAMED_PLACE_RADIUS","ADMINISTRATIVE_AREA"].includes(request.continuation.locationContext.areaMatchBasis)
       ? request.continuation.locationContext : await this.withAddressObservation(request.continuation.locationContext, request, signal) };
     const named = await this.locality.resolveNamedNearbyLocation(request, signal);
     if (named.location) return { location: named.location, ...(named.evidence ? { localityEvidence: named.evidence } : {}) };
-    if (area.query.trim().toLocaleLowerCase("en-US") === "nearby" && this.evaluationLocation) return { location: await this.withAddressObservation({
+    if (isDeviceNearbyArea(area.query) && this.evaluationLocation) return { location: await this.withAddressObservation({
       ...this.evaluationLocation, label: this.evaluationLocation.label, areaMatchBasis: "EVALUATION_LOCATION_RADIUS",
     }, request, signal) };
     throw Object.assign(new Error("Native search requires an observed coordinate context for exact geography"), { code: "NATIVE_LOCATION_UNRESOLVED" });
@@ -388,7 +439,7 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
             }
             const listStartedAt = elapsed();
             const listLimit = source === "DIRECTORY" && visited.length === 0
-              ? Math.min(sourceLimitMs, listStartedAt + NATIVE_DIRECTORY_LISTING_MS) : undefined;
+              ? Math.min(sourceLimitMs - NATIVE_DIRECTORY_DETAIL_RESERVE_MS, listStartedAt + NATIVE_DIRECTORY_LISTING_MS) : undefined;
             const listingDeadline = listLimit === undefined ? undefined : new AbortController();
             const requireListingTime = () => {
               if (listLimit !== undefined && !signal.aborted && (listingDeadline!.signal.aborted || elapsed() >= listLimit)) throw sourceTimeout();
@@ -399,9 +450,9 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
             const result = await (async () => {
               try {
                 const expression=query.keyword;
-                if(expression&&!request.intent.criteria.some(c=>c.polarity==="POSITIVE"&&c.strength==="HARD"&&c.text.includes(expression)))throw Object.assign(Error("Retrieval lacks a literal authoritative criterion"),{code:"DISCOVERY_SOURCE_INCOMPLETE"});
                 const read=await executor.runSkill({taskId:request.readRunId??`native-discovery:${source}`,source:provider,stage:"DISCOVERY",signal:listingSignal,session,allowedOrigins:pack.documentOrigins,
                   ...(pack.skillPath?{sourceSkillPath:pack.skillPath}:{}),requireModelConfirmation:true,
+                  ...(provider === "TABELOG" ? { locationSuggestionPath: "/en/suggest/keyword_suggest" } : {}),
                   goal:{outlet:{name:request.intent.target?.query??""},location:{...location,name:location.label},...(expression?{retrievalExpression:expression,retrievalSource:"CUISINE" as const}:{}),hardCriteria:request.intent.criteria.filter(c=>c.polarity==="POSITIVE"&&c.strength==="HARD").map(c=>c.text)},
                   objective:"Find the current public restaurant list for the authoritative location and criteria. Choose each page action from the observation; If the page offers a location setting, establish and confirm the authoritative location in visible page state before submitting. Complete only when the current list confirms the location and the retrieval expression has been applied to the whole result scope. A broad parent category or a matching merchant card does not establish that scope. When the current menu lacks the exact retrieval expression and no keyword input is available, follow a relevant observed parent category link to inspect its finer categories; after navigation, reopen the current category menu if it is collapsed and continue drilling down. When an expanded category menu still offers unexplored broader or catch-all category links, prefer following those observed category links to inspect finer choices rather than toggling an unrelated auxiliary filter that closes the menu. If a filter dialog or panel offers no usable filtering control, close it using its own visible close button before interacting with the page behind it. Continue using currently observed query controls or category links until the source query, document title or visible primary heading confirms the requested scope. Do not construct URLs. Source-provided merchant links will be read and independently checked for identity and exact distance.",
                   onQuerySubmitted: owner => { submittedOwners.add(owner); },
@@ -415,7 +466,7 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
                     raw=Math.max(raw,rawSourceLinks(page,pack));
                     const current=pack.parseListing(page);
                     if(current.outlets.length)locatedListing=true;
-                    const assessment = sourceListingCompletion(pack,page,controls,expression??"",location.areaMatchBasis === "NAMED_PLACE_RADIUS" ? location : undefined);
+                    const assessment = sourceListingCompletion(pack,page,controls,expression??"",["NAMED_PLACE_RADIUS","ADMINISTRATIVE_AREA"].includes(location.areaMatchBasis) ? location : undefined);
                     return queriedThisRead ? assessment : { ...assessment, complete: false, reason: "No current guarded form submission or model-driven document departure; homepage cards and suggestions are not search results." };
                   },
                 });
@@ -457,9 +508,9 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
               if (elapsed() >= sourceLimitMs) throw sourceTimeout();
               if(pack.browser!.hasChallenge(page)||pack.browser!.isPageUnavailable(page))throw Object.assign(Error("Source merchant page unavailable"),{code:"DISCOVERY_SOURCE_INCOMPLETE"});
               const identity=pack.browser!.parseDetailIdentity(page,{...entry,outletName:entry.outletName??entry.sourceEntityId});
-              const coordinates=identity&&pageCoordinates(page,identity.outletName);
+              const coordinates=identity&&pageCoordinates(page,identity.outletName,location);
               if (!identity || !coordinates) {
-                rejected.push({sourceUrl:page.url,reasonCode:identity?"PAGE_COORDINATES_MISSING":"PAGE_IDENTITY_MISSING"});
+                rejected.push({sourceUrl:page.url,reasonCode:!identity?"PAGE_IDENTITY_MISSING":location.areaMatchBasis==="ADMINISTRATIVE_AREA"?"PAGE_AREA_OR_COORDINATES_UNVERIFIED":"PAGE_COORDINATES_MISSING"});
                 if (++identityStalls >= MAX_CONSECUTIVE_IDENTITY_STALLS) { noProgress = true; break; }
                 continue;
               }
@@ -468,9 +519,11 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
               if(grounded){admitted.set(grounded.candidate.restaurant.id,grounded);identities.push(identity);}
               else rejected.push({sourceUrl:page.url,reasonCode:"OUTSIDE_EXACT_RADIUS"});
             }catch(error){
-              if(taskLevelFailure(error,signal)||!inspected.has(entry.sourceEntityId))throw error;
+              const reasonCode = candidateFailureCode(error, provider);
+              if (taskLevelFailure(error, signal) || !inspected.has(entry.sourceEntityId)
+                || provider === "TABELOG" && reasonCode === "RATE_LIMITED") throw error;
               await executor.close();
-              const reasonCode=candidateFailureCode(error,pack.browser!.provider);candidateFailures.push({sourceUrl:entry.sourceUrl,reasonCode});rejected.push({sourceUrl:entry.sourceUrl,reasonCode});
+              candidateFailures.push({sourceUrl:entry.sourceUrl,reasonCode});rejected.push({sourceUrl:entry.sourceUrl,reasonCode});
               if (elapsed() >= sourceLimitMs) throw sourceTimeout();
               if (++identityStalls >= MAX_CONSECUTIVE_IDENTITY_STALLS) { noProgress = true; throw error; }
             }
@@ -521,23 +574,17 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
     }
     const pack = this.packs.find((candidate) => candidate.meta.id === entry.sourceId);
     const source = nativeSourceForPack(pack);
-    const prepareTextRetrieval = async (timeoutMs: number) => {
-      if (!discoveryPlan.textRetrieval) {
-        discoveryPlan.textRetrieval = entry.query.positiveCriteria.length
-          ? await this.retrievalPlanner.decide({taskId: request.readRunId ?? 'discovery', intent: request.intent, locationName: location.label, attemptedRetrievals: [], rewrites: 0, timeoutMs})
-          : {accepted: true, reason: 'General retrieval: no positive criteria.'};
-        for (const planned of discoveryPlan.entries.filter(e => nativeSourceForPack(this.packs.find(p => p.meta.id === e.sourceId)) !== 'DIRECTORY')) {
-          if (discoveryPlan.textRetrieval.keyword) planned.query.keyword = discoveryPlan.textRetrieval.keyword;
-        }
-      }
-    };
-    let planningElapsedMs=0;
-    if(!discoveryPlan.textRetrieval){
-      const planningStarted=Date.now();
-      await prepareTextRetrieval(NATIVE_DISCOVERY_SOURCE_MS);
-      planningElapsedMs=Date.now()-planningStarted;
+    let planningElapsedMs = 0;
+    if (!discoveryPlan.textRetrieval) {
+      const planningStarted = Date.now();
+      discoveryPlan.textRetrieval = await initialDiscoveryRetrieval(this.retrievalPlanner, {
+        taskId: request.readRunId ?? 'discovery', intent: request.intent, locationName: isDeviceNearbyArea(request.intent.area?.query) && isDeviceNearbyArea(location.label) ? "" : location.label,
+        attemptedRetrievals: [], rewrites: 0, timeoutMs: NATIVE_DISCOVERY_SOURCE_MS,
+      });
+      planningElapsedMs = Date.now() - planningStarted;
     }
-    if(discoveryPlan.textRetrieval?.keyword)entry.query.keyword=discoveryPlan.textRetrieval.keyword;
+    const { keyword: _priorKeyword, ...query } = entry.query;
+    entry.query = { ...query, ...(discoveryPlan.textRetrieval.keyword ? { keyword: discoveryPlan.textRetrieval.keyword } : {}) };
     if(source){
       const prior=request.continuation?.sourceProgress?.sourceId===entry.sourceId?request.continuation.sourceProgress:undefined;
       request={...request,continuation:{intentFingerprint:restaurantSearchIntentFingerprint(request.intent),usedPageTokens:[],pagesRead:0,exhausted:false,...request.continuation,
@@ -596,6 +643,9 @@ export class NativeRestaurantSearch implements RestaurantSearchPort {
       }
       failureCode = error && typeof error === "object" && "code" in error && typeof error.code === "string"
         ? restaurantFailureCode(error.code, "SEARCH_FAILED") : restaurantFailureCode(`${source}_NATIVE_DISCOVERY_FAILED`, "SEARCH_FAILED");
+    }
+    if (pack?.browser?.provider === "TABELOG" && failureCode === "RATE_LIMITED") {
+      batch.funnel = {...batch.funnel, sourceEnded:true, sourceExhausted:"UNKNOWN"};
     }
     if (restaurantReserveCancelled(signal)) {
       failureCode = 'DELIVERY_RESERVE_REACHED';

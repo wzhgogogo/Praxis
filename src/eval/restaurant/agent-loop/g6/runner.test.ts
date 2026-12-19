@@ -143,7 +143,14 @@ for(const askedField of ["date","partySize"] as const)test(`G6 Runner authoritat
   const model={async complete(request:Parameters<typeof f.model.complete>[0]){
     if(request.purpose==="restaurant_semantic_interpret"){
       const original=await f.model.complete(request),body=JSON.parse(original.outputText);semantics++;
-      body.facts=body.facts.filter((fact:{field:string})=>semantics===1?fact.field!=="DATE":fact.field==="DATE");return {...original,outputText:JSON.stringify(body)};
+      body.facts=body.facts.filter((fact:{field:string})=>semantics===1?fact.field!=="DATE":fact.field==="DATE");
+      if(semantics===1){
+        // An independent facts request keeps the model-authored question path
+        // available for testing requested-field authority in the evaluator.
+        const target=body.facts.find((fact:{field:string})=>fact.field==="TARGET");
+        target.value.openSearch={topic:"restaurant",independentFactRequest:true,onlineBookingRequired:false,visitPeriod:""};
+      }
+      return {...original,outputText:JSON.stringify(body)};
     }
     if(request.purpose==="restaurant_agent_decide"){
       const context=JSON.parse(request.messages.find(m=>m.role==="user")!.content).context;
@@ -151,7 +158,7 @@ for(const askedField of ["date","partySize"] as const)test(`G6 Runner authoritat
     }
     return f.model.complete(request);
   }};
-  const pack:G6Pack={schemaVersion:"phase3b-g6-pack@1",mode:"FIXTURE",recording:{browser:true,decisions:true,googleResponses:true},cases:[{id:"undated",request:"I'd like to book a restaurant in Shibuya at 7 PM sometime next week, for two people.",followups:[{id:"give-date",trigger:"ASKED_FOR_DATE",kind:"MESSAGE",text:"November 11, 2026."}],oracle:{request:{dates:[s.date],partySize:2,time:s.time},pages:[]}}]};
+  const pack:G6Pack={schemaVersion:"phase3b-g6-pack@1",mode:"FIXTURE",recording:{browser:true,decisions:true,googleResponses:true},cases:[{id:"undated",request:"I'd like to book a restaurant in Shibuya at 7 PM sometime next week, for two people. Can you verify whether they have private rooms?",followups:[{id:"give-date",trigger:"ASKED_FOR_DATE",kind:"MESSAGE",text:"November 11, 2026."}],oracle:{request:{dates:[s.date],partySize:2,time:s.time},pages:[]}}]};
   try{
     await runG6Batch(pack,{budgetPath,witnessFetch:async()=>new Response(JSON.stringify(s.vacancy.body)),async transports(_case,_recording,hooks){
       const google=new GooglePlacesClient({apiKey:"local-source-key",fetchImplementation:hooks.googleFetch(async(url,init)=>{if(semantics<2)sourceBeforeReply=true;return f.googleFetch(url,init);})});return {model,google,browser:f.browser,clock:f.clock};

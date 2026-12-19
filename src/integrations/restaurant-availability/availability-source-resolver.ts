@@ -87,6 +87,7 @@ export class AvailabilitySourceResolver {
       for (const candidateId of request.candidateIds) {
         const candidateRequest = singleCandidateRequest(request, candidateId);
         let conclusive = false;
+        let nameResolutionAttempted = false;
         let lastCheck: RestaurantAvailabilityCheck | undefined;
         const candidateEvidence: RestaurantReadEvidence[] = [];
         const accumulatedCandidateFactUpdates: RestaurantCandidateFactUpdate[] = [];
@@ -110,6 +111,7 @@ export class AvailabilitySourceResolver {
               .filter((item) => item.candidateId === candidateId)
               .map((item) => structuredClone(item)));
             if (check) lastCheck = structuredClone(check);
+            nameResolutionAttempted ||= check?.nameResolutionAttempted === true;
             if(this.options.identityOnly&&candidateEvidence.some(e=>e.provider===provider.provider&&e.kind==="ENTITY_MATCH"&&e.entityMatch?.confidence==="HIGH")){
               conclusive=true;attempts.push({candidateId,provider:provider.provider,outcome:"UNKNOWN"});
               evidence.push(...candidateEvidence.filter(e=>e.kind==="ENTITY_MATCH"));
@@ -120,6 +122,7 @@ export class AvailabilitySourceResolver {
               attempts.push({ candidateId, provider: provider.provider, outcome: check.status });
               availabilityChecks[candidateId] = {
                 ...structuredClone(check),
+                ...(nameResolutionAttempted ? { nameResolutionAttempted: true } : {}),
                 sourceProvider: provider.provider,
                 sourceAttempts: attempts
                   .filter((attempt) => attempt.candidateId === candidateId)
@@ -157,6 +160,7 @@ export class AvailabilitySourceResolver {
           resultCandidateFactUpdates.push(...accumulatedCandidateFactUpdates);
           availabilityChecks[candidateId] = {
             ...(lastCheck ? structuredClone(lastCheck) : {}),
+            ...(nameResolutionAttempted ? { nameResolutionAttempted: true } : {}),
             status: attempts.filter(a => a.candidateId === candidateId).every(a => a.outcome === "SOURCE_UNSUPPORTED") && lastCheck?.status === "SOURCE_UNSUPPORTED" ? "SOURCE_UNSUPPORTED" : "UNKNOWN",
             checkedAt: lastCheck?.checkedAt ?? new Date().toISOString(),
             evidenceIds: [...new Set(candidateEvidence.map((item) => item.evidenceId))],
