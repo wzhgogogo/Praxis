@@ -27,7 +27,7 @@ import type {
 import { restaurantAvailabilityRequestFingerprint, restaurantSearchIntentFingerprint } from "./contracts.js";
 import { applyRestaurantIntentPatch, completeRestaurantIntent, completeRestaurantSearchIntent } from "./intent-state.js";
 import { restaurantIntentPatchHasChanges } from "./semantic-compiler.js";
-import { assessRestaurantRead, restaurantCurrentFactEvidence, restaurantPresentableCandidateIds, restaurantPresentationEvidenceIds } from "./read-assessment.js";
+import { assessRestaurantRead, restaurantCurrentFactEvidence, restaurantPresentableCandidateIds, restaurantPresentationEvidenceIds, restaurantProgressiveBatchCandidateIds } from "./read-assessment.js";
 import { defaultBatchDeliveryCandidateIds, validateRestaurantAction } from "./action-validator.js";
 import { restaurantReadStopIsSystem, restaurantUnverifiedReadSummary } from "./read-loop-termination.js";
 import { canContinueRestaurantRead, canRetryFailedRestaurantRead, failedSourceRetryCandidateIds } from "./read-continuation.js";
@@ -79,6 +79,8 @@ function resetForSemanticUpdate(
     reusingVisitFailedBookingSources: _reusingVisitFailedBookingSources,
     factRefreshRequestedCandidateIds: _factRefreshRequestedCandidateIds,
     pendingResultBatchTarget: _pendingResultBatchTarget,
+    progressiveBatchCandidateIds: _progressiveBatch,
+    progressiveRetiredCandidateIds: _progressiveRetired,
     defaultBatchDeliveryWindow: _defaultBatchDeliveryWindow,
     readEndWindow: _readEndWindow,
     sourceReadState: _sourceReadState,
@@ -114,7 +116,7 @@ function restorePresentedBatch(
   notice: NonNullable<RestaurantTaskState["replenishmentNotice"]>,
 ): RestaurantTaskState | undefined {
   if (state.pendingResultBatchTarget === undefined || !state.presentedResults?.candidateIds.length) return undefined;
-  const { pendingResultBatchTarget: _target, readEndWindow: _end, defaultBatchDeliveryWindow: _delivery,
+  const { pendingResultBatchTarget: _target, progressiveBatchCandidateIds: _progressiveBatch, progressiveRetiredCandidateIds: _progressiveRetired, readEndWindow: _end, defaultBatchDeliveryWindow: _delivery,
     noVerifiedResult: _noResult, failure: _failure, pendingUserQuestion: _question, ...remaining } = state;
   return { ...remaining, phase: "PRESENT_RESULTS", replenishmentNotice: notice };
 }
@@ -345,7 +347,7 @@ function ensureAvailabilityObservation(
   }
 }
 
-function transition(
+function reduceEvent(
   state: Readonly<RestaurantTaskState>,
   event: Readonly<RestaurantEvent>,
   context: TaskContext,
@@ -834,7 +836,7 @@ function transition(
       if (event.candidateIds.some(id => restaurantPresentationEvidenceIds(state, id, context.now)?.some(required => !citedEvidence.has(required)))) {
         throw new Error("Results presentation omitted current required evidence citations");
       }
-      const { pendingResultBatchTarget: _pendingResultBatchTarget, defaultBatchDeliveryWindow: _defaultBatchDeliveryWindow, noVerifiedResult: _noResult, replenishmentNotice: _notice, ...remaining } = state;
+      const { pendingResultBatchTarget: _pendingResultBatchTarget, progressiveBatchCandidateIds: _progressiveBatch, progressiveRetiredCandidateIds: _progressiveRetired, defaultBatchDeliveryWindow: _defaultBatchDeliveryWindow, noVerifiedResult: _noResult, replenishmentNotice: _notice, ...remaining } = state;
       const resultBatchTarget = state.pendingResultBatchTarget === undefined
         ? undefined
         : { candidateCount: state.pendingResultBatchTarget, met: event.candidateIds.length === state.pendingResultBatchTarget };
@@ -860,7 +862,7 @@ function transition(
         throw new Error("A requested next result batch must have a bounded target of one to three candidates");
       }
       if ((state.phase === "NO_VERIFIED_RESULT" || state.replenishmentNotice) ? !canContinueRestaurantRead(state, context.now) : !state.presentedResults?.candidateIds.length) throw new Error("Another result batch requires presented results or proven unread work");
-      const { readEndWindow: _end, defaultBatchDeliveryWindow: _delivery, failure: _failure, replenishmentNotice: _notice, ...remaining } = state;
+      const { readEndWindow: _end, defaultBatchDeliveryWindow: _delivery, progressiveBatchCandidateIds: _progressiveBatch, progressiveRetiredCandidateIds: _progressiveRetired, failure: _failure, replenishmentNotice: _notice, ...remaining } = state;
       return {
         state: {
           ...remaining,
@@ -1038,6 +1040,43 @@ function transition(
     default:
       throw new Error(`Unsupported restaurant event: ${(event as { type: string }).type}`);
   }
+}
+
+function transition(
+  state: Readonly<RestaurantTaskState>,
+  event: Readonly<RestaurantEvent>,
+  context: TaskContext,
+): TransitionResult<RestaurantTaskState, RestaurantCommand> {
+  const result = reduceEvent(state, event, context);
+  const next = result.state;
+  // The marker is recorded by the live application. Historical events replay
+  // with their original selection semantics and never acquire new commitments.
+  if ("progressiveBatch" in event && event.progressiveBatch
+    && next.pendingResultBatchTarget !== undefined
+    && next.intentDraft?.target?.selectionScope === "OPEN_ENDED"
+    && !(next.intentDraft.target.goal === "RECOMMENDATION" && next.intentDraft.target.requestedResultCount === 1)
+    && !next.slotRefreshCandidateId
+    && (next.phase === "SEARCHING" || next.phase === "SELECTION_REQUIRED")) {
+    const eligible = assessRestaurantRead(next, context.now).presentation.filter(item => item.eligible).map(item => item.candidateId);
+    const previous = next.progressiveBatchCandidateIds ?? [];
+    next.progressiveBatchCandidateIds = restaurantProgressiveBatchCandidateIds(next, eligible);
+    const retired = previous.filter(id => !next.progressiveBatchCandidateIds!.includes(id));
+    if (retired.length) {
+      next.progressiveRetiredCandidateIds = [...new Set([...(next.progressiveRetiredCandidateIds ?? []), ...retired])];
+    }
+  } else if (next.phase === "NO_VERIFIED_RESULT" || next.phase === "PRESENT_RESULTS") {
+    // The actual delivery, an invalidated former card and a restored earlier
+    // batch all have distinct presentation semantics, but a later batch may
+    // not count the previously exposed outlets again for the same request.
+    const exposed = [...(state.progressiveRetiredCandidateIds ?? []), ...(state.progressiveBatchCandidateIds ?? [])];
+    if (exposed.length) {
+      const session = next.selectionSession ?? { deliveredCandidateIds: [], viewedCandidateIds: [], shortlistCandidateIds: [] };
+      next.selectionSession = { ...session, deliveredCandidateIds: [...new Set([...session.deliveredCandidateIds, ...exposed])] };
+    }
+    delete next.progressiveBatchCandidateIds;
+    delete next.progressiveRetiredCandidateIds;
+  }
+  return result;
 }
 
 export const restaurantBookingTaskDefinition: TaskDefinition<RestaurantTaskState, RestaurantEvent, RestaurantCommand, RestaurantOutcome> = {

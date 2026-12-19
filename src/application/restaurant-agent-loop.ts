@@ -383,7 +383,7 @@ export class RestaurantAgentLoopCoordinator {
       const automaticAction: RestaurantAgentAction | undefined = checkIds.length
         ? { type: "CHECK_AVAILABILITY", candidateIds: checkIds }
         : determinedReadConclusion(snapshot.domainState, context);
-      const decision = automaticAction
+      let decision = automaticAction
         ? { status: "PROPOSED" as const, action: automaticAction,
             decisionSummary: slotRefreshCandidateId ? "User refreshed this displayed restaurant."
               : reused.length ? "Recheck known candidates against the updated visit."
@@ -453,7 +453,20 @@ export class RestaurantAgentLoopCoordinator {
         const completed = await this.terminate(snapshot, deadlineAt, base, "TIMEOUT", "The read deadline passed before action execution");
         return { status: completed ? "TERMINAL" : "TIMEOUT", steps: step + 1 };
       }
-      const verdict = validateRestaurantAction(snapshot.domainState, decision.action, actionTime.toISOString(), { ...this.router.readBudgetStatus(), remainingModelCalls: this.remainingModelCalls?.(taskId),remainingAutomaticMs: Math.max(0, deadlineAt.valueOf() - actionTime.valueOf()) });
+      const now = actionTime.toISOString();
+      const budget = { ...this.router.readBudgetStatus(), remainingModelCalls: this.remainingModelCalls?.(taskId), remainingAutomaticMs: Math.max(0, deadlineAt.valueOf() - actionTime.valueOf()) };
+      const currentState = snapshot.domainState;
+      if (decision.action.type === "PRESENT_RESULTS" && currentState.progressiveBatchCandidateIds !== undefined) {
+        const { progressiveBatchCandidateIds: _commitments, ...uncommittedState } = currentState;
+        const batch = restaurantPresentableCandidateIds(currentState, now);
+        const proposed = decision.action.candidateIds;
+        if (batch.length && (batch.length !== proposed.length || batch.some((id, index) => id !== proposed[index]))
+          && validateRestaurantAction(uncommittedState, decision.action, now, budget).status === "ALLOWED") {
+          decision = { ...decision, action: { type: "PRESENT_RESULTS", candidateIds: batch },
+            decisionSummary: "Committed progressive batch retained; model proposed " + proposed.join(", ") };
+        }
+      }
+      const verdict = validateRestaurantAction(currentState, decision.action, now, budget);
       if (verdict.status === "REJECTED") {
         if (verdict.code === "READ_TIME_RESERVED" && snapshot.domainState.readEndWindow) {
           const done = await this.terminate(snapshot, deadlineAt, base, "NO_PROGRESS", verdict.reason, {
@@ -816,7 +829,8 @@ export class RestaurantAgentLoopCoordinator {
         // Validate against time sampled AFTER the persisted window was opened.
         const presentationAt = this.clock.now();
         const presentationTime = presentationAt.toISOString();
-        const action = { type: "PRESENT_RESULTS" as const, candidateIds };
+        const action = { type: "PRESENT_RESULTS" as const, candidateIds: current.domainState.progressiveBatchCandidateIds !== undefined
+          ? restaurantPresentableCandidateIds(current.domainState, presentationTime) : candidateIds };
         const validation = validateRestaurantAction(current.domainState, action, presentationTime);
         if (validation.status === "ALLOWED" && presentationAt.valueOf() <= deadlineAt.valueOf()) {
           const execution = await this.router.execute(action, current.domainState, presentationTime);
@@ -858,7 +872,11 @@ export class RestaurantAgentLoopCoordinator {
     const result = await this.runtime.dispatch({
       id,
       taskId: snapshot.id,
-      event,
+      event: snapshot.domainState.intentDraft?.target?.selectionScope === "OPEN_ENDED"
+        && !(snapshot.domainState.intentDraft.target.goal === "RECOMMENDATION" && snapshot.domainState.intentDraft.target.requestedResultCount === 1)
+        && !snapshot.domainState.slotRefreshCandidateId
+        && (event.type === "SEARCH_COMPLETED" || event.type === "AVAILABILITY_CHECKED" || event.type === "CANDIDATE_FACTS_CHECKED")
+        ? { ...event, progressiveBatch: true } : event,
       occurredAt,
       trace: { schemaVersion: "1", runId: snapshot.runId, correlationId: id, actor, ...(causationId ? { causationId } : {}) },
     }, snapshot.version);

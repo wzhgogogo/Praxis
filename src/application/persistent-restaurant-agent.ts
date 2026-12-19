@@ -974,7 +974,7 @@ export class PersistentRestaurantAgentApplication {
       const candidates = distinctDiscoveryResultCandidateIds(validated.domainState, unshownEligible, delivered).slice(0, 3);
       if (candidates.length < 3) {
         return this.withReadQuota(record.userId, record.rootTaskId, input.requestId, "ANOTHER_BATCH", async () => {
-          const result = await this.runtime.dispatch(this.userEvent(validated, input.requestId, { type: "NEXT_BATCH_REPLENISHMENT_REQUESTED", targetCandidateCount: 3 }), validated.version);
+          const result = await this.runtime.dispatch(this.userEvent(validated, input.requestId, { type: "NEXT_BATCH_REPLENISHMENT_REQUESTED", targetCandidateCount: 3, progressiveBatch: true }), validated.version);
           if (result.duplicateEvent) return this.project(record);
           const handle = this.prepareRead(record, result.snapshot);
           await this.store.appendMessage({

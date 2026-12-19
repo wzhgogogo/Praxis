@@ -115,7 +115,7 @@ async function expire(page:Page,host:Host,v:RestaurantCaseView,id:string){
 for(const width of [1440,390]){
   const size={width,height:width===1440?900:844};
   test("5a formal A "+width+": continuous first card, batches, revisions, single-outlet refresh and reload",{timeout:100_000},async()=>{
-    const options:Parameters<typeof startWorkspaceFixture>[0]={staged:true,extraCandidates:"distinct",cachedCrossSourceDuplicate:{newCandidates:3},sourceValidityMs:60_000,semanticProposal:proposal};
+    const options:Parameters<typeof startWorkspaceFixture>[0]={staged:true,extraCandidates:"distinct",cachedCrossSourceDuplicate:{newCandidates:3},preferLaterReady:true,sourceValidityMs:60_000,semanticProposal:proposal};
     const host=await startWorkspaceFixture(options);
     const context=await createOriginWorkspaceContext(await browser(),host.baseUrl,{viewport:size,serviceWorkers:"block",reducedMotion:"reduce"});
     const page=await context.newPage();page.setDefaultTimeout(10_000);
@@ -129,8 +129,23 @@ for(const width of [1440,390]){
       assert.equal(await cardID(page),progressive.restaurant.readyCandidateIds[0]);
       assert.equal(await page.locator("#choose").isEnabled(),true);
       await chips(page,2,"19:00");await capture(page,"A-"+width+"-progressive");
-      host.release();await waitForWorkspaceCards(page);
+      const first=await cardID(page);
+      await page.locator(".slot-time").filter({hasText:"19:00"}).click();
+      await page.locator("#choose").click();
+      await page.locator("#handoff").waitFor();
+      const progressiveHref=await page.locator("#departure").getAttribute("href");
+      assert.equal(progressiveHref,progressive.restaurant.bookingHandoffs!.find(h=>h.candidateId===first)?.url);
+      await capture(page,"A-"+width+"-progressive-handoff");
+      host.release();
       let v=await settled(page,id);contract(v,2,"19:00");
+      assert.ok(host.providerCalls.filter(c=>c.completed).length>=5,"the investigation must retain background candidates");
+      assert.ok(v.restaurant.presentedCandidateIds?.includes(first),"the first still-qualified SSE card disappeared at final delivery");
+      await page.locator("#handoff").waitFor();
+      assert.equal(await page.locator("#departure").getAttribute("href"),progressiveHref);
+      assert.equal(progressiveHref,v.restaurant.bookingHandoffs!.find(h=>h.candidateId===first)?.url);
+      await page.locator("#handoff-back").click();
+      await waitForWorkspaceCards(page,v.restaurant.presentedCandidateIds!.length);
+      assert.equal(await cardID(page),first);
       const seen=new Set(v.restaurant.presentedCandidateIds);
       for(let i=0;i<2;i++){
         const previous=v.restaurant.presentedCandidateIds!;

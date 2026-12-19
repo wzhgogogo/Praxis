@@ -1,8 +1,8 @@
 # Tokyo Restaurant Agent MVP PRD
 
 - Status: Accepted
-- Document revision: 0.33
-- Last updated: 2026-11-03
+- Document revision: 0.34
+- Last updated: 2026-12-19
 - Source of truth for: 第一版产品范围、用户承诺和验收标准
 - Related ADRs: [ADR-0004](../decisions/0004-single-candidate-authorization.md), [ADR-0006](../decisions/0006-web-first-agent-workspace.md), [ADR-0049](../decisions/0049-source-bound-b1-booking-handoff.md), [ADR-0050](../decisions/0050-two-line-handoff-presentation.md)
 - Related documents: [User Flows](USER-FLOWS.md), [Visual Direction](VISUAL-DIRECTION.md), [Restaurant Domain](../domains/RESTAURANT-BOOKING.md), [Data, Context & Security](../architecture/DATA-CONTEXT-SECURITY.md)
@@ -69,7 +69,7 @@ Praxis第一版是一个面向在日外国人的Responsive English Web Agent，�
 11. 用户修改需求或停止当前查找后，旧请求的迟到进度、卡片和交接不得重新出现；查找中提供`Stop`并使用服务端已有取消路径。
 12. 用户可以关闭页面后恢复同一Case；候选、备选按Case隔离，恢复原来的工作区视图和当前候选。
 13. 前端有首页、`My plans`抽屉（桌面常驻侧栏）和安排工作区三个位置；对话、候选、详情、备选、比较及预约准备在同一工作区内切换。
-14. 首家合格候选就绪后自动显示，其余逐家出现；只展示流程实际知道的进度数值，不编造百分比。Phase 3c 的交付证据见 [STATUS](../STATUS.md)，早期取舍见 [原切片计划](../superseded/plans/WEB-WORKSPACE-SLICE1-PLAN.md)。
+14. 首家合格候选就绪后自动显示，其余逐家出现。有本批数量目标的开放搜索遵守 [渐进交付与换批用户流程](USER-FLOWS.md#卡片原位编辑备选与换批)；只展示流程实际知道的进度数值，不编造百分比。Phase 3c 的交付证据见 [STATUS](../STATUS.md)，早期取舍见 [原切片计划](../superseded/plans/WEB-WORKSPACE-SLICE1-PLAN.md)。
 15. SSE按ID局部更新，保留当前卡片、未发送输入和展开状态；消息携带服务端校验后的当前查看上下文，用于理解`this one`等指代。
 16. Conversation、解释文本、模型Working Plan和前端查看状态不作为权威预约状态；事实和业务动作仍从服务端Domain/Application及Runtime投影。
 

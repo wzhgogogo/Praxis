@@ -122,7 +122,7 @@ export function defaultBatchDeliveryCandidateIds(state: Readonly<RestaurantTaskS
     || state.intentDraft.target.requestedResultCount !== undefined
     || (state.selectionSession?.deliveredCandidateIds.length ?? 0) > 0
     || state.refreshRequestedCandidateIds?.length || state.factRefreshRequestedCandidateIds?.length) return [];
-  const eligible = distinctDiscoveryResultCandidateIds(state, assessRestaurantRead(state, now).presentation.filter((item) => item.eligible).map((item) => item.candidateId));
+  const eligible = restaurantPresentableCandidateIds(state, now);
   return eligible.length >= 1 && eligible.length <= 2 ? eligible : [];
 }
 
@@ -362,6 +362,12 @@ export function validateRestaurantAction(
       if (!candidate(state, candidateId)) return rejected("CANDIDATE_UNKNOWN", "Results can only include known candidates");
       const readiness = assessRestaurantRead(state, now).presentation.find((item) => item.candidateId === candidateId);
       if (!readiness?.eligible) return rejected("PRESENTATION_EVIDENCE_MISSING", readiness?.missingReason ?? `Candidate ${candidateId} lacks current evidence for the authoritative request`);
+    }
+    if (state.progressiveBatchCandidateIds !== undefined && state.pendingResultBatchTarget !== undefined) {
+      const batch = restaurantPresentableCandidateIds(state, now);
+      if (action.candidateIds.length !== batch.length || action.candidateIds.some((id, index) => id !== batch[index])) {
+        return rejected("PRESENTATION_EVIDENCE_MISSING", candidateCorrection("Deliver the current committed batch in order.", batch));
+      }
     }
     return { status: "ALLOWED" };
   }

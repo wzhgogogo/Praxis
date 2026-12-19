@@ -532,7 +532,22 @@ export function restaurantPresentableCandidateIds(
 ): string[] {
   if (state.refreshRequestedCandidateIds?.length || state.factRefreshRequestedCandidateIds?.length) return [];
   const delivered = state.pendingResultBatchTarget === undefined ? [] : state.selectionSession?.deliveredCandidateIds ?? [];
-  return distinctDiscoveryResultCandidateIds(state, presentation.filter(item => item.eligible).map(item => item.candidateId), delivered);
+  const eligible = presentation.filter(item => item.eligible).map(item => item.candidateId);
+  if (state.progressiveBatchCandidateIds !== undefined && state.pendingResultBatchTarget !== undefined) {
+    return restaurantProgressiveBatchCandidateIds(state, eligible);
+  }
+  return distinctDiscoveryResultCandidateIds(state, eligible, delivered);
+}
+
+/** The existing commitments have priority over newly qualified background candidates. */
+export function restaurantProgressiveBatchCandidateIds(
+  state: Readonly<RestaurantTaskState>, eligible: readonly string[],
+): string[] {
+  const committed = (state.progressiveBatchCandidateIds ?? []).filter(id => eligible.includes(id));
+  const ordered = [...committed, ...state.candidates.map(candidate => candidate.restaurant.id)
+    .filter(id => eligible.includes(id) && !committed.includes(id))];
+  return distinctDiscoveryResultCandidateIds(state, ordered, state.selectionSession?.deliveredCandidateIds ?? [])
+    .slice(0, state.pendingResultBatchTarget);
 }
 
 /** Keep independently evidenced source records separate while refusing to count an unresolved same outlet twice. */
@@ -570,6 +585,12 @@ export function restaurantReadyCandidateIds(state:Readonly<RestaurantTaskState>,
  }
  if (state.phase === "PRESENT_RESULTS" && state.replenishmentNotice) {
    return (state.presentedResults?.candidateIds ?? []).filter(id => ids.includes(id));
+ }
+ if (state.progressiveBatchCandidateIds !== undefined && state.pendingResultBatchTarget !== undefined) {
+   // Time may invalidate a commitment between observations. Only an accepted
+   // source event can add another progressive card.
+   return distinctDiscoveryResultCandidateIds(state, state.progressiveBatchCandidateIds.filter(id => ids.includes(id)),
+     state.selectionSession?.deliveredCandidateIds ?? []);
  }
  return state.pendingResultBatchTarget===undefined?[...ids]:distinctDiscoveryResultCandidateIds(state,ids,state.selectionSession?.deliveredCandidateIds??[]);
 }

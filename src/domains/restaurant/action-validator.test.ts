@@ -602,6 +602,54 @@ test("PRESENT_RESULTS fails closed until area, HARD criterion, identity, and ava
     ],
   };
   assert.deepEqual(validateRestaurantAction(grounded, { type: "PRESENT_RESULTS", candidateIds: ["a"] }, now), { status: "ALLOWED" });
+  // A bounded two-card batch is committed by source arrival, not pool order.
+  const ids = ["b", "c", "d", "a"];
+  const bound = applyRestaurantIntentPatch(draft, { schemaVersion: "3", target: {
+    goal: "AVAILABILITY", query: "find a table", selectionScope: "OPEN_ENDED", requestedResultCount: 2,
+  } });
+  const pool: RestaurantTaskState = { ...grounded, intentDraft: bound, pendingResultBatchTarget: 2,
+    candidates: ids.map(id => ({ ...candidate, restaurant: { ...candidate.restaurant, id, outletName: id } })),
+    availability: {}, availabilityChecks: {}, readEvidence: [],
+  };
+  const tc = { taskId: "task", runId: "run", now, createId: (prefix: string) => prefix };
+  function observed(state: RestaurantTaskState, id: string, good = true, marked = true) {
+    return restaurantBookingTaskDefinition.transition(state, {
+      type: "AVAILABILITY_CHECKED", ...(marked ? { progressiveBatch: true as const } : {}),
+      request: { date: "2026-08-05", partySize: 2, timeWindow: { earliest: "19:00", latest: "19:30" }, candidateIds: [id], candidates: [state.candidates.find(c => c.restaurant.id === id)!], hardCriteria: ["omakase"] },
+      offers: good ? [{ ...grounded.availability.a![0]!, id: "slot-" + id, restaurantId: id }] : [],
+      availabilityChecks: { [id]: { ...grounded.availabilityChecks.a!, status: good ? "AVAILABLE" : "UNAVAILABLE",
+        evidenceIds: good ? ["fact-" + id, "availability-" + id] : [] } },
+      evidence: good ? grounded.readEvidence.map(e => ({ ...e, candidateId: id, evidenceId: e.evidenceId + "-" + id })) : [],
+      metadata: { provider: "TABELOG", route: "GENERIC_BROWSER", latencyMs: 0 },
+    }, tc).state;
+  }
+  const historic = observed(pool, "a", true, false);
+  assert.equal(historic.progressiveBatchCandidateIds, undefined, "historical observations keep their original projection");
+  let progressive = observed(pool, "a");
+  assert.deepEqual(restaurantReadyCandidateIds(progressive, now), ["a"]);
+  for (const id of ["b", "c", "d"]) progressive = observed(progressive, id);
+  assert.deepEqual(restaurantReadyCandidateIds(progressive, now), ["a", "b"]);
+  const progressiveContext = projectRestaurantAgentContext(progressive, now);
+  assert.deepEqual(progressiveContext.legalActions.presentResults, ["a", "b"]);
+  assert.deepEqual(progressiveContext.presentation.filter(item => item.eligible).map(item => item.candidateId).sort(), ["a", "b"]);
+  assert.equal(validateRestaurantAction(progressive, { type: "PRESENT_RESULTS", candidateIds: ["b", "c"] }, now).status, "REJECTED");
+  assert.equal(validateRestaurantAction(progressive, { type: "PRESENT_RESULTS", candidateIds: ["a", "b"] }, now).status, "ALLOWED");
+  const invalidated = observed(progressive, "a", false);
+  assert.deepEqual(invalidated.progressiveBatchCandidateIds, ["b", "c"]);
+  assert.deepEqual(restaurantReadyCandidateIds(invalidated, now), ["b", "c"]);
+  assert.equal(validateRestaurantAction(invalidated, { type: "PRESENT_RESULTS", candidateIds: ["a", "b"] }, now).status, "REJECTED");
+  const deliveredBatch = restaurantBookingTaskDefinition.transition(invalidated, {
+    type: "RESULTS_PRESENTED", candidateIds: ["b", "c"],
+    evidenceIds: invalidated.readEvidence.map(e => e.evidenceId),
+  }, tc).state;
+  assert.equal(deliveredBatch.progressiveBatchCandidateIds, undefined);
+  assert.deepEqual(deliveredBatch.selectionSession?.deliveredCandidateIds, ["b", "c", "a"]);
+  const another = restaurantBookingTaskDefinition.transition(deliveredBatch, {
+    type: "NEXT_BATCH_REPLENISHMENT_REQUESTED", targetCandidateCount: 2, progressiveBatch: true,
+  }, tc).state;
+  assert.deepEqual(restaurantReadyCandidateIds(another, now), ["d"]);
+  assert.equal(another.candidates.length, ids.length);
+
   // One outlet can expose multiple public service categories. A fact proven
   // for one category cannot qualify the different category whose slot is
   // being presented, even when every other request value matches.

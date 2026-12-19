@@ -139,6 +139,11 @@ export function projectRestaurantAgentContext(
     ? [...assessment.presentation].sort((a,b) =>
         (visitOrder.get(a.candidateId) ?? visitOrder.size) - (visitOrder.get(b.candidateId) ?? visitOrder.size))
     : assessment.presentation;
+  const presentResults = restaurantPresentableCandidateIds(state, now, presentation);
+  const batchPresentation = state.progressiveBatchCandidateIds === undefined ? presentation
+    : presentation.map(item => item.eligible && !presentResults.includes(item.candidateId)
+      ? { ...item, eligible: false, missingReason: "Qualified for a later batch; the current batch has committed its result positions." }
+      : item);
   const checkExistingCandidates = visitReuseBlocksSearch(state, now, assessment);
   const orderedChecks = orderAvailabilityCandidates(state, assessment.checkableCandidateIds, now);
   const candidateSummary = (candidateId: string) => {
@@ -239,7 +244,7 @@ export function projectRestaurantAgentContext(
         },
       ]),
     ),
-    presentation,
+    presentation: batchPresentation,
     searchAvailability: checkExistingCandidates ? { available: false, reason: "CHECK_EXISTING_CANDIDATES" } : factRefreshPending ? { available: false, reason: "REFRESH_TARGET_REQUIRED" } : !restaurantReadActionFits("SEARCH_RESTAURANTS",budget.remainingAutomaticMs) ? {available:false,reason:"READ_TIME_RESERVED"} : /^(MODEL_CALL_RESERVE|READ_TIME_RESERVE|IMMEDIATE_SOURCES_CLOSED)/.test(assessment.endReadReason ?? "")
       ? { available: false, reason: assessment.endReadReason!.split(":", 1)[0]! }
       : immediateRequestWindowExpired(state, now)
@@ -270,7 +275,7 @@ export function projectRestaurantAgentContext(
       search: !checkExistingCandidates && !factRefreshPending && restaurantReadActionFits("SEARCH_RESTAURANTS",budget.remainingAutomaticMs) && !/^(MODEL_CALL_RESERVE|READ_TIME_RESERVE|IMMEDIATE_SOURCES_CLOSED)/.test(assessment.endReadReason ?? "") && !immediateRequestWindowExpired(state, now) && !deliveryWindow && !nativeBatchDeliveryReady && !discoveryPlanSearchBlockReason(state, now) && state.sourceReadState?.googlePlacesSearchBudget !== "EXHAUSTED" && state.searchContinuation?.exhausted !== true && restaurantDiscoveryMissingFields(state.intentDraft).length === 0,
       investigateCandidateFacts: deliveryWindow || !restaurantReadActionFits("INVESTIGATE_CANDIDATE_FACTS",budget.remainingAutomaticMs) ? [] : [...assessment.factInvestigableCandidateIds].sort((a,b)=>restaurantCandidateReadPriority(state,a,now)-restaurantCandidateReadPriority(state,b,now)),
       checkAvailability: deliveryWindow || !restaurantReadActionFits("CHECK_AVAILABILITY",budget.remainingAutomaticMs) ? [] : orderedChecks,
-      presentResults: restaurantPresentableCandidateIds(state, now, presentation),
+      presentResults,
       endRead: assessment.canEndRead,
     },
     ...(state.pageQuestion && !state.pageQuestion.result ? { legalActions: {

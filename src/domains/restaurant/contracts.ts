@@ -820,6 +820,10 @@ export interface RestaurantTaskState {
   };
   /** An explicit request for another same-condition batch; it never changes intent. */
   pendingResultBatchTarget?: number;
+  /** Ordered, currently committed cards of a bounded open-ended batch. Absent in historical events. */
+  progressiveBatchCandidateIds?: string[];
+  /** Committed cards that lost qualification during this batch, for later same-request deduplication. */
+  progressiveRetiredCandidateIds?: string[];
   /** Code-opened first default-batch delivery reserve; never model or user supplied. */
   defaultBatchDeliveryWindow?: { openedAt: string; deadlineAt: string };
   /** System-opened reserve for truthful ending with no qualified candidate. */
@@ -935,6 +939,7 @@ export type RestaurantEvent =
   | (DomainEvent & { type: "DEFAULT_BATCH_DELIVERY_WINDOW_OPENED"; deadlineAt: string })
   | (DomainEvent & {
       type: "SEARCH_COMPLETED";
+      progressiveBatch?: true;
       request: RestaurantSearchRequest;
       candidates: RestaurantCandidate[];
       evidence: RestaurantReadEvidence[];
@@ -944,7 +949,7 @@ export type RestaurantEvent =
   /** Also records an explicit user-requested next batch from already grounded pool entries. */
   | (DomainEvent & { type: "RESULTS_PRESENTED"; candidateIds: string[]; evidenceIds: string[] })
   /** Reopens only a paused same-condition selection session for bounded, read-only replenishment. */
-  | (DomainEvent & { type: "NEXT_BATCH_REPLENISHMENT_REQUESTED"; targetCandidateCount: number })
+  | (DomainEvent & { type: "NEXT_BATCH_REPLENISHMENT_REQUESTED"; targetCandidateCount: number; progressiveBatch?: true })
   /** Explicit local browsing is state-only: it must not trigger a model or source read. */
   | (DomainEvent & { type: "RESULT_VIEWED"; candidateId: string })
   /** User-managed local shortlist; it is never a booking selection or authorization. */
@@ -959,6 +964,7 @@ export type RestaurantEvent =
   | (DomainEvent & { type: "AVAILABILITY_FAILED"; reason: string })
   | (DomainEvent & {
       type: "AVAILABILITY_CHECKED";
+      progressiveBatch?: true;
       request: RestaurantAvailabilityRequest;
       offers: AvailabilityOffer[];
       availabilityChecks: Record<string, RestaurantAvailabilityCheck>;
@@ -968,6 +974,7 @@ export type RestaurantEvent =
     })
   | (DomainEvent & {
       type: "CANDIDATE_FACTS_CHECKED";
+      progressiveBatch?: true;
       request: RestaurantCandidateFactRequest;
       evidence: RestaurantReadEvidence[];
       factChecks: Record<string, RestaurantCandidateFactCheck>;
