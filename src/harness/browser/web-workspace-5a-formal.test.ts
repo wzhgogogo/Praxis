@@ -143,7 +143,7 @@ for(const width of [1440,390]){
         if(!v.restaurant.presentedCandidateIds!.every(x=>!seen.has(x)&&x!=="fixture-cache-alias")){
           const artifact=await host.application.exportReadArtifact(id);
           console.log(JSON.stringify({width,i,seen:[...seen],v:v.restaurant.readStatus,phase:v.case.phase,ids:v.restaurant.presentedCandidateIds,
-            providerCalls:host.providerCalls.map(c=>[c.candidateId,c.completed,c.aborted]),events:artifact.events.slice(-16),agent:host.requests.filter(r=>r.purpose==="restaurant_agent_decide").slice(-3).map(r=>{
+            providerCalls:host.providerCalls.map(c=>[c.candidateId,c.completed,c.aborted]),events:(artifact.events as unknown[]).slice(-16),agent:host.requests.filter(r=>r.purpose==="restaurant_agent_decide").slice(-3).map(r=>{
               const {context,lastRejection}=JSON.parse(r.messages.find(m=>m.role==="user")!.content);
               return {legalActions:context.legalActions,readCompletion:context.readCompletion,searchAvailability:context.searchAvailability,resultBatchTarget:context.resultBatchTarget,lastRejection};
             }),steps:(artifact.trajectories as Array<Record<string,unknown>>).slice(-3)}));
