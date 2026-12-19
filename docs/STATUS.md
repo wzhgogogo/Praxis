@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Last updated: 2026-12-19
-- Phase 3e-5a 已通过独立复核并正式签收，合入 `main`。验收标签为 `checkpoint/phase-3e-5a-accepted`。[集成与口径修订](history/TEST-LOG.md#phase-3e-5a-accepted-20261219)
+- Phase 3e-5a 已通过独立复核并正式签收，合入 `main`。远端同步至 `origin/main`，推送凭证为 [验收标签](https://github.com/wzhgogogo/Praxis/tree/checkpoint/phase-3e-5a-accepted) 与同一提交的主线记录。[集成与口径修订](history/TEST-LOG.md#phase-3e-5a-accepted-20261219)
 - 5a 尚未部署。keenway.app 仍沿用 `67156c16c` 对应的 Share 与 OG 发布版本，计划 5b 完成后统一部署。
 - 当前发布基线为 Keenway 分享预览用餐时间修订。沿用 [分享初版](../.eval-artifacts/local/share-og-release-20261216/release.json) 的链接、快照和数据库结构，冻结源码 `d81cdfb31`。专属 OG 图的餐厅时段只显示用餐日期与日本时间，右下角保留余位可能变化的提示。[发布记录](../.eval-artifacts/local/share-og-time-release-20261216/release.json) · [验证记录](history/TEST-LOG.md#keenway-og-dining-time-20261216)
 - Phase 3e-4.1 的生产发布已归档。发布代码 `8cc21c3f9` 已合入 `main`，冻结源码为 `787c28078`。实际运行的 `KEENWAY_APP_SHA` 与上线时的 `origin/main` 见[生产发布归档](../.eval-artifacts/local/phase-3e-4-1-release-20261210/release.json)。
